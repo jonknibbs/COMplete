@@ -4,7 +4,8 @@ use crate::bios::Bios;
 use crate::cart::Cart;
 use crate::cpu::{Cpu, Irq, StepInfo};
 use crate::graphics::GraphicsTrace;
-use crate::memory::GameComBus;
+use crate::memory::{Bank, BankSource, GameComBus};
+use crate::patches::MAX_HELD_FRAMES;
 use crate::regs;
 
 /// 11.0592 MHz crystal / 2.
@@ -54,6 +55,21 @@ pub enum StopReason {
     },
 }
 
+/// A patch [`crate::patches::DisplayHold`] resolved to a bank window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HoldPoint {
+    window: usize,
+    bank: Bank,
+    entry: u16,
+}
+
+/// A display hold in progress: the routine was entered with this stack pointer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ActiveHold {
+    sp: u16,
+    since_frame: u64,
+}
+
 pub struct System {
     pub cpu: Cpu,
     pub bus: GameComBus,
@@ -66,6 +82,9 @@ pub struct System {
     pub breakpoints: Vec<u16>,
     /// Stop on opcodes whose semantics are unknown.
     pub break_on_unknown: bool,
+    /// Rebuilt by [`Self::insert_cart`] and [`Self::eject_cart`].
+    display_holds: Vec<HoldPoint>,
+    pub(crate) display_hold: Option<ActiveHold>,
 }
 
 impl System {
@@ -78,17 +97,54 @@ impl System {
             framebuffer: Box::new([4; SCREEN_WIDTH * SCREEN_HEIGHT]),
             breakpoints: Vec::new(),
             break_on_unknown: false,
+            display_holds: Vec::new(),
+            display_hold: None,
         };
         s.power_on();
         s
     }
 
+    /// Inserts a cartridge, replacing any in the slot. Its patches' display
+    /// holds take effect immediately; replacing a cartridge with a copy that
+    /// only differs in display-hold patches is safe while running.
     pub fn insert_cart(&mut self, slot: usize, cart: Cart) {
         self.bus.carts[slot] = Some(cart);
+        self.refresh_display_holds();
     }
 
     pub fn eject_cart(&mut self, slot: usize) -> Option<Cart> {
-        self.bus.carts[slot].take()
+        let cart = self.bus.carts[slot].take();
+        self.refresh_display_holds();
+        cart
+    }
+
+    fn refresh_display_holds(&mut self) {
+        self.display_hold = None;
+        self.display_holds = self
+            .bus
+            .carts
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, cart)| Some((slot, cart.as_ref()?)))
+            .flat_map(|(slot, cart)| {
+                cart.patches
+                    .iter()
+                    .flat_map(|patch| patch.display_holds)
+                    .map(move |hold| HoldPoint {
+                        window: (hold.entry as usize - 0x2000) / 0x2000,
+                        bank: Bank {
+                            source: BankSource::Cart(slot),
+                            offset: (hold.mmu as u32) << 13,
+                        },
+                        entry: hold.entry,
+                    })
+            })
+            .collect();
+    }
+
+    /// Whether a patch is currently holding the last completed frame on screen.
+    pub fn display_hold_active(&self) -> bool {
+        self.display_hold.is_some()
     }
 
     /// Cold boot: clears all RAM, then resets CPU and machine.
@@ -99,6 +155,7 @@ impl System {
         self.cycles = 0;
         self.frame = 0;
         self.framebuffer.fill(4);
+        self.display_hold = None;
         self.clear_graphics_trace(false);
     }
 
@@ -106,6 +163,7 @@ impl System {
     pub fn reset(&mut self) {
         self.bus.machine_reset();
         self.cpu.reset(&mut self.bus);
+        self.display_hold = None;
         self.clear_graphics_trace(true);
     }
 
@@ -165,10 +223,36 @@ impl System {
         self.bus.audio.tick(info.cycles, &self.bus.ram);
         self.cycles += info.cycles as u64;
         self.flush_irqs();
+        if !self.display_holds.is_empty() {
+            self.track_display_hold();
+        }
         if self.cycles >= vblank_cycle(self.frame + 1) {
             self.vblank();
         }
         info
+    }
+
+    fn track_display_hold(&mut self) {
+        if let Some(hold) = self.display_hold
+            && self.cpu.sp > hold.sp
+        {
+            self.display_hold = None;
+        }
+        if self.display_hold.is_some() || self.cpu.halted {
+            return;
+        }
+        let pc = self.cpu.pc;
+        let banks = &self.bus.banks;
+        if self
+            .display_holds
+            .iter()
+            .any(|p| p.entry == pc && banks[p.window] == p.bank)
+        {
+            self.display_hold = Some(ActiveHold {
+                sp: self.cpu.sp,
+                since_frame: self.frame,
+            });
+        }
     }
 
     fn flush_irqs(&mut self) {
@@ -190,7 +274,12 @@ impl System {
 
     fn vblank(&mut self) {
         self.frame += 1;
-        self.render();
+        let held = self
+            .display_hold
+            .is_some_and(|hold| self.frame - hold.since_frame <= MAX_HELD_FRAMES);
+        if !held {
+            self.render();
+        }
         if let Some(trace) = &mut self.bus.graphics_trace {
             trace.finish_frame(self.frame);
         }

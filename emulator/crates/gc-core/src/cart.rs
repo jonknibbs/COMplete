@@ -8,6 +8,7 @@ use std::fmt;
 use std::path::Path;
 
 use crate::crc32::crc32;
+use crate::patches::{self, Patch, PatchError};
 
 pub const CART_SPACE: usize = 0x20_0000;
 pub const VALID_SIZES: [usize; 6] = [0x8000, 0x4_0000, 0x8_0000, 0x10_0000, 0x1C_0000, 0x20_0000];
@@ -99,8 +100,17 @@ pub struct Cart {
     /// Always exactly `CART_SPACE` bytes.
     pub rom: Box<[u8]>,
     pub file_size: usize,
+    /// CRC-32 of the image as emulated, including any patched bytes.
     pub file_crc: u32,
+    /// CRC-32 of the unpatched file; equal to `file_crc` without ROM edits.
+    pub original_crc: u32,
     pub header: Option<CartHeader>,
+    /// Enabled patches, in application order.
+    pub patches: Vec<&'static Patch>,
+}
+
+fn load_offset(size: usize) -> usize {
+    if size == 0x1C_0000 { 0x4_0000 } else { 0 }
 }
 
 impl Cart {
@@ -110,7 +120,7 @@ impl Cart {
             return Err(CartError::BadSize(size));
         }
         let mut rom = vec![0u8; CART_SPACE].into_boxed_slice();
-        let load_offset = if size == 0x1C_0000 { 0x4_0000 } else { 0 };
+        let load_offset = load_offset(size);
         rom[load_offset..load_offset + size].copy_from_slice(data);
         // Mirror upwards exactly like MAME's common_load().
         let mirror = |rom: &mut [u8], half: usize| rom.copy_within(0..half, half);
@@ -135,17 +145,59 @@ impl Cart {
         let header = HEADER_OFFSETS
             .iter()
             .find_map(|&o| CartHeader::parse(&rom, o));
+        let crc = crc32(data);
         Ok(Cart {
             rom,
             file_size: size,
-            file_crc: crc32(data),
+            file_crc: crc,
+            original_crc: crc,
             header,
+            patches: Vec::new(),
         })
     }
 
     pub fn load(path: &Path) -> Result<Self, CartError> {
         let data = std::fs::read(path).map_err(CartError::Io)?;
         Self::from_bytes(&data)
+    }
+
+    /// The image as emulated, with any patched bytes, in file layout.
+    pub fn file_bytes(&self) -> &[u8] {
+        let start = load_offset(self.file_size);
+        &self.rom[start..start + self.file_size]
+    }
+
+    /// The unpatched file image.
+    pub fn original_bytes(&self) -> Vec<u8> {
+        let mut data = self.file_bytes().to_vec();
+        for patch in &self.patches {
+            for edit in patch.rom_edits {
+                data[edit.offset..edit.offset + edit.original.len()].copy_from_slice(edit.original);
+            }
+        }
+        data
+    }
+
+    /// Built-in patches that target this cartridge, enabled or not.
+    pub fn available_patches(&self) -> impl Iterator<Item = &'static Patch> + use<> {
+        patches::for_cart(self.original_crc, self.file_size)
+    }
+
+    pub fn has_patch(&self, id: &str) -> bool {
+        self.patches.iter().any(|patch| patch.id == id)
+    }
+
+    /// A copy of the unpatched cartridge with exactly `patches` enabled.
+    ///
+    /// Every patch must target this cartridge and every edited byte must
+    /// match; otherwise nothing is applied and an error is returned.
+    pub fn with_patches(&self, patches: &[&'static Patch]) -> Result<Cart, PatchError> {
+        let mut data = self.original_bytes();
+        let applied = patches::apply(&mut data, self.original_crc, patches)?;
+        let mut cart = Cart::from_bytes(&data).expect("patching preserves the image size");
+        cart.original_crc = self.original_crc;
+        cart.patches = applied;
+        Ok(cart)
     }
 
     pub fn title(&self) -> &str {
@@ -203,8 +255,50 @@ mod tests {
         data[..HEADER_LEN].copy_from_slice(&fake_header(b"RESIDENT "));
         let cart = Cart::from_bytes(&data).unwrap();
         assert!(cart.rom[..0x4_0000].iter().all(|&b| b == 0));
+        assert_eq!(cart.file_bytes(), &data[..]);
         let h = cart.header.unwrap();
         assert_eq!(h.offset, 0x4_0000);
         assert_eq!(h.title, "RESIDENT");
+    }
+
+    #[test]
+    fn patches_every_mirror_and_reverts() {
+        let mut data = vec![0u8; 0x8000];
+        data[..HEADER_LEN].copy_from_slice(&fake_header(b"Lights Ou"));
+        data[0x317] = 0x02;
+        let cart = Cart::from_bytes(&data).unwrap();
+        let patch: &'static Patch = Box::leak(Box::new(Patch {
+            id: "test/edit",
+            game: "Test",
+            name: "Test",
+            description: "",
+            cart_crc: cart.file_crc,
+            cart_size: 0x8000,
+            default_enabled: false,
+            experimental: false,
+            rom_edits: &[crate::patches::RomEdit {
+                offset: 0x317,
+                original: &[0x02],
+                patched: &[0x01],
+            }],
+            display_holds: &[],
+        }));
+
+        let patched = cart.with_patches(&[patch]).unwrap();
+        assert!(patched.has_patch("test/edit"));
+        assert_eq!(patched.original_crc, cart.file_crc);
+        assert_ne!(patched.file_crc, cart.file_crc);
+        for k in 0..(CART_SPACE / 0x8000) {
+            assert_eq!(patched.rom[k * 0x8000 + 0x317], 0x01, "mirror {k}");
+        }
+        assert_eq!(patched.original_bytes(), data);
+
+        let reverted = patched.with_patches(&[]).unwrap();
+        assert_eq!(reverted.file_crc, cart.file_crc);
+        assert!(reverted.patches.is_empty());
+        assert_eq!(reverted.rom, cart.rom);
+
+        // Already patched bytes no longer match, but re-patching starts from the original.
+        assert_eq!(patched.with_patches(&[patch]).unwrap().file_crc, patched.file_crc);
     }
 }

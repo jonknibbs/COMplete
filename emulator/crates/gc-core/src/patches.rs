@@ -1,0 +1,384 @@
+//! Optional, per-game patches. They are never applied unless explicitly enabled.
+//!
+//! A patch is bound to one cartridge image by file size and CRC-32 and may
+//! contain two kinds of change:
+//!
+//! - [`RomEdit`]s replace bytes in the in-memory copy of the cartridge. Every
+//!   edit lists the bytes it expects, and the patch is refused if they differ.
+//!   The patched image gets its own CRC-32, so save states made with it are
+//!   kept apart from states of the original image.
+//! - [`DisplayHold`]s are presentation-only: while the game is inside a given
+//!   routine, the emulator keeps showing the last completed frame instead of
+//!   a half-drawn one. Emulated machine state is unaffected.
+//!
+//! The ROM file on disk is never modified, and ROM bytes are never distributed
+//! here: only offsets, expected bytes and replacements.
+
+use std::fmt;
+
+/// Replace `original` with `patched` at a file offset of the cartridge image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RomEdit {
+    pub offset: usize,
+    pub original: &'static [u8],
+    pub patched: &'static [u8],
+}
+
+/// Keep the last completed frame on screen while a routine runs.
+///
+/// The hold starts when the CPU is about to execute `entry` with the MMU
+/// value `mmu` mapping that address's 8 KiB window into the patched
+/// cartridge, and ends when the stack pointer rises above its value at entry
+/// (the routine has returned). The routine must be entered by a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DisplayHold {
+    pub mmu: u8,
+    pub entry: u16,
+}
+
+/// A held frame is shown for at most this many vblanks, so that a routine
+/// that never returns cannot freeze the display.
+pub const MAX_HELD_FRAMES: u64 = 4;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Patch {
+    /// Stable identifier, e.g. `lights-out/no-flicker`.
+    pub id: &'static str,
+    pub game: &'static str,
+    pub name: &'static str,
+    pub description: &'static str,
+    /// CRC-32 and size of the unpatched cartridge file this patch targets.
+    pub cart_crc: u32,
+    pub cart_size: usize,
+    pub default_enabled: bool,
+    pub experimental: bool,
+    pub rom_edits: &'static [RomEdit],
+    pub display_holds: &'static [DisplayHold],
+}
+
+impl Patch {
+    pub fn applies_to(&self, cart_crc: u32, cart_size: usize) -> bool {
+        self.cart_crc == cart_crc && self.cart_size == cart_size
+    }
+
+    /// Whether enabling or disabling the patch changes ROM bytes (and so the
+    /// cartridge CRC), which needs a power cycle to take effect safely.
+    pub fn changes_rom(&self) -> bool {
+        !self.rom_edits.is_empty()
+    }
+}
+
+/// Every built-in patch, in the order they are applied.
+pub static PATCHES: &[Patch] = &[
+    Patch {
+        id: "lights-out/no-flicker",
+        game: "Lights Out",
+        name: "Hide board redraw flicker",
+        description: "The game clears and redraws the whole board on the visible \
+            LCD page, so a frame can show the lower rows blank. This holds the \
+            previous frame on screen while the board redraw routine (40:55D0) \
+            runs. Display-only: game logic and timing are unchanged.",
+        cart_crc: 0x496E_FA62,
+        cart_size: 0x8000,
+        default_enabled: false,
+        experimental: false,
+        rom_edits: &[],
+        display_holds: &[DisplayHold {
+            mmu: 0x40,
+            entry: 0x55D0,
+        }],
+    },
+    Patch {
+        id: "lights-out/fast-title",
+        game: "Lights Out",
+        name: "Faster title animation",
+        description: "Halves the title animation's timer (ld rr0,2 -> 1 at file \
+            offset 0317), doubling its page-flip rate and speed. Experimental; \
+            see docs/lights-out-design.md.",
+        cart_crc: 0x496E_FA62,
+        cart_size: 0x8000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[RomEdit {
+            offset: 0x0317,
+            original: &[0x78, 0x00, 0x02],
+            patched: &[0x78, 0x00, 0x01],
+        }],
+        display_holds: &[],
+    },
+];
+
+pub fn find(id: &str) -> Option<&'static Patch> {
+    PATCHES.iter().find(|patch| patch.id == id)
+}
+
+/// Patches that target an unpatched cartridge with this CRC-32 and size.
+pub fn for_cart(cart_crc: u32, cart_size: usize) -> impl Iterator<Item = &'static Patch> {
+    PATCHES
+        .iter()
+        .filter(move |patch| patch.applies_to(cart_crc, cart_size))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PatchError {
+    Unknown(String),
+    WrongCart {
+        id: &'static str,
+        expected_crc: u32,
+        expected_size: usize,
+        crc: u32,
+        size: usize,
+    },
+    OutOfRange {
+        id: &'static str,
+        offset: usize,
+    },
+    BytesMismatch {
+        id: &'static str,
+        offset: usize,
+        expected: Vec<u8>,
+        found: Vec<u8>,
+    },
+    Conflict {
+        first: &'static str,
+        second: &'static str,
+        offset: usize,
+    },
+}
+
+impl fmt::Display for PatchError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let hex = |bytes: &[u8]| {
+            bytes
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        match self {
+            PatchError::Unknown(id) => write!(f, "unknown patch '{id}'"),
+            PatchError::WrongCart {
+                id,
+                expected_crc,
+                expected_size,
+                crc,
+                size,
+            } => write!(
+                f,
+                "patch '{id}' is for the {} KiB cartridge with CRC32 {expected_crc:08X}, \
+                 not this {} KiB cartridge with CRC32 {crc:08X}",
+                expected_size / 1024,
+                size / 1024
+            ),
+            PatchError::OutOfRange { id, offset } => {
+                write!(f, "patch '{id}' edits offset {offset:X}, past the end of the image")
+            }
+            PatchError::BytesMismatch {
+                id,
+                offset,
+                expected,
+                found,
+            } => write!(
+                f,
+                "patch '{id}' expected {} at offset {offset:X} but found {}; not applied",
+                hex(expected),
+                hex(found)
+            ),
+            PatchError::Conflict {
+                first,
+                second,
+                offset,
+            } => write!(
+                f,
+                "patches '{first}' and '{second}' both edit offset {offset:X}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for PatchError {}
+
+/// Looks up patch identifiers, rejecting unknown ones.
+pub fn resolve<S: AsRef<str>>(ids: &[S]) -> Result<Vec<&'static Patch>, PatchError> {
+    ids.iter()
+        .map(|id| find(id.as_ref()).ok_or_else(|| PatchError::Unknown(id.as_ref().to_owned())))
+        .collect()
+}
+
+/// Applies the ROM edits of `patches` to an unpatched cartridge file image.
+///
+/// Patches are applied in [`PATCHES`] order and duplicates are ignored, so
+/// the result does not depend on the order they were requested in.
+pub(crate) fn apply(
+    data: &mut [u8],
+    crc: u32,
+    patches: &[&'static Patch],
+) -> Result<Vec<&'static Patch>, PatchError> {
+    let mut ordered: Vec<&'static Patch> = PATCHES
+        .iter()
+        .filter(|known| patches.iter().any(|p| p.id == known.id))
+        .collect();
+    // Patches built outside the registry (e.g. in tests) keep their given order.
+    for patch in patches {
+        if !ordered.iter().any(|p| p.id == patch.id) {
+            ordered.push(patch);
+        }
+    }
+    let mut owner: Vec<Option<&'static str>> = vec![None; data.len()];
+    for patch in &ordered {
+        if !patch.applies_to(crc, data.len()) {
+            return Err(PatchError::WrongCart {
+                id: patch.id,
+                expected_crc: patch.cart_crc,
+                expected_size: patch.cart_size,
+                crc,
+                size: data.len(),
+            });
+        }
+        for edit in patch.rom_edits {
+            let end = edit.offset + edit.original.len().max(edit.patched.len());
+            if end > data.len() || edit.original.len() != edit.patched.len() {
+                return Err(PatchError::OutOfRange {
+                    id: patch.id,
+                    offset: edit.offset,
+                });
+            }
+            let range = edit.offset..end;
+            if let Some(pos) = range.clone().find(|&i| owner[i].is_some()) {
+                return Err(PatchError::Conflict {
+                    first: owner[pos].unwrap(),
+                    second: patch.id,
+                    offset: pos,
+                });
+            }
+            if data[range.clone()] != *edit.original {
+                return Err(PatchError::BytesMismatch {
+                    id: patch.id,
+                    offset: edit.offset,
+                    expected: edit.original.to_vec(),
+                    found: data[range].to_vec(),
+                });
+            }
+            for i in range.clone() {
+                owner[i] = Some(patch.id);
+            }
+        }
+    }
+    for patch in &ordered {
+        for edit in patch.rom_edits {
+            data[edit.offset..edit.offset + edit.patched.len()].copy_from_slice(edit.patched);
+        }
+    }
+    Ok(ordered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::crc32::crc32;
+
+    #[test]
+    fn registry_is_consistent() {
+        for (i, patch) in PATCHES.iter().enumerate() {
+            assert!(
+                PATCHES[..i].iter().all(|p| p.id != patch.id),
+                "duplicate id {}",
+                patch.id
+            );
+            assert!(crate::cart::VALID_SIZES.contains(&patch.cart_size));
+            assert!(!patch.rom_edits.is_empty() || !patch.display_holds.is_empty());
+            for edit in patch.rom_edits {
+                assert_eq!(edit.original.len(), edit.patched.len(), "{}", patch.id);
+                assert!(edit.offset + edit.original.len() <= patch.cart_size);
+            }
+            for hold in patch.display_holds {
+                assert!((0x2000..0xA000).contains(&hold.entry), "{}", patch.id);
+                assert!(hold.mmu >= 0x20, "{} must map the cartridge", patch.id);
+            }
+        }
+    }
+
+    fn leaked(patch: Patch) -> &'static Patch {
+        Box::leak(Box::new(patch))
+    }
+
+    fn test_patch(id: &'static str, crc: u32, edits: &'static [RomEdit]) -> &'static Patch {
+        leaked(Patch {
+            id,
+            game: "Test",
+            name: id,
+            description: "",
+            cart_crc: crc,
+            cart_size: 0x8000,
+            default_enabled: false,
+            experimental: false,
+            rom_edits: edits,
+            display_holds: &[],
+        })
+    }
+
+    #[test]
+    fn verifies_cart_bytes_and_conflicts() {
+        let mut data = vec![0u8; 0x8000];
+        data[0x100] = 0xAA;
+        let crc = crc32(&data);
+        let ok = test_patch(
+            "t/ok",
+            crc,
+            &[RomEdit {
+                offset: 0x100,
+                original: &[0xAA],
+                patched: &[0xBB],
+            }],
+        );
+        let mismatch = test_patch(
+            "t/mismatch",
+            crc,
+            &[RomEdit {
+                offset: 0x200,
+                original: &[0x01],
+                patched: &[0x02],
+            }],
+        );
+        let overlap = test_patch(
+            "t/overlap",
+            crc,
+            &[RomEdit {
+                offset: 0xFF,
+                original: &[0x00, 0xAA],
+                patched: &[0x00, 0xCC],
+            }],
+        );
+
+        let mut copy = data.clone();
+        assert!(matches!(
+            apply(&mut copy, crc ^ 1, &[ok]),
+            Err(PatchError::WrongCart { .. })
+        ));
+        assert_eq!(copy, data, "a refused patch must not change the image");
+        assert!(matches!(
+            apply(&mut copy, crc, &[ok, mismatch]),
+            Err(PatchError::BytesMismatch { offset: 0x200, .. })
+        ));
+        assert_eq!(copy, data);
+        assert!(matches!(
+            apply(&mut copy, crc, &[ok, overlap]),
+            Err(PatchError::Conflict { offset: 0x100, .. })
+        ));
+        assert_eq!(copy, data);
+        assert_eq!(apply(&mut copy, crc, &[ok, ok]).unwrap().len(), 1);
+        assert_eq!(copy[0x100], 0xBB);
+    }
+
+    #[test]
+    fn resolve_rejects_unknown_ids() {
+        assert_eq!(
+            resolve(&["lights-out/no-flicker"]).unwrap()[0].id,
+            "lights-out/no-flicker"
+        );
+        assert_eq!(
+            resolve(&["nope"]).unwrap_err(),
+            PatchError::Unknown("nope".to_owned())
+        );
+    }
+}

@@ -236,3 +236,103 @@ fn corrected_timer_clock_still_launches_representative_cartridges() {
         assert!(entered_cart, "{filename} did not enter cartridge code");
     }
 }
+
+const LIGHTS_OUT: &str = "Lights Out (1997) (71-735).tgc";
+/// Taps from `docs/lights-out-design.md`: select the game and solve puzzle 1.
+const LIGHTS_OUT_TAPS: [(u64, u32, u32, u64); 6] = [
+    (1200, 30, 40, 60),
+    (1900, 100, 103, 60),
+    (2501, 180, 151, 20),
+    (2621, 18, 18, 25),
+    (2696, 68, 18, 25),
+    (2771, 118, 18, 25),
+];
+
+fn lights_out() -> Option<(Bios, gc_core::Cart)> {
+    let bios = known_bios()?;
+    let path = rom_dir().join(LIGHTS_OUT);
+    if !path.exists() {
+        eprintln!("skipping patch regression; missing {}", path.display());
+        return None;
+    }
+    Some((bios, gc_core::Cart::load(&path).unwrap()))
+}
+
+/// Runs the scripted solve, returning the framebuffer CRC32 after each frame
+/// in `record` (indexed from `record.start`).
+fn run_lights_out(
+    bios: &Bios,
+    cart: gc_core::Cart,
+    frames: u64,
+    record: std::ops::Range<u64>,
+) -> (System, Vec<u32>) {
+    let mut system = System::new(bios.clone());
+    system.insert_cart(0, cart);
+    let mut crcs = Vec::new();
+    while system.frame < frames {
+        let f = system.frame;
+        system.bus.input.stylus = None;
+        if let Some(&(_, x, y, _)) = LIGHTS_OUT_TAPS
+            .iter()
+            .rev()
+            .find(|&&(start, _, _, len)| f >= start && f - start < len)
+        {
+            system.bus.input.set_stylus_pixel(x, y);
+        }
+        assert_eq!(system.run_frame(), StopReason::Done);
+        if record.contains(&system.frame) {
+            crcs.push(crc32(&system.framebuffer[..]));
+        }
+    }
+    (system, crcs)
+}
+
+/// Frames whose image changed both from the previous frame and to the next
+/// one: the half-drawn board shown while the game redraws in place.
+fn transient_frames(crcs: &[u32]) -> usize {
+    crcs.windows(3)
+        .filter(|w| w[0] != w[1] && w[1] != w[2] && w[0] != w[2])
+        .count()
+}
+
+#[test]
+fn lights_out_no_flicker_hides_half_drawn_boards_only() {
+    let Some((bios, cart)) = lights_out() else {
+        return;
+    };
+    let patch = gc_core::patches::find("lights-out/no-flicker").unwrap();
+    let patched_cart = cart.with_patches(&[patch]).unwrap();
+    assert_eq!(patched_cart.file_crc, cart.file_crc, "display-only patch");
+
+    let window = 2600..2920;
+    let (plain, plain_crcs) = run_lights_out(&bios, cart, 2920, window.clone());
+    let (patched, patched_crcs) = run_lights_out(&bios, patched_cart, 2920, window);
+    assert!(
+        transient_frames(&plain_crcs) >= 10,
+        "the unpatched redraw should show half-drawn boards"
+    );
+    assert_eq!(transient_frames(&patched_crcs), 0);
+
+    // Every image shown with the patch is one the unpatched game also shows,
+    // and the machine itself is unchanged.
+    for crc in &patched_crcs {
+        assert!(plain_crcs.contains(crc), "new image {crc:08X}");
+    }
+    assert_eq!(crc32(&patched.framebuffer[..]), 0x1CE5_30F3);
+    assert!(patched.save_state() == plain.save_state());
+}
+
+#[test]
+fn lights_out_fast_title_patch_matches_documented_image() {
+    let Some((bios, cart)) = lights_out() else {
+        return;
+    };
+    let patch = gc_core::patches::find("lights-out/fast-title").unwrap();
+    let patched = cart.with_patches(&[patch]).unwrap();
+    assert_eq!(patched.original_crc, 0x496E_FA62);
+    assert_eq!(patched.file_crc, 0xA4F0_D774);
+    let (plain, _) = run_lights_out(&bios, cart, 1900, 0..0);
+    let (system, _) = run_lights_out(&bios, patched, 1900, 0..0);
+    assert_eq!(crc32(&plain.framebuffer[..]), 0x0C9F_DB37);
+    assert_eq!(crc32(&system.framebuffer[..]), 0x50E6_A50B);
+}

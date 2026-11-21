@@ -516,6 +516,7 @@ crates/
       crc32.rs        CRC-32 helper
       cpu/            SM8500 decode, execution, disassembly, tests
       memory.rs       Address map, MMU, ports, timers, DMA, input
+      patches.rs      Built-in per-cartridge ROM edits and display holds
       regs.rs         On-chip register addresses and names
       savestate.rs    Versioned state serialization and validation
       system.rs       Machine lifecycle, stepping, frame timing, rendering

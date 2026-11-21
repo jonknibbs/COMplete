@@ -220,6 +220,36 @@ can affect more than rendering; globally speeding Timer 1 is not a justified
 or safe FPS patch. The emulator does not establish complete audible-output
 behavior, so sound and timing need independent validation.
 
+## Board redraw flicker and the no-flicker display patch
+
+When a move changes the board, and especially when a puzzle is solved, the
+lower lights can appear to flicker. This is the game's own drawing, not an
+emulation fault: the cartridge routine at `40:55D0` clears and redraws the
+board top to bottom on the **visible** VRAM page (no LCDC page flips occur
+during play, so there is no double buffering). A redraw takes about 54,000
+modeled cycles, roughly 0.6 frame, so the image captured at the next vertical
+blank can show the lower rows blank. DMA is already instantaneous in the
+emulator, so real hardware is not faster. A real LCD's slow response would
+soften the effect; the emulator shows each captured frame sharply. `55D0` is
+also called on every input poll and returns quickly when nothing is dirty.
+
+The built-in patch `lights-out/no-flicker` (off by default) holds the last
+completed image on screen while `55D0` runs in bank `40` of this cartridge,
+then shows the finished board at the next vertical blank. It does not change
+ROM bytes, CPU state, timing or save states. The hold is capped at four frames.
+At most it delays an unrelated screen change by one frame. In the frame
+2600-2920 solve sequence the unpatched run shows more than ten half-drawn
+frames and the patched run shows none, while the final framebuffer and save
+state match the unpatched run (see the `lights_out_*` tests in
+[`rom_boot.rs`](../crates/gc-core/tests/rom_boot.rs)). A true ROM fix would
+draw to the hidden page and flip, which needs free ROM space and knowledge of
+the BIOS page-target selection that have not been established.
+
+Enable it with `gc-cli run --patch lights-out/no-flicker ...` or the desktop
+menu **Cartridge > Patches**. The title-animation experiment below is also
+built in as `lights-out/fast-title`; the manual copy procedure remains for
+testing outside this emulator.
+
 ## Experimental patch: faster title animation
 
 At cartridge PC `4317`, file offset `0317`, the instruction
@@ -311,15 +341,16 @@ foreach ($frames in 1900, 2500, 2620, 2680, 2920) {
 ```
 
 With the specified BIOS and a fresh release build, expected framebuffer CRC32
-values were:
+values were (rechecked after later emulator changes; the built-in
+`--patch lights-out/fast-title` gives the same Experimental column):
 
 | Frame | Checkpoint | Original | Experimental |
 |---:|---|---|---|
-| 1900 | Title, before selecting a game | `50E6A50B` | `5BF180C7` |
+| 1900 | Title, before selecting a game | `0C9FDB37` | `50E6A50B` |
 | 2500 | Puzzle selection | `12F47492` | `12F47492` |
 | 2620 | Puzzle 1 started | `2A8A6B3E` | `2A8A6B3E` |
 | 2680 | First move rendered | `DD747530` | `DD747530` |
-| 2920 | Three moves completed; puzzle 2 shown | `C33ECCD1` | `C33ECCD1` |
+| 2920 | Three moves completed; puzzle 2 shown | `1CE530F3` | `1CE530F3` |
 
 Matching screenshots and the tested solution are useful regressions, not a
 proof that the patch preserves every gameplay, timing, or sound behavior.

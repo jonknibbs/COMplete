@@ -1,12 +1,14 @@
 //! Desktop startup settings: remembered BIOS paths, the startup cartridge and
 //! the recently used cartridge list.
 
+use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gc_core::Cart;
+use gc_core::patches::Patch;
 
 pub(crate) const FILE_NAME: &str = "desktop.txt";
 pub(crate) const MAX_RECENT: usize = 8;
@@ -71,6 +73,9 @@ pub(crate) struct DesktopSettings {
     pub auto_load: bool,
     pub auto_launch: bool,
     pub show_touch_grid: bool,
+    /// Patch ids switched away from their built-in default. Ids of patches
+    /// this build does not know are kept so newer settings survive.
+    pub patches: BTreeMap<String, bool>,
 }
 
 impl Default for DesktopSettings {
@@ -82,11 +87,26 @@ impl Default for DesktopSettings {
             auto_load: true,
             auto_launch: false,
             show_touch_grid: false,
+            patches: BTreeMap::new(),
         }
     }
 }
 
 impl DesktopSettings {
+    pub(crate) fn patch_enabled(&self, patch: &Patch) -> bool {
+        self.patches
+            .get(patch.id)
+            .copied()
+            .unwrap_or(patch.default_enabled)
+    }
+
+    pub(crate) fn set_patch(&mut self, patch: &Patch, enabled: bool) {
+        if enabled == patch.default_enabled {
+            self.patches.remove(patch.id);
+        } else {
+            self.patches.insert(patch.id.to_owned(), enabled);
+        }
+    }
     /// Makes `cart` the startup cartridge and the most recent entry.
     pub(crate) fn remember_cart(&mut self, cart: RememberedCart) {
         self.add_recent(cart.clone());
@@ -151,6 +171,14 @@ impl DesktopSettings {
                 "auto_load" => settings.auto_load = flag(value)?,
                 "auto_launch" => settings.auto_launch = flag(value)?,
                 "show_touch_grid" => settings.show_touch_grid = flag(value)?,
+                "patch" => {
+                    let (id, on) = value
+                        .trim()
+                        .split_once(' ')
+                        .filter(|(id, _)| !id.is_empty())
+                        .ok_or_else(|| format!("line {line_no} must be '<patch id> true|false'"))?;
+                    settings.patches.insert(id.to_owned(), flag(on)?);
+                }
                 "bios_internal" => internal = Some(path(value)?),
                 "bios_external" => external = Some(path(value)?),
                 "cart" => settings.cart = Some(parse_cart(value, line_no)?),
@@ -182,6 +210,9 @@ impl DesktopSettings {
         out.push_str(&format!("auto_load={}\n", self.auto_load));
         out.push_str(&format!("auto_launch={}\n", self.auto_launch));
         out.push_str(&format!("show_touch_grid={}\n", self.show_touch_grid));
+        for (id, on) in &self.patches {
+            out.push_str(&format!("patch={id} {on}\n"));
+        }
         if let Some((internal, external)) = &self.bios
             && let (Some(internal), Some(external)) = (storable(internal), storable(external))
         {
@@ -301,6 +332,10 @@ mod tests {
             auto_load: false,
             auto_launch: true,
             show_touch_grid: true,
+            patches: BTreeMap::from([
+                ("lights-out/no-flicker".to_owned(), true),
+                ("future/patch".to_owned(), false),
+            ]),
             ..Default::default()
         };
         for index in 0..MAX_RECENT + 2 {
@@ -346,10 +381,24 @@ mod tests {
             ("version=1\ncart=1234ABCD\n", "<CRC32> <path>"),
             ("version=1\nbios_internal=a.bin\n", "both BIOS paths"),
             ("version=1\ncolour=green\n", "unknown setting"),
+            ("version=1\npatch=lights-out/no-flicker\n", "<patch id>"),
+            ("version=1\npatch=lights-out/no-flicker yes\n", "true or false"),
         ] {
             let result = DesktopSettings::parse(contents).unwrap_err();
             assert!(result.contains(error), "{contents:?}: {result}");
         }
+    }
+
+    #[test]
+    fn patch_overrides_only_store_changes_from_default() {
+        let patch = gc_core::patches::find("lights-out/no-flicker").unwrap();
+        let mut settings = DesktopSettings::default();
+        assert_eq!(settings.patch_enabled(patch), patch.default_enabled);
+        settings.set_patch(patch, !patch.default_enabled);
+        assert_eq!(settings.patch_enabled(patch), !patch.default_enabled);
+        assert_eq!(settings.patches.len(), 1);
+        settings.set_patch(patch, patch.default_enabled);
+        assert!(settings.patches.is_empty());
     }
 
     #[test]

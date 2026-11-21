@@ -11,6 +11,7 @@ pub mod cpu;
 pub mod crc32;
 pub mod graphics;
 pub mod memory;
+pub mod patches;
 pub mod regs;
 pub mod savestate;
 pub mod system;

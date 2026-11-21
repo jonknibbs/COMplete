@@ -374,6 +374,7 @@ impl System {
         self.cycles = snap.cycles;
         self.frame = snap.frame;
         self.framebuffer = snap.framebuffer;
+        self.display_hold = None;
         self.clear_graphics_trace(true);
         Ok(())
     }

@@ -43,7 +43,17 @@ cargo run -p gc-cli -- state lights-out.gcs
 cargo run -p gc-cli -- trace --steps 100000 --from-frame 100 --out trace.txt
 cargo run -p gc-cli -- dump --region vram --offset 0 --count 8192 --out vram.bin
 cargo run -p gc-cli -- dump --region cpu --offset 2A40 --count 64 --frames 1200
+cargo run -p gc-cli -- patches
+cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 2000 --patch lights-out/no-flicker
 ```
+
+`patches [CART]` lists the built-in cartridge patches, and `info` shows those
+available for a cartridge. Every command that starts a machine accepts
+`--patch ID` (repeatable) and `--no-patch ID` (for patches that are on by
+default). Patches are applied in memory only; the ROM file is never changed.
+A patch is refused if the cartridge CRC or the expected bytes do not match.
+Display-only patches, such as `lights-out/no-flicker`, leave the cartridge
+CRC unchanged. ROM-edit patches change it, so their save states are separate.
 
 `run` supports scripted controller input (`--press FRAME:BUTTON[:FRAMES]`),
 stylus input (`--tap FRAME:X:Y[:FRAMES]`, screen pixels), breakpoints, and PPM
@@ -219,6 +229,13 @@ cartridges, ejects either slot, and has two settings:
 - **Auto-launch cartridge** (off by default). After a boot with slot 1 filled,
   the app selects the Cartridge icon once the BIOS menu is reached, retrying a
   few times until cartridge code runs, so the remembered game starts directly.
+
+**Cartridge > Patches** lists the built-in patches for the inserted
+cartridges, with a description on hover. The choices are saved in
+`desktop.txt` and reapplied whenever that game is loaded. Display-only patches
+(for example **Hide board redraw flicker** for Lights Out) take effect
+immediately. Patches that edit ROM bytes power-cycle the machine. Patches are
+applied in memory only; the ROM file is never changed.
 
 Loading a cartridge into slot 1 through the menu, the prompt, or by dropping a
 file on the window makes it the remembered cartridge and adds it to the recent

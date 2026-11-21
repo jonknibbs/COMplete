@@ -1459,6 +1459,7 @@ dependencies = [
  "cpal",
  "eframe",
  "gc-core",
+ "png",
  "rfd",
 ]
 

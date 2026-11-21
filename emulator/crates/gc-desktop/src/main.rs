@@ -14,6 +14,7 @@ use eframe::egui;
 use egui::{ColorImage, TextureHandle, TextureOptions, Vec2};
 use gc_core::cpu::{Bus, decode, format_instr};
 use gc_core::memory::{BankSource, GRID_COLUMNS, GRID_ROWS, InputState};
+use gc_core::patches::Patch;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Bios, Cart, StopReason, System, savestate};
 use settings::{DesktopSettings, RememberedCart};
@@ -172,6 +173,7 @@ enum CartAction {
     Insert(usize),
     InsertRecent(usize),
     Eject(usize),
+    SetPatch(&'static Patch, bool),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -934,6 +936,7 @@ impl DesktopApp {
     }
 
     fn put_cart(&mut self, slot: usize, cart: Cart, path: &Path) {
+        let cart = self.with_enabled_patches(cart);
         if let Some(system) = &mut self.system {
             self.slot_files[slot] = Some((cart.file_crc, absolute(path)));
             system.insert_cart(slot, cart);
@@ -2434,6 +2437,45 @@ impl DesktopApp {
                     if changed {
                         self.save_settings();
                     }
+                    ui.separator();
+                    ui.menu_button("Patches", |ui| {
+                        let mut available: Vec<&'static Patch> = Vec::new();
+                        if let Some(system) = &self.system {
+                            for cart in system.bus.carts.iter().flatten() {
+                                for patch in cart.available_patches() {
+                                    if !available.iter().any(|p| p.id == patch.id) {
+                                        available.push(patch);
+                                    }
+                                }
+                            }
+                        }
+                        if available.is_empty() {
+                            ui.label("No patches for the inserted cartridges");
+                        }
+                        for patch in available {
+                            let mut enabled = self.settings.patch_enabled(patch);
+                            let mut label = patch.name.to_owned();
+                            if patch.experimental {
+                                label.push_str(" (experimental)");
+                            }
+                            let effect = if patch.changes_rom() {
+                                "Edits ROM bytes in memory (the file is untouched); toggling power-cycles the machine and save states are kept separate."
+                            } else {
+                                "Display only; takes effect immediately."
+                            };
+                            if ui
+                                .checkbox(&mut enabled, label)
+                                .on_hover_text(format!(
+                                    "{}\n\n{}\n\n{effect}",
+                                    patch.id, patch.description
+                                ))
+                                .changed()
+                            {
+                                cart_action = Some(CartAction::SetPatch(patch, enabled));
+                                ui.close_menu();
+                            }
+                        }
+                    });
                 });
                 let cart_loaded = self
                     .system
@@ -2848,7 +2890,68 @@ impl DesktopApp {
                 }
             }
             CartAction::Eject(slot) => self.eject_cart(slot),
+            CartAction::SetPatch(patch, enabled) => self.set_patch(patch, enabled),
         }
+    }
+
+    /// Switches a patch in the settings and on any inserted cartridge it
+    /// targets. Display-only patches take effect at once; ROM edits power-cycle.
+    fn set_patch(&mut self, patch: &'static Patch, enabled: bool) {
+        self.settings.set_patch(patch, enabled);
+        self.save_settings();
+        let state = if enabled { "enabled" } else { "disabled" };
+        let Some(system) = &mut self.system else {
+            return;
+        };
+        let mut swapped = false;
+        for slot in 0..2 {
+            let Some(cart) = &system.bus.carts[slot] else {
+                continue;
+            };
+            if !cart.available_patches().any(|p| p.id == patch.id) {
+                continue;
+            }
+            let chosen: Vec<_> = cart
+                .available_patches()
+                .filter(|p| self.settings.patch_enabled(p))
+                .collect();
+            match cart.with_patches(&chosen) {
+                Ok(cart) => {
+                    if let Some((crc, _)) = &mut self.slot_files[slot] {
+                        *crc = cart.file_crc;
+                    }
+                    system.insert_cart(slot, cart);
+                    swapped = true;
+                }
+                Err(error) => {
+                    self.status = format!("Could not apply {}: {error}", patch.id);
+                    return;
+                }
+            }
+        }
+        self.status = if !swapped {
+            format!("Patch {} {state}; it applies when {} is inserted", patch.id, patch.game)
+        } else if patch.changes_rom() {
+            self.boot();
+            self.running = true;
+            format!("Patch {} {state}; the machine was power-cycled", patch.id)
+        } else {
+            format!("Patch {} {state}", patch.id)
+        };
+    }
+
+    /// Applies the patches enabled in the settings to a freshly loaded cartridge.
+    fn with_enabled_patches(&self, cart: Cart) -> Cart {
+        let chosen: Vec<_> = cart
+            .available_patches()
+            .filter(|p| self.settings.patch_enabled(p))
+            .collect();
+        if chosen.is_empty() {
+            return cart;
+        }
+        // The CRC already matched the patch target, so this cannot fail in
+        // practice; fall back to the unpatched image if it does.
+        cart.with_patches(&chosen).unwrap_or(cart)
     }
 
     /// Always-visible summary of both cartridge slots, read from the running machine.

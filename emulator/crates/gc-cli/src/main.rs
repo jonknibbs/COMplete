@@ -12,7 +12,7 @@ use gc_core::cpu::{decode, format_instr};
 use gc_core::crc32::crc32;
 use gc_core::regs;
 use gc_core::system::{PENS, SCREEN_HEIGHT, SCREEN_WIDTH};
-use gc_core::{Bios, Cart, StopReason, System, savestate};
+use gc_core::{Bios, Cart, StopReason, System, patches, savestate};
 
 #[derive(Parser)]
 #[command(version, about = "Tiger Game.com emulator tools")]
@@ -32,6 +32,8 @@ enum Cmd {
     Info { cart: PathBuf },
     /// List every cartridge in a directory (default: the ROM directory).
     Scan { dir: Option<PathBuf> },
+    /// List built-in cartridge patches, optionally only those for one cart.
+    Patches { cart: Option<PathBuf> },
     /// Linear disassembly of ROM bytes.
     Disasm {
         /// `internal`, `kernel`, or a cartridge path.
@@ -180,6 +182,18 @@ struct StateArgs {
     /// Write a save state of the machine when the command stops.
     #[arg(long, value_name = "FILE")]
     save_state: Option<PathBuf>,
+    #[command(flatten)]
+    patches: PatchArgs,
+}
+
+#[derive(clap::Args)]
+struct PatchArgs {
+    /// Enable a built-in cartridge patch by id (repeatable); see `patches`.
+    #[arg(long = "patch", value_name = "ID")]
+    enable: Vec<String>,
+    /// Disable a patch that is on by default (repeatable).
+    #[arg(long = "no-patch", value_name = "ID")]
+    disable: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -684,10 +698,38 @@ fn start_system_with_carts(
     state: &StateArgs,
 ) -> AnyResult<(System, u64)> {
     let mut sys = System::new(load_bios(dir)?);
+    let enable = patches::resolve(&state.patches.enable)?;
+    let disable = patches::resolve(&state.patches.disable)?;
+    let mut used = Vec::new();
     for (slot, path) in carts.iter().enumerate() {
         if let Some(path) = path {
-            let cart = Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut cart = Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let chosen: Vec<_> = cart
+                .available_patches()
+                .filter(|p| {
+                    (p.default_enabled || enable.iter().any(|e| e.id == p.id))
+                        && !disable.iter().any(|d| d.id == p.id)
+                })
+                .collect();
+            if !chosen.is_empty() {
+                cart = cart
+                    .with_patches(&chosen)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                for p in &chosen {
+                    eprintln!("patch {} enabled on {}", p.id, path.display());
+                }
+            }
+            used.extend(cart.available_patches().map(|p| p.id));
             sys.insert_cart(slot, cart);
+        }
+    }
+    for p in enable.iter().chain(&disable) {
+        if !used.contains(&p.id) {
+            return Err(format!(
+                "patch '{}' is for {} (CRC32 {:08X}), which is not inserted",
+                p.id, p.game, p.cart_crc
+            )
+            .into());
         }
     }
     if let Some(path) = &state.load_state {
@@ -703,6 +745,15 @@ fn start_system_with_carts(
     }
     let start = sys.frame;
     Ok((sys, start))
+}
+
+fn patch_tags(p: &patches::Patch) -> String {
+    let mut tags = vec![if p.changes_rom() { "rom edit" } else { "display only" }];
+    tags.push(if p.default_enabled { "default on" } else { "default off" });
+    if p.experimental {
+        tags.push("experimental");
+    }
+    format!(" [{}]", tags.join(", "))
 }
 
 fn finish_state(sys: &System, state: &StateArgs) -> AnyResult<()> {
@@ -751,6 +802,32 @@ fn run(cli: Cli) -> AnyResult<()> {
                     println!("raw       {}", hex.join(" "));
                 }
                 None => println!("header    not found"),
+            }
+            for p in c.available_patches() {
+                println!("patch     {}{}", p.id, patch_tags(p));
+            }
+        }
+        Cmd::Patches { cart } => {
+            let list: Vec<&patches::Patch> = match &cart {
+                Some(path) => Cart::load(path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?
+                    .available_patches()
+                    .collect(),
+                None => patches::PATCHES.iter().collect(),
+            };
+            if list.is_empty() {
+                println!("no patches");
+            }
+            for p in list {
+                println!("{}{}", p.id, patch_tags(p));
+                println!(
+                    "  {} - {} (CRC32 {:08X}, {} KiB)",
+                    p.game,
+                    p.name,
+                    p.cart_crc,
+                    p.cart_size / 1024
+                );
+                println!("  {}", p.description);
             }
         }
         Cmd::Scan { dir } => {
