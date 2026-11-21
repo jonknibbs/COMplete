@@ -14,7 +14,7 @@ pub const VRAM_SIZE: usize = 0x4000;
 pub const EXT_RAM_SIZE: usize = 0x2000;
 
 /// Timer prescaler table from MAME (divided by two on use).
-const TIMER_LIMIT: [u32; 8] = [2, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
+pub(crate) const TIMER_LIMIT: [u32; 8] = [2, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
 
 /// Where a 8 KiB bank window at 0x2000-0x9FFF currently points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

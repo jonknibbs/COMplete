@@ -102,7 +102,7 @@ pub struct Cpu {
     /// PC of the most recently executed instruction.
     pub last_pc: u16,
     /// Register bank currently mirrored to bus 0x00-0x0F.
-    mirror_base: Option<u8>,
+    pub(crate) mirror_base: Option<u8>,
     unknown_opcode: Option<u8>,
 }
 

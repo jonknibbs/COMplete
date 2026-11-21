@@ -10,7 +10,7 @@ use clap::{Parser, Subcommand};
 use gc_core::cpu::{decode, format_instr};
 use gc_core::crc32::crc32;
 use gc_core::system::{PENS, SCREEN_HEIGHT, SCREEN_WIDTH};
-use gc_core::{Bios, Cart, StopReason, System};
+use gc_core::{Bios, Cart, StopReason, System, savestate};
 
 #[derive(Parser)]
 #[command(version, about = "Tiger Game.com emulator tools")]
@@ -48,6 +48,7 @@ enum Cmd {
     Run {
         #[arg(long)]
         cart: Option<PathBuf>,
+        /// Number of frames to run, counted from the start (power-on or --load-state).
         #[arg(long, default_value_t = 60)]
         frames: u64,
         /// Write the final frame as a binary PPM image.
@@ -58,11 +59,14 @@ enum Cmd {
         breakpoints: Vec<u32>,
         /// Scripted input `FRAME:BUTTON[:FRAMES]` (repeatable), e.g. `1200:a:5`.
         /// Buttons: up down left right menu pause sound a b c d power.
+        /// FRAME counts from the start, like --frames.
         #[arg(long, value_parser = parse_press)]
         press: Vec<Press>,
         /// Scripted stylus tap `FRAME:X:Y[:FRAMES]` in 200x160 screen pixels.
         #[arg(long, value_parser = parse_tap)]
         tap: Vec<Tap>,
+        #[command(flatten)]
+        state: StateArgs,
     },
     /// Print one line per executed instruction (state after execution).
     Trace {
@@ -77,7 +81,7 @@ enum Cmd {
         /// Start printing when this PC is first executed (hex); combines with --skip.
         #[arg(long, value_parser = parse_hex)]
         from_pc: Option<u32>,
-        /// Start printing at this frame.
+        /// Start printing at this frame, counted from the start like `run --frames`.
         #[arg(long, default_value_t = 0)]
         from_frame: u64,
         /// Stop after the first write to an address or range, e.g. `30` or `A000-DFFF`.
@@ -101,7 +105,22 @@ enum Cmd {
         /// Write the trace to a file instead of stdout.
         #[arg(long, short)]
         out: Option<PathBuf>,
+        #[command(flatten)]
+        state: StateArgs,
     },
+    /// Validate a save state file and show what it needs and contains.
+    State { file: PathBuf },
+}
+
+#[derive(clap::Args)]
+struct StateArgs {
+    /// Start from this save state instead of power-on. The BIOS and --cart
+    /// must be the images the state was saved with.
+    #[arg(long, value_name = "FILE")]
+    load_state: Option<PathBuf>,
+    /// Write a save state of the machine when the command stops.
+    #[arg(long, value_name = "FILE")]
+    save_state: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -244,6 +263,38 @@ fn make_system(dir: &Option<PathBuf>, cart: &Option<PathBuf>) -> AnyResult<Syste
     Ok(sys)
 }
 
+/// Builds the machine and restores `--load-state` if given. Returns the
+/// frame the run starts at; scripted frame numbers are relative to it.
+fn start_system(
+    dir: &Option<PathBuf>,
+    cart: &Option<PathBuf>,
+    state: &StateArgs,
+) -> AnyResult<(System, u64)> {
+    let mut sys = make_system(dir, cart)?;
+    if let Some(path) = &state.load_state {
+        let data = savestate::read_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        sys.load_state(&data)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        eprintln!(
+            "loaded state {} (frame {}, pc {:04X})",
+            path.display(),
+            sys.frame,
+            sys.cpu.pc
+        );
+    }
+    let start = sys.frame;
+    Ok((sys, start))
+}
+
+fn finish_state(sys: &System, state: &StateArgs) -> AnyResult<()> {
+    if let Some(path) = &state.save_state {
+        savestate::write_file(path, &sys.save_state())
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        eprintln!("saved state {} (frame {})", path.display(), sys.frame);
+    }
+    Ok(())
+}
+
 fn run(cli: Cli) -> AnyResult<()> {
     match cli.cmd {
         Cmd::Bios => {
@@ -366,12 +417,13 @@ fn run(cli: Cli) -> AnyResult<()> {
             breakpoints,
             press,
             tap,
+            state,
         } => {
-            let mut sys = make_system(&cli.roms, &cart)?;
+            let (mut sys, start) = start_system(&cli.roms, &cart, &state)?;
             sys.breakpoints = breakpoints.iter().map(|&b| b as u16).collect();
             let mut reason = StopReason::Done;
-            while sys.frame < frames {
-                apply_input(&mut sys, &press, &tap);
+            while sys.frame - start < frames {
+                apply_input(&mut sys, start, &press, &tap);
                 reason = sys.run_frame();
                 if reason != StopReason::Done {
                     break;
@@ -387,6 +439,7 @@ fn run(cli: Cli) -> AnyResult<()> {
                 write_ppm(&path, &sys)?;
                 println!("wrote {}", path.display());
             }
+            finish_state(&sys, &state)?;
         }
         Cmd::Trace {
             cart,
@@ -401,8 +454,9 @@ fn run(cli: Cli) -> AnyResult<()> {
             press,
             tap,
             out,
+            state,
         } => {
-            let mut sys = make_system(&cli.roms, &cart)?;
+            let (mut sys, start) = start_system(&cli.roms, &cart, &state)?;
             sys.bus.write_watches = until_write;
             let breakpoints: Vec<u16> = breakpoints.iter().map(|&b| b as u16).collect();
             let mut w: Box<dyn Write> = match out {
@@ -412,7 +466,7 @@ fn run(cli: Cli) -> AnyResult<()> {
             let mut started = from_pc.is_none();
             for n in 0..steps {
                 let cycles_before = sys.cycles;
-                apply_input(&mut sys, &press, &tap);
+                apply_input(&mut sys, start, &press, &tap);
                 if !started && Some(sys.cpu.pc as u32) == from_pc {
                     started = true;
                 }
@@ -427,7 +481,7 @@ fn run(cli: Cli) -> AnyResult<()> {
                     }
                     continue;
                 }
-                if started && n >= skip && sys.frame >= from_frame {
+                if started && n >= skip && sys.frame - start >= from_frame {
                     if let Some(v) = info.took_interrupt {
                         writeln!(w, "{cycles_before:>10}  ---- interrupt via vector {v:04X}")?;
                     }
@@ -449,13 +503,54 @@ fn run(cli: Cli) -> AnyResult<()> {
                 }
             }
             w.flush()?;
+            drop(w);
+            finish_state(&sys, &state)?;
+        }
+        Cmd::State { file } => {
+            let data =
+                savestate::read_file(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let info = savestate::inspect(&data).map_err(|e| format!("{}: {e}", file.display()))?;
+            let m = &info.machine;
+            println!("file      {}", file.display());
+            println!("version   {}", info.version);
+            println!("internal  CRC32 {:08X}", m.internal_crc);
+            println!("kernel    CRC32 {:08X}", m.kernel_crc);
+            for (slot, cart) in m.carts.iter().enumerate() {
+                match cart {
+                    Some(c) => println!("slot {slot}    {c}"),
+                    None => println!("slot {slot}    empty"),
+                }
+            }
+            println!(
+                "frame     {}  cycles {}  pc {:04X}{}",
+                info.frame,
+                info.cycles,
+                info.pc,
+                if info.halted { "  (halted)" } else { "" }
+            );
+            if let Some(dir) = &cli.roms {
+                let bios = Bios::find_in_dir(dir)
+                    .map_err(|error| format!("{}: {error}", dir.display()))?;
+                let sys = System::new(bios);
+                let ours = sys.machine_id();
+                let ok = ours.internal_crc == m.internal_crc && ours.kernel_crc == m.kernel_crc;
+                println!(
+                    "bios      {}",
+                    if ok {
+                        "matches ROM directory"
+                    } else {
+                        "DOES NOT match ROM directory"
+                    }
+                );
+            }
         }
     }
     Ok(())
 }
 
-fn apply_input(sys: &mut System, press: &[Press], taps: &[Tap]) {
-    let f = sys.frame;
+/// Sets the pad and stylus from the script; frame numbers are relative to `start`.
+fn apply_input(sys: &mut System, start: u64, press: &[Press], taps: &[Tap]) {
+    let f = sys.frame - start;
     sys.bus.input.buttons = press
         .iter()
         .filter(|p| f >= p.frame && f - p.frame < p.frames)
@@ -533,10 +628,48 @@ mod tests {
             frames: 1,
         };
 
-        apply_input(&mut system, &[], &[tap]);
+        apply_input(&mut system, 0, &[], &[tap]);
         assert_eq!(system.bus.input.stylus, Some((1, 1)));
         system.frame = 1;
-        apply_input(&mut system, &[], &[tap]);
+        apply_input(&mut system, 0, &[], &[tap]);
         assert_eq!(system.bus.input.stylus, None);
+    }
+
+    #[test]
+    fn scripted_frames_count_from_the_starting_frame() {
+        let internal = vec![0; gc_core::bios::INTERNAL_SIZE];
+        let kernel = vec![0; gc_core::bios::KERNEL_SIZE];
+        let mut system = System::new(Bios::from_bytes(&internal, &kernel).unwrap());
+        let press = parse_press("2:a:3").unwrap();
+        system.frame = 500;
+        system.bus.input.buttons = 0xFFF;
+        apply_input(&mut system, 500, &[press], &[]);
+        assert_eq!(system.bus.input.buttons, 0, "restored input is replaced");
+        system.frame = 502;
+        apply_input(&mut system, 500, &[press], &[]);
+        assert_eq!(system.bus.input.buttons, press.buttons);
+        system.frame = 505;
+        apply_input(&mut system, 500, &[press], &[]);
+        assert_eq!(system.bus.input.buttons, 0);
+    }
+
+    #[test]
+    fn state_options_parse_on_run_and_trace() {
+        let cli = Cli::try_parse_from([
+            "gc-cli",
+            "run",
+            "--load-state",
+            "a.gcs",
+            "--save-state",
+            "b.gcs",
+        ])
+        .unwrap();
+        let Cmd::Run { state, .. } = cli.cmd else {
+            panic!("expected run");
+        };
+        assert_eq!(state.load_state.as_deref(), Some(Path::new("a.gcs")));
+        assert_eq!(state.save_state.as_deref(), Some(Path::new("b.gcs")));
+        assert!(Cli::try_parse_from(["gc-cli", "trace", "--load-state", "a.gcs"]).is_ok());
+        assert!(Cli::try_parse_from(["gc-cli", "state", "a.gcs"]).is_ok());
     }
 }

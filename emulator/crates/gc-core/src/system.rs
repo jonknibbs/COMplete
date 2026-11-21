@@ -23,7 +23,7 @@ pub const PENS: [[u8; 3]; 5] = [
 ];
 
 /// CPU cycle at which vblank `n` (1-based) fires.
-fn vblank_cycle(n: u64) -> u64 {
+pub(crate) fn vblank_cycle(n: u64) -> u64 {
     n * CPU_HZ * 1_000_000 / REFRESH_UHZ
 }
 

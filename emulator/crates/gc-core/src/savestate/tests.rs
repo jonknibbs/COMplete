@@ -1,0 +1,484 @@
+use super::*;
+use crate::bios::{Bios, INTERNAL_SIZE, KERNEL_SIZE};
+use crate::cart::Cart;
+use crate::cpu::{decode, disasm};
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const CODE: u16 = 0x1020;
+/// (vector, RAM counter incremented by its handler).
+const COUNTERS: [(u16, u16); 5] = [
+    (0x1000, 0x80), // DMA
+    (0x1002, 0x81), // TIM0
+    (0x100E, 0x82), // LCDC
+    (0x1012, 0x83), // TIM1
+    (0x1016, 0x84), // CK
+];
+
+/// Test program: copies cartridge bytes to VRAM, and every 256 iterations
+/// starts a DMA, halts until it completes, flips the LCD page and swaps the
+/// selected cartridge slot. Both timers, the clock timer and vblank interrupts
+/// are enabled.
+fn program() -> Vec<u8> {
+    let mut rom = vec![0xFF; INTERNAL_SIZE];
+    let handlers = 0x1100u16;
+    for (i, &(vector, counter)) in COUNTERS.iter().enumerate() {
+        let handler = handlers + 3 * i as u16;
+        let v = (vector - 0x1000) as usize;
+        rom[v..v + 2].copy_from_slice(&handler.to_be_bytes());
+        let h = (handler - 0x1000) as usize;
+        rom[h..h + 3].copy_from_slice(&[0x08, counter as u8, 0xF9]); // inc $counter ; iret
+    }
+
+    let mut code: Vec<u8> = vec![
+        0x58, 0x40, 0x19, // mov SYS,#$40
+        0x4B, 0x1C, 0x03, 0x00, // movw SP,#$0300
+        0x58, 0x83, 0x50, // mov TM0C,#$83
+        0x58, 0x05, 0x51, // mov TM0D,#$05
+        0x58, 0x81, 0x52, // mov TM1C,#$81
+        0x58, 0x07, 0x53, // mov TM1D,#$07
+        0x58, 0x80, 0x54, // mov CLKT,#$80
+        0xC8, 0xC1, // mov IE0,#$C1
+        0xC9, 0x50, // mov IE1,#$50
+        0x58, 0x80, 0x30, // mov LCDC,#$80
+        0x58, 0x40, 0x17, // mov P3,#$40
+        0x58, 0x21, 0x25, // mov MMU1,#$21
+        0x7A, 0x00, 0x00, // movw rr2,#$0000
+        0xFD, // ei
+    ];
+    let lp = CODE + code.len() as u16;
+    code.extend_from_slice(&[
+        0x38, 0x8A, 0x20, 0x00, // mov r1,$2000(rr2)
+        0x39, 0x8A, 0xA0, 0x00, // mov $A000(rr2),r1
+        0x18, 0x02, // incw rr2
+        0x6D, 0x02, 0x0F, 0xFF, // andw rr2,#$0FFF
+        0x08, 0x00, // inc r0
+    ]);
+    let rel = |code: &Vec<u8>| (lp as i32 - (CODE as i32 + code.len() as i32 + 2)) as i8 as u8;
+    let r = rel(&code);
+    code.extend_from_slice(&[0xDE, r]); // br nz,loop
+    code.extend_from_slice(&[
+        0x58, 0x10, 0x37, // mov DMDX,#$10
+        0x58, 0x10, 0x38, // mov DMDY,#$10
+        0x58, 0x08, 0x39, // mov DMX2,#$08
+        0x58, 0x04, 0x3A, // mov DMY2,#$04
+        0x58, 0xE4, 0x3B, // mov DMPL,#$E4
+        0x58, 0x02, 0x3D, // mov DMVP,#$02
+        0x58, 0x81, 0x34, // mov DMC,#$81
+        0xF1, // halt
+        0x57, 0x40, 0x30, // xor LCDC,#$40
+        0x57, 0xC0, 0x17, // xor P3,#$C0
+        0x58, 0x21, 0x25, // mov MMU1,#$21
+    ]);
+    let r = rel(&code);
+    code.extend_from_slice(&[0xD8, r]); // br loop
+    let start = (CODE - 0x1000) as usize;
+    rom[start..start + code.len()].copy_from_slice(&code);
+    rom
+}
+
+fn cart(seed: u8) -> Cart {
+    let data: Vec<u8> = (0..0x8000u32)
+        .map(|i| (i as u8).wrapping_mul(seed) ^ (i >> 8) as u8 ^ seed)
+        .collect();
+    Cart::from_bytes(&data).unwrap()
+}
+
+fn bios(kernel_fill: u8) -> Bios {
+    Bios::from_bytes(&program(), &vec![kernel_fill; KERNEL_SIZE]).unwrap()
+}
+
+fn fixture() -> System {
+    let mut sys = System::new(bios(0));
+    sys.insert_cart(0, cart(3));
+    sys.insert_cart(1, cart(5));
+    sys.bus.input.buttons = crate::button::A | crate::button::LEFT;
+    sys.bus.input.stylus = Some((4, 7));
+    sys
+}
+
+/// Steps both machines in lockstep and requires identical behaviour.
+fn assert_lockstep(a: &mut System, b: &mut System, steps: usize) {
+    for n in 0..steps {
+        let ia = a.step();
+        let ib = b.step();
+        assert_eq!(ia, ib, "step {n}");
+        assert_eq!(
+            (a.cpu.pc, a.cycles, a.frame, a.cpu.iflags),
+            (b.cpu.pc, b.cycles, b.frame, b.cpu.iflags),
+            "step {n}"
+        );
+    }
+    assert!(
+        a.save_state() == b.save_state(),
+        "final machine state differs"
+    );
+    assert_eq!(a.framebuffer, b.framebuffer);
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    let unique = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "gamecom-state-{name}-{}-{unique}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn fixture_program_is_encoded_as_intended() {
+    let rom = program();
+    let at = |addr: u16| disasm(&decode(addr, |a| rom[(a - 0x1000) as usize]));
+    assert_eq!(at(0x1100), "inc $80");
+    assert_eq!(at(0x1102), "iret");
+    let mut addr = CODE;
+    let mut lines = Vec::new();
+    for _ in 0..32 {
+        let instr = decode(addr, |a| rom[(a - 0x1000) as usize]);
+        lines.push(disasm(&instr));
+        addr = instr.next_addr();
+    }
+    for expected in [
+        "mov SYS, #$40",
+        "movw SP, #$0300",
+        "mov r1, $2000(rr2)",
+        "mov $A000(rr2), r1",
+        "andw rr2, #$0FFF",
+        "mov DMC, #$81",
+        "halt",
+        "xor P3, #$C0",
+    ] {
+        assert!(
+            lines.iter().any(|l| l == expected),
+            "{expected} in {lines:?}"
+        );
+    }
+}
+
+#[test]
+fn fixture_exercises_peripherals_and_both_slots() {
+    let mut sys = fixture();
+    let mut slots = [false; 2];
+    let mut halted = false;
+    while sys.frame < 90 {
+        sys.step();
+        halted |= sys.cpu.halted;
+        if let Some(s) = sys.bus.selected_cart {
+            slots[s] = true;
+        }
+    }
+    for &(vector, counter) in &COUNTERS {
+        assert_ne!(sys.bus.ram[counter as usize], 0, "vector {vector:04X}");
+    }
+    assert!(halted);
+    assert_eq!(slots, [true, true]);
+    assert!(sys.bus.timers.iter().all(|t| t.enabled));
+    assert!(sys.bus.clock_timer_period.is_some());
+    assert!(sys.bus.vram.iter().any(|&b| b != 0));
+    assert!(sys.framebuffer.iter().any(|&p| p != 4));
+}
+
+#[test]
+fn mid_frame_state_replays_identically() {
+    let mut a = fixture();
+    for _ in 0..20 {
+        a.run_frame();
+    }
+    for _ in 0..12_345 {
+        a.step();
+    }
+    let state = a.save_state();
+    let mut b = fixture();
+    b.bus.input = InputState::default();
+    b.load_state(&state).unwrap();
+    assert!(b.save_state() == state, "save after load must round-trip");
+    assert_eq!(b.bus.input, a.bus.input);
+    assert_eq!(b.framebuffer, a.framebuffer);
+    assert_lockstep(&mut a, &mut b, 400_000);
+}
+
+#[test]
+fn frame_boundary_state_replays_identically() {
+    let mut a = fixture();
+    for _ in 0..31 {
+        a.run_frame();
+    }
+    // VRAM has moved on since the last vblank; the saved frame must not be re-rendered.
+    a.bus.vram[0] ^= 0xFF;
+    let shown = a.framebuffer.clone();
+    let mut b = fixture();
+    b.load_state(&a.save_state()).unwrap();
+    assert_eq!(b.framebuffer, shown);
+    for _ in 0..10 {
+        assert_eq!(a.run_frame(), b.run_frame());
+        assert_eq!(a.framebuffer, b.framebuffer);
+        assert_eq!(a.cycles, b.cycles);
+    }
+    assert!(a.save_state() == b.save_state());
+}
+
+#[test]
+fn halted_state_with_pending_dma_interrupt_replays_identically() {
+    let mut a = fixture();
+    for _ in 0..5 {
+        a.run_frame();
+    }
+    while !a.cpu.halted {
+        a.step();
+    }
+    // The halted step runs the DMA; stop right after it with the IRQ pending.
+    a.step();
+    assert!(a.cpu.halted);
+    assert_ne!(a.cpu.iflags, 0);
+    assert!(a.bus.timers.iter().any(|t| t.prescale_count != 0));
+    let mut b = fixture();
+    b.load_state(&a.save_state()).unwrap();
+    assert!(b.cpu.halted);
+    assert_lockstep(&mut a, &mut b, 200_000);
+}
+
+#[test]
+fn state_survives_a_file_round_trip_into_a_new_machine() {
+    let dir = temp_dir("file");
+    let path = dir.join("slot1.gcs");
+    let mut a = fixture();
+    for _ in 0..45 {
+        a.run_frame();
+    }
+    write_file(&path, &a.save_state()).unwrap();
+    drop(a);
+
+    let data = read_file(&path).unwrap();
+    let info = inspect(&data).unwrap();
+    assert_eq!(info.frame, 45);
+    let mut b = fixture();
+    b.load_state(&data).unwrap();
+    let mut c = fixture();
+    c.load_state(&data).unwrap();
+    assert_eq!(info.machine, b.machine_id());
+    assert_lockstep(&mut b, &mut c, 100_000);
+
+    // Overwrite in place; no temporary files are left behind.
+    write_file(&path, &b.save_state()).unwrap();
+    assert!(read_file(&path).unwrap() == b.save_state());
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn keeps_debugger_settings_and_clears_watch_hit() {
+    let mut a = fixture();
+    a.run_frame();
+    let state = a.save_state();
+    let mut b = fixture();
+    b.breakpoints = vec![0x1234];
+    b.break_on_unknown = true;
+    b.bus.write_watches = vec![(0xA000, 0xDFFF)];
+    b.bus.watch_hit = Some(crate::memory::WatchHit {
+        addr: 0xA000,
+        value: 1,
+    });
+    b.load_state(&state).unwrap();
+    assert_eq!(b.breakpoints, vec![0x1234]);
+    assert!(b.break_on_unknown);
+    assert_eq!(b.bus.write_watches, vec![(0xA000, 0xDFFF)]);
+    assert_eq!(b.bus.watch_hit, None);
+}
+
+fn reseal(mut data: Vec<u8>) -> Vec<u8> {
+    let body = data.len() - TRAILER_LEN;
+    let crc = crc32(&data[..body]);
+    data[body..].copy_from_slice(&crc.to_le_bytes());
+    data
+}
+
+type Check = fn(&StateError) -> bool;
+
+#[test]
+fn rejects_bad_files_without_touching_the_machine() {
+    let mut src = fixture();
+    for _ in 0..3 {
+        src.run_frame();
+    }
+    let good = src.save_state();
+    let mut sys = fixture();
+    for _ in 0..7 {
+        sys.run_frame();
+    }
+    let before = sys.save_state();
+
+    let mut cases: Vec<(&str, Vec<u8>, Check)> = vec![
+        ("empty", vec![], |e| matches!(e, StateError::NotAState)),
+        ("short magic", MAGIC[..3].to_vec(), |e| {
+            matches!(e, StateError::Truncated)
+        }),
+        ("header only", good[..HEADER_LEN].to_vec(), |e| {
+            matches!(e, StateError::Truncated)
+        }),
+        ("truncated", good[..good.len() - 1].to_vec(), |e| {
+            matches!(e, StateError::Truncated)
+        }),
+        ("garbage", b"P6\n200 160\n255\n".to_vec(), |e| {
+            matches!(e, StateError::NotAState)
+        }),
+    ];
+    let mut flipped = good.clone();
+    flipped[HEADER_LEN + 100] ^= 0x01;
+    cases.push(("flipped", flipped, |e| matches!(e, StateError::Corrupt)));
+    let mut version = good.clone();
+    version[8] = 2;
+    cases.push(("version", version, |e| {
+        matches!(e, StateError::UnsupportedVersion(2))
+    }));
+    let mut huge = good.clone();
+    huge[12..16].copy_from_slice(&u32::MAX.to_le_bytes());
+    cases.push(("huge", huge, |e| matches!(e, StateError::TooLarge(_))));
+    let mut trailing = good.clone();
+    trailing.push(0);
+    cases.push(("trailing", trailing, |e| {
+        matches!(e, StateError::Invalid(_))
+    }));
+    let mut pen = good.clone();
+    let fb = pen.len() - TRAILER_LEN - 1;
+    pen[fb] = 9;
+    cases.push(("pen", reseal(pen), |e| matches!(e, StateError::Invalid(_))));
+    let mut frame = good.clone();
+    let frame_at = good.len() - TRAILER_LEN - FRAMEBUFFER_LEN - 8;
+    frame[frame_at..frame_at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    cases.push(("frame", reseal(frame), |e| {
+        matches!(e, StateError::Invalid(_))
+    }));
+    let mut short_len = good.clone();
+    let len = u32::from_le_bytes(good[12..16].try_into().unwrap()) - 1;
+    short_len[12..16].copy_from_slice(&len.to_le_bytes());
+    short_len.remove(HEADER_LEN);
+    cases.push(("short payload", reseal(short_len), |e| {
+        matches!(e, StateError::Invalid(_))
+    }));
+
+    for (name, data, expected) in cases {
+        let err = sys.load_state(&data).expect_err(name);
+        assert!(expected(&err), "{name}: unexpected error {err:?}");
+        assert!(!err.to_string().is_empty());
+        assert!(sys.save_state() == before, "{name}: machine changed");
+    }
+    sys.load_state(&good).unwrap();
+}
+
+#[test]
+fn rejects_states_for_other_images_or_slot_layouts() {
+    let mut src = fixture();
+    src.run_frame();
+    let state = src.save_state();
+
+    let mut other_bios = System::new(bios(0xAA));
+    other_bios.insert_cart(0, cart(3));
+    other_bios.insert_cart(1, cart(5));
+    let mut swapped = System::new(bios(0));
+    swapped.insert_cart(0, cart(5));
+    swapped.insert_cart(1, cart(3));
+    let mut empty_slot = System::new(bios(0));
+    empty_slot.insert_cart(0, cart(3));
+    let mut no_carts = System::new(bios(0));
+
+    let cases: [(&mut System, Check); 4] = [
+        (&mut other_bios, |e| {
+            matches!(e, StateError::BiosMismatch { .. })
+        }),
+        (&mut swapped, |e| {
+            matches!(e, StateError::CartMismatch { slot: 0, .. })
+        }),
+        (&mut empty_slot, |e| {
+            matches!(
+                e,
+                StateError::CartMismatch {
+                    slot: 1,
+                    current: None,
+                    ..
+                }
+            )
+        }),
+        (&mut no_carts, |e| {
+            matches!(e, StateError::CartMismatch { slot: 0, .. })
+        }),
+    ];
+    for (sys, check) in cases {
+        let before = sys.save_state();
+        let err = sys.load_state(&state).unwrap_err();
+        assert!(check(&err), "unexpected error {err}");
+        assert!(sys.save_state() == before);
+    }
+
+    // A state from an empty slot also refuses a machine that has a cart there.
+    let mut bare = System::new(bios(0));
+    bare.run_frame();
+    let mut with_cart = fixture();
+    assert!(matches!(
+        with_cart.load_state(&bare.save_state()),
+        Err(StateError::CartMismatch {
+            slot: 0,
+            state: None,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn ejected_cart_banks_still_round_trip() {
+    let mut sys = fixture();
+    for _ in 0..3 {
+        sys.run_frame();
+    }
+    sys.eject_cart(1);
+    for _ in 0..3 {
+        sys.run_frame();
+    }
+    let state = sys.save_state();
+    let mut other = System::new(bios(0));
+    other.insert_cart(0, cart(3));
+    other.load_state(&state).unwrap();
+    assert_lockstep(&mut sys, &mut other, 50_000);
+}
+
+#[test]
+fn failed_writes_and_oversized_reads_are_reported() {
+    let dir = temp_dir("write");
+    let path = dir.join("keep.gcs");
+    let mut sys = fixture();
+    sys.run_frame();
+    let original = sys.save_state();
+    write_file(&path, &original).unwrap();
+
+    // The target is a directory: the save fails and nothing else changes.
+    let blocked = dir.join("blocked.gcs");
+    fs::create_dir(&blocked).unwrap();
+    assert!(write_file(&blocked, &original).is_err());
+    assert!(blocked.is_dir());
+    // The parent does not exist.
+    assert!(write_file(&dir.join("missing").join("x.gcs"), &original).is_err());
+    assert!(fs::read(&path).unwrap() == original);
+    assert_eq!(
+        fs::read_dir(&dir).unwrap().count(),
+        2,
+        "temporary file left behind"
+    );
+
+    let big = dir.join("big.gcs");
+    fs::write(&big, vec![0u8; MAX_STATE_SIZE as usize + 1]).unwrap();
+    assert!(matches!(read_file(&big), Err(StateError::TooLarge(_))));
+    assert!(matches!(
+        read_file(&dir.join("absent.gcs")),
+        Err(StateError::Io(_))
+    ));
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn state_size_is_well_below_the_limit() {
+    let len = fixture().save_state().len() as u64;
+    assert!(len < MAX_STATE_SIZE / 2, "{len}");
+}

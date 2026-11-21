@@ -10,9 +10,11 @@ pub mod cpu;
 pub mod crc32;
 pub mod memory;
 pub mod regs;
+pub mod savestate;
 pub mod system;
 
 pub use bios::Bios;
 pub use cart::Cart;
 pub use memory::{GameComBus, InputState, button};
+pub use savestate::StateError;
 pub use system::{SCREEN_HEIGHT, SCREEN_WIDTH, StopReason, System};

@@ -9,9 +9,10 @@ use egui::{ColorImage, TextureHandle, TextureOptions, Vec2};
 use gc_core::cpu::{decode, format_instr};
 use gc_core::memory::InputState;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
-use gc_core::{Bios, Cart, StopReason, System};
+use gc_core::{Bios, Cart, StopReason, System, savestate};
 
 const CARTRIDGE_TAP_FRAMES: u8 = 60;
+const STATE_SLOTS: u8 = 9;
 const TARGET_FPS: f64 = 59.732155;
 const MAX_FRAMES_PER_UPDATE: u32 = 4;
 const FPS_WINDOW: Duration = Duration::from_millis(500);
@@ -100,6 +101,8 @@ struct DesktopApp {
     controls_open: bool,
     rebinding: Option<Control>,
     controls_notice: String,
+    states_dir: Result<PathBuf, String>,
+    state_slot: u8,
 }
 
 impl DesktopApp {
@@ -131,6 +134,13 @@ impl DesktopApp {
             },
             Err(error) => (KeyBindings::default(), Some(error.clone())),
         };
+        let states_dir = match &bindings_path {
+            Ok(path) => Ok(path.with_file_name("states")),
+            Err(_) => Err(
+                "No configuration directory was found; use Save state as… instead of slots."
+                    .to_owned(),
+            ),
+        };
         Self {
             system,
             screen: None,
@@ -149,7 +159,103 @@ impl DesktopApp {
             controls_open: false,
             rebinding: None,
             controls_notice: String::new(),
+            states_dir,
+            state_slot: 1,
         }
+    }
+
+    /// Slot files live in a per-game folder so slot numbers are not shared
+    /// between cartridges.
+    fn slot_path(&self) -> Result<PathBuf, String> {
+        let system = self
+            .system
+            .as_ref()
+            .ok_or("Load a BIOS before using save states")?;
+        let dir = self.states_dir.as_ref().map_err(Clone::clone)?;
+        Ok(dir.join(game_state_key(system)).join(format!(
+            "slot{}.{}",
+            self.state_slot,
+            savestate::EXTENSION
+        )))
+    }
+
+    fn quick_save(&mut self) {
+        let label = format!("slot {}", self.state_slot);
+        match self.slot_path() {
+            Ok(path) => {
+                if let Some(dir) = path.parent()
+                    && let Err(error) = std::fs::create_dir_all(dir)
+                {
+                    self.status = format!("Could not save {label}: {}: {error}", dir.display());
+                    return;
+                }
+                self.save_state_to(&path, &label);
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn quick_load(&mut self) {
+        let label = format!("slot {}", self.state_slot);
+        match self.slot_path() {
+            Ok(path) if !path.exists() => {
+                self.status = format!("{label} is empty for this game");
+            }
+            Ok(path) => self.load_state_from(&path, &label),
+            Err(error) => self.status = error,
+        }
+    }
+
+    fn save_state_to(&mut self, path: &std::path::Path, label: &str) {
+        let Some(system) = &self.system else {
+            self.status = "Load a BIOS before using save states".to_owned();
+            return;
+        };
+        self.status = match savestate::write_file(path, &system.save_state()) {
+            Ok(()) => format!("Saved {label} at frame {}", system.frame),
+            Err(error) => format!("Could not save {label} to {}: {error}", path.display()),
+        };
+    }
+
+    fn load_state_from(&mut self, path: &std::path::Path, label: &str) {
+        let Some(system) = &mut self.system else {
+            self.status = "Load a BIOS before using save states".to_owned();
+            return;
+        };
+        let result = savestate::read_file(path).and_then(|data| system.load_state(&data));
+        self.status = match result {
+            Ok(()) => {
+                self.cartridge_tap.cancel(&mut system.bus.input);
+                self.next_frame_at = Instant::now();
+                format!("Loaded {label} at frame {}", system.frame)
+            }
+            Err(error) => format!("Could not load {label}: {error}"),
+        };
+    }
+
+    fn save_state_dialog(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Save state as")
+            .add_filter("Game.com save state", &[savestate::EXTENSION])
+            .set_file_name(format!("state.{}", savestate::EXTENSION))
+            .save_file()
+        else {
+            return;
+        };
+        let label = path.display().to_string();
+        self.save_state_to(&path, &label);
+    }
+
+    fn load_state_dialog(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Load state")
+            .add_filter("Game.com save state", &[savestate::EXTENSION])
+            .pick_file()
+        else {
+            return;
+        };
+        let label = path.display().to_string();
+        self.load_state_from(&path, &label);
     }
 
     fn install_bios(&mut self, bios: Bios) {
@@ -317,7 +423,7 @@ impl DesktopApp {
             .show(ctx, |ui| {
                 ui.label("Select a binding, then press a key. Esc cancels.");
                 ui.label(
-                    "Tab and F2/F5/F10 are reserved; modifiers and combinations are not supported.",
+                    "Tab, F2/F5/F10 and F6/F9 (save states) are reserved; modifiers and combinations are not supported.",
                 );
                 ui.label("If a key is already assigned, the two bindings are swapped.");
                 ui.label(
@@ -439,6 +545,35 @@ fn load_bios_from_env() -> Result<Bios, String> {
         .map_err(|error| format!("Could not load BIOS from {}: {error}", path.display()))
 }
 
+/// Folder name for a machine's state slots, e.g. `LIGHTS OUT-496EFA62`.
+fn game_state_key(system: &System) -> String {
+    let parts: Vec<String> = system
+        .bus
+        .carts
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, cart)| {
+            let cart = cart.as_ref()?;
+            let title: String = cart
+                .title()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+                .collect();
+            let title = match title.trim() {
+                "" => "cart",
+                title => title,
+            };
+            let prefix = if slot == 0 { "" } else { "slot2 " };
+            Some(format!("{prefix}{title}-{:08X}", cart.file_crc))
+        })
+        .collect();
+    if parts.is_empty() {
+        "no-cart".to_owned()
+    } else {
+        parts.join(" + ")
+    }
+}
+
 impl DesktopApp {
     fn update_ui(&mut self, ctx: &egui::Context) {
         let controls_were_open = self.controls_open;
@@ -502,6 +637,29 @@ impl DesktopApp {
                     self.cartridge_tap.cancel(&mut system.bus.input);
                     self.status = "Cartridge ejected".to_owned();
                 }
+                ui.menu_button(format!("States (slot {})", self.state_slot), |ui| {
+                    for slot in 1..=STATE_SLOTS {
+                        ui.radio_value(&mut self.state_slot, slot, format!("Slot {slot}"));
+                    }
+                    ui.separator();
+                    if ui.button("Save to slot (F6)").clicked() {
+                        self.quick_save();
+                        ui.close_menu();
+                    }
+                    if ui.button("Load from slot (F9)").clicked() {
+                        self.quick_load();
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Save state as…").clicked() {
+                        ui.close_menu();
+                        self.save_state_dialog();
+                    }
+                    if ui.button("Load state…").clicked() {
+                        ui.close_menu();
+                        self.load_state_dialog();
+                    }
+                });
                 ui.monospace(format!(
                     "Emu {:5.1} FPS ({:3.0}%)  UI {:5.1} FPS",
                     self.emu_fps.fps,
@@ -606,16 +764,26 @@ impl DesktopApp {
             && !self.controls_open
             && !keyboard_was_focused
             && !ctx.wants_keyboard_input();
-        let (buttons, toggle_key, step_key, reset_key) = ctx.input(|input| {
+        let (buttons, toggle_key, step_key, reset_key, save_key, load_key) = ctx.input(|input| {
             let shortcuts_enabled = keyboard_enabled && input.focused;
+            let shortcut =
+                |key| shortcuts_enabled && controls::shortcut_pressed(&input.events, key);
             (
                 self.keyboard
                     .update(input, keyboard_enabled, &self.bindings),
-                shortcuts_enabled && controls::shortcut_pressed(&input.events, egui::Key::F5),
-                shortcuts_enabled && controls::shortcut_pressed(&input.events, egui::Key::F10),
-                shortcuts_enabled && controls::shortcut_pressed(&input.events, egui::Key::F2),
+                shortcut(egui::Key::F5),
+                shortcut(egui::Key::F10),
+                shortcut(egui::Key::F2),
+                shortcut(egui::Key::F6),
+                shortcut(egui::Key::F9),
             )
         });
+        if save_key {
+            self.quick_save();
+        }
+        if load_key {
+            self.quick_load();
+        }
         if let Some(system) = &mut self.system {
             system.bus.input.buttons = buttons;
         }
@@ -899,6 +1067,7 @@ mod tests {
             "Load cart…",
             "Launch cart",
             "Eject cart",
+            "States (slot 1)",
             &fps_text,
         ] {
             assert!(
@@ -906,6 +1075,75 @@ mod tests {
                 "{text:?} should remain visible"
             );
         }
+    }
+
+    #[test]
+    fn quick_save_and_load_use_per_game_slots() {
+        let directory = test_directory("states");
+        let mut app = test_app(directory.join("controls.txt"));
+        let ctx = egui::Context::default();
+        let _ = ui_frame(&ctx, &mut app, vec![]);
+
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, true)]);
+        assert!(app.status.contains("empty"), "{}", app.status);
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, false)]);
+
+        for _ in 0..3 {
+            app.system.as_mut().unwrap().run_frame();
+        }
+        let saved = app.system.as_ref().unwrap().save_state();
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F6, true)]);
+        let slot1 = directory.join("states").join("no-cart").join("slot1.gcs");
+        assert!(slot1.is_file(), "{}", app.status);
+        assert_eq!(fs::read(&slot1).unwrap(), saved);
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F6, false)]);
+
+        app.state_slot = 2;
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, true)]);
+        assert!(app.status.contains("slot 2 is empty"), "{}", app.status);
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, false)]);
+
+        app.state_slot = 1;
+        for _ in 0..2 {
+            app.system.as_mut().unwrap().run_frame();
+        }
+        app.system.as_mut().unwrap().breakpoints.push(0x1234);
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, true)]);
+        let system = app.system.as_ref().unwrap();
+        assert_eq!(system.frame, 3, "{}", app.status);
+        assert_eq!(system.save_state(), saved);
+        assert_eq!(system.breakpoints, [0x1234]);
+        assert!(app.status.contains("Loaded slot 1"), "{}", app.status);
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, false)]);
+
+        // A state for another cartridge lives in its own folder and is
+        // rejected if loaded into a different machine.
+        let rom = vec![0u8; 0x8000];
+        let cart = Cart::from_bytes(&rom).unwrap();
+        let cart_crc = cart.file_crc;
+        app.system.as_mut().unwrap().insert_cart(0, cart);
+        assert!(
+            game_state_key(app.system.as_ref().unwrap()).ends_with(&format!("-{cart_crc:08X}"))
+        );
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, true)]);
+        assert!(app.status.contains("empty"), "{}", app.status);
+        app.load_state_from(&slot1, "slot 1");
+        assert!(app.status.contains("Could not load"), "{}", app.status);
+        assert_eq!(app.system.as_ref().unwrap().frame, 3);
+
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn state_slots_report_unavailable_config_directory() {
+        let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
+        let mut app = DesktopApp::with_settings(
+            Some(System::new(bios)),
+            String::new(),
+            Err("no config".to_owned()),
+        );
+        app.quick_save();
+        assert!(app.status.contains("Save state as"), "{}", app.status);
     }
 
     #[test]

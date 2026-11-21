@@ -35,14 +35,24 @@ cargo run -p gc-cli -- scan
 cargo run -p gc-cli -- info "..\Roms\Lights Out (1997) (71-735).tgc"
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1200
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1800 --tap 1200:30:40:60 --screenshot lights-out.ppm
+cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 600 --save-state lights-out.gcs
+cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --load-state lights-out.gcs --frames 600 --save-state lights-out-next.gcs
+cargo run -p gc-cli -- state lights-out.gcs
 cargo run -p gc-cli -- trace --steps 100000 --from-frame 100 --out trace.txt
 ```
 
 `run` supports scripted controller input (`--press FRAME:BUTTON[:FRAMES]`),
 stylus input (`--tap FRAME:X:Y[:FRAMES]`, screen pixels), breakpoints, and PPM
-screenshots. `trace` supports the same input along with write watches and
-instruction-level output. Use `gc-cli --help` and `gc-cli <command> --help` for
-the complete option list.
+screenshots. Both `run` and `trace` accept `--load-state FILE` and
+`--save-state FILE`; the BIOS and cartridge images (including their slots)
+must match the state. State files contain no ROM data. `run --frames N` counts
+vblank boundaries after the starting state, so the first frame can be partial.
+Scripted input frame numbers and `trace --from-frame` are relative to that
+starting frame; scripted input replaces the input restored from the state.
+`state FILE` validates a state and prints its machine identity and saved
+position. `trace` supports the same scripted input along with write watches
+and instruction-level output. Use `gc-cli --help` and
+`gc-cli <command> --help` for the complete option list.
 
 ## Desktop app
 
@@ -79,13 +89,22 @@ Default controls:
 | Run or pause | F5 |
 | Single-step | F10 |
 | Reset | F2 |
+| Save/load selected state slot | F6 / F9 |
 
 Select **Controls...** in the toolbar to view or change any Game.com button.
 Click its current key and press the replacement; Escape cancels. Assigning a
 key already in use swaps the two bindings. **Restore defaults** resets all
 bindings. Tab is reserved for interface navigation, and F2, F5, and F10 are
-reserved for debugger shortcuts. Bindings use single logical keys, not modifier
-keys or combinations.
+reserved for debugger shortcuts; F6 and F9 are reserved for save states.
+Bindings use single logical keys, not modifier keys or combinations.
+
+The **States** menu selects one of nine per-game slots. F6 saves to the
+selected slot and F9 loads it; **Save state as…** and **Load state…** provide
+file dialogs. Slot files are stored under a `states` directory alongside the
+keyboard settings, grouped by cartridge title and CRC. States require the same
+BIOS images and cartridge layout when loaded. Loading restores the emulated
+framebuffer and machine state while keeping the current pause/run and debugger
+settings.
 
 Changes are saved immediately and restored on the next launch. On Windows,
 the settings file is `%APPDATA%\Game.com Emulator\controls.txt`; on macOS it

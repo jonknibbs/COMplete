@@ -51,9 +51,23 @@ fn known_bios_reaches_the_main_menu() {
     );
 
     let mut system = System::new(bios);
-    for _ in 0..1200 {
+    for _ in 0..600 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    // Save mid-boot, then check that a restored copy reaches the same menu.
+    let state = system.save_state();
+    for _ in 0..600 {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
     assert_eq!(system.frame, 1200);
     assert_eq!(crc32(&system.framebuffer[..]), 0xEB1F_2E82);
+
+    let mut restored = System::new(Bios::find_in_dir(&dir).unwrap());
+    restored.load_state(&state).unwrap();
+    for _ in 0..600 {
+        assert_eq!(restored.run_frame(), StopReason::Done);
+    }
+    assert_eq!(restored.frame, 1200);
+    assert_eq!(crc32(&restored.framebuffer[..]), 0xEB1F_2E82);
+    assert!(restored.save_state() == system.save_state());
 }
