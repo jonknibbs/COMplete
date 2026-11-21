@@ -1,0 +1,18 @@
+//! Emulation core for the Tiger Game.com (Sharp SM8521).
+//!
+//! Accuracy target: instruction-for-instruction parity with MAME's `gamecom`
+//! driver, so traces can be compared. Enhancements (overclocking, patches) are
+//! layered on top and are always optional.
+
+pub mod bios;
+pub mod cart;
+pub mod cpu;
+pub mod crc32;
+pub mod memory;
+pub mod regs;
+pub mod system;
+
+pub use bios::Bios;
+pub use cart::Cart;
+pub use memory::{GameComBus, InputState, button};
+pub use system::{SCREEN_HEIGHT, SCREEN_WIDTH, StopReason, System};

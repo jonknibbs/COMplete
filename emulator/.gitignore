@@ -1,0 +1,14 @@
+/target
+# Never commit copyrighted ROM/BIOS images or derived dumps.
+*.tgc
+*.bin
+*.rom
+Roms/
+# Runtime output
+*.sav
+*.state
+saves/
+states/
+traces/
+*.trace
+*.log

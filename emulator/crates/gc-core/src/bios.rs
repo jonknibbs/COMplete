@@ -1,0 +1,163 @@
+//! System ROM ("BIOS") loading and validation.
+//!
+//! The Game.com has two system ROMs:
+//! * a 4 KiB internal ROM inside the SM8521, mapped at 0x1000-0x1FFF;
+//! * a 256 KiB external "kernel" ROM, banked into 0x2000-0x9FFF via MMU values < 0x20.
+//!
+//! The user must supply their own dumps; nothing is bundled.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use crate::crc32::crc32;
+
+pub const INTERNAL_SIZE: usize = 0x1000;
+pub const KERNEL_SIZE: usize = 0x4_0000;
+
+/// CRC-32 of the known-good internal ROM dump (matches MAME's `internal.bin`).
+pub const INTERNAL_CRC: u32 = 0xA0CE_C361;
+/// CRC-32 of the known-good external ROM dump (matches MAME's `external.bin`).
+pub const KERNEL_CRC: u32 = 0xE235_A589;
+
+#[derive(Debug)]
+pub enum BiosError {
+    Io(PathBuf, std::io::Error),
+    BadSize {
+        what: &'static str,
+        expected: usize,
+        actual: usize,
+    },
+    NotFound {
+        dir: PathBuf,
+        what: &'static str,
+    },
+}
+
+impl fmt::Display for BiosError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            BiosError::Io(p, e) => write!(f, "{}: {e}", p.display()),
+            BiosError::BadSize {
+                what,
+                expected,
+                actual,
+            } => {
+                write!(f, "{what} ROM must be {expected} bytes, got {actual}")
+            }
+            BiosError::NotFound { dir, what } => {
+                write!(f, "no {what} ROM found in {}", dir.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for BiosError {}
+
+#[derive(Clone)]
+pub struct Bios {
+    pub internal: Box<[u8; INTERNAL_SIZE]>,
+    pub kernel: Box<[u8; KERNEL_SIZE]>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BiosInfo {
+    pub internal_crc: u32,
+    pub kernel_crc: u32,
+}
+
+impl BiosInfo {
+    pub fn internal_known(&self) -> bool {
+        self.internal_crc == INTERNAL_CRC
+    }
+    pub fn kernel_known(&self) -> bool {
+        self.kernel_crc == KERNEL_CRC
+    }
+}
+
+impl Bios {
+    pub fn from_bytes(internal: &[u8], kernel: &[u8]) -> Result<Self, BiosError> {
+        if internal.len() != INTERNAL_SIZE {
+            return Err(BiosError::BadSize {
+                what: "internal",
+                expected: INTERNAL_SIZE,
+                actual: internal.len(),
+            });
+        }
+        if kernel.len() != KERNEL_SIZE {
+            return Err(BiosError::BadSize {
+                what: "external",
+                expected: KERNEL_SIZE,
+                actual: kernel.len(),
+            });
+        }
+        let mut i = Box::new([0u8; INTERNAL_SIZE]);
+        i.copy_from_slice(internal);
+        let mut k = Box::new([0u8; KERNEL_SIZE]);
+        k.copy_from_slice(kernel);
+        Ok(Bios {
+            internal: i,
+            kernel: k,
+        })
+    }
+
+    pub fn load(internal: &Path, kernel: &Path) -> Result<Self, BiosError> {
+        let i = std::fs::read(internal).map_err(|e| BiosError::Io(internal.to_owned(), e))?;
+        let k = std::fs::read(kernel).map_err(|e| BiosError::Io(kernel.to_owned(), e))?;
+        Self::from_bytes(&i, &k)
+    }
+
+    /// Finds the two BIOS files in a directory by size, preferring known-good CRCs.
+    pub fn find_in_dir(dir: &Path) -> Result<Self, BiosError> {
+        let entries = std::fs::read_dir(dir).map_err(|e| BiosError::Io(dir.to_owned(), e))?;
+        let mut internal: Option<(bool, PathBuf)> = None;
+        let mut kernel: Option<(bool, PathBuf)> = None;
+        let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        paths.sort();
+        for path in paths {
+            let Ok(meta) = std::fs::metadata(&path) else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let len = meta.len() as usize;
+            let is_cart = path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("tgc"));
+            if is_cart || (len != INTERNAL_SIZE && len != KERNEL_SIZE) {
+                continue;
+            }
+            let Ok(data) = std::fs::read(&path) else {
+                continue;
+            };
+            let crc = crc32(&data);
+            if len == INTERNAL_SIZE {
+                let good = crc == INTERNAL_CRC;
+                if internal.as_ref().is_none_or(|(g, _)| !*g && good) {
+                    internal = Some((good, path));
+                }
+            } else {
+                let good = crc == KERNEL_CRC;
+                if kernel.as_ref().is_none_or(|(g, _)| !*g && good) {
+                    kernel = Some((good, path));
+                }
+            }
+        }
+        let internal = internal.ok_or_else(|| BiosError::NotFound {
+            dir: dir.to_owned(),
+            what: "4 KiB internal",
+        })?;
+        let kernel = kernel.ok_or_else(|| BiosError::NotFound {
+            dir: dir.to_owned(),
+            what: "256 KiB external",
+        })?;
+        Self::load(&internal.1, &kernel.1)
+    }
+
+    pub fn info(&self) -> BiosInfo {
+        BiosInfo {
+            internal_crc: crc32(&self.internal[..]),
+            kernel_crc: crc32(&self.kernel[..]),
+        }
+    }
+}

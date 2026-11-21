@@ -1,0 +1,500 @@
+//! Game.com memory map and SM8521 on-chip peripherals (MMU, ports, timers, DMA).
+//!
+//! Reference model: MAME `gamecom.cpp` / `gamecom_m.cpp` (BSD-3-Clause). The
+//! bus never touches the CPU directly; interrupt requests are collected in
+//! [`GameComBus::irq_requests`] and applied by [`crate::system::System`].
+
+use crate::bios::Bios;
+use crate::cart::Cart;
+use crate::cpu::{Bus, Irq};
+use crate::regs;
+
+pub const RAM_SIZE: usize = 0x400;
+pub const VRAM_SIZE: usize = 0x4000;
+pub const EXT_RAM_SIZE: usize = 0x2000;
+
+/// Timer prescaler table from MAME (divided by two on use).
+const TIMER_LIMIT: [u32; 8] = [2, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
+
+/// Where a 8 KiB bank window at 0x2000-0x9FFF currently points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BankSource {
+    Kernel,
+    /// Cartridge slot index (0 or 1).
+    Cart(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bank {
+    pub source: BankSource,
+    pub offset: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Timer {
+    pub enabled: bool,
+    pub prescale_max: u32,
+    pub prescale_count: u32,
+    pub upcounter_max: u8,
+}
+
+/// Buttons, as bit flags. A set bit means "pressed".
+pub mod button {
+    pub const UP: u16 = 1 << 0;
+    pub const DOWN: u16 = 1 << 1;
+    pub const LEFT: u16 = 1 << 2;
+    pub const RIGHT: u16 = 1 << 3;
+    pub const MENU: u16 = 1 << 4;
+    pub const PAUSE: u16 = 1 << 5;
+    pub const SOUND: u16 = 1 << 6;
+    pub const A: u16 = 1 << 7;
+    pub const B: u16 = 1 << 8;
+    pub const C: u16 = 1 << 9;
+    pub const POWER: u16 = 1 << 10;
+    pub const D: u16 = 1 << 11;
+}
+
+pub const GRID_COLUMNS: usize = 13;
+pub const GRID_ROWS: usize = 10;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InputState {
+    /// [`button`] flags.
+    pub buttons: u16,
+    /// Touch grid cell `(column 0..13, row 0..10)` being pressed, if any.
+    pub stylus: Option<(u8, u8)>,
+}
+
+impl InputState {
+    /// Maps a screen pixel (200x160) to the 13x10 touch grid (tentative mapping).
+    pub fn set_stylus_pixel(&mut self, x: u32, y: u32) {
+        let col = (x.min(199) * GRID_COLUMNS as u32 / 200) as u8;
+        let row = (y.min(159) * GRID_ROWS as u32 / 160) as u8;
+        self.stylus = Some((col, row));
+    }
+
+    fn in0(&self) -> u8 {
+        !(self.buttons as u8)
+    }
+
+    fn in1(&self) -> u8 {
+        !((self.buttons >> 8) as u8 & 0x03)
+    }
+
+    fn in2(&self) -> u8 {
+        !((self.buttons >> 10) as u8 & 0x03)
+    }
+
+    /// Active-high row mask for a grid column (MAME `GRID.n`).
+    fn grid(&self, column: usize) -> u16 {
+        match self.stylus {
+            Some((c, r)) if c as usize == column && (r as usize) < GRID_ROWS => 1 << r,
+            _ => 0,
+        }
+    }
+}
+
+/// What a write watchpoint caught.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WatchHit {
+    pub addr: u16,
+    pub value: u8,
+}
+
+pub struct GameComBus {
+    /// 0x0000-0x03FF: on-chip RAM, including the register area.
+    pub ram: [u8; RAM_SIZE],
+    /// 0xA000-0xDFFF: write-only video RAM (two 8 KiB pages).
+    pub vram: Box<[u8; VRAM_SIZE]>,
+    /// 0xE000-0xFFFF: extended RAM.
+    pub ext_ram: Box<[u8; EXT_RAM_SIZE]>,
+    pub bios: Bios,
+    pub carts: [Option<Cart>; 2],
+    /// Slot selected by P3 bits 7-6 (MAME `m_cart_ptr`).
+    pub selected_cart: Option<usize>,
+    pub banks: [Bank; 4],
+    pub timers: [Timer; 2],
+    pub input: InputState,
+    /// Interrupt lines asserted by peripherals since the last drain (bit n = [`Irq`] n).
+    pub irq_requests: u16,
+    /// Clock timer (CLKT) period in CPU cycles, when running.
+    pub clock_timer_period: Option<u64>,
+    pub clock_timer_count: u64,
+    /// Write watchpoints (inclusive ranges); the first hit is latched in `watch_hit`.
+    pub write_watches: Vec<(u16, u16)>,
+    pub watch_hit: Option<WatchHit>,
+}
+
+impl GameComBus {
+    pub fn new(bios: Bios) -> Self {
+        GameComBus {
+            ram: [0; RAM_SIZE],
+            vram: Box::new([0; VRAM_SIZE]),
+            ext_ram: Box::new([0; EXT_RAM_SIZE]),
+            bios,
+            carts: [None, None],
+            selected_cart: None,
+            banks: [Bank {
+                source: BankSource::Kernel,
+                offset: 0,
+            }; 4],
+            timers: [Timer::default(); 2],
+            input: InputState::default(),
+            irq_requests: 0,
+            clock_timer_period: None,
+            clock_timer_count: 0,
+            write_watches: Vec::new(),
+            watch_hit: None,
+        }
+    }
+
+    /// Power-on state of everything except the BIOS and inserted carts.
+    pub fn power_on(&mut self) {
+        self.ram = [0; RAM_SIZE];
+        self.vram.fill(0);
+        self.ext_ram.fill(0);
+        self.timers = [Timer::default(); 2];
+        self.irq_requests = 0;
+        self.clock_timer_period = None;
+        self.clock_timer_count = 0;
+        self.watch_hit = None;
+        self.machine_reset();
+    }
+
+    /// MAME `machine_reset`: all banks to kernel offset 0, no cart selected.
+    pub fn machine_reset(&mut self) {
+        self.banks = [Bank {
+            source: BankSource::Kernel,
+            offset: 0,
+        }; 4];
+        self.selected_cart = None;
+    }
+
+    pub fn reg(&self, addr: u16) -> u8 {
+        self.ram[addr as usize]
+    }
+
+    fn request_irq(&mut self, line: Irq) {
+        self.irq_requests |= 1 << line as u8;
+    }
+
+    fn cart_rom(&self, slot: usize) -> Option<&[u8]> {
+        self.carts[slot].as_ref().map(|c| &c.rom[..])
+    }
+
+    fn bank_byte(&self, bank: Bank, offset: u32) -> u8 {
+        let off = (bank.offset + offset) as usize;
+        match bank.source {
+            BankSource::Kernel => self.bios.kernel.get(off).copied().unwrap_or(0),
+            BankSource::Cart(slot) => self
+                .cart_rom(slot)
+                .and_then(|r| r.get(off).copied())
+                .unwrap_or(0),
+        }
+    }
+
+    fn set_mmu(&mut self, index: usize, data: u8) {
+        let offset = (data as u32) << 13;
+        if data < 0x20 {
+            self.banks[index] = Bank {
+                source: BankSource::Kernel,
+                offset,
+            };
+        } else if let Some(slot) = self.selected_cart.filter(|&s| self.carts[s].is_some()) {
+            self.banks[index] = Bank {
+                source: BankSource::Cart(slot),
+                offset,
+            };
+        }
+        // MAME-COMPAT: with no cart selected the bank is left unchanged.
+    }
+
+    fn handle_stylus(&mut self, column: usize) {
+        let data = self.input.grid(column);
+        if data != 0 {
+            let y = data ^ 0x3FF;
+            self.ram[regs::P0 as usize] = y as u8;
+            self.ram[regs::P1 as usize] = (self.ram[regs::P1 as usize] & 0xFC) | (y >> 8) as u8;
+        } else {
+            self.ram[regs::P0 as usize] = 0xFF;
+            self.ram[regs::P1 as usize] |= 3;
+        }
+    }
+
+    fn handle_input_mux(&mut self, mux: u16) {
+        let (p0, p1) = (regs::P0 as usize, regs::P1 as usize);
+        match mux {
+            0x7FFF => {
+                self.ram[p0] = self.input.in0();
+                self.ram[p1] = (self.ram[p1] & 0xFC) | (self.input.in1() & 3);
+            }
+            0xFFFF => {
+                self.ram[p0] = (self.ram[p0] & 0xFC) | (self.input.in2() & 3);
+                self.ram[p1] = 0xFF;
+            }
+            _ => {
+                const COLUMNS: [u16; GRID_COLUMNS] = [
+                    0xFFFB, 0xFFF7, 0xFFEF, 0xFFDF, 0xFFBF, 0xFF7F, 0xFEFF, 0xFDFF, 0xFBFF, 0xF7FF,
+                    0xEFFF, 0xDFFF, 0xBFFF,
+                ];
+                if let Some(col) = COLUMNS.iter().position(|&m| m == mux) {
+                    self.handle_stylus(col);
+                }
+            }
+        }
+    }
+
+    fn pio_write(&mut self, addr: u16, data: u8) {
+        self.ram[addr as usize] = data;
+        match addr {
+            regs::P1 | regs::P2 => {
+                let mux =
+                    self.ram[regs::P1 as usize] as u16 | (self.ram[regs::P2 as usize] as u16) << 8;
+                self.handle_input_mux(mux);
+            }
+            regs::P3 => {
+                self.selected_cart = match data & 0xC0 {
+                    0x40 => self.carts[0].as_ref().map(|_| 0),
+                    0x80 => self.carts[1].as_ref().map(|_| 1),
+                    _ => None,
+                };
+            }
+            _ => {}
+        }
+    }
+
+    fn internal_write(&mut self, addr: u16, mut data: u8) {
+        match addr {
+            regs::MMU1..=regs::MMU4 => self.set_mmu((addr - regs::MMU1) as usize, data),
+            regs::DMBR => data &= 0x7F,
+            regs::TM0D | regs::TM1D => {
+                self.timers[(addr == regs::TM1D) as usize].upcounter_max = data;
+                data = 0;
+            }
+            regs::TM0C | regs::TM1C => {
+                let i = (addr == regs::TM1C) as usize;
+                let t = &mut self.timers[i];
+                t.enabled = data & 0x80 != 0;
+                t.prescale_max = TIMER_LIMIT[(data & 7) as usize] >> 1;
+                t.prescale_count = 0;
+                self.ram[(addr + 1) as usize] = 0;
+            }
+            regs::CLKT => {
+                if data & 0x80 != 0 {
+                    let secs = if data & 0x40 != 0 { 60 } else { 1 };
+                    self.clock_timer_period = Some(secs * crate::system::CPU_HZ);
+                    self.clock_timer_count = 0;
+                } else {
+                    self.clock_timer_period = None;
+                    data &= 0xC0;
+                }
+            }
+            _ => {}
+        }
+        self.ram[addr as usize] = data;
+    }
+
+    /// MAME `gamecom_update_timers`, called with the cycles of every step.
+    pub fn tick_timers(&mut self, cycles: u32) {
+        for i in 0..2 {
+            if !self.timers[i].enabled {
+                continue;
+            }
+            let data_reg = if i == 0 { regs::TM0D } else { regs::TM1D } as usize;
+            self.timers[i].prescale_count += cycles;
+            while self.timers[i].prescale_count >= self.timers[i].prescale_max {
+                self.timers[i].prescale_count -= self.timers[i].prescale_max;
+                self.ram[data_reg] = self.ram[data_reg].wrapping_add(1);
+                if self.ram[data_reg] >= self.timers[i].upcounter_max {
+                    self.ram[data_reg] = 0;
+                    let ie = self.reg(if i == 0 { regs::IE0 } else { regs::IE1 }) & 0x40 != 0;
+                    let ei = self.reg(regs::PS1) & 0x01 != 0;
+                    // MAME-COMPAT: MAME only raises the line when it would be taken,
+                    // to avoid flooding the interrupt queue.
+                    if i == 0 && ie && ei {
+                        self.request_irq(Irq::Tim0);
+                    } else if i == 1 && ie && ei && self.reg(regs::PS0) & 7 < 4 {
+                        self.request_irq(Irq::Tim1);
+                    }
+                }
+                if self.timers[i].prescale_max == 0 {
+                    break;
+                }
+            }
+        }
+        if let Some(period) = self.clock_timer_period {
+            self.clock_timer_count += cycles as u64;
+            while self.clock_timer_count >= period {
+                self.clock_timer_count -= period;
+                let clkt = self.reg(regs::CLKT);
+                self.ram[regs::CLKT as usize] = (clkt & 0xC0) | (clkt.wrapping_add(1) & 0x3F);
+                self.request_irq(Irq::Ck);
+            }
+        }
+    }
+
+    /// MAME `gamecom_handle_dma`. Only called while the CPU is halted.
+    pub fn handle_dma(&mut self) {
+        let r = |a: u16| self.ram[a as usize];
+        let dmc = r(regs::DMC);
+        if dmc & 0x80 == 0 {
+            return;
+        }
+        #[derive(Clone, Copy)]
+        enum Mem {
+            Vram(usize),
+            Ext,
+            Kernel(usize),
+            Cart(usize, usize),
+        }
+        let overwrite = dmc & 1 != 0;
+        let transfer_mode = dmc & 0x06;
+        let adjust_x: i32 = if dmc & 0x08 != 0 { -1 } else { 1 };
+        let decrement_y = dmc & 0x10 != 0;
+        let block_width = r(regs::DMDX) as u16;
+        let block_height = r(regs::DMDY) as u16;
+        let source_x = r(regs::DMX1);
+        let source_y = r(regs::DMY1) as i32;
+        let dest_x = r(regs::DMX2);
+        let dest_y = r(regs::DMY2) as i32;
+        let palette = r(regs::DMPL);
+        let mut source_width: i32 = if r(regs::LCH) & 0x20 != 0 { 50 } else { 40 };
+        let mut dest_width = source_width;
+        let mut source_mask: i32 = 0x1FFF;
+        let dest_mask: i32 = 0x1FFF;
+        let dmvp = r(regs::DMVP);
+        let mut src = Mem::Vram(if dmvp & 1 != 0 { 0x2000 } else { 0 });
+        let mut dst = Mem::Vram(if dmvp & 2 != 0 { 0x2000 } else { 0 });
+        match transfer_mode {
+            0x02 => {
+                source_width = 64;
+                source_mask = 0x3FFF;
+                let dmbr = r(regs::DMBR) as usize;
+                if dmbr < 16 {
+                    src = Mem::Kernel(dmbr << 14);
+                } else if let Some(slot) = self.selected_cart {
+                    src = Mem::Cart(slot, dmbr << 14);
+                }
+            }
+            0x04 => {
+                source_width = 64;
+                src = Mem::Ext;
+            }
+            0x06 => {
+                dest_width = 64;
+                dst = Mem::Ext;
+            }
+            _ => {}
+        }
+
+        let read = |bus: &Self, m: Mem, a: usize| -> u8 {
+            match m {
+                Mem::Vram(base) => bus.vram.get(base + a).copied().unwrap_or(0),
+                Mem::Ext => bus.ext_ram.get(a).copied().unwrap_or(0),
+                Mem::Kernel(base) => bus.bios.kernel.get(base + a).copied().unwrap_or(0),
+                Mem::Cart(slot, base) => bus
+                    .cart_rom(slot)
+                    .and_then(|c| c.get(base + a).copied())
+                    .unwrap_or(0),
+            }
+        };
+
+        let mut source_current = source_width * source_y + (source_x >> 2) as i32;
+        let mut dest_current = dest_width * dest_y + (dest_x >> 2) as i32;
+        let mut source_line = source_current;
+        let mut dest_line = dest_current;
+        let mut source_x_current = (source_x & 3) as i32;
+        let mut dest_x_current = (dest_x & 3) as i32;
+
+        for _ in 0..=block_height {
+            for _ in 0..=block_width {
+                // MAME uses u16 addresses masked to the bank size.
+                let src_addr = (source_current as u16 as i32 & source_mask) as usize;
+                let dst_addr = (dest_current as u16 as i32 & dest_mask) as usize;
+                let dst_adj = ((dest_x_current as u8 ^ 3) << 1) & 7;
+                let src_adj = ((source_x_current as u8 ^ 3) << 1) & 7;
+                let pixel = (read(self, src, src_addr) >> src_adj) & 3;
+                if overwrite || pixel != 0 {
+                    let color = (palette >> (pixel << 1)) & 3;
+                    let slot = match dst {
+                        Mem::Vram(base) => self.vram.get_mut(base + dst_addr),
+                        Mem::Ext => self.ext_ram.get_mut(dst_addr),
+                        _ => None,
+                    };
+                    if let Some(b) = slot {
+                        *b = (*b & !(3 << dst_adj)) | (color << dst_adj);
+                    }
+                }
+                source_x_current += adjust_x;
+                if source_x_current & 4 != 0 {
+                    source_current += adjust_x;
+                    source_x_current &= 3;
+                }
+                dest_x_current += 1;
+                if dest_x_current & 4 != 0 {
+                    dest_current += 1;
+                    dest_x_current &= 3;
+                }
+            }
+            source_x_current = (source_x & 3) as i32;
+            dest_x_current = (dest_x & 3) as i32;
+            if decrement_y {
+                source_line -= source_width;
+            } else {
+                source_line += source_width;
+            }
+            source_current = source_line;
+            dest_line += dest_width;
+            dest_current = dest_line;
+        }
+
+        self.ram[regs::DMC as usize] &= 0x7F;
+        self.request_irq(Irq::Dma);
+    }
+
+    fn check_watch(&mut self, addr: u16, value: u8) {
+        if self.watch_hit.is_none()
+            && self
+                .write_watches
+                .iter()
+                .any(|&(lo, hi)| (lo..=hi).contains(&addr))
+        {
+            self.watch_hit = Some(WatchHit { addr, value });
+        }
+    }
+}
+
+impl Bus for GameComBus {
+    fn read(&mut self, addr: u16) -> u8 {
+        self.peek(addr)
+    }
+
+    fn peek(&self, addr: u16) -> u8 {
+        match addr {
+            0x0000..=0x03FF => self.ram[addr as usize],
+            0x0400..=0x0FFF => 0,
+            0x1000..=0x1FFF => self.bios.internal[(addr - 0x1000) as usize],
+            0x2000..=0x9FFF => {
+                let i = ((addr - 0x2000) >> 13) as usize;
+                self.bank_byte(self.banks[i], (addr & 0x1FFF) as u32)
+            }
+            // Write-only; reads return 0 (MAME notes Lost World relies on this).
+            0xA000..=0xDFFF => 0,
+            0xE000..=0xFFFF => self.ext_ram[(addr - 0xE000) as usize],
+        }
+    }
+
+    fn write(&mut self, addr: u16, val: u8) {
+        if !self.write_watches.is_empty() {
+            self.check_watch(addr, val);
+        }
+        match addr {
+            0x0014..=0x0017 => self.pio_write(addr, val),
+            0x0020..=0x007F => self.internal_write(addr, val),
+            0x0000..=0x03FF => self.ram[addr as usize] = val,
+            0xA000..=0xDFFF => self.vram[(addr - 0xA000) as usize] = val,
+            0xE000..=0xFFFF => self.ext_ram[(addr - 0xE000) as usize] = val,
+            _ => {}
+        }
+    }
+}
