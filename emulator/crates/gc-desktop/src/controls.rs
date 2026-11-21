@@ -1,8 +1,7 @@
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use eframe::egui::{self, Event, Key};
 use gc_core::memory::button;
@@ -242,45 +241,7 @@ impl KeyBindings {
     }
 
     pub(crate) fn save(&self, path: &Path) -> io::Result<()> {
-        static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
-
-        let parent = path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .ok_or_else(|| io::Error::other("settings path has no parent directory"))?;
-        let name = path
-            .file_name()
-            .ok_or_else(|| io::Error::other("settings path has no file name"))?;
-        fs::create_dir_all(parent)?;
-
-        let mut temp_name = name.to_os_string();
-        temp_name.push(format!(
-            ".{}-{}.tmp",
-            std::process::id(),
-            NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let temp_path = parent.join(temp_name);
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp_path)?;
-        let result = file
-            .write_all(self.serialize().as_bytes())
-            .and_then(|()| file.sync_all());
-        drop(file);
-        let result = result.and_then(|()| fs::rename(&temp_path, path));
-        if let Err(error) = result {
-            if let Err(cleanup) = fs::remove_file(&temp_path)
-                && cleanup.kind() != io::ErrorKind::NotFound
-            {
-                return Err(io::Error::other(format!(
-                    "{error}; could not remove temporary file {}: {cleanup}",
-                    temp_path.display()
-                )));
-            }
-            return Err(error);
-        }
-        Ok(())
+        crate::settings::write_atomic(path, self.serialize().as_bytes())
     }
 }
 

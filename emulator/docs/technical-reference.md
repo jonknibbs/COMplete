@@ -1,0 +1,478 @@
+# Game.com Emulator: Technical Reference
+
+This document describes the emulator implementation in this workspace, not a
+hardware specification. It is intended as a guide to the current architecture,
+observable behavior, interfaces, and known gaps. Where behavior is tentative or
+chosen to match MAME, that is called out explicitly.
+
+## 1. Scope and compatibility target
+
+The project is a Rust emulator for the Tiger Game.com and its Sharp SM8521
+microcontroller, whose CPU core is referred to in the code as SM8500. The main
+accuracy target is instruction- and memory-level comparability with MAME's
+`gamecom` driver and `sm8500` CPU implementation. This is not a claim of
+cycle-perfect timing or complete hardware emulation.
+
+The workspace has three crates:
+
+| Crate | Role |
+|---|---|
+| `gc-core` | CPU interpreter, address bus, machine peripherals, video, input, and save states |
+| `gc-cli` | ROM inspection, disassembly, headless execution, trace capture, and save-state inspection |
+| `gc-desktop` | Interactive eframe/egui frontend, controller input, and debugger UI |
+
+The core has no third-party crate dependencies. The CLI uses `clap`; the
+desktop frontend uses `eframe`/egui and `rfd` for native file dialogs.
+
+The project uses Rust edition 2024. The workspace version is `0.1.0`, and
+publishing is disabled.
+
+## 2. System configuration
+
+| Property | Current model |
+|---|---|
+| CPU | Sharp SM8521/SM8500 interpreter |
+| CPU clock | 5,529,600 Hz (11.0592 MHz crystal divided by two) |
+| LCD | 200 × 160 pixels |
+| Refresh | 59.732155 Hz |
+| Internal BIOS | 4 KiB, mapped at `0x1000–0x1FFF` |
+| External kernel BIOS | 256 KiB, selected through MMU banks |
+| Cartridge slots | Two slots, independently addressable via P3 |
+| Work RAM | 1 KiB on-chip RAM plus 8 KiB extended RAM |
+| Video RAM | 16 KiB, organized as two 8 KiB pages |
+
+Power-on starts the CPU at `0x1020`. The emulator does not bundle BIOS or
+cartridge ROM images; provide legally obtained images separately.
+
+## 3. Architecture and execution flow
+
+### 3.1 Core objects
+
+`System` owns a `Cpu`, a `GameComBus`, cycle and frame counters, a pen-index
+framebuffer, and debugger break conditions. `GameComBus` owns RAM, VRAM,
+extended RAM, BIOS images, cartridge slots, MMU bank selections, device state,
+input state, pending peripheral interrupt requests, and write-watch settings.
+
+The CPU accesses memory through the `Bus` interface. CPU accesses to addresses
+`0x00–0x0F` are intercepted as the active banked register file; all other
+addresses are delegated to the bus. CPU writes in the register-file range also
+update the bus mirror.
+
+### 3.2 One machine step
+
+`System::step` performs the following work for one CPU instruction or halted
+slice:
+
+1. The CPU processes pending interrupt inputs and executes an instruction, or
+   reports a four-cycle halted step.
+2. If the CPU is halted, the bus services a pending DMA operation.
+3. Timers and the clock timer advance by the step's reported CPU cycles.
+4. The total machine-cycle count advances and accumulated peripheral
+   interrupt requests are passed to the CPU.
+5. If the accumulated cycles reach a vblank deadline, the frame counter is
+   incremented, VRAM is rendered into the framebuffer, and an LCD interrupt is
+   asserted.
+
+An instruction can cross a vblank deadline. In that case the frame boundary is
+processed after the instruction; the core does not split an instruction across
+the boundary. The deadline for vblank `n` is calculated with integer rational
+arithmetic from the CPU frequency and `59,732,155` micro-hertz, avoiding a
+floating-point frame clock.
+
+`run_until` steps until its cycle target is met or a breakpoint, write watch,
+or configured unknown-opcode stop is encountered. `run_frame` targets the next
+vblank. `run_frame` and `run_until` return a `StopReason`; callers should check
+it because a debug stop may occur before the requested frame/cycle boundary.
+
+### 3.3 Reset behavior
+
+- **Power-on** clears RAM, VRAM, extended RAM, timer state, pending bus IRQs,
+  frame and cycle counters, and the framebuffer, then resets the CPU and MMU.
+- **Warm reset** resets the CPU and MMU selection but preserves memory contents.
+- Both reset paths use the CPU's reset vector address `0x1020`.
+
+The BIOS and inserted cartridge images remain installed across resets.
+
+## 4. CPU model
+
+### 4.1 CPU state and register file
+
+The CPU stores the program counter, cached stack pointer, `SYS`, `PS0`, `PS1`,
+interrupt flags, halt state, the last executed PC, and a 0x108-byte banked
+register backing array. The active byte registers `r0–r15` begin at
+`(PS0 & 0xF8)` in that array. Even-numbered registers form big-endian word
+pairs (`rr0`, `rr2`, …, `rr14`). The active bank is mirrored to bus addresses
+`0x00–0x0F` when it changes.
+
+Stack width follows `SYS` bit 6: the stack pointer is 8-bit when clear and
+16-bit when set. CPU status bits exposed through `PS1`, most-significant first,
+are:
+
+| Bit | Name |
+|---:|---|
+| 7 | C (carry) |
+| 6 | Z (zero) |
+| 5 | S (sign) |
+| 4 | V (overflow) |
+| 3 | D |
+| 2 | H (half carry) |
+| 1 | B |
+| 0 | I (interrupt enable) |
+
+### 4.2 Interpreter, decode, and disassembly
+
+The interpreter decodes and executes SM8500 instructions, including operand
+addressing, flags, stack operations, interrupts, halt behavior, and instruction
+cycle counts. The implementation uses MAME's observed behavior as a comparison
+target; it is a separate Rust implementation.
+
+Instruction decoding is shared with the disassembler and debugger. Decoded
+instructions include address, length, up to four bytes, and a control-flow
+classification. The disassembler uses project-specific syntax documented in
+the source (for example `rN`, `rrN`, immediate `#`, and indirect operands).
+
+The following opcodes are currently reported as having unknown semantics:
+`0x2D`, `0x3D`, `0x59`, and `0xF2–0xF7`. The decoder assigns the lengths needed
+for current MAME-compatible execution; specifically `0x2D` and `0x3D` are
+treated as one-byte instructions. The core exposes `break_on_unknown` as an
+opt-in switch; it is disabled by default.
+
+### 4.3 Interrupts
+
+The CPU models 11 interrupt input lines in priority/processing order:
+
+| Line | Source | Vector | Current peripheral source |
+|---:|---|---:|---|
+| 0 | Illegal instruction | `0x101E` | Not generated by a modeled peripheral |
+| 1 | DMA | `0x1000` | DMA completion |
+| 2 | Timer 0 | `0x1002` | Timer 0 |
+| 3 | External | `0x1006` | Not currently generated by a modeled peripheral |
+| 4 | UART | `0x1008` | Not currently generated by a modeled peripheral |
+| 5 | LCD controller | `0x100E` | Vblank |
+| 6 | Timer 1 | `0x1012` | Timer 1 |
+| 7 | Clock timer | `0x1016` | Clock timer |
+| 8 | PIO | `0x101A` | Not currently generated by a modeled peripheral |
+| 9 | Watchdog | `0x101C` | Not currently modeled |
+| 10 | NMI | `0x101E` | Not currently generated by a modeled peripheral |
+
+For maskable lines, the CPU checks the interrupt-enable registers and the
+current priority level in `PS0`, as well as the global interrupt enable in
+`PS1`. Interrupt entry pushes the current PC and status, clears the global
+interrupt-enable bit, then reads the vector address. Requests from modeled
+peripherals are collected by the bus and delivered to the CPU after each
+machine step.
+
+## 5. Memory map and cartridge banking
+
+### 5.1 CPU address map
+
+| Address range | Size | Read behavior | Write behavior |
+|---|---:|---|---|
+| `0x0000–0x03FF` | 1 KiB | On-chip RAM/register mirror | On-chip RAM and I/O side effects |
+| `0x0400–0x0FFF` | 3 KiB | Returns zero | Ignored |
+| `0x1000–0x1FFF` | 4 KiB | Internal BIOS | Ignored |
+| `0x2000–0x3FFF` | 8 KiB | MMU bank 1 | Ignored |
+| `0x4000–0x5FFF` | 8 KiB | MMU bank 2 | Ignored |
+| `0x6000–0x7FFF` | 8 KiB | MMU bank 3 | Ignored |
+| `0x8000–0x9FFF` | 8 KiB | MMU bank 4 | Ignored |
+| `0xA000–0xDFFF` | 16 KiB | Returns zero (write-only VRAM) | VRAM |
+| `0xE000–0xFFFF` | 8 KiB | Extended RAM | Extended RAM |
+
+The on-chip register definitions are centralized in `gc_core::regs`. They
+include interrupt control (`IE0/IE1`, `IR0/IR1`), ports (`P0–P3`), system and
+CPU controls, MMU (`MMU1–MMU4`), LCD and DMA, sound/serial register locations,
+timers, the clock timer, and watchdog registers.
+
+### 5.2 MMU and slots
+
+Each of the four 8 KiB windows is backed by an independent `Bank` selection.
+Writing `MMU1–MMU4` maps values below `0x20` to external-kernel banks; values
+`0x20` and above map the corresponding cartridge bank if a cartridge is
+currently selected and present. The bank offset is the written value shifted
+left by 13 bits.
+
+P3 bits 7–6 select slot 0 (`01`) or slot 1 (`10`). Other values deselect the
+cartridge. Bank selection does not itself select a slot. If an MMU write asks
+for a cartridge bank while none is selected, the previous mapping is preserved.
+
+### 5.3 BIOS image handling
+
+The BIOS loader requires exactly 4 KiB for the internal image and 256 KiB for
+the external kernel image. `Bios::find_in_dir` scans files by size, excludes
+`.tgc` files, and prefers images with the known-good CRC-32 values when more
+than one candidate of a size exists. A non-reference image of the right size
+can still be loaded; the CRC is reported as unknown rather than being treated
+as a load error.
+
+### 5.4 Cartridge image handling
+
+Accepted cartridge file sizes are 32 KiB, 256 KiB, 512 KiB, 1 MiB, 1.75 MiB,
+and 2 MiB. A cartridge is normalized to a 2 MiB ROM buffer before mapping.
+Smaller images are mirrored upward to fill the normalized space; a 1.75 MiB
+image is loaded at offset `0x40000`, matching the layout used by MAME.
+
+The loader computes the CRC-32 of the original file and searches for the
+`TigerDMGC` header at normalized offsets `0` and `0x40000`. The title and
+big-endian game ID are parsed; other header interpretations (size code, entry
+bank/address, icon fields, and security byte) remain tentative. Header fields
+are informational and do not drive cartridge boot execution.
+
+## 6. Peripherals and input
+
+### 6.1 Timers and clock timer
+
+Timer 0 and Timer 1 each have an enable bit, prescaler, and 8-bit upcounter
+limit. They advance using CPU-cycle counts from executed steps. On overflow,
+the counter resets and the timer interrupt is requested when its enable and
+priority conditions permit. Their prescaler choices follow the table in the
+bus implementation.
+
+The clock timer is driven by CPU cycles and supports one-second or sixty-second
+periods based on its control bits. At each expiration it updates its counter
+and requests the clock interrupt.
+
+### 6.2 DMA
+
+DMA is serviced while the CPU is halted. It supports transfers involving VRAM,
+extended RAM, the external kernel ROM, or the selected cartridge ROM, with
+source/destination page selection, direction/stride, width/height, palette
+mapping, and overwrite/transparency control represented by the DMA registers.
+On completion, the active bit is cleared and a DMA interrupt is requested.
+This models the transfer behavior needed by current compatibility work; it does
+not imply every hardware DMA edge case is verified.
+
+### 6.3 Controller and stylus
+
+Controller inputs are provided to the core as a 12-bit pressed-button mask.
+The host-facing flags are Up, Down, Left, Right, Menu, Pause, Sound, A, B, C,
+Power, and D. The Game.com controller lines are active-low and are exposed
+through the P1/P2 input mux and P0/P1 reads.
+
+Stylus input is represented as a cell in a 13-column by 10-row grid. Frontends
+convert screen coordinates proportionally across the 200 × 160 display. The
+selected cell is reflected when software scans the touch grid through the P1
+and P2 mux. The physical touch-grid mapping is still tentative. A sustained
+touch can be necessary because BIOS code may poll the grid infrequently.
+
+### 6.4 LCD and framebuffer
+
+The framebuffer stores one pen index (`0–4`) per pixel, in row-major screen
+order. Rendering reads VRAM in column-major screen order: each of the 200 screen
+columns occupies 40 bytes, and each byte contains four vertical 2-bit pixels,
+most-significant pixel first.
+
+`LCDC` selects whether the LCD is enabled, which of the two 8 KiB VRAM pages is
+displayed, and one of the observed palette mappings. If the LCD is disabled,
+the rendered frame is black. The five RGB pen values are:
+
+| Pen | RGB |
+|---:|---|
+| 0 | `00 00 00` |
+| 1 | `0F 4F 2F` |
+| 2 | `6F 8F 4F` |
+| 3 | `8F CF 8F` |
+| 4 | `DF FF 8F` |
+
+The core offers an RGBA8 conversion of the current framebuffer. The CLI
+screenshot path writes the same frame as a binary PPM (P6) image.
+
+### 6.5 Incomplete peripherals
+
+Sound registers have symbolic addresses but there is no complete audio
+generation/output path. Serial communication, watchdog behavior, and several
+less-used PIO/peripheral details are not fully implemented. Do not treat
+writes to these registers as proof that the corresponding device behavior is
+emulated.
+
+## 7. Save-state format
+
+Save states use the `.gcs` extension and version 1 format. They represent the
+machine at an instruction boundary and are independent of host frontend state.
+
+The file envelope is little-endian:
+
+| Offset | Size | Contents |
+|---:|---:|---|
+| 0 | 8 | Magic `GCSTATE\x1A` |
+| 8 | 4 | Format version (`1`) |
+| 12 | 4 | Payload length |
+| 16 | variable | Machine identity and serialized snapshot |
+| End - 4 | 4 | CRC-32 of the entire preceding file |
+
+The payload records BIOS CRCs, each slot's cartridge file size and CRC, CPU
+registers and interrupt state, RAM, VRAM, extended RAM, MMU and selected-slot
+state, timers, clock timer, current controller/stylus input, cycle/frame
+counters, and the last completed framebuffer. ROM bytes are not embedded. A
+load requires the same BIOS CRCs and the same cartridge identity in each slot.
+The state reader validates version, length, checksum, machine-state ranges, and
+frame/cycle consistency before modifying the running system.
+
+Breakpoints, write-watch ranges, the break-on-unknown setting, and pending
+write-watch hits are debugger state, not serialized. On load, debugger
+configuration is retained and a pending write-watch hit is cleared. Frontend
+pause/run state and key bindings are also outside the core save state.
+
+The current maximum accepted state file size is 256 KiB; version 1 states are
+approximately 58 KiB. Because the format has a version field, future
+incompatible changes should use a new version and preserve validation behavior.
+
+## 8. Frontends
+
+### 8.1 Command-line tools
+
+Run commands from the `emulator` workspace directory. Supply the ROM directory
+using `GC_ROM_DIR` or the global `--roms <directory>` option. The CLI offers:
+
+| Command | Purpose |
+|---|---|
+| `bios` | Load and report the internal and external BIOS CRCs |
+| `info <cart>` | Report a cartridge's size, CRC, and recognized header |
+| `scan [dir]` | List recognized `.tgc`/`.bin` cartridge files in a directory |
+| `disasm <source>` | Linear disassembly of `internal`, `kernel`, or a cartridge image |
+| `run` | Headless execution for a frame count, with optional input, breakpoints, screenshot, and state files |
+| `trace` | Instruction-level trace, optional write watches, input scripts, and state files |
+| `state <file>` | Validate and summarize a state without loading it into a running system |
+
+Examples:
+
+```powershell
+$env:GC_ROM_DIR = (Resolve-Path ..\Roms).Path
+cargo run -p gc-cli -- bios
+cargo run -p gc-cli -- info "..\Roms\Lights Out (1997) (71-735).tgc"
+cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1200
+cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1800 --tap 1200:30:40:60 --screenshot lights-out.ppm
+cargo run -p gc-cli -- trace --steps 100000 --from-frame 100 --out trace.txt
+```
+
+`run` and `trace` accept scripted button events in
+`FRAME:BUTTON[:FRAMES]` form and stylus events in
+`FRAME:X:Y[:FRAMES]` form, where coordinates are pixels within the 200 × 160
+display. Frame indices are relative to the starting state; `run --frames N`
+counts vblank boundaries after that state, so the first frame can be partial.
+When scripted input is applied, it replaces restored input. Full option details
+are available via `gc-cli --help` and `gc-cli <command> --help`.
+
+### 8.2 Desktop application
+
+The desktop application loads BIOS images from `GC_ROM_DIR` at launch or lets
+the user select internal and external BIOS files. It can load/eject a
+cartridge, display a scaled 200 × 160 framebuffer, accept keyboard and stylus
+input, and expose CPU registers, disassembly, step/run/pause/reset controls,
+and breakpoints.
+
+Default Game.com-to-key mappings are:
+
+| Game.com control | Default desktop input |
+|---|---|
+| Direction pad | Arrow keys |
+| A / B / C / D | Z / X / A / S |
+| Menu / Pause / Sound / Power | Enter / Space / M / P |
+| Stylus | Hold left mouse button over the screen |
+| Run/pause | F5 |
+| Single-step | F10 |
+| Reset | F2 |
+| Save/load selected state slot | F6 / F9 |
+
+Bindings can be changed through the controls UI. Tab is reserved for interface
+navigation, F2/F5/F10 for debugger actions, and F6/F9 for save states. The app
+has nine per-game state slots and file-based save/load. Slot files are grouped
+by cartridge title and CRC under a `states` directory adjacent to the
+keyboard-settings location.
+
+The **Launch cart** action holds the stylus over the BIOS Cartridge icon for
+one emulated second. This should be used after the BIOS main menu appears;
+launch attempts before the menu is ready or short taps can be missed.
+
+Keyboard settings are saved immediately in the platform's application
+configuration directory. On Windows this is
+`%APPDATA%\Game.com Emulator\controls.txt`; on macOS it is
+`~/Library/Application Support/Game.com Emulator/controls.txt`; on Linux it is
+`$XDG_CONFIG_HOME/gamecom-emulator/controls.txt`, or
+`~/.config/gamecom-emulator/controls.txt` when the variable is unset or not
+absolute. Keyboard and stylus game input is disabled while controls are being
+edited or a UI widget has keyboard focus.
+
+## 9. Debugging and observability
+
+The core supports PC breakpoints, an optional stop on unknown opcodes, and
+inclusive address-range write watches. A write watch records the first matching
+address/value and causes `run_until` to stop. The CLI trace can print execution
+state, omit or include halted slices, begin printing at a PC/frame/step offset,
+filter output to watched writes, or stop on a watched range.
+
+The trace line includes cycle position, decoded instruction or halted status,
+`PS0`, flags, stack pointer, and the 16 active byte registers. Interrupt
+vectors are printed as separate trace events. This is intended to facilitate
+comparison with MAME and investigation of divergence; it is not a bus-cycle
+trace.
+
+## 10. Current compatibility status and limitations
+
+- The known BIOS reaches the Tiger logo and main menu. The ROM-backed test
+  checks the main-menu pen-index framebuffer CRC at frame 1200.
+- Cartridge entry has been observed with all locally available cartridge
+  images when the Cartridge icon is held from the BIOS menu. Regression
+  coverage also checks selected cartridge-entry/game states; it does not
+  establish complete gameplay compatibility.
+- Instruction behavior and cycle counts are aimed at the MAME SM8500 core, not
+  independently verified physical silicon behavior.
+- Unknown opcodes are surfaced rather than silently treated as fully
+  understood.
+- Vblank is instruction-boundary scheduled and not sub-instruction accurate.
+- Touch-grid mapping is proportional and still tentative.
+- Sound output, serial communication, watchdog behavior, and some peripheral
+  edge cases are incomplete.
+- Header fields besides title and game ID are tentative and should not be used
+  as authoritative cartridge metadata.
+
+When investigating a mismatch, preserve a small reproducible trace and record
+the specific observation in `docs/mame-compat.md` before changing compatibility
+behavior. Avoid treating a successful BIOS boot or cartridge launch as proof
+that a whole game is playable.
+
+## 11. Build, run, and test
+
+From the `emulator` directory:
+
+```powershell
+cargo test --workspace --all-targets
+cargo clippy --workspace --all-targets -- -D warnings
+cargo run -p gc-cli -- --help
+cargo run -p gc-desktop
+```
+
+ROM-backed integration coverage requires the BIOS and cartridge images. The
+test locates images through `GC_ROM_DIR` or the workspace's sibling `Roms`
+directory; it skips when the required BIOS files are absent. When available,
+the regression verifies the known BIOS identity, reaches frame 1200, checks a
+framebuffer CRC, and confirms that restoring a mid-boot state produces the
+same resulting state.
+
+The source layout is:
+
+```text
+crates/
+  gc-core/
+    src/
+      bios.rs         BIOS loading and identity
+      cart.rs         Cartridge validation, normalization, header parsing
+      crc32.rs        CRC-32 helper
+      cpu/            SM8500 decode, execution, disassembly, tests
+      memory.rs       Address map, MMU, ports, timers, DMA, input
+      regs.rs         On-chip register addresses and names
+      savestate.rs    Versioned state serialization and validation
+      system.rs       Machine lifecycle, stepping, frame timing, rendering
+  gc-cli/
+    src/main.rs       CLI argument parsing and command implementations
+  gc-desktop/
+    src/
+      controls.rs     Input bindings and settings persistence
+      main.rs         Desktop frontend and debugger
+docs/
+  hardware.md         Concise hardware/map summary
+  mame-compat.md      Compatibility choices and known divergences
+  technical-reference.md
+```
+
+See also [hardware.md](hardware.md) for a concise map, and
+[mame-compat.md](mame-compat.md) for compatibility-specific notes.

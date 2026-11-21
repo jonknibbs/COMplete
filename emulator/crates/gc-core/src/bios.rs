@@ -108,6 +108,12 @@ impl Bios {
 
     /// Finds the two BIOS files in a directory by size, preferring known-good CRCs.
     pub fn find_in_dir(dir: &Path) -> Result<Self, BiosError> {
+        let (internal, kernel) = Self::find_paths_in_dir(dir)?;
+        Self::load(&internal, &kernel)
+    }
+
+    /// Paths of the internal and external BIOS files [`Bios::find_in_dir`] would load.
+    pub fn find_paths_in_dir(dir: &Path) -> Result<(PathBuf, PathBuf), BiosError> {
         let entries = std::fs::read_dir(dir).map_err(|e| BiosError::Io(dir.to_owned(), e))?;
         let mut internal: Option<(bool, PathBuf)> = None;
         let mut kernel: Option<(bool, PathBuf)> = None;
@@ -151,7 +157,7 @@ impl Bios {
             dir: dir.to_owned(),
             what: "256 KiB external",
         })?;
-        Self::load(&internal.1, &kernel.1)
+        Ok((internal.1, kernel.1))
     }
 
     pub fn info(&self) -> BiosInfo {

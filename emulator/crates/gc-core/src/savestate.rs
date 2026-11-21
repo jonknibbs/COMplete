@@ -535,11 +535,23 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         t.prescale_max = r.u32()?;
         t.prescale_count = r.u32()?;
         t.upcounter_max = r.u8()?;
+        let control_reg = if i == 0 {
+            crate::regs::TM0C
+        } else {
+            crate::regs::TM1C
+        };
+        let current_max = TIMER_LIMIT[(ram[control_reg as usize] & 7) as usize];
         let valid = if t.prescale_max == 0 {
             !t.enabled && t.prescale_count == 0
+        } else if t.prescale_max == current_max && t.prescale_count < current_max {
+            true
+        } else if t.prescale_max == current_max >> 1 && t.prescale_count < t.prescale_max {
+            // Older states stored MAME's half-period timer prescaler.
+            t.prescale_max = current_max;
+            t.prescale_count *= 2;
+            true
         } else {
-            TIMER_LIMIT.iter().any(|&l| l >> 1 == t.prescale_max)
-                && t.prescale_count < t.prescale_max
+            false
         };
         if !valid {
             return Err(invalid(format!("timer {i} prescaler state is invalid")));

@@ -1,17 +1,26 @@
 mod controls;
+mod settings;
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use controls::{Capture, Control, KeyBindings, KeyboardState};
 use eframe::egui;
 use egui::{ColorImage, TextureHandle, TextureOptions, Vec2};
 use gc_core::cpu::{decode, format_instr};
-use gc_core::memory::InputState;
+use gc_core::memory::{BankSource, InputState};
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Bios, Cart, StopReason, System, savestate};
+use settings::{DesktopSettings, RememberedCart};
 
 const CARTRIDGE_TAP_FRAMES: u8 = 60;
+/// Frames after power-on by which the BIOS main menu accepts the Cartridge icon.
+const AUTO_LAUNCH_FRAME: u64 = 1200;
+/// Frames to watch for cartridge code after a tap before tapping again.
+const AUTO_LAUNCH_RETRY_FRAMES: u64 = 240;
+const AUTO_LAUNCH_ATTEMPTS: u8 = 3;
+const USAGE: &str = "usage: gc-desktop [[--cart] CARTRIDGE.tgc]";
 const STATE_SLOTS: u8 = 9;
 const TARGET_FPS: f64 = 59.732155;
 const MAX_FRAMES_PER_UPDATE: u32 = 4;
@@ -81,6 +90,80 @@ impl CartridgeTap {
         }
         false
     }
+
+    fn active(&self) -> bool {
+        self.frames_left > 0
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum AutoLaunchEvent {
+    Attempt(u8),
+    Launched,
+    GaveUp,
+}
+
+/// Runs the cartridge tap once the BIOS menu should be up, retrying until
+/// cartridge code is seen running.
+#[derive(Debug)]
+struct AutoLaunch {
+    next_attempt_frame: u64,
+    attempts: u8,
+}
+
+impl AutoLaunch {
+    fn new() -> Self {
+        Self {
+            next_attempt_frame: AUTO_LAUNCH_FRAME,
+            attempts: 0,
+        }
+    }
+
+    fn frame_completed(
+        &mut self,
+        system: &System,
+        tap: &mut CartridgeTap,
+    ) -> Option<AutoLaunchEvent> {
+        if self.attempts > 0 && running_cart_code(system) {
+            return Some(AutoLaunchEvent::Launched);
+        }
+        if tap.active() || system.frame < self.next_attempt_frame {
+            return None;
+        }
+        if self.attempts == AUTO_LAUNCH_ATTEMPTS {
+            return Some(AutoLaunchEvent::GaveUp);
+        }
+        self.attempts += 1;
+        tap.start();
+        self.next_attempt_frame =
+            system.frame + u64::from(CARTRIDGE_TAP_FRAMES) + AUTO_LAUNCH_RETRY_FRAMES;
+        Some(AutoLaunchEvent::Attempt(self.attempts))
+    }
+}
+
+/// Whether the CPU is executing from slot 1's ROM.
+fn running_cart_code(system: &System) -> bool {
+    let pc = system.cpu.pc;
+    (0x2000..0xA000).contains(&pc)
+        && system.bus.banks[usize::from((pc - 0x2000) >> 13)].source == BankSource::Cart(0)
+}
+
+/// The startup cartridge prompt; `message` explains why it is shown.
+struct CartPrompt {
+    message: Option<String>,
+}
+
+enum PromptChoice {
+    Choose,
+    Recent(usize),
+    WithoutCart,
+    Cancel,
+}
+
+enum CartAction {
+    Insert(usize),
+    InsertRecent(usize),
+    Eject(usize),
 }
 
 struct DesktopApp {
@@ -103,19 +186,61 @@ struct DesktopApp {
     controls_notice: String,
     states_dir: Result<PathBuf, String>,
     state_slot: u8,
+    settings: DesktopSettings,
+    settings_path: Result<PathBuf, String>,
+    settings_error: Option<String>,
+    /// The startup cartridge has not been chosen yet; happens once a BIOS is available.
+    startup_pending: bool,
+    command_line_cart: Option<PathBuf>,
+    cart_prompt: Option<CartPrompt>,
+    /// File each slot's cartridge was loaded from, with its CRC32.
+    slot_files: [Option<(u32, PathBuf)>; 2],
+    slot_warning: Option<String>,
+    auto_launch: Option<AutoLaunch>,
 }
 
 impl DesktopApp {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    fn new(cc: &eframe::CreationContext<'_>, command_line_cart: Option<PathBuf>) -> Self {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
-        let (system, status) = match load_bios_from_env() {
-            Ok(bios) => (
-                Some(System::new(bios)),
-                "BIOS loaded from GC_ROM_DIR".to_owned(),
-            ),
-            Err(error) => (None, error),
+        let mut app = Self::with_settings(None, String::new(), controls::settings_path());
+        app.command_line_cart = command_line_cart;
+        app.load_startup_bios();
+        app
+    }
+
+    /// Loads the BIOS from `GC_ROM_DIR`, falling back to the remembered paths.
+    fn load_startup_bios(&mut self) {
+        let env_error = match std::env::var_os("GC_ROM_DIR") {
+            Some(_) => match load_bios_from_env() {
+                Ok((bios, paths)) => {
+                    self.install_bios(bios, Some(paths), "BIOS loaded from GC_ROM_DIR");
+                    return;
+                }
+                Err(error) => Some(error),
+            },
+            None => None,
         };
-        Self::with_settings(system, status, controls::settings_path())
+        let remembered_error = match self.settings.bios.clone() {
+            Some((internal, external)) => match Bios::load(&internal, &external) {
+                Ok(bios) => {
+                    self.install_bios(
+                        bios,
+                        Some((internal, external)),
+                        "BIOS loaded from the last used files",
+                    );
+                    return;
+                }
+                Err(error) => Some(format!(
+                    "Could not load the last used BIOS: {error}; load BIOS files to start"
+                )),
+            },
+            None => None,
+        };
+        self.status = match (env_error, remembered_error) {
+            (Some(env), Some(remembered)) => format!("{env}. {remembered}"),
+            (Some(error), None) | (None, Some(error)) => error,
+            (None, None) => "Set GC_ROM_DIR or load BIOS files to start".to_owned(),
+        };
     }
 
     fn with_settings(
@@ -141,7 +266,25 @@ impl DesktopApp {
                     .to_owned(),
             ),
         };
+        let settings_path = match &bindings_path {
+            Ok(path) => Ok(path.with_file_name(settings::FILE_NAME)),
+            Err(_) => Err(
+                "No configuration directory was found; cartridge choices last only for this session."
+                    .to_owned(),
+            ),
+        };
+        let (settings, settings_error) = match &settings_path {
+            Ok(path) => match DesktopSettings::load(path) {
+                Ok(settings) => (settings, None),
+                Err(error) => (
+                    DesktopSettings::default(),
+                    Some(format!("{error}; using defaults.")),
+                ),
+            },
+            Err(_) => (DesktopSettings::default(), None),
+        };
         Self {
+            startup_pending: system.is_none(),
             system,
             screen: None,
             screen_rect: None,
@@ -161,6 +304,14 @@ impl DesktopApp {
             controls_notice: String::new(),
             states_dir,
             state_slot: 1,
+            settings,
+            settings_path,
+            settings_error,
+            command_line_cart: None,
+            cart_prompt: None,
+            slot_files: [None, None],
+            slot_warning: None,
+            auto_launch: None,
         }
     }
 
@@ -222,10 +373,18 @@ impl DesktopApp {
             self.status = "Load a BIOS before using save states".to_owned();
             return;
         };
-        let result = savestate::read_file(path).and_then(|data| system.load_state(&data));
+        let data = savestate::read_file(path);
+        if let Ok(data) = &data
+            && let Ok(info) = savestate::inspect(data)
+        {
+            self.slot_warning =
+                slot_layout_warning(&info.machine.carts, &system.machine_id().carts);
+        }
+        let result = data.and_then(|data| system.load_state(&data));
         self.status = match result {
             Ok(()) => {
                 self.cartridge_tap.cancel(&mut system.bus.input);
+                self.auto_launch = None;
                 self.next_frame_at = Instant::now();
                 format!("Loaded {label} at frame {}", system.frame)
             }
@@ -258,7 +417,9 @@ impl DesktopApp {
         self.load_state_from(&path, &label);
     }
 
-    fn install_bios(&mut self, bios: Bios) {
+    /// Replaces the BIOS, keeping any inserted cartridges, and power-cycles.
+    /// The first BIOS of a session also chooses the startup cartridge.
+    fn install_bios(&mut self, bios: Bios, paths: Option<(PathBuf, PathBuf)>, status: &str) {
         let carts = self
             .system
             .as_ref()
@@ -272,9 +433,197 @@ impl DesktopApp {
         }
         self.system = Some(system);
         self.cartridge_tap = CartridgeTap::default();
-        self.running = true;
+        if let Some((internal, external)) = paths {
+            let paths = Some((absolute(&internal), absolute(&external)));
+            if self.settings.bios != paths {
+                self.settings.bios = paths;
+                self.save_settings();
+            }
+        }
+        self.status = status.to_owned();
+        if self.startup_pending {
+            self.begin_startup();
+        } else {
+            self.boot();
+            self.running = true;
+        }
+    }
+
+    /// Power-cycles the machine and arms auto-launch for a slot 1 cartridge.
+    fn boot(&mut self) {
+        let Some(system) = &mut self.system else {
+            return;
+        };
+        system.power_on();
+        self.cartridge_tap.cancel(&mut system.bus.input);
+        self.auto_launch =
+            (self.settings.auto_launch && system.bus.carts[0].is_some()).then(AutoLaunch::new);
         self.next_frame_at = Instant::now();
-        self.status = "BIOS loaded; machine reset".to_owned();
+    }
+
+    /// Inserts the command-line or remembered cartridge, or asks for one.
+    fn begin_startup(&mut self) {
+        self.startup_pending = false;
+        if let Some(path) = self.command_line_cart.take() {
+            match Cart::load(&path) {
+                Ok(cart) => {
+                    self.put_cart(0, cart, &path);
+                    self.boot();
+                    self.running = true;
+                    self.status = format!("Loaded {} from the command line", path.display());
+                }
+                Err(error) => self
+                    .open_cart_prompt(Some(format!("Could not load {}: {error}", path.display()))),
+            }
+            return;
+        }
+        match self.settings.cart.clone() {
+            Some(remembered) if self.settings.auto_load => match remembered.load_verified() {
+                Ok(cart) => {
+                    let title = cart.title().to_owned();
+                    self.put_cart(0, cart, &remembered.path);
+                    self.boot();
+                    self.running = true;
+                    self.status = format!(
+                        "Loaded the last cartridge, {title} ({})",
+                        remembered.file_name()
+                    );
+                }
+                Err(message) => self.open_cart_prompt(Some(message)),
+            },
+            _ => self.open_cart_prompt(None),
+        }
+    }
+
+    /// Holds the BIOS until the prompt is answered.
+    fn open_cart_prompt(&mut self, message: Option<String>) {
+        self.running = false;
+        self.status = message
+            .clone()
+            .unwrap_or_else(|| "Choose a cartridge to start".to_owned());
+        self.cart_prompt = Some(CartPrompt { message });
+    }
+
+    fn put_cart(&mut self, slot: usize, cart: Cart, path: &Path) {
+        if let Some(system) = &mut self.system {
+            self.slot_files[slot] = Some((cart.file_crc, absolute(path)));
+            system.insert_cart(slot, cart);
+            self.slot_warning = None;
+        }
+    }
+
+    /// Loads a cartridge file into `slot` and power-cycles. Slot 1 cartridges
+    /// become the startup cartridge; both slots update the recent list.
+    fn insert_cart_file(&mut self, slot: usize, path: &Path) -> Result<(), String> {
+        if self.system.is_none() {
+            return Err("Load a BIOS before inserting a cartridge".to_owned());
+        }
+        let cart = Cart::load(path)
+            .map_err(|error| format!("Could not load {}: {error}", path.display()))?;
+        let remembered = RememberedCart::new(path, cart.file_crc);
+        let title = cart.title().to_owned();
+        self.put_cart(slot, cart, path);
+        if slot == 0 {
+            self.settings.remember_cart(remembered);
+        } else {
+            self.settings.add_recent(remembered);
+        }
+        self.save_settings();
+        self.boot();
+        self.running = true;
+        self.status = match (slot, self.auto_launch.is_some()) {
+            (0, true) => {
+                format!("Loaded {title} into slot 1; it will be launched from the BIOS menu")
+            }
+            (0, false) => format!(
+                "Loaded {title} into slot 1; wait for the BIOS menu, then select Launch cart"
+            ),
+            _ => format!("Loaded {title} into slot {}", slot + 1),
+        };
+        Ok(())
+    }
+
+    fn pick_cart_file(slot: usize) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title(format!("Select a Game.com cartridge for slot {}", slot + 1))
+            .add_filter("Game.com cartridge", &["tgc"])
+            .pick_file()
+    }
+
+    fn insert_cart_dialog(&mut self, slot: usize) {
+        if let Some(path) = Self::pick_cart_file(slot)
+            && let Err(error) = self.insert_cart_file(slot, &path)
+        {
+            self.status = error;
+        }
+    }
+
+    fn eject_cart(&mut self, slot: usize) {
+        let Some(system) = &mut self.system else {
+            return;
+        };
+        if system.eject_cart(slot).is_none() {
+            return;
+        }
+        self.slot_files[slot] = None;
+        self.slot_warning = None;
+        self.boot();
+        self.status = format!("Cartridge ejected from slot {}", slot + 1);
+    }
+
+    /// Inserts a cartridge chosen in the prompt, a recent list or by
+    /// drag-and-drop into slot 1, closing the prompt on success.
+    fn choose_startup_cart(&mut self, path: &Path) {
+        match self.insert_cart_file(0, path) {
+            Ok(()) => self.cart_prompt = None,
+            Err(error) => {
+                if let Some(prompt) = &mut self.cart_prompt {
+                    prompt.message = Some(error.clone());
+                }
+                self.status = error;
+            }
+        }
+    }
+
+    fn resolve_cart_prompt(&mut self, choice: PromptChoice) {
+        match choice {
+            PromptChoice::Choose => {
+                if let Some(path) = Self::pick_cart_file(0) {
+                    self.choose_startup_cart(&path);
+                }
+            }
+            PromptChoice::Recent(index) => {
+                if let Some(cart) = self.settings.recent.get(index) {
+                    let path = cart.path.clone();
+                    self.choose_startup_cart(&path);
+                }
+            }
+            PromptChoice::WithoutCart | PromptChoice::Cancel => {
+                let forget = matches!(choice, PromptChoice::WithoutCart);
+                if forget && self.settings.cart.take().is_some() {
+                    self.save_settings();
+                }
+                self.cart_prompt = None;
+                self.boot();
+                self.running = true;
+                self.status = if forget {
+                    "Started without a cartridge".to_owned()
+                } else {
+                    "Cartridge prompt cancelled; started without a cartridge".to_owned()
+                };
+            }
+        }
+    }
+
+    fn save_settings(&mut self) {
+        if let Ok(path) = &self.settings_path {
+            self.settings_error = self.settings.save(path).err().map(|error| {
+                format!(
+                    "Could not save desktop settings to {}: {error}; cartridge choices last only for this session.",
+                    path.display()
+                )
+            });
+        }
     }
 
     fn load_bios_dialog(&mut self) {
@@ -293,43 +642,17 @@ impl DesktopApp {
             return;
         };
         match Bios::load(&internal, &kernel) {
-            Ok(bios) => self.install_bios(bios),
+            Ok(bios) => {
+                self.install_bios(bios, Some((internal, kernel)), "BIOS loaded; machine reset")
+            }
             Err(error) => self.status = format!("Could not load BIOS: {error}"),
         }
     }
 
     fn load_bios_from_env(&mut self) {
         match load_bios_from_env() {
-            Ok(bios) => self.install_bios(bios),
+            Ok((bios, paths)) => self.install_bios(bios, Some(paths), "BIOS loaded; machine reset"),
             Err(error) => self.status = error,
-        }
-    }
-
-    fn load_cart_dialog(&mut self) {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Select a Game.com cartridge")
-            .add_filter("Game.com cartridge", &["tgc"])
-            .pick_file()
-        else {
-            return;
-        };
-        match Cart::load(&path) {
-            Ok(cart) => {
-                if let Some(system) = &mut self.system {
-                    system.insert_cart(0, cart);
-                    system.power_on();
-                    self.cartridge_tap.cancel(&mut system.bus.input);
-                    self.running = true;
-                    self.next_frame_at = Instant::now();
-                    self.status = format!(
-                        "Loaded {}; wait for the BIOS menu, then select Launch cart",
-                        path.display()
-                    );
-                } else {
-                    self.status = "Load a BIOS before inserting a cartridge".to_owned();
-                }
-            }
-            Err(error) => self.status = format!("Could not load {}: {error}", path.display()),
         }
     }
 
@@ -537,12 +860,76 @@ impl DesktopApp {
     }
 }
 
-fn load_bios_from_env() -> Result<Bios, String> {
+fn load_bios_from_env() -> Result<(Bios, (PathBuf, PathBuf)), String> {
     let Some(path) = std::env::var_os("GC_ROM_DIR").map(PathBuf::from) else {
         return Err("Set GC_ROM_DIR or load BIOS files to start".to_owned());
     };
-    Bios::find_in_dir(&path)
+    Bios::find_paths_in_dir(&path)
+        .and_then(|(internal, external)| {
+            Bios::load(&internal, &external).map(|bios| (bios, (internal, external)))
+        })
         .map_err(|error| format!("Could not load BIOS from {}: {error}", path.display()))
+}
+
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
+}
+
+/// Describes how a save state's cartridge slots differ from the inserted ones.
+fn slot_layout_warning(
+    state: &[Option<savestate::CartId>; 2],
+    current: &[Option<savestate::CartId>; 2],
+) -> Option<String> {
+    let describe = |cart: &Option<savestate::CartId>| match cart {
+        Some(cart) => format!("CRC32 {:08X}", cart.crc),
+        None => "Empty".to_owned(),
+    };
+    let differences: Vec<String> = (0..2)
+        .filter(|&slot| state[slot] != current[slot])
+        .map(|slot| {
+            format!(
+                "slot {} needs {} but has {}",
+                slot + 1,
+                describe(&state[slot]),
+                describe(&current[slot])
+            )
+        })
+        .collect();
+    (!differences.is_empty()).then(|| {
+        format!(
+            "The save state's cartridge layout does not match: {}.",
+            differences.join("; ")
+        )
+    })
+}
+
+fn format_size(bytes: usize) -> String {
+    if bytes >= 1 << 20 {
+        format!("{} MiB", bytes as f64 / (1 << 20) as f64)
+    } else {
+        format!("{} KiB", bytes / 1024)
+    }
+}
+
+/// Parses `[--cart] CARTRIDGE`; `Ok(None)` when no cartridge is given.
+fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<Option<PathBuf>, String> {
+    let mut cart = None;
+    while let Some(arg) = args.next() {
+        let path = match arg.to_str() {
+            Some("-h" | "--help") => return Err(USAGE.to_owned()),
+            Some("--cart") => args
+                .next()
+                .ok_or_else(|| format!("--cart needs a file\n{USAGE}"))?,
+            Some(flag) if flag.starts_with('-') => {
+                return Err(format!("unknown option {flag}\n{USAGE}"));
+            }
+            _ => arg,
+        };
+        if cart.replace(PathBuf::from(path)).is_some() {
+            return Err(format!("only one cartridge can be given\n{USAGE}"));
+        }
+    }
+    Ok(cart)
 }
 
 /// Folder name for a machine's state slots, e.g. `LIGHTS OUT-496EFA62`.
@@ -585,6 +972,17 @@ impl DesktopApp {
         let mut toggle_requested = false;
         let mut step_requested = false;
         let mut reset_requested = false;
+        let mut cart_action = None;
+        let dropped = ctx.input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .find_map(|file| file.path.clone())
+        });
+        if let Some(path) = dropped {
+            self.choose_startup_cart(&path);
+        }
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui
@@ -612,9 +1010,76 @@ impl DesktopApp {
                 if ui.button("GC_ROM_DIR").clicked() {
                     self.load_bios_from_env();
                 }
-                if ui.button("Load cart…").clicked() {
-                    self.load_cart_dialog();
-                }
+                ui.menu_button("Cartridge", |ui| {
+                    for slot in 0..2 {
+                        if ui
+                            .add_enabled(
+                                self.system.is_some(),
+                                egui::Button::new(format!("Insert into slot {}…", slot + 1)),
+                            )
+                            .clicked()
+                        {
+                            cart_action = Some(CartAction::Insert(slot));
+                            ui.close_menu();
+                        }
+                    }
+                    ui.menu_button("Recent cartridges", |ui| {
+                        if self.settings.recent.is_empty() {
+                            ui.label("No recent cartridges");
+                        }
+                        for (index, cart) in self.settings.recent.iter().enumerate() {
+                            if ui
+                                .add_enabled(self.system.is_some(), egui::Button::new(cart.file_name()))
+                                .on_hover_text(format!(
+                                    "Insert into slot 1\n{}\nCRC32 {:08X}",
+                                    cart.path.display(),
+                                    cart.crc
+                                ))
+                                .clicked()
+                            {
+                                cart_action = Some(CartAction::InsertRecent(index));
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    ui.separator();
+                    for slot in 0..2 {
+                        let inserted = self
+                            .system
+                            .as_ref()
+                            .is_some_and(|system| system.bus.carts[slot].is_some());
+                        if ui
+                            .add_enabled(inserted, egui::Button::new(format!("Eject slot {}", slot + 1)))
+                            .clicked()
+                        {
+                            cart_action = Some(CartAction::Eject(slot));
+                            ui.close_menu();
+                        }
+                    }
+                    ui.separator();
+                    let mut changed = ui
+                        .checkbox(
+                            &mut self.settings.auto_load,
+                            "Auto-load last cartridge at startup",
+                        )
+                        .on_hover_text("When off, a cartridge prompt is shown at startup")
+                        .changed();
+                    if ui
+                        .checkbox(&mut self.settings.auto_launch, "Auto-launch cartridge")
+                        .on_hover_text(
+                            "After inserting a slot 1 cartridge, select it on the BIOS menu automatically",
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                        if !self.settings.auto_launch {
+                            self.auto_launch = None;
+                        }
+                    }
+                    if changed {
+                        self.save_settings();
+                    }
+                });
                 let cart_loaded = self
                     .system
                     .as_ref()
@@ -622,20 +1087,14 @@ impl DesktopApp {
                 if ui
                     .add_enabled(cart_loaded, egui::Button::new("Launch cart"))
                     .on_hover_text("On the BIOS main menu, hold the Cartridge icon for one second")
+                    .on_disabled_hover_text("Insert a cartridge into slot 1 to launch it")
                     .clicked()
                 {
+                    self.auto_launch = None;
                     self.cartridge_tap.start();
                     self.running = true;
                     self.next_frame_at = Instant::now();
                     self.status = "Selecting Cartridge on the BIOS menu".to_owned();
-                }
-                if ui.button("Eject cart").clicked()
-                    && let Some(system) = &mut self.system
-                {
-                    let _ = system.eject_cart(0);
-                    system.power_on();
-                    self.cartridge_tap.cancel(&mut system.bus.input);
-                    self.status = "Cartridge ejected".to_owned();
                 }
                 ui.menu_button(format!("States (slot {})", self.state_slot), |ui| {
                     for slot in 1..=STATE_SLOTS {
@@ -673,6 +1132,9 @@ impl DesktopApp {
         });
         if self.controls_open {
             self.show_controls(ctx);
+        }
+        if let Some(action) = cart_action.take() {
+            self.apply_cart_action(action);
         }
 
         let mut add_breakpoint = false;
@@ -762,6 +1224,7 @@ impl DesktopApp {
 
         let keyboard_enabled = !controls_were_open
             && !self.controls_open
+            && self.cart_prompt.is_none()
             && !keyboard_was_focused
             && !ctx.wants_keyboard_input();
         let (buttons, toggle_key, step_key, reset_key, save_key, load_key) = ctx.input(|input| {
@@ -787,7 +1250,7 @@ impl DesktopApp {
         if let Some(system) = &mut self.system {
             system.bus.input.buttons = buttons;
         }
-        if controls_were_open || self.controls_open {
+        if controls_were_open || self.controls_open || self.cart_prompt.is_some() {
             if let Some(system) = &mut self.system {
                 system.bus.input.stylus = None;
             }
@@ -810,6 +1273,7 @@ impl DesktopApp {
         {
             system.reset();
             self.cartridge_tap.cancel(&mut system.bus.input);
+            self.auto_launch = None;
             self.status = "Machine reset".to_owned();
         }
 
@@ -831,11 +1295,36 @@ impl DesktopApp {
                 let reason = system.run_frame();
                 self.emu_fps
                     .record(system.frame.saturating_sub(previous_frame) as u32);
-                if system.frame != previous_frame
-                    && self.cartridge_tap.frame_completed(&mut system.bus.input)
-                {
-                    self.status =
-                        "Cartridge selection sent; if still in the BIOS menu, try again".to_owned();
+                if system.frame != previous_frame {
+                    if self.cartridge_tap.frame_completed(&mut system.bus.input)
+                        && self.auto_launch.is_none()
+                    {
+                        self.status =
+                            "Cartridge selection sent; if still in the BIOS menu, try again"
+                                .to_owned();
+                    }
+                    let event = self
+                        .auto_launch
+                        .as_mut()
+                        .and_then(|auto| auto.frame_completed(system, &mut self.cartridge_tap));
+                    match event {
+                        Some(AutoLaunchEvent::Attempt(attempt)) => {
+                            self.status = format!(
+                                "Auto-launching the cartridge from the BIOS menu (attempt {attempt} of {AUTO_LAUNCH_ATTEMPTS})"
+                            );
+                        }
+                        Some(AutoLaunchEvent::Launched) => {
+                            self.auto_launch = None;
+                            self.status = "Cartridge launched".to_owned();
+                        }
+                        Some(AutoLaunchEvent::GaveUp) => {
+                            self.auto_launch = None;
+                            self.status =
+                                "Auto-launch did not start the cartridge; select Launch cart on the BIOS menu"
+                                    .to_owned();
+                        }
+                        None => {}
+                    }
                 }
                 match reason {
                     StopReason::Done => {}
@@ -858,6 +1347,20 @@ impl DesktopApp {
         self.ui_fps.record(1);
         self.ui_fps.update(now);
         self.emu_fps.update(now);
+
+        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+            ui.label(&self.status);
+            for error in [&self.bindings_error, &self.settings_error]
+                .into_iter()
+                .flatten()
+            {
+                ui.colored_label(egui::Color32::LIGHT_RED, error);
+            }
+        });
+        if let Some(action) = self.show_cartridge_panel(ctx) {
+            self.apply_cart_action(action);
+            ctx.request_repaint();
+        }
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.vertical_centered(|ui| {
@@ -888,18 +1391,170 @@ impl DesktopApp {
                 }
             });
         });
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.label(&self.status);
-            if let Some(error) = &self.bindings_error {
-                ui.colored_label(egui::Color32::LIGHT_RED, error);
-            }
-        });
+        if let Some(choice) = self.show_cart_prompt(ctx) {
+            self.resolve_cart_prompt(choice);
+            ctx.request_repaint();
+        }
         if self.running {
             ctx.request_repaint_after(self.next_frame_at.saturating_duration_since(Instant::now()));
         } else if self.emu_fps.fps > 0.0 {
             // Keep repainting until the paused readout has decayed to zero.
             ctx.request_repaint_after(FPS_WINDOW);
         }
+    }
+}
+
+impl DesktopApp {
+    fn apply_cart_action(&mut self, action: CartAction) {
+        match action {
+            CartAction::Insert(slot) => self.insert_cart_dialog(slot),
+            CartAction::InsertRecent(index) => {
+                if let Some(cart) = self.settings.recent.get(index) {
+                    let path = cart.path.clone();
+                    if let Err(error) = self.insert_cart_file(0, &path) {
+                        self.status = error;
+                    }
+                }
+            }
+            CartAction::Eject(slot) => self.eject_cart(slot),
+        }
+    }
+
+    /// Always-visible summary of both cartridge slots, read from the running machine.
+    fn show_cartridge_panel(&mut self, ctx: &egui::Context) -> Option<CartAction> {
+        let mut action = None;
+        egui::TopBottomPanel::bottom("cartridges").show(ctx, |ui| {
+            egui::Grid::new("cartridge_slots")
+                .num_columns(7)
+                .spacing([12.0, 2.0])
+                .show(ui, |ui| {
+                    for slot in 0..2 {
+                        let cart = self
+                            .system
+                            .as_ref()
+                            .and_then(|system| system.bus.carts[slot].as_ref());
+                        let name = format!("Slot {}", slot + 1);
+                        if slot == 0 {
+                            ui.strong(name).on_hover_text(
+                                "The BIOS Cartridge icon and Launch cart start this slot",
+                            );
+                        } else {
+                            ui.label(name);
+                        }
+                        match cart {
+                            Some(cart) => {
+                                ui.label(cart.title());
+                                let file = self.slot_files[slot]
+                                    .as_ref()
+                                    .filter(|(crc, _)| *crc == cart.file_crc)
+                                    .map(|(_, path)| path);
+                                match file {
+                                    Some(path) => {
+                                        ui.label(
+                                            path.file_name().map_or_else(String::new, |name| {
+                                                name.to_string_lossy().into_owned()
+                                            }),
+                                        )
+                                        .on_hover_text(path.display().to_string());
+                                    }
+                                    None => {
+                                        ui.weak("(unknown file)");
+                                    }
+                                }
+                                ui.label(format_size(cart.file_size));
+                                ui.monospace(format!("CRC32 {:08X}", cart.file_crc));
+                            }
+                            None => {
+                                ui.weak("Empty");
+                                ui.label("");
+                                ui.label("");
+                                ui.label("");
+                            }
+                        }
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(self.system.is_some(), egui::Button::new("Insert…"))
+                                .on_hover_text(format!("Insert a cartridge into slot {}", slot + 1))
+                                .clicked()
+                            {
+                                action = Some(CartAction::Insert(slot));
+                            }
+                            if ui
+                                .add_enabled(cart.is_some(), egui::Button::new("Eject"))
+                                .on_hover_text(format!("Eject slot {}", slot + 1))
+                                .clicked()
+                            {
+                                action = Some(CartAction::Eject(slot));
+                            }
+                        });
+                        if slot == 0 {
+                            ui.weak("BIOS launches this slot");
+                        } else {
+                            ui.label("");
+                        }
+                        ui.end_row();
+                    }
+                });
+            if let Some(warning) = &self.slot_warning {
+                ui.colored_label(egui::Color32::YELLOW, warning);
+            }
+        });
+        action
+    }
+
+    fn show_cart_prompt(&self, ctx: &egui::Context) -> Option<PromptChoice> {
+        let prompt = self.cart_prompt.as_ref()?;
+        let mut choice = None;
+        let response = egui::Modal::new(egui::Id::new("cartridge_prompt")).show(ctx, |ui| {
+            ui.set_max_width(460.0);
+            ui.heading("Choose a cartridge");
+            if let Some(message) = &prompt.message {
+                ui.colored_label(egui::Color32::YELLOW, message);
+            }
+            ui.label("The cartridge is inserted into slot 1 before the BIOS starts.");
+            if ui.button("Choose cartridge…").clicked() {
+                choice = Some(PromptChoice::Choose);
+            }
+            if !self.settings.recent.is_empty() {
+                ui.separator();
+                ui.label("Recent cartridges");
+                egui::ScrollArea::vertical()
+                    .max_height(200.0)
+                    .show(ui, |ui| {
+                        for (index, cart) in self.settings.recent.iter().enumerate() {
+                            if ui
+                                .button(cart.file_name())
+                                .on_hover_text(format!(
+                                    "{}\nCRC32 {:08X}",
+                                    cart.path.display(),
+                                    cart.crc
+                                ))
+                                .clicked()
+                            {
+                                choice = Some(PromptChoice::Recent(index));
+                            }
+                        }
+                    });
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui
+                    .button("Start without cartridge")
+                    .on_hover_text("Boot the BIOS only and forget the startup cartridge")
+                    .clicked()
+                {
+                    choice = Some(PromptChoice::WithoutCart);
+                }
+                if ui
+                    .button("Cancel")
+                    .on_hover_text("Boot the BIOS without a cartridge this time")
+                    .clicked()
+                {
+                    choice = Some(PromptChoice::Cancel);
+                }
+            });
+        });
+        choice.or_else(|| response.should_close().then_some(PromptChoice::Cancel))
     }
 }
 
@@ -910,14 +1565,23 @@ impl eframe::App for DesktopApp {
 }
 
 fn main() -> eframe::Result<()> {
+    let command_line_cart = match parse_args(std::env::args_os().skip(1)) {
+        Ok(cart) => cart,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(if message == USAGE { 0 } else { 2 });
+        }
+    };
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 720.0]),
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1100.0, 720.0])
+            .with_drag_and_drop(true),
         ..Default::default()
     };
     eframe::run_native(
         "Game.com Emulator",
         options,
-        Box::new(|cc| Ok(Box::new(DesktopApp::new(cc)))),
+        Box::new(|cc| Ok(Box::new(DesktopApp::new(cc, command_line_cart)))),
     )
 }
 
@@ -1024,6 +1688,442 @@ mod tests {
         app.system.as_ref().unwrap().bus.input.buttons
     }
 
+    fn zero_bios() -> Bios {
+        Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap()
+    }
+
+    /// Writes a 32 KiB cartridge with header title `title`; returns its path and CRC32.
+    fn write_cart(dir: &Path, file: &str, title: &[u8; 9], fill: u8) -> (PathBuf, u32) {
+        let mut rom = vec![fill; 0x8000];
+        rom[5..14].copy_from_slice(gc_core::cart::HEADER_MAGIC);
+        rom[0x11..0x1A].copy_from_slice(title);
+        fs::create_dir_all(dir).unwrap();
+        let path = dir.join(file);
+        fs::write(&path, &rom).unwrap();
+        (path, Cart::from_bytes(&rom).unwrap().file_crc)
+    }
+
+    /// A new session whose BIOS becomes available, as at startup.
+    fn launch(dir: &Path, command_line_cart: Option<PathBuf>) -> DesktopApp {
+        let mut app = DesktopApp::with_settings(None, String::new(), Ok(dir.join("controls.txt")));
+        assert!(app.startup_pending);
+        app.command_line_cart = command_line_cart;
+        app.install_bios(zero_bios(), None, "Test BIOS");
+        assert!(!app.startup_pending);
+        app
+    }
+
+    fn slot_crc(app: &DesktopApp, slot: usize) -> Option<u32> {
+        app.system.as_ref().unwrap().bus.carts[slot]
+            .as_ref()
+            .map(|cart| cart.file_crc)
+    }
+
+    fn prompt_message(app: &DesktopApp) -> Option<&str> {
+        app.cart_prompt
+            .as_ref()
+            .expect("the cartridge prompt should be open")
+            .message
+            .as_deref()
+    }
+
+    fn visible_text_positions(output: &egui::FullOutput, text: &str) -> Vec<egui::Pos2> {
+        let mut positions: Vec<egui::Pos2> = output
+            .shapes
+            .iter()
+            .filter_map(|shape| {
+                let position = text_rect(&shape.shape, text)?.center();
+                shape.clip_rect.contains(position).then_some(position)
+            })
+            .collect();
+        positions.sort_by(|a, b| a.y.total_cmp(&b.y));
+        positions
+    }
+
+    fn click_at(ctx: &egui::Context, app: &mut DesktopApp, pos: egui::Pos2) -> egui::FullOutput {
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = ui_frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(pos), pointer(true)],
+        );
+        ui_frame(ctx, app, vec![pointer(false)])
+    }
+
+    fn drop_file(ctx: &egui::Context, app: &mut DesktopApp, path: PathBuf) -> egui::FullOutput {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                Vec2::new(1100.0, 720.0),
+            )),
+            dropped_files: vec![egui::DroppedFile {
+                path: Some(path),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| app.update_ui(ctx))
+    }
+
+    #[test]
+    fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
+        let directory = test_directory("startup");
+        let roms = directory.join("roms");
+        let (game, crc) = write_cart(&roms, "game one.tgc", b"GAME ONE ", 0x11);
+        let settings_file = directory.join(settings::FILE_NAME);
+
+        // First launch: nothing is remembered, so the BIOS waits for a choice.
+        let mut app = launch(&directory, None);
+        assert_eq!(prompt_message(&app), None);
+        assert!(!app.running);
+        let ctx = egui::Context::default();
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        for text in ["Choose cartridge…", "Start without cartridge", "Cancel"] {
+            assert!(
+                visible_text_position(&output, text).is_some(),
+                "{text:?} should be offered"
+            );
+        }
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
+        assert!(
+            !app.running,
+            "shortcuts must not start the BIOS behind the prompt"
+        );
+
+        // Dropping a cartridge answers the prompt and remembers it.
+        let _ = drop_file(&ctx, &mut app, game.clone());
+        assert!(app.cart_prompt.is_none(), "{}", app.status);
+        assert!(app.running);
+        assert_eq!(slot_crc(&app, 0), Some(crc));
+        let remembered = RememberedCart::new(&game, crc);
+        assert_eq!(app.settings.cart.as_ref(), Some(&remembered));
+        assert_eq!(app.settings.recent, std::slice::from_ref(&remembered));
+        assert_eq!(
+            DesktopSettings::load(&settings_file).unwrap().cart,
+            Some(remembered.clone())
+        );
+
+        // Ejecting does not forget the startup cartridge.
+        app.eject_cart(0);
+        assert_eq!(slot_crc(&app, 0), None);
+        assert_eq!(app.settings.cart.as_ref(), Some(&remembered));
+
+        // Later launches insert it automatically.
+        let app = launch(&directory, None);
+        assert!(app.cart_prompt.is_none(), "{}", app.status);
+        assert!(app.running);
+        assert_eq!(slot_crc(&app, 0), Some(crc));
+        assert!(app.status.contains("GAME ONE"), "{}", app.status);
+        assert_eq!(
+            app.slot_files[0].as_ref().map(|(_, path)| path.clone()),
+            Some(remembered.path.clone())
+        );
+
+        // A command-line cartridge skips the auto-load and is not remembered.
+        let (other, other_crc) = write_cart(&roms, "other.tgc", b"OTHER    ", 0x33);
+        let app = launch(&directory, Some(other.clone()));
+        assert!(app.cart_prompt.is_none(), "{}", app.status);
+        assert_eq!(slot_crc(&app, 0), Some(other_crc));
+        assert_eq!(app.settings.cart.as_ref(), Some(&remembered));
+
+        // A changed file falls back to the prompt, which lists it as recent.
+        let (_, changed_crc) = write_cart(&roms, "game one.tgc", b"GAME ONE ", 0x22);
+        let mut app = launch(&directory, None);
+        assert!(
+            prompt_message(&app).is_some_and(|message| message.contains("has changed")),
+            "{:?}",
+            prompt_message(&app)
+        );
+        assert!(!app.running);
+        assert_eq!(slot_crc(&app, 0), None);
+        let ctx = egui::Context::default();
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, prompt_message(&app).unwrap()).is_some());
+        let _ = click_text(&ctx, &mut app, &output, "game one.tgc");
+        assert!(app.cart_prompt.is_none(), "{}", app.status);
+        assert_eq!(slot_crc(&app, 0), Some(changed_crc));
+        assert_eq!(
+            app.settings.cart.as_ref().map(|cart| cart.crc),
+            Some(changed_crc)
+        );
+
+        // A missing file also falls back; "Start without cartridge" forgets it.
+        fs::remove_file(&game).unwrap();
+        let mut app = launch(&directory, None);
+        assert!(
+            prompt_message(&app).is_some_and(|message| message.contains("was not found")),
+            "{:?}",
+            prompt_message(&app)
+        );
+        let ctx = egui::Context::default();
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        let _ = click_text(&ctx, &mut app, &output, "Start without cartridge");
+        assert!(app.cart_prompt.is_none());
+        assert!(app.running);
+        assert_eq!(slot_crc(&app, 0), None);
+        assert_eq!(app.settings.cart, None);
+        let saved = DesktopSettings::load(&settings_file).unwrap();
+        assert_eq!(saved.cart, None);
+        assert_eq!(saved.recent.len(), 1, "the recent list is kept");
+
+        // Nothing is remembered now, so the next launch asks again; Cancel boots
+        // the BIOS without changing the settings.
+        let mut app = launch(&directory, None);
+        assert_eq!(prompt_message(&app), None);
+        let ctx = egui::Context::default();
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        let _ = click_text(&ctx, &mut app, &output, "Cancel");
+        assert!(app.cart_prompt.is_none());
+        assert!(app.running);
+        assert_eq!(DesktopSettings::load(&settings_file).unwrap(), saved);
+
+        // With auto-load off, a remembered cartridge is offered but not inserted.
+        app.insert_cart_file(0, &other).unwrap();
+        app.settings.auto_load = false;
+        app.save_settings();
+        let app = launch(&directory, None);
+        assert_eq!(prompt_message(&app), None);
+        assert_eq!(slot_crc(&app, 0), None);
+        assert_eq!(app.settings.recent[0].crc, other_crc);
+
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn remembered_bios_paths_are_saved_and_reloaded() {
+        let directory = test_directory("bios");
+        fs::create_dir_all(&directory).unwrap();
+        let internal = directory.join("internal.bin");
+        let external = directory.join("external.bin");
+        fs::write(&internal, [0u8; INTERNAL_SIZE]).unwrap();
+        fs::write(&external, [0u8; KERNEL_SIZE]).unwrap();
+        let mut app = launch(&directory, None);
+        app.install_bios(
+            zero_bios(),
+            Some((internal.clone(), external.clone())),
+            "BIOS loaded",
+        );
+        let mut app =
+            DesktopApp::with_settings(None, String::new(), Ok(directory.join("controls.txt")));
+        assert_eq!(app.settings.bios, Some((internal, external)));
+        if std::env::var_os("GC_ROM_DIR").is_none() {
+            app.load_startup_bios();
+            assert!(app.system.is_some(), "{}", app.status);
+            assert!(
+                app.cart_prompt.is_some(),
+                "the startup prompt follows the BIOS"
+            );
+        }
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn cartridge_panel_tracks_both_slots_and_state_loads() {
+        let directory = test_directory("panel");
+        let mut app = test_app(directory.join("controls.txt"));
+        let ctx = egui::Context::default();
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert_eq!(visible_text_positions(&output, "Empty").len(), 2);
+        assert!(visible_text_position(&output, "BIOS launches this slot").is_some());
+
+        // Launch is disabled while slot 1 is empty.
+        let _ = click_text(&ctx, &mut app, &output, "Launch cart");
+        assert!(!app.cartridge_tap.active());
+
+        let (alpha, alpha_crc) = write_cart(&directory, "alpha.tgc", b"ALPHA    ", 0x11);
+        let (beta, beta_crc) = write_cart(&directory, "beta.tgc", b"BETA     ", 0x22);
+        app.insert_cart_file(1, &beta).unwrap();
+        app.running = false;
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        let beta_crc_text = format!("CRC32 {beta_crc:08X}");
+        for text in ["BETA", "beta.tgc", "32 KiB", beta_crc_text.as_str()] {
+            assert!(
+                visible_text_position(&output, text).is_some(),
+                "{text:?} should be shown for slot 2"
+            );
+        }
+        assert_eq!(visible_text_positions(&output, "Empty").len(), 1);
+        assert_eq!(
+            app.settings.cart, None,
+            "slot 2 is not the startup cartridge"
+        );
+        assert_eq!(app.settings.recent[0].crc, beta_crc);
+
+        app.insert_cart_file(0, &alpha).unwrap();
+        app.running = false;
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, "ALPHA").is_some());
+        assert!(visible_text_position(&output, "alpha.tgc").is_some());
+        assert!(visible_text_positions(&output, "Empty").is_empty());
+        assert_eq!(
+            app.settings.cart.as_ref().map(|cart| cart.crc),
+            Some(alpha_crc)
+        );
+
+        // Save with both slots filled, then eject slot 2 with its own button.
+        let state = directory.join("both.gcs");
+        app.save_state_to(&state, "test state");
+        let ejects = visible_text_positions(&output, "Eject");
+        assert_eq!(ejects.len(), 2);
+        let _ = click_at(&ctx, &mut app, ejects[1]);
+        assert_eq!(slot_crc(&app, 0), Some(alpha_crc));
+        assert_eq!(slot_crc(&app, 1), None);
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert_eq!(visible_text_positions(&output, "Empty").len(), 1);
+        assert!(visible_text_position(&output, "BETA").is_none());
+
+        // The state's layout no longer matches: it is rejected with a warning.
+        app.load_state_from(&state, "test state");
+        assert!(app.status.contains("Could not load"), "{}", app.status);
+        let warning = app.slot_warning.clone().expect("a layout warning");
+        assert!(
+            warning.contains(&format!("slot 2 needs CRC32 {beta_crc:08X} but has Empty")),
+            "{warning}"
+        );
+        let _ = ui_frame(&ctx, &mut app, vec![]);
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, &warning).is_some());
+
+        // Reinserting the cartridge makes the state load and clears the warning.
+        app.insert_cart_file(1, &beta).unwrap();
+        app.running = false;
+        app.load_state_from(&state, "test state");
+        assert!(app.status.starts_with("Loaded"), "{}", app.status);
+        assert_eq!(app.slot_warning, None);
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, "ALPHA").is_some());
+        assert!(visible_text_position(&output, "BETA").is_some());
+
+        // Reloading the BIOS keeps both cartridges and their files.
+        app.install_bios(zero_bios(), None, "BIOS reloaded");
+        app.running = false;
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, "alpha.tgc").is_some());
+        assert!(visible_text_position(&output, "beta.tgc").is_some());
+
+        // Ejecting slot 1 keeps the startup cartridge.
+        let ejects = visible_text_positions(&output, "Eject");
+        let _ = click_at(&ctx, &mut app, ejects[0]);
+        assert_eq!(slot_crc(&app, 0), None);
+        assert_eq!(slot_crc(&app, 1), Some(beta_crc));
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert_eq!(visible_text_positions(&output, "Empty").len(), 1);
+        assert_eq!(
+            app.settings.cart.as_ref().map(|cart| cart.crc),
+            Some(alpha_crc)
+        );
+
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn auto_launch_taps_after_the_menu_and_retries_until_cartridge_code_runs() {
+        let mut system = System::new(zero_bios());
+        system.insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
+        let mut tap = CartridgeTap::default();
+        let mut input = InputState::default();
+        let mut auto = AutoLaunch::new();
+
+        system.frame = AUTO_LAUNCH_FRAME - 1;
+        assert_eq!(auto.frame_completed(&system, &mut tap), None);
+        assert!(!tap.active());
+        system.frame = AUTO_LAUNCH_FRAME;
+        assert_eq!(
+            auto.frame_completed(&system, &mut tap),
+            Some(AutoLaunchEvent::Attempt(1))
+        );
+        assert!(tap.active());
+        for _ in 0..CARTRIDGE_TAP_FRAMES {
+            system.frame += 1;
+            assert_eq!(auto.frame_completed(&system, &mut tap), None);
+            tap.frame_completed(&mut input);
+        }
+        // Still in the BIOS: wait, then tap again.
+        assert_eq!(auto.frame_completed(&system, &mut tap), None);
+        system.frame =
+            AUTO_LAUNCH_FRAME + u64::from(CARTRIDGE_TAP_FRAMES) + AUTO_LAUNCH_RETRY_FRAMES;
+        assert_eq!(
+            auto.frame_completed(&system, &mut tap),
+            Some(AutoLaunchEvent::Attempt(2))
+        );
+
+        system.cpu.pc = 0x4020;
+        system.bus.banks[1] = gc_core::memory::Bank {
+            source: BankSource::Cart(0),
+            offset: 0,
+        };
+        assert_eq!(
+            auto.frame_completed(&system, &mut tap),
+            Some(AutoLaunchEvent::Launched)
+        );
+
+        let mut system = System::new(zero_bios());
+        let mut tap = CartridgeTap::default();
+        let mut auto = AutoLaunch::new();
+        for attempt in 1..=AUTO_LAUNCH_ATTEMPTS {
+            system.frame = auto.next_attempt_frame;
+            assert_eq!(
+                auto.frame_completed(&system, &mut tap),
+                Some(AutoLaunchEvent::Attempt(attempt))
+            );
+            tap.cancel(&mut input);
+        }
+        system.frame = auto.next_attempt_frame;
+        assert_eq!(
+            auto.frame_completed(&system, &mut tap),
+            Some(AutoLaunchEvent::GaveUp)
+        );
+    }
+
+    #[test]
+    fn auto_launch_setting_arms_on_slot_1_boot_and_reset_cancels_it() {
+        let directory = test_directory("auto-launch");
+        let (game, _) = write_cart(&directory, "game.tgc", b"GAME     ", 0x11);
+        let mut app = test_app(directory.join("controls.txt"));
+        app.insert_cart_file(0, &game).unwrap();
+        assert!(app.auto_launch.is_none());
+
+        app.settings.auto_launch = true;
+        app.insert_cart_file(0, &game).unwrap();
+        assert!(app.auto_launch.is_some());
+        assert!(
+            app.status.contains("launched from the BIOS menu"),
+            "{}",
+            app.status
+        );
+        app.running = false;
+        let ctx = egui::Context::default();
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F2, true)]);
+        assert!(app.auto_launch.is_none());
+
+        app.eject_cart(0);
+        assert!(
+            app.auto_launch.is_none(),
+            "an empty slot 1 cannot be launched"
+        );
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn command_line_accepts_one_cartridge() {
+        let args = |list: &[&str]| parse_args(list.iter().map(OsString::from));
+        assert_eq!(args(&[]), Ok(None));
+        assert_eq!(args(&["game.tgc"]), Ok(Some(PathBuf::from("game.tgc"))));
+        assert_eq!(
+            args(&["--cart", "game.tgc"]),
+            Ok(Some(PathBuf::from("game.tgc")))
+        );
+        assert_eq!(args(&["--help"]), Err(USAGE.to_owned()));
+        assert!(args(&["--cart"]).unwrap_err().contains("needs a file"));
+        assert!(args(&["--fast"]).unwrap_err().contains("unknown option"));
+        assert!(args(&["a.tgc", "b.tgc"]).unwrap_err().contains("only one"));
+    }
+
     #[test]
     fn toolbar_controls_do_not_overlap_the_fps_monitor() {
         let directory = test_directory("toolbar");
@@ -1038,11 +2138,11 @@ mod tests {
                 .find_map(|shape| text_rect(&shape.shape, text))
                 .unwrap_or_else(|| panic!("could not find UI text {text:?}"))
         };
-        let eject = find_rect("Eject cart");
+        let states = find_rect("States (slot 1)");
         let fps = find_rect(&fps_text);
         assert!(
-            !eject.expand(2.0).intersects(fps),
-            "toolbar overlaps FPS monitor: {eject:?} and {fps:?}"
+            !states.expand(2.0).intersects(fps),
+            "toolbar overlaps FPS monitor: {states:?} and {fps:?}"
         );
         assert!(
             fps.right() <= 1100.0,
@@ -1064,9 +2164,8 @@ mod tests {
             "Controls...",
             "Load BIOS…",
             "GC_ROM_DIR",
-            "Load cart…",
+            "Cartridge",
             "Launch cart",
-            "Eject cart",
             "States (slot 1)",
             &fps_text,
         ] {

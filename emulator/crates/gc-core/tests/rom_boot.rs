@@ -60,7 +60,7 @@ fn known_bios_reaches_the_main_menu() {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
     assert_eq!(system.frame, 1200);
-    assert_eq!(crc32(&system.framebuffer[..]), 0xEB1F_2E82);
+    assert_eq!(crc32(&system.framebuffer[..]), 0x5301_BD4E);
 
     let mut restored = System::new(Bios::find_in_dir(&dir).unwrap());
     restored.load_state(&state).unwrap();
@@ -68,6 +68,6 @@ fn known_bios_reaches_the_main_menu() {
         assert_eq!(restored.run_frame(), StopReason::Done);
     }
     assert_eq!(restored.frame, 1200);
-    assert_eq!(crc32(&restored.framebuffer[..]), 0xEB1F_2E82);
+    assert_eq!(crc32(&restored.framebuffer[..]), 0x5301_BD4E);
     assert!(restored.save_state() == system.save_state());
 }

@@ -14,6 +14,10 @@ not a claim of cycle-perfect hardware emulation.
 - The LCD framebuffer uses the observed column-major VRAM layout and palette.
 - DMA is handled when the CPU is halted; timer and clock-timer state advances
   from instruction cycle counts.
+- Programmable timer prescalers use the full table period. MAME halves these
+  periods; its Game.com driver notes that TM1-based seconds counting runs twice
+  as fast as real hardware. Existing version-1 save states are migrated from
+  the old half-period values when loaded.
 
 ## Deliberate compatibility choices and limitations
 

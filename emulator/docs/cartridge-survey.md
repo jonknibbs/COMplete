@@ -1,0 +1,114 @@
+# Game.com cartridge survey
+
+This is a first-pass survey of the distinct cartridge images in `Roms\`, made
+alongside the deeper, game-specific analysis in
+[`lights-out-design.md`](lights-out-design.md). It records image identities and
+repeatable emulator observations. It is not a full reverse engineering of every
+game, a hardware compatibility claim, or a recommendation to patch any ROM.
+
+## Scope and method
+
+The survey covers all 22 `.tgc` cartridges other than Lights Out. BIOS `.bin`
+files are not cartridges and are excluded. `Sonic Jam (USA).tgc` is omitted
+because it is byte-for-byte identical to `Sonic Jam (1998) (71-734).tgc`
+(same size and SHA-256).
+
+Image size, header ID, and CRC32 are from `gc-cli scan`; SHA-256 was calculated
+from each original file. The boot probe used the known-good BIOS images found
+in the ROM directory (internal CRC32 `A0CEC361`, kernel CRC32 `E235A589`) and,
+for each cartridge, ran:
+
+```powershell
+gc-cli --roms ..\Roms run --cart "..\Roms\<cartridge>.tgc" `
+    --frames 2000 --tap 1200:30:40:60
+```
+
+The stylus input is held at screen coordinate `(30, 40)` from relative frame
+1200 for 60 frames. Every run completed with `stopped: Done`. Final CPU cycle
+counts varied slightly because instructions can cross vblank boundaries. The
+framebuffer CRC32 and final PC below are observations of the emulator at the
+end of that run, not descriptions of the displayed scene or proof of
+playability. PCs are not bank-qualified.
+
+## Image identities
+
+| Cartridge | Size | Header ID | CRC32 | SHA-256 |
+|---|---:|---:|---|---|
+| Batman and Robin | 2 MiB | `0A31` | `B336E530` | `30B889C30EDE7F5994D96CF6A4CCCBB5BC2B78864758F0A3ED5147555C768C47` |
+| CastleVania - Symphony of the Night (Prototype) | 2 MiB | `0448` | `EEC4E8E3` | `52ED8D82BC838D5D6AD0616E118996906347E4FFAE0C34C9DE4D813EAD9A8FB7` |
+| Centipede | 256 KiB | `1A21` | `1A041FF0` | `90A493B173FF308672303EAB16734AC0142134E9D317AE777903030E90C9EC71` |
+| Duke Nukem 3D | 2 MiB | `1B2B` | `884568D1` | `FAF6912C5094477FA83A19864F43EB2ACD5929166D8B9267689D6661F5CEB5BD` |
+| Fighters MegaMix | 2 MiB | `0426` | `061E943F` | `517666F1A8B0A02E1F97E9EF1C6ED78875D444327BEF4F22E2464D3E47ED1055` |
+| Frogger | 1 MiB | `1A18` | `10E4C5CD` | `BC0EE809CCC03F4217051BE774723EBD48B11BEBE1AC3DF937C14C717FA71324` |
+| Game.com Internet | 256 KiB | `0313` | `7E721A84` | `B14A3C88296EFD2CE3ED30CA527EF7B3723E901A36632B1B6997C043064A08C6` |
+| Henry | 1 MiB | `0932` | `75D3C8D8` | `36E80CACDCA8BAF3A377AB63F6D2D9BF2A9BBD012065A875A1B1C61DB54FC648` |
+| Indy 500 | 1 MiB | `1152` | `845ED281` | `58CC3A3A4C33FEC49BB9260AE83650A6D22B1004B4767A61307D197F6E423D5A` |
+| Jeopardy! | 1 MiB | `2371` | `8C512912` | `BD0C586BB833FCF689E516F22E3B408E3B510ACC34FDE7D926D6AD7F8E7DD128` |
+| Lost World, The - Jurassic Park | 2 MiB | `0A42` | `B422C5F8` | `8BA2C0395E0905EBEA0D4F5A04532EC53D97EA375EBE7857E733FA087305E171` |
+| Monopoly | 2 MiB | `3105` | `D6A65A07` | `9816AB1E5D06F99C2B027BD3E9991C7CDA8BF2DC3AEAFD0B2C5573EBB76F2AE0` |
+| Mortal Kombat Trilogy | 1792 KiB | `0914` | `72893A77` | `9EEA16B915FEC0C33A51D2CB1A5C4EB8DAC744410067FA7357744DFE9203C5BD` |
+| Quiz Wiz - Cyber Trivia | 1 MiB | `2351` | `0E018F6A` | `A27BE383F58F055EDE7028EE2E385ABD0D3764F4210B5EE57496650F1614B8FF` |
+| Resident Evil 2 | 1792 KiB | `1B3A` | `4F09457D` | `7AA5428B350C52B61D842A9386460CFA90BE9771F0267FDBDEA540A0E7A5B51B` |
+| Scrabble | 2 MiB | `3114` | `4D4AD909` | `3C559B1818D9EA5030C864F813339C59E00F439F54DF1AB6E01EE6E4AFC5C8FF` |
+| Sonic Jam | 2 MiB | `0432` | `8B4A63F9` | `72EC035F7225AD962639DBC07A9AD712D1E94A07C30EA7714FC5D772B3F06ABE` |
+| Tiger Casino | 1792 KiB | `3011` | `BA698142` | `AE604E45CFE8FF7F20F9EB4C3C1DD888BAA7F81AB01EE3263F8A84BF7488CB34` |
+| Tiger Web Link | 256 KiB | `0000` | `4C13E65B` | `50CF190D108197E857AFF4484A43C1DE417B9F3C0CEAFD0210846D46E2A31347` |
+| Wheel of Fortune | 512 KiB | `2343` | `048347A0` | `B5ABF503ACCCE033B84F38DD2D2D6CB363B2AE9F09904C5035C1A3904B7EF4F2` |
+| Wheel of Fortune 2 | 512 KiB | `2344` | `B91E2E32` | `599EE41FEBCBC56BFA62881FD91E494AA1338CD782008E39EB32FE41F3E87A78` |
+| Williams Arcade Classics | 1 MiB | `1A15` | `F894065D` | `53C07D5D086D0A4A435907271880FAE5C718A8BDF8A7B95552C89FBCF49B53F2` |
+
+## Common boot-probe results
+
+Each row is the final state after 2,000 frames with the input and BIOS described
+above. The screen CRC is useful for repeating this exact emulator check; it is
+not a visual comparison against hardware.
+
+| Cartridge | Final PC | Framebuffer CRC32 |
+|---|---:|---|
+| Batman and Robin | `41F9` | `EF5D5D2B` |
+| CastleVania - Symphony of the Night (Prototype) | `6442` | `863E3D8F` |
+| Centipede | `4B80` | `F484414F` |
+| Duke Nukem 3D | `36D2` | `0728841B` |
+| Fighters MegaMix | `5B72` | `8F06E37B` |
+| Frogger | `4BC0` | `E928E9E4` |
+| Game.com Internet | `5C99` | `C186038E` |
+| Henry | `36CF` | `ADBBA7CB` |
+| Indy 500 | `4465` | `8B2BC6B2` |
+| Jeopardy! | `6100` | `46A72C9E` |
+| Lost World, The - Jurassic Park | `470A` | `EA8A00F8` |
+| Monopoly | `4411` | `B25F42E4` |
+| Mortal Kombat Trilogy | `6E62` | `034873DF` |
+| Quiz Wiz - Cyber Trivia | `5FA3` | `A3DFCD0D` |
+| Resident Evil 2 | `62AA` | `6B3DF80A` |
+| Scrabble | `70B8` | `53587F90` |
+| Sonic Jam | `46FF` | `FBB05F43` |
+| Tiger Casino | `5900` | `BAC91390` |
+| Tiger Web Link | `5BF8` | `F181534D` |
+| Wheel of Fortune | `2148` | `BD618768` |
+| Wheel of Fortune 2 | `213E` | `BD618768` |
+| Williams Arcade Classics | `2145` | `61707966` |
+
+The matching Wheel of Fortune framebuffer CRCs at this checkpoint are an
+observation only; they do not establish that the ROMs or their game behavior
+are identical.
+
+## Limits and next analysis
+
+The Lights Out document's addresses, state layout, timer observations, and
+experimental patch are specific to its ROM. Reusing its offsets or timer
+change on another cartridge would be unsafe.
+
+The CPU address alone does not identify a cartridge byte: each 8 KiB MMU
+window can map a different bank, and the cartridge slot also matters. A raw
+disassembly at file offset `0x20` is therefore not a general way to find the
+launch code. The current CLI's trace output does not include pre-instruction
+MMU values or the selected cartridge slot, so a title-specific analysis needs
+bank-qualified tracing before identifying routines or proposing patches.
+Similarly, the fixed boot probe above does not test each game's controls,
+gameplay loop, frame pacing, audio, saves, or endings.
+
+For a full per-game design and patching note, repeat the Lights Out workflow
+for one identified revision at a time: capture its image and BIOS identities,
+record bank-qualified execution and input scenarios, locate the actual
+animation or gameplay update loop, and compare before/after behavior. No
+general refresh-rate patch has been established for these cartridges.

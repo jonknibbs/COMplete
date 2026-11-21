@@ -13,7 +13,7 @@ pub const RAM_SIZE: usize = 0x400;
 pub const VRAM_SIZE: usize = 0x4000;
 pub const EXT_RAM_SIZE: usize = 0x2000;
 
-/// Timer prescaler table from MAME (divided by two on use).
+/// Timer prescaler periods in CPU cycles.
 pub(crate) const TIMER_LIMIT: [u32; 8] = [2, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
 
 /// Where a 8 KiB bank window at 0x2000-0x9FFF currently points.
@@ -275,7 +275,7 @@ impl GameComBus {
                 let i = (addr == regs::TM1C) as usize;
                 let t = &mut self.timers[i];
                 t.enabled = data & 0x80 != 0;
-                t.prescale_max = TIMER_LIMIT[(data & 7) as usize] >> 1;
+                t.prescale_max = TIMER_LIMIT[(data & 7) as usize];
                 t.prescale_count = 0;
                 self.ram[(addr + 1) as usize] = 0;
             }
@@ -317,6 +317,7 @@ impl GameComBus {
                         self.request_irq(Irq::Tim1);
                     }
                 }
+
                 if self.timers[i].prescale_max == 0 {
                     break;
                 }
@@ -496,5 +497,28 @@ impl Bus for GameComBus {
             0xE000..=0xFFFF => self.ext_ram[(addr - 0xE000) as usize] = val,
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bios::{INTERNAL_SIZE, KERNEL_SIZE};
+
+    #[test]
+    fn timer1_uses_full_prescaler_period() {
+        let bios = Bios::from_bytes(&vec![0; INTERNAL_SIZE], &vec![0; KERNEL_SIZE]).unwrap();
+        let mut bus = GameComBus::new(bios);
+        bus.write(regs::TM1D, 1);
+        bus.write(regs::TM1C, 0x81);
+        bus.ram[regs::IE1 as usize] = 0x40;
+        bus.ram[regs::PS1 as usize] = 1;
+
+        bus.tick_timers(1023);
+        assert_eq!(bus.timers[1].prescale_max, 1024);
+        assert_eq!(bus.irq_requests, 0);
+
+        bus.tick_timers(1);
+        assert_ne!(bus.irq_requests & (1 << Irq::Tim1 as u8), 0);
     }
 }

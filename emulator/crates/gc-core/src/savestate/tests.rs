@@ -289,6 +289,20 @@ fn keeps_debugger_settings_and_clears_watch_hit() {
     assert_eq!(b.bus.watch_hit, None);
 }
 
+#[test]
+fn migrates_legacy_half_period_timers() {
+    let mut source = fixture();
+    source.run_frame();
+    source.bus.timers[1].prescale_max = 512;
+    source.bus.timers[1].prescale_count = 100;
+    let legacy_state = source.save_state();
+
+    let mut restored = fixture();
+    restored.load_state(&legacy_state).unwrap();
+    assert_eq!(restored.bus.timers[1].prescale_max, 1024);
+    assert_eq!(restored.bus.timers[1].prescale_count, 200);
+}
+
 fn reseal(mut data: Vec<u8>) -> Vec<u8> {
     let body = data.len() - TRAILER_LEN;
     let crc = crc32(&data[..body]);

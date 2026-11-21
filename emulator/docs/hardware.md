@@ -44,5 +44,6 @@ This touch-grid mapping is still considered tentative.
 
 The core models two programmable timers, the clock timer, interrupt requests,
 and halted-CPU DMA. Timer and clock-timer work advances in CPU-cycle units.
+Programmable timer prescalers use the full period from the prescaler table.
 Sound, serial communication, and other unimplemented hardware behavior should
 not be assumed to produce complete output.

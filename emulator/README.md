@@ -58,20 +58,57 @@ and instruction-level output. Use `gc-cli --help` and
 
 ```powershell
 cargo run -p gc-desktop
+cargo run -p gc-desktop -- --cart "..\Roms\Lights Out (1997) (71-735).tgc"
 ```
 
-The app loads BIOS images from `GC_ROM_DIR` on startup, or lets you choose the
-internal and external BIOS files. It can load/eject a cartridge, display the
-200×160 screen, and provides keyboard/mouse controller input plus a debugger
-with register values, disassembly, stepping, reset, pause/run, and breakpoints.
-The left mouse button held over the screen drives the stylus.
+The app loads BIOS images from `GC_ROM_DIR` on startup, falls back to the
+BIOS files used last time, or lets you choose the internal and external BIOS
+files. It displays the 200×160 screen and provides keyboard/mouse controller
+input plus a debugger with register values, disassembly, stepping, reset,
+pause/run, and breakpoints. The left mouse button held over the screen drives
+the stylus.
 
-To launch a cartridge, load it and wait for the BIOS main menu, then select
-**Launch cart**. This holds the stylus on the Cartridge icon for one emulated
-second; selecting it before the main menu appears will not launch the game.
-Alternatively, press and hold the Cartridge icon with the mouse for about a
-second. A brief click can be missed because the BIOS polls the touch grid
-infrequently; the A key alone is not a reliable way to launch a cartridge.
+### Cartridges
+
+On first launch, once a BIOS is available, the app asks for a cartridge:
+**Choose cartridge…**, one of the recently used cartridges, or **Start without
+cartridge** (BIOS only). Cancelling the prompt also boots the BIOS without a
+cartridge. On later launches the last selected cartridge is inserted and the
+machine boots automatically. If that file is missing, unreadable, or its CRC32
+no longer matches, the app explains why and shows the prompt instead.
+
+A cartridge given on the command line (`gc-desktop FILE` or
+`gc-desktop --cart FILE`) is inserted into slot 1 instead of the remembered
+one and does not replace it.
+
+The **Cartridge** menu inserts a file into slot 1 or slot 2, lists recent
+cartridges, ejects either slot, and has two settings:
+
+- **Auto-load last cartridge at startup** (on by default). When off, the
+  startup prompt is shown every time.
+- **Auto-launch cartridge** (off by default). After a boot with slot 1 filled,
+  the app selects the Cartridge icon once the BIOS menu is reached, retrying a
+  few times until cartridge code runs, so the remembered game starts directly.
+
+Loading a cartridge into slot 1 through the menu, the prompt, or by dropping a
+file on the window makes it the remembered cartridge and adds it to the recent
+list. Slot 2 inserts only update the recent list. Ejecting keeps the remembered
+cartridge; **Start without cartridge** forgets it. Inserting or ejecting a
+cartridge restarts the machine.
+
+The panel above the status bar always shows both slots: header title, file
+name, size, and CRC32, or **Empty**, with per-slot **Insert…** and **Eject**
+buttons. The BIOS launches slot 1. The panel follows cartridge changes, BIOS
+reloads, resets, and save-state loads, and warns when a save state needs a
+different cartridge layout than the one inserted.
+
+To launch a cartridge manually, wait for the BIOS main menu, then select
+**Launch cart** (disabled while slot 1 is empty). This holds the stylus on the
+Cartridge icon for one emulated second; selecting it before the main menu
+appears will not launch the game. Alternatively, press and hold the Cartridge
+icon with the mouse for about a second. A brief click can be missed because
+the BIOS polls the touch grid infrequently; the A key alone is not a reliable
+way to launch a cartridge.
 
 The toolbar includes an FPS monitor. **Emu** is the number of
 emulated Game.com frames per second (target 59.73, also shown as a percentage)
@@ -112,16 +149,27 @@ is `~/Library/Application Support/Game.com Emulator/controls.txt`; on Linux
 it is `$XDG_CONFIG_HOME/gamecom-emulator/controls.txt`, or
 `~/.config/gamecom-emulator/controls.txt` if `XDG_CONFIG_HOME` is unset or
 not absolute.
+The BIOS paths, remembered cartridge (path and CRC32), recent cartridges, and
+cartridge settings are stored in `desktop.txt` in the same directory. Both
+files are written to a temporary file first, so a failed write keeps the
+previous file.
 The app displays an error if settings cannot be read or saved.
 
-Game keyboard and stylus input are disabled while the controls window is open,
+Game keyboard and stylus input are disabled while the controls window or the
+cartridge prompt is open,
 but emulation continues unless paused. Keyboard input and debugger shortcuts
 are also disabled while an interface widget has keyboard focus; click outside
 it or press Escape to return to the game.
 
 ## Project notes
 
+- The full implementation reference is in
+  [docs/technical-reference.md](docs/technical-reference.md).
 - The core and hardware model are summarized in [docs/hardware.md](docs/hardware.md).
 - Compatibility decisions and known limitations are in
   [docs/mame-compat.md](docs/mame-compat.md).
+- The Lights Out ROM analysis and title-animation experiment are in
+  [docs/lights-out-design.md](docs/lights-out-design.md).
+- Fingerprints and repeatable boot-probe observations for the other distinct
+  cartridge images are in [docs/cartridge-survey.md](docs/cartridge-survey.md).
 - The implementation milestones are tracked in [PLAN.md](PLAN.md).

@@ -1,0 +1,396 @@
+//! Desktop startup settings: remembered BIOS paths, the startup cartridge and
+//! the recently used cartridge list.
+
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use gc_core::Cart;
+
+pub(crate) const FILE_NAME: &str = "desktop.txt";
+pub(crate) const MAX_RECENT: usize = 8;
+
+/// A cartridge file and the CRC32 it had when it was chosen.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RememberedCart {
+    pub path: PathBuf,
+    pub crc: u32,
+}
+
+impl RememberedCart {
+    pub(crate) fn new(path: &Path, crc: u32) -> Self {
+        Self {
+            path: std::path::absolute(path).unwrap_or_else(|_| path.to_owned()),
+            crc,
+        }
+    }
+
+    pub(crate) fn file_name(&self) -> String {
+        self.path.file_name().map_or_else(
+            || self.path.display().to_string(),
+            |name| name.to_string_lossy().into_owned(),
+        )
+    }
+
+    /// Loads the file, requiring it to still have the remembered CRC32.
+    pub(crate) fn load_verified(&self) -> Result<Cart, String> {
+        let path = self.path.display();
+        let data = match fs::read(&self.path) {
+            Ok(data) => data,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(format!("The remembered cartridge {path} was not found."));
+            }
+            Err(error) => {
+                return Err(format!(
+                    "The remembered cartridge {path} could not be read: {error}."
+                ));
+            }
+        };
+        let cart = Cart::from_bytes(&data).map_err(|error| {
+            format!("The remembered cartridge {path} is not a valid cartridge: {error}.")
+        })?;
+        if cart.file_crc != self.crc {
+            return Err(format!(
+                "The remembered cartridge {path} has changed (CRC32 {:08X}, expected {:08X}).",
+                cart.file_crc, self.crc
+            ));
+        }
+        Ok(cart)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct DesktopSettings {
+    /// Internal and external BIOS files last loaded.
+    pub bios: Option<(PathBuf, PathBuf)>,
+    /// Cartridge inserted into slot 1 at startup.
+    pub cart: Option<RememberedCart>,
+    /// Most recently used first.
+    pub recent: Vec<RememberedCart>,
+    pub auto_load: bool,
+    pub auto_launch: bool,
+}
+
+impl Default for DesktopSettings {
+    fn default() -> Self {
+        Self {
+            bios: None,
+            cart: None,
+            recent: Vec::new(),
+            auto_load: true,
+            auto_launch: false,
+        }
+    }
+}
+
+impl DesktopSettings {
+    /// Makes `cart` the startup cartridge and the most recent entry.
+    pub(crate) fn remember_cart(&mut self, cart: RememberedCart) {
+        self.add_recent(cart.clone());
+        self.cart = Some(cart);
+    }
+
+    pub(crate) fn add_recent(&mut self, cart: RememberedCart) {
+        self.recent.retain(|entry| entry.path != cart.path);
+        self.recent.insert(0, cart);
+        self.recent.truncate(MAX_RECENT);
+    }
+
+    pub(crate) fn load(path: &Path) -> Result<Self, String> {
+        match fs::read_to_string(path) {
+            Ok(contents) => Self::parse(&contents).map_err(|error| {
+                format!("Invalid desktop settings in {}: {error}", path.display())
+            }),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(error) => Err(format!(
+                "Could not read desktop settings from {}: {error}",
+                path.display()
+            )),
+        }
+    }
+
+    pub(crate) fn save(&self, path: &Path) -> io::Result<()> {
+        write_atomic(path, self.serialize().as_bytes())
+    }
+
+    fn parse(contents: &str) -> Result<Self, String> {
+        let mut settings = Self::default();
+        let mut seen_version = false;
+        let mut internal = None;
+        let mut external = None;
+        for (index, line) in contents.lines().enumerate() {
+            let line_no = index + 1;
+            if line.trim().is_empty() || line.trim_start().starts_with('#') {
+                continue;
+            }
+            let (name, value) = line
+                .split_once('=')
+                .ok_or_else(|| format!("line {line_no} must contain '='"))?;
+            let flag = |value: &str| match value.trim() {
+                "true" => Ok(true),
+                "false" => Ok(false),
+                _ => Err(format!("line {line_no} must be true or false")),
+            };
+            let path = |value: &str| {
+                if value.is_empty() {
+                    Err(format!("line {line_no} has an empty path"))
+                } else {
+                    Ok(PathBuf::from(value))
+                }
+            };
+            match name.trim() {
+                "version" => {
+                    if seen_version || value.trim() != "1" {
+                        return Err(format!("line {line_no} has an invalid version"));
+                    }
+                    seen_version = true;
+                }
+                "auto_load" => settings.auto_load = flag(value)?,
+                "auto_launch" => settings.auto_launch = flag(value)?,
+                "bios_internal" => internal = Some(path(value)?),
+                "bios_external" => external = Some(path(value)?),
+                "cart" => settings.cart = Some(parse_cart(value, line_no)?),
+                "recent" => {
+                    let cart = parse_cart(value, line_no)?;
+                    if settings.recent.len() < MAX_RECENT
+                        && !settings.recent.iter().any(|entry| entry.path == cart.path)
+                    {
+                        settings.recent.push(cart);
+                    }
+                }
+                other => return Err(format!("line {line_no} has unknown setting '{other}'")),
+            }
+        }
+        if !seen_version {
+            return Err("missing settings version".to_owned());
+        }
+        settings.bios = match (internal, external) {
+            (Some(internal), Some(external)) => Some((internal, external)),
+            (None, None) => None,
+            _ => return Err("both BIOS paths must be given".to_owned()),
+        };
+        Ok(settings)
+    }
+
+    /// Paths that cannot be stored on one line of UTF-8 are left out.
+    fn serialize(&self) -> String {
+        let mut out = String::from("# Game.com desktop settings\nversion=1\n");
+        out.push_str(&format!("auto_load={}\n", self.auto_load));
+        out.push_str(&format!("auto_launch={}\n", self.auto_launch));
+        if let Some((internal, external)) = &self.bios
+            && let (Some(internal), Some(external)) = (storable(internal), storable(external))
+        {
+            out.push_str(&format!(
+                "bios_internal={internal}\nbios_external={external}\n"
+            ));
+        }
+        let mut cart_line = |key: &str, cart: &RememberedCart| {
+            if let Some(path) = storable(&cart.path) {
+                out.push_str(&format!("{key}={:08X} {path}\n", cart.crc));
+            }
+        };
+        if let Some(cart) = &self.cart {
+            cart_line("cart", cart);
+        }
+        for cart in &self.recent {
+            cart_line("recent", cart);
+        }
+        out
+    }
+}
+
+fn storable(path: &Path) -> Option<&str> {
+    path.to_str()
+        .filter(|path| !path.is_empty() && !path.contains(['\n', '\r']))
+}
+
+fn parse_cart(value: &str, line_no: usize) -> Result<RememberedCart, String> {
+    let (crc, path) = value
+        .split_once(' ')
+        .ok_or_else(|| format!("line {line_no} must be '<CRC32> <path>'"))?;
+    let crc = u32::from_str_radix(crc, 16)
+        .ok()
+        .filter(|_| crc.len() == 8)
+        .ok_or_else(|| format!("line {line_no} has an invalid CRC32 '{crc}'"))?;
+    if path.is_empty() {
+        return Err(format!("line {line_no} has an empty path"));
+    }
+    Ok(RememberedCart {
+        path: PathBuf::from(path),
+        crc,
+    })
+}
+
+/// Writes through a temporary file in the same directory and renames it, so a
+/// failed write leaves any existing file untouched.
+pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+    static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
+
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .ok_or_else(|| io::Error::other("settings path has no parent directory"))?;
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("settings path has no file name"))?;
+    fs::create_dir_all(parent)?;
+
+    let mut temp_name = name.to_os_string();
+    temp_name.push(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let temp_path = parent.join(temp_name);
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)?;
+    let result = file.write_all(data).and_then(|()| file.sync_all());
+    drop(file);
+    let result = result.and_then(|()| fs::rename(&temp_path, path));
+    if let Err(error) = result {
+        if let Err(cleanup) = fs::remove_file(&temp_path)
+            && cleanup.kind() != io::ErrorKind::NotFound
+        {
+            return Err(io::Error::other(format!(
+                "{error}; could not remove temporary file {}: {cleanup}",
+                temp_path.display()
+            )));
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn test_directory(name: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "gamecom-settings-{name}-{}-{unique}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn settings_round_trip() {
+        let directory = test_directory("round-trip");
+        let path = directory.join(FILE_NAME);
+        assert_eq!(
+            DesktopSettings::load(&path).unwrap(),
+            DesktopSettings::default()
+        );
+
+        let mut settings = DesktopSettings {
+            bios: Some((
+                directory.join("internal = 1.bin"),
+                directory.join("external.bin"),
+            )),
+            auto_load: false,
+            auto_launch: true,
+            ..Default::default()
+        };
+        for index in 0..MAX_RECENT + 2 {
+            settings.remember_cart(RememberedCart::new(
+                &directory.join(format!("game {index}.tgc")),
+                index as u32 * 0x1111_1111,
+            ));
+        }
+        settings.remember_cart(RememberedCart::new(
+            &directory.join("game 5.tgc"),
+            0xDEAD_BEEF,
+        ));
+        assert_eq!(settings.recent.len(), MAX_RECENT);
+        assert_eq!(settings.recent[0], settings.cart.clone().unwrap());
+        assert_eq!(
+            settings
+                .recent
+                .iter()
+                .filter(|cart| cart.file_name() == "game 5.tgc")
+                .count(),
+            1
+        );
+        settings.save(&path).unwrap();
+        assert_eq!(DesktopSettings::load(&path).unwrap(), settings);
+
+        settings.cart = None;
+        settings.save(&path).unwrap();
+        assert_eq!(DesktopSettings::load(&path).unwrap(), settings);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn invalid_settings_are_reported() {
+        for (contents, error) in [
+            ("auto_load=true\n", "missing settings version"),
+            ("version=1\nauto_load=maybe\n", "true or false"),
+            ("version=1\ncart=XYZ C:\\a.tgc\n", "invalid CRC32"),
+            ("version=1\ncart=1234ABCD\n", "<CRC32> <path>"),
+            ("version=1\nbios_internal=a.bin\n", "both BIOS paths"),
+            ("version=1\ncolour=green\n", "unknown setting"),
+        ] {
+            let result = DesktopSettings::parse(contents).unwrap_err();
+            assert!(result.contains(error), "{contents:?}: {result}");
+        }
+    }
+
+    #[test]
+    fn failed_save_keeps_existing_file() {
+        let directory = test_directory("failed-save");
+        let path = directory.join(FILE_NAME);
+        let settings = DesktopSettings {
+            auto_launch: true,
+            ..Default::default()
+        };
+        settings.save(&path).unwrap();
+        let before = fs::read(&path).unwrap();
+        // A directory in the way of the rename makes the write fail.
+        let blocked = directory.join("blocked");
+        fs::create_dir_all(blocked.join(FILE_NAME)).unwrap();
+        assert!(
+            DesktopSettings::default()
+                .save(&blocked.join(FILE_NAME))
+                .is_err()
+        );
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(
+            fs::read_dir(&blocked).unwrap().count(),
+            1,
+            "the temporary file must be removed"
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn remembered_cart_detects_missing_and_changed_files() {
+        let directory = test_directory("verify");
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("game.tgc");
+        let rom = vec![0x11u8; 0x8000];
+        fs::write(&path, &rom).unwrap();
+        let crc = Cart::from_bytes(&rom).unwrap().file_crc;
+        let remembered = RememberedCart::new(&path, crc);
+        assert_eq!(remembered.load_verified().unwrap().file_crc, crc);
+
+        fs::write(&path, vec![0x22u8; 0x8000]).unwrap();
+        let error = remembered.load_verified().err().unwrap();
+        assert!(error.contains("has changed"), "{error}");
+
+        fs::write(&path, [0u8; 10]).unwrap();
+        let error = remembered.load_verified().err().unwrap();
+        assert!(error.contains("not a valid cartridge"), "{error}");
+
+        fs::remove_file(&path).unwrap();
+        let error = remembered.load_verified().err().unwrap();
+        assert!(error.contains("was not found"), "{error}");
+        fs::remove_dir_all(directory).unwrap();
+    }
+}
