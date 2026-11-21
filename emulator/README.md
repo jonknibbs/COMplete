@@ -55,6 +55,10 @@ A patch is refused if the cartridge CRC or the expected bytes do not match.
 Display-only patches, such as `lights-out/no-flicker`, leave the cartridge
 CRC unchanged. ROM-edit patches change it, so their save states are separate.
 
+`run` and `trace` accept `--overclock MULT` (`2`, `1.5x`, or `250%`, from 1×
+to 4×). It speeds up only the CPU; vblank, timers, and sound stay at real
+time. Save states do not store the multiplier.
+
 `run` supports scripted controller input (`--press FRAME:BUTTON[:FRAMES]`),
 stylus input (`--tap FRAME:X:Y[:FRAMES]`, screen pixels), breakpoints, and PPM
 screenshots. Both `run` and `trace` accept `--load-state FILE` and
@@ -134,6 +138,45 @@ watch or breakpoint; watch lists are saved per cartridge configuration and
 installed as debugger write watches. Memory reads are side-effect-free.
 Keyboard game controls operate in the main window.
 
+### Cheats
+
+The **Cheats** menu lists optional RAM-freeze cheats for the inserted
+cartridges. No game-specific cheats are bundled yet: addresses and values must
+be verified for the exact cartridge before adding them. Cheats start disabled
+each time the app opens.
+
+To add definitions, create `cheats.txt` in the configuration directory shown
+in the **Cheats** menu (on Windows, `%APPDATA%\Game.com Emulator\cheats.txt`).
+Add one line per byte, then choose **Reload cheats**. Lines beginning with `#`
+are comments. The format is:
+
+```text
+# id|unpatched CRC32|cartridge size|RAM address|byte value|display name
+example/lives|1234ABCD|8000|E123|09|Example infinite lives
+```
+
+This example is illustrative, not a working cheat. Numeric fields are
+hexadecimal without `0x`; CRC32 must have eight digits, and size is the
+original cartridge file size. The **Cheats** menu shows each inserted cartridge's
+original CRC32 and size in hexadecimal, even if a ROM patch is enabled. A patch
+may still change whether a cheat works. IDs must be unique and contain only
+letters, digits, `-`, `_`, or `/`. Supported addresses are
+`0080`–`03FF` (on-chip RAM outside registers) and `E000`–`FFFF` (extended RAM).
+Use the memory visualizer's search to investigate values; do not assume an
+address works for a different cartridge version.
+
+Enabled cheats enforce their byte when a CPU step begins with its PC mapped to
+the matching cartridge, including single-stepping. An interrupt may redirect
+execution after that check; otherwise cheats do not run during BIOS or RAM code.
+They cannot guarantee a value remains fixed during BIOS calls or inside a
+single instruction. They do not write ROM files or hardware registers.
+Conflicting enabled cheats for the same cartridge and byte are
+rejected. Reset and save-state loads retain the current cheat toggles, but the
+toggles themselves are not stored in save states. Reloading definitions
+successfully disables all cheats; a malformed file leaves the previous
+definitions and enabled cheats intact and shows an error. Cheats can change
+saved game data or game behavior, so use them with care.
+
 Select **Graphics...** to open the graphics viewer in another window. The
 Game.com has no hardware sprite table: the viewer shows its two bitmap VRAM
 pages, raw memory images, and the DMA transfers games use to draw graphics.
@@ -174,6 +217,15 @@ Tracing is allocated only while the graphics window is open. Closing it
 discards the log; reset, power-on, BIOS replacement, and successful state loads
 clear live and frozen captures. Graphics diagnostics are not part of save
 states and do not alter emulated timing, memory, or the framebuffer.
+
+### Speed
+
+The **Speed** menu has a CPU overclock slider from 1× to 4× in 0.25× steps,
+plus a reset to stock. Only the CPU runs faster; vblank, timers, and sound stay
+at real time, so CPU-bound games can draw more frames without speeding up
+their music. Some games may still run faster if they time themselves by main
+loop iterations. The setting is saved in `desktop.txt` and is not stored in
+save states.
 
 ### Audio
 

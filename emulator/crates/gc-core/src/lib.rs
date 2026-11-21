@@ -7,6 +7,7 @@
 pub mod audio;
 pub mod bios;
 pub mod cart;
+pub mod cheats;
 pub mod cpu;
 pub mod crc32;
 pub mod graphics;

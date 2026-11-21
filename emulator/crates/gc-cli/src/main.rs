@@ -184,6 +184,37 @@ struct StateArgs {
     save_state: Option<PathBuf>,
     #[command(flatten)]
     patches: PatchArgs,
+    /// Run the CPU faster than stock, keeping vblank, timers and sound at
+    /// real time: a multiplier from 1 to 4, e.g. `2`, `1.5x` or `250%`.
+    #[arg(long, value_name = "MULT", default_value = "1", value_parser = parse_overclock)]
+    overclock: u32,
+}
+
+/// Parses an overclock multiplier into a whole percentage of stock speed.
+fn parse_overclock(s: &str) -> Result<u32, String> {
+    use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN};
+    let t = s.trim().to_ascii_lowercase();
+    let percent = if let Some(p) = t.strip_suffix('%') {
+        p.trim().parse::<f64>().ok()
+    } else {
+        t.strip_suffix('x')
+            .unwrap_or(&t)
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|m| m * 100.0)
+    }
+    .filter(|p| p.is_finite())
+    .ok_or_else(|| format!("bad overclock '{s}': use e.g. 2, 1.5x or 250%"))?
+    .round();
+    if !(f64::from(OVERCLOCK_MIN)..=f64::from(OVERCLOCK_MAX)).contains(&percent) {
+        return Err(format!(
+            "overclock '{s}' is outside {}x-{}x",
+            OVERCLOCK_MIN / 100,
+            OVERCLOCK_MAX / 100
+        ));
+    }
+    Ok(percent as u32)
 }
 
 #[derive(clap::Args)]
@@ -698,6 +729,10 @@ fn start_system_with_carts(
     state: &StateArgs,
 ) -> AnyResult<(System, u64)> {
     let mut sys = System::new(load_bios(dir)?);
+    sys.set_overclock(state.overclock);
+    if state.overclock != gc_core::system::OVERCLOCK_STOCK {
+        eprintln!("CPU overclock {}%", state.overclock);
+    }
     let enable = patches::resolve(&state.patches.enable)?;
     let disable = patches::resolve(&state.patches.disable)?;
     let mut used = Vec::new();
@@ -1284,6 +1319,18 @@ mod tests {
                 frames: 1
             }
         );
+    }
+
+    #[test]
+    fn parses_overclock_multipliers() {
+        assert_eq!(parse_overclock("1").unwrap(), 100);
+        assert_eq!(parse_overclock("1.5x").unwrap(), 150);
+        assert_eq!(parse_overclock("2.25X").unwrap(), 225);
+        assert_eq!(parse_overclock("250%").unwrap(), 250);
+        assert_eq!(parse_overclock(" 4 ").unwrap(), 400);
+        for bad in ["0.5", "4.01", "5x", "fast", "", "NaN", "inf", "-2"] {
+            assert!(parse_overclock(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use gc_core::Cart;
 use gc_core::patches::Patch;
+use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK};
 
 pub(crate) const FILE_NAME: &str = "desktop.txt";
 pub(crate) const MAX_RECENT: usize = 8;
@@ -76,6 +77,8 @@ pub(crate) struct DesktopSettings {
     /// Patch ids switched away from their built-in default. Ids of patches
     /// this build does not know are kept so newer settings survive.
     pub patches: BTreeMap<String, bool>,
+    /// CPU speed in percent of stock (see `System::set_overclock`).
+    pub overclock: u32,
 }
 
 impl Default for DesktopSettings {
@@ -88,6 +91,7 @@ impl Default for DesktopSettings {
             auto_launch: false,
             show_touch_grid: false,
             patches: BTreeMap::new(),
+            overclock: OVERCLOCK_STOCK,
         }
     }
 }
@@ -179,6 +183,18 @@ impl DesktopSettings {
                         .ok_or_else(|| format!("line {line_no} must be '<patch id> true|false'"))?;
                     settings.patches.insert(id.to_owned(), flag(on)?);
                 }
+                "overclock" => {
+                    settings.overclock = value
+                        .trim()
+                        .parse()
+                        .ok()
+                        .filter(|p| (OVERCLOCK_MIN..=OVERCLOCK_MAX).contains(p))
+                        .ok_or_else(|| {
+                            format!(
+                                "line {line_no} must be a percentage from {OVERCLOCK_MIN} to {OVERCLOCK_MAX}"
+                            )
+                        })?;
+                }
                 "bios_internal" => internal = Some(path(value)?),
                 "bios_external" => external = Some(path(value)?),
                 "cart" => settings.cart = Some(parse_cart(value, line_no)?),
@@ -210,6 +226,9 @@ impl DesktopSettings {
         out.push_str(&format!("auto_load={}\n", self.auto_load));
         out.push_str(&format!("auto_launch={}\n", self.auto_launch));
         out.push_str(&format!("show_touch_grid={}\n", self.show_touch_grid));
+        if self.overclock != OVERCLOCK_STOCK {
+            out.push_str(&format!("overclock={}\n", self.overclock));
+        }
         for (id, on) in &self.patches {
             out.push_str(&format!("patch={id} {on}\n"));
         }
@@ -336,6 +355,7 @@ mod tests {
                 ("lights-out/no-flicker".to_owned(), true),
                 ("future/patch".to_owned(), false),
             ]),
+            overclock: 275,
             ..Default::default()
         };
         for index in 0..MAX_RECENT + 2 {
@@ -383,6 +403,9 @@ mod tests {
             ("version=1\ncolour=green\n", "unknown setting"),
             ("version=1\npatch=lights-out/no-flicker\n", "<patch id>"),
             ("version=1\npatch=lights-out/no-flicker yes\n", "true or false"),
+            ("version=1\noverclock=99\n", "percentage from 100 to 400"),
+            ("version=1\noverclock=401\n", "percentage from 100 to 400"),
+            ("version=1\noverclock=2x\n", "percentage from 100 to 400"),
         ] {
             let result = DesktopSettings::parse(contents).unwrap_err();
             assert!(result.contains(error), "{contents:?}: {result}");

@@ -118,6 +118,10 @@ pub struct GameComBus {
     pub banks: [Bank; 4],
     pub timers: [Timer; 2],
     pub input: InputState,
+    /// Last P1/P2 key-matrix select written by the CPU.
+    pub(crate) input_mux: u16,
+    /// `input` as of the last P0/P1 latch; a mismatch re-latches on the next read.
+    pub(crate) latched_input: InputState,
     /// Interrupt lines asserted by peripherals since the last drain (bit n = [`Irq`] n).
     pub irq_requests: u16,
     /// Clock timer (CLKT) period in CPU cycles, when running.
@@ -148,6 +152,8 @@ impl GameComBus {
             }; 4],
             timers: [Timer::default(); 2],
             input: InputState::default(),
+            input_mux: 0,
+            latched_input: InputState::default(),
             irq_requests: 0,
             clock_timer_period: None,
             clock_timer_count: 0,
@@ -240,6 +246,8 @@ impl GameComBus {
     }
 
     fn handle_input_mux(&mut self, mux: u16) {
+        self.input_mux = mux;
+        self.latched_input = self.input;
         let (p0, p1) = (regs::P0 as usize, regs::P1 as usize);
         match mux {
             0x7FFF => {
@@ -586,6 +594,11 @@ impl GameComBus {
 
 impl Bus for GameComBus {
     fn read(&mut self, addr: u16) -> u8 {
+        // The key matrix is live: input that changes while the select lines
+        // stay put (e.g. Power during the BIOS auto-off wait) must still show.
+        if matches!(addr, regs::P0 | regs::P1) && self.input != self.latched_input {
+            self.handle_input_mux(self.input_mux);
+        }
         self.peek(addr)
     }
 
@@ -631,6 +644,22 @@ impl Bus for GameComBus {
 mod tests {
     use super::*;
     use crate::bios::{INTERNAL_SIZE, KERNEL_SIZE};
+
+    #[test]
+    fn input_change_reaches_p0_without_a_new_mux_write() {
+        let bios = Bios::from_bytes(&vec![0; INTERNAL_SIZE], &vec![0; KERNEL_SIZE]).unwrap();
+        let mut bus = GameComBus::new(bios);
+        // BIOS auto-off: select the Power row once, then only poll P0.
+        bus.write(regs::P1, 0xFF);
+        bus.write(regs::P2, 0xFF);
+        assert_eq!(bus.read(regs::P0) & 1, 1);
+
+        bus.input.buttons = button::POWER;
+        assert_eq!(bus.read(regs::P0) & 1, 0, "Power must wake the auto-off loop");
+
+        bus.input.buttons = 0;
+        assert_eq!(bus.read(regs::P0) & 1, 1);
+    }
 
     #[test]
     fn timer1_converts_crystal_prescaler_to_cpu_cycles() {

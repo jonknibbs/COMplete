@@ -551,3 +551,86 @@ fn state_size_is_well_below_the_limit() {
     let len = fixture().save_state().len() as u64;
     assert!(len < MAX_STATE_SIZE / 2, "{len}");
 }
+
+/// Steps until `frames` vblanks have passed, returning (non-halted CPU cycles,
+/// halted cycles).
+fn run_counting(sys: &mut System, frames: u64) -> (u64, u64) {
+    let (mut cpu, mut halted) = (0, 0);
+    while sys.frame < frames {
+        let info = sys.step();
+        if info.halted {
+            halted += u64::from(info.cycles);
+        } else {
+            cpu += u64::from(info.cycles);
+        }
+    }
+    (cpu, halted)
+}
+
+#[test]
+fn overclock_converts_cpu_cycles_exactly() {
+    for percent in [125, 200, 300, 400] {
+        let mut sys = fixture();
+        sys.set_overclock(percent);
+        let (cpu, halted) = run_counting(&mut sys, 6);
+        assert!(halted > 0, "fixture should halt for DMA");
+        let expected = halted + cpu * 100 / u64::from(percent);
+        assert!(
+            sys.cycles == expected || sys.cycles == expected + 1,
+            "{percent}%: {} vs {expected}",
+            sys.cycles
+        );
+    }
+}
+
+#[test]
+fn overclock_speeds_cpu_but_keeps_machine_clock() {
+    let mut stock = fixture();
+    let mut fast = fixture();
+    fast.set_overclock(250);
+    let (stock_cpu, _) = run_counting(&mut stock, 8);
+    let (fast_cpu, _) = run_counting(&mut fast, 8);
+    assert!(fast_cpu * 10 >= stock_cpu * 24, "{fast_cpu} vs {stock_cpu}");
+    assert_eq!(stock.frame, fast.frame);
+    assert!(stock.cycles.abs_diff(fast.cycles) < 64);
+    // Peripheral interrupts advance with machine time, not CPU speed; the
+    // program-driven DMA count (0x80) rises with CPU speed.
+    for (_, counter) in COUNTERS.into_iter().filter(|&(_, c)| c != 0x80) {
+        let a = stock.bus.ram[counter as usize];
+        let b = fast.bus.ram[counter as usize];
+        assert!((a.wrapping_sub(b) as i8).abs() <= 1, "counter {counter:02X}: {a} vs {b}");
+    }
+    assert!(fast.bus.ram[0x80] > stock.bus.ram[0x80]);
+    assert_eq!(stock.bus.ram[0x82], fast.bus.ram[0x82], "vblank count");
+}
+
+#[test]
+fn stock_overclock_is_bit_identical() {
+    let mut plain = fixture();
+    let mut toggled = fixture();
+    toggled.set_overclock(330);
+    toggled.set_overclock(100);
+    for _ in 0..5 {
+        plain.run_frame();
+        toggled.run_frame();
+    }
+    assert_eq!(plain.cycles, toggled.cycles);
+    assert!(plain.save_state() == toggled.save_state());
+}
+
+#[test]
+fn overclock_is_clamped_and_kept_across_power_on_and_loads() {
+    let mut sys = fixture();
+    sys.set_overclock(1000);
+    assert_eq!(sys.overclock(), crate::system::OVERCLOCK_MAX);
+    sys.set_overclock(50);
+    assert_eq!(sys.overclock(), crate::system::OVERCLOCK_MIN);
+    sys.run_frame();
+    let state = sys.save_state();
+    sys.set_overclock(175);
+    sys.load_state(&state).unwrap();
+    assert_eq!(sys.overclock(), 175);
+    sys.power_on();
+    sys.reset();
+    assert_eq!(sys.overclock(), 175);
+}

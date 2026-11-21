@@ -12,12 +12,21 @@ use std::time::{Duration, Instant};
 use controls::{Capture, Control, KeyBindings, KeyboardState};
 use eframe::egui;
 use egui::{ColorImage, TextureHandle, TextureOptions, Vec2};
+use gc_core::cheats::Cheat;
 use gc_core::cpu::{Bus, decode, format_instr};
 use gc_core::memory::{BankSource, GRID_COLUMNS, GRID_ROWS, InputState};
 use gc_core::patches::Patch;
-use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
+use gc_core::system::{
+    OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK, SCREEN_HEIGHT, SCREEN_WIDTH,
+};
 use gc_core::{Bios, Cart, StopReason, System, savestate};
 use settings::{DesktopSettings, RememberedCart};
+
+/// Formats an overclock percentage as a multiplier, e.g. `1.75×`.
+fn overclock_label(percent: u32) -> String {
+    let text = format!("{:.2}", percent as f64 / 100.0);
+    format!("{}×", text.trim_end_matches('0').trim_end_matches('.'))
+}
 
 const CARTRIDGE_TAP_FRAMES: u8 = 60;
 /// Frames after power-on by which the BIOS main menu accepts the Cartridge icon.
@@ -174,6 +183,32 @@ enum CartAction {
     InsertRecent(usize),
     Eject(usize),
     SetPatch(&'static Patch, bool),
+    SetCheat(usize, bool),
+    ReloadCheats,
+}
+
+struct DesktopCheat {
+    definition: Cheat,
+    enabled: bool,
+}
+
+fn read_cheats(path: &Path) -> Result<Vec<DesktopCheat>, String> {
+    let contents = match std::fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
+    };
+    gc_core::cheats::parse(&contents)
+        .map(|cheats| {
+            cheats
+                .into_iter()
+                .map(|definition| DesktopCheat {
+                    definition,
+                    enabled: false,
+                })
+                .collect()
+        })
+        .map_err(|error| format!("Invalid cheats in {}: {error}", path.display()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -448,6 +483,9 @@ struct DesktopApp {
     settings: DesktopSettings,
     settings_path: Result<PathBuf, String>,
     settings_error: Option<String>,
+    cheats_path: Result<PathBuf, String>,
+    cheats_error: Option<String>,
+    cheats: Vec<DesktopCheat>,
     /// The startup cartridge has not been chosen yet; happens once a BIOS is available.
     startup_pending: bool,
     command_line_cart: Option<PathBuf>,
@@ -665,6 +703,21 @@ impl DesktopApp {
             },
             Err(_) => (DesktopSettings::default(), None),
         };
+        let cheats_path = bindings_path
+            .as_ref()
+            .map(|path| path.with_file_name("cheats.txt"))
+            .map_err(|_| "No configuration directory was found for cheats.".to_owned());
+        let (cheats, cheats_error) = match &cheats_path {
+            Ok(path) => match read_cheats(path) {
+                Ok(cheats) => (cheats, None),
+                Err(error) => (Vec::new(), Some(error)),
+            },
+            Err(error) => (Vec::new(), Some(error.clone())),
+        };
+        let mut system = system;
+        if let Some(system) = &mut system {
+            system.set_overclock(settings.overclock);
+        }
         Self {
             audio: None,
             audio_error: None,
@@ -693,6 +746,9 @@ impl DesktopApp {
             settings,
             settings_path,
             settings_error,
+            cheats_path,
+            cheats_error,
+            cheats,
             command_line_cart: None,
             cart_prompt: None,
             slot_files: [None, None],
@@ -850,6 +906,19 @@ impl DesktopApp {
             .map(|system| system.bus.carts.clone())
             .unwrap_or([None, None]);
         let mut system = System::new(bios);
+        system.set_overclock(self.settings.overclock);
+        let cheats = self
+            .cheats
+            .iter()
+            .filter(|cheat| cheat.enabled)
+            .map(|cheat| cheat.definition.clone())
+            .collect();
+        if let Err(error) = system.set_cheats(cheats) {
+            self.cheats_error = Some(error);
+            for cheat in &mut self.cheats {
+                cheat.enabled = false;
+            }
+        }
         system.bus.audio.set_capture(true);
         for (slot, cart) in carts.into_iter().enumerate() {
             if let Some(cart) = cart {
@@ -1056,6 +1125,19 @@ impl DesktopApp {
                 )
             });
         }
+    }
+
+    /// Changes the CPU speed of the running machine and remembers it.
+    fn set_overclock(&mut self, percent: u32) {
+        let percent = percent.clamp(OVERCLOCK_MIN, OVERCLOCK_MAX);
+        if let Some(system) = &mut self.system {
+            system.set_overclock(percent);
+        }
+        if self.settings.overclock != percent {
+            self.settings.overclock = percent;
+            self.save_settings();
+        }
+        self.status = format!("CPU speed {}", overclock_label(percent));
     }
 
     fn load_bios_dialog(&mut self) {
@@ -2362,6 +2444,45 @@ impl DesktopApp {
                         self.open_audio();
                     }
                 });
+                ui.menu_button(
+                    if self.settings.overclock == OVERCLOCK_STOCK {
+                        "Speed".to_owned()
+                    } else {
+                        format!("Speed ({})", overclock_label(self.settings.overclock))
+                    },
+                    |ui| {
+                        let mut multiplier = self.settings.overclock as f32 / 100.0;
+                        if ui
+                            .add(
+                                egui::Slider::new(
+                                    &mut multiplier,
+                                    OVERCLOCK_MIN as f32 / 100.0..=OVERCLOCK_MAX as f32 / 100.0,
+                                )
+                                .step_by(0.25)
+                                .suffix("×")
+                                .text("CPU speed"),
+                            )
+                            .on_hover_text(
+                                "Runs the CPU faster while vblank, timers and sound stay at real time. \
+                                 CPU-bound games draw more frames, but games that advance once per \
+                                 frame also play faster.",
+                            )
+                            .changed()
+                        {
+                            self.set_overclock((multiplier * 100.0).round() as u32);
+                        }
+                        if ui
+                            .add_enabled(
+                                self.settings.overclock != OVERCLOCK_STOCK,
+                                egui::Button::new("Reset to stock speed (1×)"),
+                            )
+                            .clicked()
+                        {
+                            self.set_overclock(OVERCLOCK_STOCK);
+                            ui.close_menu();
+                        }
+                    },
+                );
                 if ui.button("Load BIOS…").clicked() {
                     self.load_bios_dialog();
                 }
@@ -2476,6 +2597,59 @@ impl DesktopApp {
                             }
                         }
                     });
+                });
+                ui.menu_button("Cheats", |ui| {
+                    if let Ok(path) = &self.cheats_path {
+                        ui.label(format!("Definitions: {}", path.display()));
+                    }
+                    if let Some(system) = &self.system {
+                        for (slot, cart) in system.bus.carts.iter().enumerate() {
+                            if let Some(cart) = cart {
+                                ui.label(format!(
+                                    "Slot {}: original CRC32 {:08X}, size {:X} hex",
+                                    slot + 1,
+                                    cart.original_crc,
+                                    cart.file_size
+                                ));
+                            }
+                        }
+                    }
+                    ui.label("Cheats are off by default and apply only while cartridge code runs.");
+                    if let Some(error) = &self.cheats_error {
+                        ui.colored_label(egui::Color32::YELLOW, error);
+                    }
+                    if ui.button("Reload cheats").clicked() {
+                        cart_action = Some(CartAction::ReloadCheats);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    let mut available = false;
+                    for (index, cheat) in self.cheats.iter().enumerate() {
+                        let matches_cart = self.system.as_ref().is_some_and(|system| {
+                            system.bus.carts.iter().flatten().any(|cart| {
+                                cart.original_crc == cheat.definition.cart_crc
+                                    && cart.file_size == cheat.definition.cart_size
+                            })
+                        });
+                        if !matches_cart {
+                            continue;
+                        }
+                        available = true;
+                        let mut enabled = cheat.enabled;
+                        if ui
+                            .checkbox(&mut enabled, &cheat.definition.name)
+                            .on_hover_text(format!(
+                                "{}\nFreeze {:04X} at {:02X}",
+                                cheat.definition.id, cheat.definition.address, cheat.definition.value
+                            ))
+                            .changed()
+                        {
+                            cart_action = Some(CartAction::SetCheat(index, enabled));
+                        }
+                    }
+                    if !available {
+                        ui.label("No cheats defined for the inserted cartridges");
+                    }
                 });
                 let cart_loaded = self
                     .system
@@ -2891,6 +3065,62 @@ impl DesktopApp {
             }
             CartAction::Eject(slot) => self.eject_cart(slot),
             CartAction::SetPatch(patch, enabled) => self.set_patch(patch, enabled),
+            CartAction::SetCheat(index, enabled) => self.set_cheat(index, enabled),
+            CartAction::ReloadCheats => self.reload_cheats(),
+        }
+    }
+
+    fn set_cheat(&mut self, index: usize, enabled: bool) {
+        let Some(cheat) = self.cheats.get(index) else {
+            self.status = "Could not change cheat: definition no longer exists".to_owned();
+            return;
+        };
+        let name = cheat.definition.name.clone();
+        let selected = self
+            .cheats
+            .iter()
+            .enumerate()
+            .filter(|(i, cheat)| if *i == index { enabled } else { cheat.enabled })
+            .map(|(_, cheat)| cheat.definition.clone())
+            .collect();
+        let Some(system) = &mut self.system else {
+            self.status = "Load a BIOS before enabling cheats".to_owned();
+            return;
+        };
+        match system.set_cheats(selected) {
+            Ok(()) => {
+                self.cheats[index].enabled = enabled;
+                self.status = format!(
+                    "Cheat {name} {}",
+                    if enabled { "enabled" } else { "disabled" }
+                );
+            }
+            Err(error) => self.status = format!("Could not enable cheat: {error}"),
+        }
+    }
+
+    fn reload_cheats(&mut self) {
+        let result = self
+            .cheats_path
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|path| read_cheats(path));
+        match result {
+            Ok(cheats) => {
+                if let Some(system) = &mut self.system {
+                    system
+                        .set_cheats(Vec::new())
+                        .expect("empty cheat list is valid");
+                }
+                self.cheats = cheats;
+                self.cheats_error = None;
+                self.status = "Cheats reloaded; all cheats are disabled".to_owned();
+            }
+            Err(error) => {
+                self.status =
+                    format!("Could not reload cheats; previous cheats remain active: {error}");
+                self.cheats_error = Some(error);
+            }
         }
     }
 
@@ -3224,6 +3454,74 @@ mod tests {
 
     fn zero_bios() -> Bios {
         Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap()
+    }
+
+    #[test]
+    fn cheats_menu_only_shows_matching_definitions_and_toggles_them() {
+        let mut app = test_app(test_directory("cheat-menu").join("controls.txt"));
+        let cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
+        let cheat = Cheat {
+            id: "test/lives".into(),
+            name: "Test lives".into(),
+            cart_crc: cart.original_crc,
+            cart_size: cart.file_size,
+            address: 0xe123,
+            value: 9,
+        };
+        let mut other = cheat.clone();
+        other.id = "other/lives".into();
+        other.name = "Other game".into();
+        other.cart_crc ^= 1;
+        app.cheats = vec![
+            DesktopCheat {
+                definition: cheat,
+                enabled: false,
+            },
+            DesktopCheat {
+                definition: other,
+                enabled: false,
+            },
+        ];
+        let system = app.system.as_mut().unwrap();
+        system.insert_cart(0, cart);
+        system.cpu.pc = 0x2000;
+        system.bus.banks[0].source = BankSource::Cart(0);
+
+        let ctx = egui::Context::default();
+        let output = ui_frame(&ctx, &mut app, Vec::new());
+        click_text(&ctx, &mut app, &output, "Cheats");
+        let output = ui_frame(&ctx, &mut app, Vec::new());
+        assert!(visible_text_position(&output, "Other game").is_none());
+        click_text(&ctx, &mut app, &output, "Test lives");
+        assert!(app.cheats[0].enabled);
+        app.system.as_mut().unwrap().step();
+        assert_eq!(app.system.as_ref().unwrap().bus.ext_ram[0x123], 9);
+        let output = ui_frame(&ctx, &mut app, Vec::new());
+        click_text(&ctx, &mut app, &output, "Test lives");
+        assert!(!app.cheats[0].enabled);
+    }
+
+    #[test]
+    fn reload_cheats_rejects_bad_files_without_disabling_existing_cheats() {
+        let dir = test_directory("cheat-reload");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cheats.txt");
+        let mut app = test_app(dir.join("controls.txt"));
+        fs::write(&path, "test|12345678|8000|E123|09|Test\n").unwrap();
+        app.reload_cheats();
+        assert_eq!(app.cheats.len(), 1);
+        app.set_cheat(0, true);
+        fs::write(&path, "bad definition").unwrap();
+        app.reload_cheats();
+        assert!(app.cheats[0].enabled);
+        assert!(app.cheats_error.as_ref().unwrap().contains("line 1"));
+        fs::write(&path, "test|12345678|8000|E123|05|Test\n").unwrap();
+        app.reload_cheats();
+        assert!(!app.cheats[0].enabled);
+        assert_eq!(app.cheats[0].definition.value, 5);
+        assert!(app.cheats_error.is_none());
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 
     #[test]
@@ -3809,6 +4107,43 @@ mod tests {
             ]
         );
         assert_eq!(lines, GRID_COLUMNS + GRID_ROWS + 2);
+    }
+
+    #[test]
+    fn overclock_setting_applies_and_persists_across_bios_loads() {
+        let directory = test_directory("overclock");
+        let path = directory.join("controls.txt");
+        let mut app = test_app(path.clone());
+        assert_eq!(app.system.as_ref().unwrap().overclock(), OVERCLOCK_STOCK);
+
+        app.set_overclock(250);
+        assert_eq!(app.system.as_ref().unwrap().overclock(), 250);
+        assert_eq!(app.status, "CPU speed 2.5×");
+        let settings_path = path.with_file_name(settings::FILE_NAME);
+        assert_eq!(DesktopSettings::load(&settings_path).unwrap().overclock, 250);
+
+        app.install_bios(zero_bios(), None, "BIOS reloaded");
+        assert_eq!(app.system.as_ref().unwrap().overclock(), 250);
+        let reopened = test_app(path.clone());
+        assert_eq!(reopened.system.as_ref().unwrap().overclock(), 250);
+
+        app.set_overclock(9999);
+        assert_eq!(app.settings.overclock, OVERCLOCK_MAX);
+        app.set_overclock(OVERCLOCK_STOCK);
+        assert_eq!(app.system.as_ref().unwrap().overclock(), OVERCLOCK_STOCK);
+        assert_eq!(
+            DesktopSettings::load(&settings_path).unwrap().overclock,
+            OVERCLOCK_STOCK
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn overclock_labels_are_compact() {
+        assert_eq!(overclock_label(100), "1×");
+        assert_eq!(overclock_label(150), "1.5×");
+        assert_eq!(overclock_label(175), "1.75×");
+        assert_eq!(overclock_label(400), "4×");
     }
 
     #[test]

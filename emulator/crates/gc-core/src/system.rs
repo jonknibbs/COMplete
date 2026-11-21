@@ -2,6 +2,7 @@
 
 use crate::bios::Bios;
 use crate::cart::Cart;
+use crate::cheats::Cheat;
 use crate::cpu::{Cpu, Irq, StepInfo};
 use crate::graphics::GraphicsTrace;
 use crate::memory::{Bank, BankSource, GameComBus};
@@ -12,6 +13,11 @@ use crate::regs;
 pub const CPU_HZ: u64 = 5_529_600;
 /// Refresh rate in micro-hertz (59.732155 Hz, as in MAME).
 pub const REFRESH_UHZ: u64 = 59_732_155;
+/// Stock CPU speed, as an overclock percentage.
+pub const OVERCLOCK_STOCK: u32 = 100;
+/// Lowest and highest supported CPU overclock percentages (1x to 4x).
+pub const OVERCLOCK_MIN: u32 = 100;
+pub const OVERCLOCK_MAX: u32 = 400;
 pub const SCREEN_WIDTH: usize = 200;
 pub const SCREEN_HEIGHT: usize = 160;
 
@@ -73,7 +79,9 @@ pub(crate) struct ActiveHold {
 pub struct System {
     pub cpu: Cpu,
     pub bus: GameComBus,
-    /// Total CPU cycles since power-on.
+    /// Machine-clock cycles (5.5296 MHz) since power-on. They drive vblank,
+    /// timers, the clock timer and sound. Without overclocking they equal CPU
+    /// cycles.
     pub cycles: u64,
     /// Number of vblanks so far.
     pub frame: u64,
@@ -82,9 +90,15 @@ pub struct System {
     pub breakpoints: Vec<u16>,
     /// Stop on opcodes whose semantics are unknown.
     pub break_on_unknown: bool,
+    /// Host-only cheats; not included in save states.
+    cheats: Vec<Cheat>,
     /// Rebuilt by [`Self::insert_cart`] and [`Self::eject_cart`].
     display_holds: Vec<HoldPoint>,
     pub(crate) display_hold: Option<ActiveHold>,
+    /// CPU speed in percent of stock; a host setting, not machine state.
+    overclock: u32,
+    /// CPU cycles x 100 not yet converted into a whole machine cycle.
+    pub(crate) overclock_remainder: u32,
 }
 
 impl System {
@@ -97,11 +111,89 @@ impl System {
             framebuffer: Box::new([4; SCREEN_WIDTH * SCREEN_HEIGHT]),
             breakpoints: Vec::new(),
             break_on_unknown: false,
+            cheats: Vec::new(),
             display_holds: Vec::new(),
             display_hold: None,
+            overclock: OVERCLOCK_STOCK,
+            overclock_remainder: 0,
         };
         s.power_on();
         s
+    }
+
+    /// CPU speed in percent of the stock 5.5296 MHz clock.
+    pub fn overclock(&self) -> u32 {
+        self.overclock
+    }
+
+    /// Replace enabled cheats, rejecting conflicting writes to the same byte.
+    pub fn set_cheats(&mut self, cheats: Vec<Cheat>) -> Result<(), String> {
+        for (index, cheat) in cheats.iter().enumerate() {
+            if !((0x0080..=0x03ff).contains(&cheat.address) || cheat.address >= 0xe000) {
+                return Err(format!("Cheat '{}' targets unsupported RAM", cheat.id));
+            }
+            if cheats[..index].iter().any(|other| {
+                other.cart_crc == cheat.cart_crc
+                    && other.cart_size == cheat.cart_size
+                    && other.address == cheat.address
+            }) {
+                return Err(format!(
+                    "Cheat '{}' conflicts with another enabled cheat at {:04X}",
+                    cheat.id, cheat.address
+                ));
+            }
+        }
+        self.cheats = cheats;
+        Ok(())
+    }
+
+    fn apply_cheats(&mut self) {
+        let pc = self.cpu.pc;
+        if !(0x2000..0xa000).contains(&pc) {
+            return;
+        }
+        let window = usize::from((pc - 0x2000) >> 13);
+        let BankSource::Cart(slot) = self.bus.banks[window].source else {
+            return;
+        };
+        let Some(cart) = self.bus.carts.get(slot).and_then(Option::as_ref) else {
+            return;
+        };
+        for cheat in &self.cheats {
+            if cheat.cart_crc == cart.original_crc && cheat.cart_size == cart.file_size {
+                match cheat.address {
+                    0x0080..=0x03ff => self.bus.ram[cheat.address as usize] = cheat.value,
+                    0xe000..=0xffff => {
+                        self.bus.ext_ram[(cheat.address - 0xe000) as usize] = cheat.value
+                    }
+                    _ => unreachable!("validated when cheats are installed"),
+                }
+            }
+        }
+    }
+
+    /// Runs the CPU at `percent` of its stock speed, clamped to
+    /// [`OVERCLOCK_MIN`]..=[`OVERCLOCK_MAX`]. Vblank, timers, the clock timer,
+    /// DMA and sound stay on the real machine clock, so only the time the
+    /// game's code takes shrinks. The setting survives resets and save-state
+    /// loads, and can be changed at any instruction boundary.
+    pub fn set_overclock(&mut self, percent: u32) {
+        let percent = percent.clamp(OVERCLOCK_MIN, OVERCLOCK_MAX);
+        if percent != self.overclock {
+            self.overclock = percent;
+            self.overclock_remainder = 0;
+        }
+    }
+
+    /// Converts a step's CPU cycles into machine-clock cycles. Halted slices
+    /// already measure machine time and are not scaled.
+    fn machine_cycles(&mut self, info: &StepInfo) -> u32 {
+        if info.halted || self.overclock == OVERCLOCK_STOCK {
+            return info.cycles;
+        }
+        let scaled = info.cycles * OVERCLOCK_STOCK + self.overclock_remainder;
+        self.overclock_remainder = scaled % self.overclock;
+        scaled / self.overclock
     }
 
     /// Inserts a cartridge, replacing any in the slot. Its patches' display
@@ -154,6 +246,7 @@ impl System {
         self.cpu.reset(&mut self.bus);
         self.cycles = 0;
         self.frame = 0;
+        self.overclock_remainder = 0;
         self.framebuffer.fill(4);
         self.display_hold = None;
         self.clear_graphics_trace(false);
@@ -187,6 +280,9 @@ impl System {
 
     /// Executes one CPU step, servicing DMA, timers and peripheral IRQs.
     pub fn step(&mut self) -> StepInfo {
+        if !self.cheats.is_empty() {
+            self.apply_cheats();
+        }
         if self.bus.graphics_trace.is_some() {
             self.step_inner::<true>()
         } else {
@@ -219,9 +315,10 @@ impl System {
         if info.halted {
             self.bus.handle_dma();
         }
-        self.bus.tick_timers(info.cycles);
-        self.bus.audio.tick(info.cycles, &self.bus.ram);
-        self.cycles += info.cycles as u64;
+        let cycles = self.machine_cycles(&info);
+        self.bus.tick_timers(cycles);
+        self.bus.audio.tick(cycles, &self.bus.ram);
+        self.cycles += cycles as u64;
         self.flush_irqs();
         if !self.display_holds.is_empty() {
             self.track_display_hold();
@@ -356,6 +453,107 @@ impl System {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bios::{INTERNAL_SIZE, KERNEL_SIZE};
+
+    fn cheat_test_system() -> (System, Cheat) {
+        let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
+        let mut system = System::new(bios);
+        let cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
+        let cheat = Cheat {
+            id: "test".into(),
+            name: "Test".into(),
+            cart_crc: cart.original_crc,
+            cart_size: cart.file_size,
+            address: 0xe123,
+            value: 42,
+        };
+        system.insert_cart(1, cart);
+        system.cpu.pc = 0x2000;
+        system.bus.banks[0] = Bank {
+            source: BankSource::Cart(1),
+            offset: 0,
+        };
+        (system, cheat)
+    }
+
+    #[test]
+    fn cheats_follow_cartridge_execution_and_survive_state_loads() {
+        let (mut system, cheat) = cheat_test_system();
+        system.set_cheats(vec![cheat.clone()]).unwrap();
+        let state = system.save_state();
+        system.step();
+        assert_eq!(system.bus.ext_ram[0x123], 42);
+        system.bus.ext_ram[0x123] = 3;
+        system.load_state(&state).unwrap();
+        system.step();
+        assert_eq!(system.bus.ext_ram[0x123], 42);
+
+        system.cpu.pc = 0x1000;
+        system.bus.ext_ram[0x123] = 3;
+        system.step();
+        assert_eq!(system.bus.ext_ram[0x123], 3);
+        system.cpu.pc = 0x2000;
+        system.bus.banks[0].source = BankSource::Kernel;
+        system.step();
+        assert_eq!(system.bus.ext_ram[0x123], 3);
+        system.bus.banks[0].source = BankSource::Cart(0);
+        system.step();
+        assert_eq!(system.bus.ext_ram[0x123], 3);
+        system.bus.banks[0].source = BankSource::Cart(1);
+        system.set_cheats(Vec::new()).unwrap();
+        system.step();
+        assert_eq!(system.bus.ext_ram[0x123], 3);
+    }
+
+    #[test]
+    fn invalid_or_conflicting_cheats_do_not_replace_active_cheats() {
+        let (mut system, cheat) = cheat_test_system();
+        system.set_cheats(vec![cheat.clone()]).unwrap();
+        let mut invalid = cheat.clone();
+        invalid.address = 0x20;
+        assert!(system.set_cheats(vec![invalid]).is_err());
+        assert!(system.set_cheats(vec![cheat.clone(), cheat]).is_err());
+        system.step();
+        assert_eq!(system.bus.ext_ram[0x123], 42);
+    }
+
+    #[test]
+    fn cheats_match_original_cart_identity_and_can_target_on_chip_ram() {
+        let (mut system, mut cheat) = cheat_test_system();
+        cheat.address = 0x80;
+        system.set_cheats(vec![cheat]).unwrap();
+        system.bus.carts[1].as_mut().unwrap().file_crc ^= 1;
+        system.step();
+        assert_eq!(system.bus.ram[0x80], 42);
+
+        system.bus.ram[0x80] = 3;
+        system.insert_cart(1, Cart::from_bytes(&[1; 0x8000]).unwrap());
+        system.cpu.pc = 0x2000;
+        system.step();
+        assert_eq!(system.bus.ram[0x80], 3);
+    }
+
+    #[test]
+    fn cheats_survive_resets_but_not_cartridge_ejection() {
+        let (mut system, cheat) = cheat_test_system();
+        system.set_cheats(vec![cheat]).unwrap();
+        for cold in [false, true] {
+            if cold {
+                system.power_on();
+            } else {
+                system.reset();
+            }
+            system.cpu.pc = 0x2000;
+            system.bus.banks[0].source = BankSource::Cart(1);
+            system.step();
+            assert_eq!(system.bus.ext_ram[0x123], 42);
+            system.bus.ext_ram[0x123] = 3;
+        }
+        system.eject_cart(1);
+        system.cpu.pc = 0x2000;
+        system.step();
+        assert_eq!(system.bus.ext_ram[0x123], 3);
+    }
 
     #[test]
     fn frame_timing_matches_refresh() {

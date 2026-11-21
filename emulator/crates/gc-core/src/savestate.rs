@@ -4,8 +4,8 @@
 //! current emulated input, cycle/frame counters and the last completed
 //! framebuffer. It never contains BIOS or cartridge ROM bytes; instead it
 //! records their identity, and loading requires the same images in the same
-//! slots. Debugger settings (breakpoints, write watches) are not part of a
-//! state and are kept by [`System::load_state`].
+//! slots. Debugger settings (breakpoints, write watches) and the CPU
+//! overclock are not part of a state and are kept by [`System::load_state`].
 //!
 //! File layout (little-endian):
 //!
@@ -362,6 +362,10 @@ impl System {
         bus.banks = snap.banks;
         bus.timers = snap.timers;
         bus.input = snap.input;
+        // Not saved: assume the select lines in RAM and that P0/P1 match `input`.
+        bus.input_mux = bus.ram[crate::regs::P1 as usize] as u16
+            | (bus.ram[crate::regs::P2 as usize] as u16) << 8;
+        bus.latched_input = snap.input;
         bus.irq_requests = snap.irq_requests;
         bus.clock_timer_period = snap.clock_timer_period;
         bus.clock_timer_count = snap.clock_timer_count;
@@ -373,6 +377,9 @@ impl System {
         );
         self.cycles = snap.cycles;
         self.frame = snap.frame;
+        // The overclock is a host setting and is kept; the sub-cycle
+        // remainder is not saved (it is always zero at stock speed).
+        self.overclock_remainder = 0;
         self.framebuffer = snap.framebuffer;
         self.display_hold = None;
         self.clear_graphics_trace(true);
