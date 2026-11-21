@@ -1,14 +1,50 @@
+mod controls;
+
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use controls::{Capture, Control, KeyBindings, KeyboardState};
 use eframe::egui;
 use egui::{ColorImage, TextureHandle, TextureOptions, Vec2};
 use gc_core::cpu::{decode, format_instr};
-use gc_core::memory::{InputState, button};
+use gc_core::memory::InputState;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Bios, Cart, StopReason, System};
 
 const CARTRIDGE_TAP_FRAMES: u8 = 60;
+const TARGET_FPS: f64 = 59.732155;
+const MAX_FRAMES_PER_UPDATE: u32 = 4;
+const FPS_WINDOW: Duration = Duration::from_millis(500);
+
+/// Frame rate averaged over [`FPS_WINDOW`]-long windows.
+struct FpsCounter {
+    window_start: Instant,
+    frames: u32,
+    fps: f64,
+}
+
+impl FpsCounter {
+    fn new(now: Instant) -> Self {
+        Self {
+            window_start: now,
+            frames: 0,
+            fps: 0.0,
+        }
+    }
+
+    fn record(&mut self, frames: u32) {
+        self.frames += frames;
+    }
+
+    fn update(&mut self, now: Instant) {
+        let elapsed = now.saturating_duration_since(self.window_start);
+        if elapsed >= FPS_WINDOW {
+            self.fps = self.frames as f64 / elapsed.as_secs_f64();
+            self.frames = 0;
+            self.window_start = now;
+        }
+    }
+}
 
 #[derive(Default)]
 struct CartridgeTap {
@@ -55,6 +91,15 @@ struct DesktopApp {
     breakpoint_input: String,
     status: String,
     cartridge_tap: CartridgeTap,
+    emu_fps: FpsCounter,
+    ui_fps: FpsCounter,
+    bindings: KeyBindings,
+    bindings_path: Result<PathBuf, String>,
+    bindings_error: Option<String>,
+    keyboard: KeyboardState,
+    controls_open: bool,
+    rebinding: Option<Control>,
+    controls_notice: String,
 }
 
 impl DesktopApp {
@@ -67,7 +112,25 @@ impl DesktopApp {
             ),
             Err(error) => (None, error),
         };
+        Self::with_settings(system, status, controls::settings_path())
+    }
+
+    fn with_settings(
+        system: Option<System>,
+        status: String,
+        bindings_path: Result<PathBuf, String>,
+    ) -> Self {
         let running = system.is_some();
+        let (bindings, bindings_error) = match &bindings_path {
+            Ok(path) => match KeyBindings::load(path) {
+                Ok(bindings) => (bindings, None),
+                Err(error) => (
+                    KeyBindings::default(),
+                    Some(format!("{error}; using defaults.")),
+                ),
+            },
+            Err(error) => (KeyBindings::default(), Some(error.clone())),
+        };
         Self {
             system,
             screen: None,
@@ -77,6 +140,15 @@ impl DesktopApp {
             breakpoint_input: String::new(),
             status,
             cartridge_tap: CartridgeTap::default(),
+            emu_fps: FpsCounter::new(Instant::now()),
+            ui_fps: FpsCounter::new(Instant::now()),
+            bindings,
+            bindings_path,
+            bindings_error,
+            keyboard: KeyboardState::default(),
+            controls_open: false,
+            rebinding: None,
+            controls_notice: String::new(),
         }
     }
 
@@ -155,29 +227,159 @@ impl DesktopApp {
         }
     }
 
-    fn keyboard_buttons(ctx: &egui::Context) -> u16 {
-        ctx.input(|input| {
-            let mut buttons = 0;
-            for (key, button) in [
-                (egui::Key::ArrowUp, button::UP),
-                (egui::Key::ArrowDown, button::DOWN),
-                (egui::Key::ArrowLeft, button::LEFT),
-                (egui::Key::ArrowRight, button::RIGHT),
-                (egui::Key::A, button::A),
-                (egui::Key::B, button::B),
-                (egui::Key::C, button::C),
-                (egui::Key::D, button::D),
-                (egui::Key::M, button::MENU),
-                (egui::Key::P, button::PAUSE),
-                (egui::Key::S, button::SOUND),
-                (egui::Key::O, button::POWER),
-            ] {
-                if input.key_down(key) {
-                    buttons |= button;
+    fn set_controls_open(&mut self, open: bool, ctx: &egui::Context) {
+        if self.controls_open != open {
+            self.controls_open = open;
+            self.rebinding = None;
+            if let Some(id) = ctx.memory(|memory| memory.focused()) {
+                ctx.memory_mut(|memory| memory.surrender_focus(id));
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    fn save_controls(&mut self) {
+        self.bindings_error = match &self.bindings_path {
+            Ok(path) => self.bindings.save(path).err().map(|error| {
+                format!(
+                    "Could not save keyboard settings to {}: {error}; changes last only for this session.",
+                    path.display()
+                )
+            }),
+            Err(error) => Some(error.clone()),
+        };
+    }
+
+    fn capture_controls(&mut self, ctx: &egui::Context) {
+        let Some(control) = self.rebinding else {
+            return;
+        };
+        let captured = ctx.input_mut(|input| {
+            if !input.focused {
+                return None;
+            }
+            let captured = controls::capture_key(&input.events).or_else(|| {
+                (!input.modifiers.is_none())
+                    .then_some(Capture::Rejected(controls::SINGLE_KEY_REASON))
+            });
+            input.events.retain(|event| {
+                !matches!(
+                    event,
+                    egui::Event::Key { .. }
+                        | egui::Event::Text(_)
+                        | egui::Event::Copy
+                        | egui::Event::Cut
+                        | egui::Event::Paste(_)
+                )
+            });
+            captured
+        });
+        match captured {
+            Some(Capture::Cancel) => {
+                self.rebinding = None;
+                self.controls_notice = "Remapping cancelled.".to_owned();
+            }
+            Some(Capture::Rejected(reason)) => self.controls_notice = reason.to_owned(),
+            Some(Capture::Key(key)) => {
+                let previous = self.bindings.key(control);
+                match self.bindings.bind(control, key) {
+                    Ok(swapped) => {
+                        self.rebinding = None;
+                        self.controls_notice = match swapped {
+                            Some(other) => format!(
+                                "{} is {}; {} was moved to {}.",
+                                control.label(),
+                                key.name(),
+                                other.label(),
+                                previous.name()
+                            ),
+                            None => format!("{} is {}.", control.label(), key.name()),
+                        };
+                        self.save_controls();
+                    }
+                    Err(reason) => self.controls_notice = reason.to_owned(),
                 }
             }
-            buttons
-        })
+            None => {}
+        }
+    }
+
+    fn show_controls(&mut self, ctx: &egui::Context) {
+        let mut open = self.controls_open;
+        let mut close_requested = false;
+        let mut restore_requested = false;
+        let mut cancel_requested = false;
+        let mut selected = None;
+        egui::Window::new("Keyboard controls")
+            .open(&mut open)
+            .resizable(false)
+            .vscroll(true)
+            .show(ctx, |ui| {
+                ui.label("Select a binding, then press a key. Esc cancels.");
+                ui.label(
+                    "Tab and F2/F5/F10 are reserved; modifiers and combinations are not supported.",
+                );
+                ui.label("If a key is already assigned, the two bindings are swapped.");
+                ui.label(
+                    "Close this window to use game inputs. Emulation continues unless paused.",
+                );
+                ui.separator();
+                egui::Grid::new("keyboard_bindings")
+                    .num_columns(2)
+                    .spacing([16.0, 4.0])
+                    .show(ui, |ui| {
+                        for control in Control::ALL {
+                            ui.label(control.label());
+                            let label = if self.rebinding == Some(control) {
+                                "Press a key..."
+                            } else {
+                                self.bindings.key(control).name()
+                            };
+                            if ui
+                                .add(egui::Button::new(label).min_size(Vec2::new(120.0, 0.0)))
+                                .clicked()
+                            {
+                                selected = Some(control);
+                            }
+                            ui.end_row();
+                        }
+                    });
+                if !self.controls_notice.is_empty() {
+                    ui.label(&self.controls_notice);
+                }
+                if let Some(error) = &self.bindings_error {
+                    ui.colored_label(egui::Color32::LIGHT_RED, error);
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Restore defaults").clicked() {
+                        restore_requested = true;
+                    }
+                    if self.rebinding.is_some() && ui.button("Cancel").clicked() {
+                        cancel_requested = true;
+                    }
+                    if ui.button("Close").clicked() {
+                        close_requested = true;
+                    }
+                });
+            });
+
+        if !open || close_requested {
+            self.set_controls_open(false, ctx);
+        } else if restore_requested {
+            self.bindings = KeyBindings::default();
+            self.rebinding = None;
+            self.controls_notice = "Default keyboard controls restored.".to_owned();
+            self.save_controls();
+        } else if cancel_requested {
+            self.rebinding = None;
+            self.controls_notice = "Remapping cancelled.".to_owned();
+        } else if let Some(control) = selected {
+            self.rebinding = Some(control);
+            self.controls_notice = format!("Press a key for {}.", control.label());
+        }
+        if restore_requested || cancel_requested || selected.is_some() {
+            ctx.request_repaint();
+        }
     }
 
     fn update_stylus(&mut self, ctx: &egui::Context) {
@@ -237,23 +439,19 @@ fn load_bios_from_env() -> Result<Bios, String> {
         .map_err(|error| format!("Could not load BIOS from {}: {error}", path.display()))
 }
 
-impl eframe::App for DesktopApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        if ctx.input(|input| input.key_pressed(egui::Key::F5)) {
-            self.running = !self.running;
-            if self.running {
-                self.next_frame_at = Instant::now();
-            }
+impl DesktopApp {
+    fn update_ui(&mut self, ctx: &egui::Context) {
+        let controls_were_open = self.controls_open;
+        let keyboard_was_focused = ctx.wants_keyboard_input();
+        if controls_were_open {
+            self.capture_controls(ctx);
         }
-        let buttons = Self::keyboard_buttons(ctx);
-        if let Some(system) = &mut self.system {
-            system.bus.input.buttons = buttons;
-        }
-        self.update_stylus(ctx);
 
+        let mut toggle_requested = false;
         let mut step_requested = false;
+        let mut reset_requested = false;
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if ui
                     .button(if self.running {
                         "Pause (F5)"
@@ -262,24 +460,16 @@ impl eframe::App for DesktopApp {
                     })
                     .clicked()
                 {
-                    self.running = !self.running;
-                    if self.running {
-                        self.next_frame_at = Instant::now();
-                    }
+                    toggle_requested = true;
                 }
-                if ui.button("Step (F10)").clicked()
-                    || ctx.input(|input| input.key_pressed(egui::Key::F10))
-                {
-                    self.running = false;
+                if ui.button("Step (F10)").clicked() {
                     step_requested = true;
                 }
-                if (ui.button("Reset (F2)").clicked()
-                    || ctx.input(|input| input.key_pressed(egui::Key::F2)))
-                    && let Some(system) = &mut self.system
-                {
-                    system.reset();
-                    self.cartridge_tap.cancel(&mut system.bus.input);
-                    self.status = "Machine reset".to_owned();
+                if ui.button("Reset (F2)").clicked() {
+                    reset_requested = true;
+                }
+                if ui.button("Controls...").clicked() {
+                    self.set_controls_open(!self.controls_open, ctx);
                 }
                 if ui.button("Load BIOS…").clicked() {
                     self.load_bios_dialog();
@@ -312,34 +502,19 @@ impl eframe::App for DesktopApp {
                     self.cartridge_tap.cancel(&mut system.bus.input);
                     self.status = "Cartridge ejected".to_owned();
                 }
+                ui.monospace(format!(
+                    "Emu {:5.1} FPS ({:3.0}%)  UI {:5.1} FPS",
+                    self.emu_fps.fps,
+                    self.emu_fps.fps / TARGET_FPS * 100.0,
+                    self.ui_fps.fps
+                ))
+                .on_hover_text(
+                    "Emulated Game.com frames per second (target 59.73) and UI repaints per second",
+                );
             });
         });
-
-        if step_requested {
-            if let Some(system) = &mut self.system {
-                system.step();
-            }
-        } else if self.running
-            && Instant::now() >= self.next_frame_at
-            && let Some(system) = &mut self.system
-        {
-            self.cartridge_tap.apply(&mut system.bus.input);
-            let previous_frame = system.frame;
-            let reason = system.run_frame();
-            if system.frame != previous_frame
-                && self.cartridge_tap.frame_completed(&mut system.bus.input)
-            {
-                self.status =
-                    "Cartridge selection sent; if still in the BIOS menu, try again".to_owned();
-            }
-            match reason {
-                StopReason::Done => {}
-                reason => {
-                    self.running = false;
-                    self.status = format!("Execution stopped: {reason:?}");
-                }
-            }
-            self.next_frame_at = Instant::now() + Duration::from_secs_f64(1.0 / 59.732155);
+        if self.controls_open {
+            self.show_controls(ctx);
         }
 
         let mut add_breakpoint = false;
@@ -377,7 +552,10 @@ impl eframe::App for DesktopApp {
                     ui.separator();
                     ui.horizontal(|ui| {
                         ui.label("Breakpoint");
-                        ui.text_edit_singleline(&mut self.breakpoint_input);
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.breakpoint_input)
+                                .id(egui::Id::new("breakpoint_input")),
+                        );
                         if ui.button("Add").clicked() {
                             add_breakpoint = true;
                         }
@@ -411,7 +589,7 @@ impl eframe::App for DesktopApp {
                     ui.label("Load a BIOS to start emulation.");
                 }
                 ui.separator();
-                ui.label("Keyboard: arrows, A/B/C/D; M menu, P pause, S sound, O power");
+                ui.label("Choose Controls... to view or change keyboard bindings.");
                 ui.label("Hold the left mouse button on the screen to use the stylus.");
                 ui.label("At the BIOS menu, use Launch cart or hold the Cartridge icon.");
             });
@@ -423,6 +601,95 @@ impl eframe::App for DesktopApp {
                 .breakpoints
                 .retain(|&breakpoint| breakpoint != address);
         }
+
+        let keyboard_enabled = !controls_were_open
+            && !self.controls_open
+            && !keyboard_was_focused
+            && !ctx.wants_keyboard_input();
+        let (buttons, toggle_key, step_key, reset_key) = ctx.input(|input| {
+            let shortcuts_enabled = keyboard_enabled && input.focused;
+            (
+                self.keyboard
+                    .update(input, keyboard_enabled, &self.bindings),
+                shortcuts_enabled && controls::shortcut_pressed(&input.events, egui::Key::F5),
+                shortcuts_enabled && controls::shortcut_pressed(&input.events, egui::Key::F10),
+                shortcuts_enabled && controls::shortcut_pressed(&input.events, egui::Key::F2),
+            )
+        });
+        if let Some(system) = &mut self.system {
+            system.bus.input.buttons = buttons;
+        }
+        if controls_were_open || self.controls_open {
+            if let Some(system) = &mut self.system {
+                system.bus.input.stylus = None;
+            }
+        } else {
+            self.update_stylus(ctx);
+        }
+
+        if toggle_requested || toggle_key {
+            self.running = !self.running;
+            if self.running {
+                self.next_frame_at = Instant::now();
+            }
+        }
+        step_requested |= step_key;
+        if step_requested {
+            self.running = false;
+        }
+        if (reset_requested || reset_key)
+            && let Some(system) = &mut self.system
+        {
+            system.reset();
+            self.cartridge_tap.cancel(&mut system.bus.input);
+            self.status = "Machine reset".to_owned();
+        }
+
+        if step_requested {
+            if let Some(system) = &mut self.system {
+                system.step();
+            }
+        } else if let Some(system) = &mut self.system {
+            // Fixed timestep: deadlines advance by one period so frame pacing
+            // does not depend on the display refresh rate.
+            let period = Duration::from_secs_f64(1.0 / TARGET_FPS);
+            let mut frames_run = 0;
+            while self.running
+                && frames_run < MAX_FRAMES_PER_UPDATE
+                && Instant::now() >= self.next_frame_at
+            {
+                self.cartridge_tap.apply(&mut system.bus.input);
+                let previous_frame = system.frame;
+                let reason = system.run_frame();
+                self.emu_fps
+                    .record(system.frame.saturating_sub(previous_frame) as u32);
+                if system.frame != previous_frame
+                    && self.cartridge_tap.frame_completed(&mut system.bus.input)
+                {
+                    self.status =
+                        "Cartridge selection sent; if still in the BIOS menu, try again".to_owned();
+                }
+                match reason {
+                    StopReason::Done => {}
+                    reason => {
+                        self.running = false;
+                        self.status = format!("Execution stopped: {reason:?}");
+                    }
+                }
+                self.next_frame_at += period;
+                frames_run += 1;
+            }
+            let now = Instant::now();
+            if now >= self.next_frame_at {
+                // Too far behind (e.g. window was blocked): drop frames rather than spiral.
+                self.next_frame_at = now;
+            }
+        }
+
+        let now = Instant::now();
+        self.ui_fps.record(1);
+        self.ui_fps.update(now);
+        self.emu_fps.update(now);
 
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.vertical_centered(|ui| {
@@ -455,10 +722,22 @@ impl eframe::App for DesktopApp {
         });
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.label(&self.status);
+            if let Some(error) = &self.bindings_error {
+                ui.colored_label(egui::Color32::LIGHT_RED, error);
+            }
         });
         if self.running {
             ctx.request_repaint_after(self.next_frame_at.saturating_duration_since(Instant::now()));
+        } else if self.emu_fps.fps > 0.0 {
+            // Keep repainting until the paused readout has decayed to zero.
+            ctx.request_repaint_after(FPS_WINDOW);
         }
+    }
+}
+
+impl eframe::App for DesktopApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.update_ui(ctx);
     }
 }
 
@@ -477,9 +756,364 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gc_core::bios::BiosError;
-    use gc_core::memory::BankSource;
+    use gc_core::bios::{BiosError, INTERNAL_SIZE, KERNEL_SIZE};
+    use gc_core::memory::{BankSource, button};
+    use std::fs;
     use std::path::Path;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn test_directory(name: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "gamecom-desktop-{name}-{}-{unique}",
+            std::process::id()
+        ))
+    }
+
+    fn test_app(path: PathBuf) -> DesktopApp {
+        let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
+        let mut app =
+            DesktopApp::with_settings(Some(System::new(bios)), "Test machine".to_owned(), Ok(path));
+        app.running = false;
+        app
+    }
+
+    fn key_event(key: egui::Key, pressed: bool) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn ui_frame(
+        ctx: &egui::Context,
+        app: &mut DesktopApp,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        ui_frame_at_size(ctx, app, events, Vec2::new(1100.0, 720.0))
+    }
+
+    fn ui_frame_at_size(
+        ctx: &egui::Context,
+        app: &mut DesktopApp,
+        events: Vec<egui::Event>,
+        size: Vec2,
+    ) -> egui::FullOutput {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        };
+        ctx.run(input, |ctx| app.update_ui(ctx))
+    }
+
+    fn text_rect(shape: &egui::Shape, text: &str) -> Option<egui::Rect> {
+        match shape {
+            egui::Shape::Text(shape) if shape.galley.text() == text => {
+                Some(shape.visual_bounding_rect())
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(|shape| text_rect(shape, text)),
+            _ => None,
+        }
+    }
+
+    fn visible_text_position(output: &egui::FullOutput, text: &str) -> Option<egui::Pos2> {
+        output.shapes.iter().find_map(|shape| {
+            let position = text_rect(&shape.shape, text)?.center();
+            shape.clip_rect.contains(position).then_some(position)
+        })
+    }
+
+    fn click_text(
+        ctx: &egui::Context,
+        app: &mut DesktopApp,
+        output: &egui::FullOutput,
+        text: &str,
+    ) -> egui::FullOutput {
+        let pos = visible_text_position(output, text)
+            .unwrap_or_else(|| panic!("could not find UI text {text:?}"));
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let _ = ui_frame(
+            ctx,
+            app,
+            vec![egui::Event::PointerMoved(pos), pointer(true)],
+        );
+        ui_frame(ctx, app, vec![pointer(false)])
+    }
+
+    fn buttons(app: &DesktopApp) -> u16 {
+        app.system.as_ref().unwrap().bus.input.buttons
+    }
+
+    #[test]
+    fn toolbar_controls_do_not_overlap_the_fps_monitor() {
+        let directory = test_directory("toolbar");
+        let mut app = test_app(directory.join("controls.txt"));
+        let ctx = egui::Context::default();
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        let fps_text = format!("Emu {:5.1} FPS ({:3.0}%)  UI {:5.1} FPS", 0.0, 0.0, 0.0);
+        let find_rect = |text| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| text_rect(&shape.shape, text))
+                .unwrap_or_else(|| panic!("could not find UI text {text:?}"))
+        };
+        let eject = find_rect("Eject cart");
+        let fps = find_rect(&fps_text);
+        assert!(
+            !eject.expand(2.0).intersects(fps),
+            "toolbar overlaps FPS monitor: {eject:?} and {fps:?}"
+        );
+        assert!(
+            fps.right() <= 1100.0,
+            "FPS monitor is outside the window: {fps:?}"
+        );
+    }
+
+    #[test]
+    fn toolbar_wraps_without_hiding_controls_on_a_small_display() {
+        let directory = test_directory("small-toolbar");
+        let mut app = test_app(directory.join("controls.txt"));
+        let ctx = egui::Context::default();
+        let output = ui_frame_at_size(&ctx, &mut app, vec![], Vec2::new(800.0, 400.0));
+        let fps_text = format!("Emu {:5.1} FPS ({:3.0}%)  UI {:5.1} FPS", 0.0, 0.0, 0.0);
+        for text in [
+            "Run (F5)",
+            "Step (F10)",
+            "Reset (F2)",
+            "Controls...",
+            "Load BIOS…",
+            "GC_ROM_DIR",
+            "Load cart…",
+            "Launch cart",
+            "Eject cart",
+            &fps_text,
+        ] {
+            assert!(
+                visible_text_position(&output, text).is_some(),
+                "{text:?} should remain visible"
+            );
+        }
+    }
+
+    #[test]
+    fn controls_window_scrolls_on_a_small_display() {
+        let directory = test_directory("small-window");
+        let mut app = test_app(directory.join("controls.txt"));
+        app.controls_open = true;
+        let ctx = egui::Context::default();
+        let size = Vec2::new(800.0, 400.0);
+        let mut output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+        if visible_text_position(&output, "Close").is_none() {
+            let pos =
+                visible_text_position(&output, "Select a binding, then press a key. Esc cancels.")
+                    .expect("controls instructions should be visible");
+            let _ = ui_frame_at_size(&ctx, &mut app, vec![egui::Event::PointerMoved(pos)], size);
+            for _ in 0..5 {
+                output = ui_frame_at_size(
+                    &ctx,
+                    &mut app,
+                    vec![egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: Vec2::new(0.0, -600.0),
+                        modifiers: egui::Modifiers::NONE,
+                    }],
+                    size,
+                );
+            }
+        }
+        assert!(
+            visible_text_position(&output, "Close").is_some(),
+            "the close button should be reachable in a small window"
+        );
+    }
+
+    #[test]
+    fn controls_window_remaps_swaps_saves_and_restores_defaults() {
+        let directory = test_directory("controls");
+        let path = directory.join("controls.txt");
+        let mut app = test_app(path.clone());
+        let ctx = egui::Context::default();
+
+        let _ = ui_frame(&ctx, &mut app, vec![]);
+        let output = ui_frame(
+            &ctx,
+            &mut app,
+            vec![
+                key_event(egui::Key::Z, true),
+                key_event(egui::Key::ArrowUp, true),
+            ],
+        );
+        assert_eq!(buttons(&app), button::A | button::UP);
+
+        let _ = click_text(&ctx, &mut app, &output, "Controls...");
+        assert!(app.controls_open);
+        assert_eq!(buttons(&app), 0);
+        let output = ui_frame(
+            &ctx,
+            &mut app,
+            vec![
+                key_event(egui::Key::Z, false),
+                key_event(egui::Key::ArrowUp, false),
+            ],
+        );
+        let output = click_text(&ctx, &mut app, &output, "Z");
+        assert_eq!(app.rebinding, Some(Control::A));
+        assert_eq!(
+            output.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+            Duration::ZERO,
+            "the capture prompt should repaint even when emulation is paused"
+        );
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, "Press a key...").is_some());
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
+        assert_eq!(app.rebinding, Some(Control::A));
+        assert!(!app.running);
+        assert!(app.controls_notice.contains("reserved"));
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, false)]);
+        let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, true)]);
+        assert_eq!(app.rebinding, None);
+        assert_eq!(app.bindings.key(Control::A), egui::Key::X);
+        assert_eq!(app.bindings.key(Control::B), egui::Key::Z);
+        assert_eq!(KeyBindings::load(&path).unwrap(), app.bindings);
+        assert_eq!(test_app(path.clone()).bindings, app.bindings);
+        assert_eq!(buttons(&app), 0);
+
+        let _ = click_text(&ctx, &mut app, &output, "Z");
+        assert_eq!(app.rebinding, Some(Control::B));
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Escape, true)]);
+        assert_eq!(app.rebinding, None);
+        assert_eq!(app.bindings.key(Control::B), egui::Key::Z);
+        let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Escape, false)]);
+        let _ = click_text(&ctx, &mut app, &output, "Close");
+        assert!(!app.controls_open);
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, true)]);
+        assert_eq!(buttons(&app), 0, "a held remapping key must not leak");
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, false)]);
+        let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, true)]);
+        assert_eq!(buttons(&app), button::A);
+        let output = click_text(&ctx, &mut app, &output, "Controls...");
+        let output = click_text(&ctx, &mut app, &output, "Restore defaults");
+        assert_eq!(app.bindings, KeyBindings::default());
+        assert_eq!(KeyBindings::load(&path).unwrap(), KeyBindings::default());
+        let _ = click_text(&ctx, &mut app, &output, "Close");
+        assert!(!app.controls_open);
+
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
+    fn debugger_shortcuts_still_work_and_do_not_repeat() {
+        let directory = test_directory("shortcuts");
+        let mut app = test_app(directory.join("controls.txt"));
+        let system = app.system.take();
+        let ctx = egui::Context::default();
+        let _ = ui_frame(&ctx, &mut app, vec![]);
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
+        assert!(app.running);
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
+        assert!(app.running, "holding F5 must not toggle repeatedly");
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, false)]);
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
+        assert!(!app.running);
+
+        app.system = system;
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F10, true)]);
+        let cycles = app.system.as_ref().unwrap().cycles;
+        assert!(cycles > 0, "F10 must execute one instruction");
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F10, true)]);
+        assert_eq!(app.system.as_ref().unwrap().cycles, cycles);
+        app.system.as_mut().unwrap().cpu.pc = 0x4321;
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F2, true)]);
+        assert_eq!(app.system.as_ref().unwrap().cpu.pc, gc_core::cpu::RESET_PC);
+    }
+
+    #[test]
+    fn debugger_text_focus_blocks_game_and_debugger_keys() {
+        let directory = test_directory("focus");
+        let mut app = test_app(directory.join("controls.txt"));
+        let ctx = egui::Context::default();
+        app.system.as_mut().unwrap().cpu.pc = 0x4321;
+        let _ = ui_frame(&ctx, &mut app, vec![]);
+        ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("breakpoint_input")));
+        let _ = ui_frame(&ctx, &mut app, vec![]);
+        assert!(ctx.wants_keyboard_input());
+
+        let _ = ui_frame(
+            &ctx,
+            &mut app,
+            vec![
+                key_event(egui::Key::Z, true),
+                egui::Event::Text("z".to_owned()),
+                key_event(egui::Key::F5, true),
+                key_event(egui::Key::F10, true),
+                key_event(egui::Key::F2, true),
+            ],
+        );
+        assert_eq!(app.breakpoint_input, "z");
+        assert_eq!(buttons(&app), 0);
+        assert!(!app.running);
+        assert_eq!(app.system.as_ref().unwrap().cpu.pc, 0x4321);
+        assert_eq!(app.system.as_ref().unwrap().cycles, 0);
+
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Enter, true)]);
+        assert!(!ctx.wants_keyboard_input());
+        assert_eq!(
+            buttons(&app),
+            0,
+            "Enter must not reach the game on focus loss"
+        );
+    }
+
+    #[test]
+    fn save_failure_is_visible_and_keeps_session_binding() {
+        let directory = test_directory("error");
+        fs::create_dir(&directory).unwrap();
+        let blocked = directory.join("not-a-directory");
+        fs::write(&blocked, "not a directory").unwrap();
+        let mut app = test_app(blocked.join("controls.txt"));
+        assert!(app.bindings_error.is_some());
+        app.controls_open = true;
+        app.rebinding = Some(Control::A);
+        let ctx = egui::Context::default();
+        let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Q, true)]);
+        assert_eq!(app.bindings.key(Control::A), egui::Key::Q);
+        assert!(
+            app.bindings_error
+                .as_deref()
+                .unwrap()
+                .contains("changes last only for this session")
+        );
+        fs::remove_file(blocked).unwrap();
+        fs::remove_dir(directory).unwrap();
+    }
+
+    #[test]
+    fn fps_counter_averages_over_window() {
+        let start = Instant::now();
+        let mut counter = FpsCounter::new(start);
+        counter.record(20);
+        counter.update(start + Duration::from_millis(250));
+        assert_eq!(counter.fps, 0.0, "window not yet complete");
+        counter.record(10);
+        counter.update(start + Duration::from_millis(500));
+        assert!((counter.fps - 60.0).abs() < 1e-9);
+        counter.update(start + Duration::from_millis(1000));
+        assert_eq!(counter.fps, 0.0, "no frames in the second window");
+    }
 
     #[test]
     fn cartridge_tap_is_held_for_completed_frames_and_released() {

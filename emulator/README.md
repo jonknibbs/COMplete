@@ -63,15 +63,42 @@ Alternatively, press and hold the Cartridge icon with the mouse for about a
 second. A brief click can be missed because the BIOS polls the touch grid
 infrequently; the A key alone is not a reliable way to launch a cartridge.
 
+The toolbar includes an FPS monitor. **Emu** is the number of
+emulated Game.com frames per second (target 59.73, also shown as a percentage)
+and **UI** is the number of window repaints per second. Both values are
+averaged over half a second.
+
+Default controls:
+
 | Game.com input | Desktop input |
 |---|---|
 | Direction pad | Arrow keys |
-| A / B / C / D | A / B / C / D |
-| Menu / Pause / Sound / Power | M / P / S / O |
+| A / B / C / D | Z / X / A / S |
+| Menu / Pause / Sound / Power | Enter / Space / M / P |
 | Stylus | Hold left mouse button on the screen |
 | Run or pause | F5 |
 | Single-step | F10 |
 | Reset | F2 |
+
+Select **Controls...** in the toolbar to view or change any Game.com button.
+Click its current key and press the replacement; Escape cancels. Assigning a
+key already in use swaps the two bindings. **Restore defaults** resets all
+bindings. Tab is reserved for interface navigation, and F2, F5, and F10 are
+reserved for debugger shortcuts. Bindings use single logical keys, not modifier
+keys or combinations.
+
+Changes are saved immediately and restored on the next launch. On Windows,
+the settings file is `%APPDATA%\Game.com Emulator\controls.txt`; on macOS it
+is `~/Library/Application Support/Game.com Emulator/controls.txt`; on Linux
+it is `$XDG_CONFIG_HOME/gamecom-emulator/controls.txt`, or
+`~/.config/gamecom-emulator/controls.txt` if `XDG_CONFIG_HOME` is unset or
+not absolute.
+The app displays an error if settings cannot be read or saved.
+
+Game keyboard and stylus input are disabled while the controls window is open,
+but emulation continues unless paused. Keyboard input and debugger shortcuts
+are also disabled while an interface widget has keyboard focus; click outside
+it or press Escape to return to the game.
 
 ## Project notes
 
