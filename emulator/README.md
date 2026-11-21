@@ -20,9 +20,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p gc-cli -- bios
 ```
 
-The ROM-backed integration test is skipped when the ROM directory or BIOS
-images are absent. When the known BIOS files are present, it checks that the
-framebuffer reaches the main menu at frame 1200.
+ROM-backed integration tests are skipped when the required BIOS or cartridge
+images are absent. With the known images, they check the main-menu framebuffer
+and that the BIOS enters cartridge code for representative ROM layouts.
 
 ## Command line
 
@@ -34,6 +34,7 @@ cargo run -p gc-cli -- bios
 cargo run -p gc-cli -- scan
 cargo run -p gc-cli -- info "..\Roms\Lights Out (1997) (71-735).tgc"
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1200
+cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1800 --tap 1200:30:40:60 --screenshot lights-out.ppm
 cargo run -p gc-cli -- trace --steps 100000 --from-frame 100 --out trace.txt
 ```
 
@@ -54,6 +55,13 @@ internal and external BIOS files. It can load/eject a cartridge, display the
 200×160 screen, and provides keyboard/mouse controller input plus a debugger
 with register values, disassembly, stepping, reset, pause/run, and breakpoints.
 The left mouse button held over the screen drives the stylus.
+
+To launch a cartridge, load it and wait for the BIOS main menu, then select
+**Launch cart**. This holds the stylus on the Cartridge icon for one emulated
+second; selecting it before the main menu appears will not launch the game.
+Alternatively, press and hold the Cartridge icon with the mouse for about a
+second. A brief click can be missed because the BIOS polls the touch grid
+infrequently; the A key alone is not a reliable way to launch a cartridge.
 
 | Game.com input | Desktop input |
 |---|---|

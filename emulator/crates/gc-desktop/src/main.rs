@@ -4,9 +4,47 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 use egui::{ColorImage, TextureHandle, TextureOptions, Vec2};
 use gc_core::cpu::{decode, format_instr};
-use gc_core::memory::button;
+use gc_core::memory::{InputState, button};
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Bios, Cart, StopReason, System};
+
+const CARTRIDGE_TAP_FRAMES: u8 = 60;
+
+#[derive(Default)]
+struct CartridgeTap {
+    frames_left: u8,
+}
+
+impl CartridgeTap {
+    fn start(&mut self) {
+        self.frames_left = CARTRIDGE_TAP_FRAMES;
+    }
+
+    fn apply(&self, input: &mut InputState) {
+        if self.frames_left > 0 {
+            input.set_stylus_pixel(30, 40);
+        }
+    }
+
+    fn cancel(&mut self, input: &mut InputState) {
+        if self.frames_left > 0 {
+            input.stylus = None;
+            self.frames_left = 0;
+        }
+    }
+
+    fn frame_completed(&mut self, input: &mut InputState) -> bool {
+        if self.frames_left == 0 {
+            return false;
+        }
+        self.frames_left -= 1;
+        if self.frames_left == 0 {
+            input.stylus = None;
+            return true;
+        }
+        false
+    }
+}
 
 struct DesktopApp {
     system: Option<System>,
@@ -16,6 +54,7 @@ struct DesktopApp {
     next_frame_at: Instant,
     breakpoint_input: String,
     status: String,
+    cartridge_tap: CartridgeTap,
 }
 
 impl DesktopApp {
@@ -37,6 +76,7 @@ impl DesktopApp {
             next_frame_at: Instant::now(),
             breakpoint_input: String::new(),
             status,
+            cartridge_tap: CartridgeTap::default(),
         }
     }
 
@@ -53,6 +93,7 @@ impl DesktopApp {
             }
         }
         self.system = Some(system);
+        self.cartridge_tap = CartridgeTap::default();
         self.running = true;
         self.next_frame_at = Instant::now();
         self.status = "BIOS loaded; machine reset".to_owned();
@@ -99,7 +140,13 @@ impl DesktopApp {
                 if let Some(system) = &mut self.system {
                     system.insert_cart(0, cart);
                     system.power_on();
-                    self.status = format!("Loaded {}", path.display());
+                    self.cartridge_tap.cancel(&mut system.bus.input);
+                    self.running = true;
+                    self.next_frame_at = Instant::now();
+                    self.status = format!(
+                        "Loaded {}; wait for the BIOS menu, then select Launch cart",
+                        path.display()
+                    );
                 } else {
                     self.status = "Load a BIOS before inserting a cartridge".to_owned();
                 }
@@ -231,6 +278,7 @@ impl eframe::App for DesktopApp {
                     && let Some(system) = &mut self.system
                 {
                     system.reset();
+                    self.cartridge_tap.cancel(&mut system.bus.input);
                     self.status = "Machine reset".to_owned();
                 }
                 if ui.button("Load BIOS…").clicked() {
@@ -242,11 +290,26 @@ impl eframe::App for DesktopApp {
                 if ui.button("Load cart…").clicked() {
                     self.load_cart_dialog();
                 }
+                let cart_loaded = self
+                    .system
+                    .as_ref()
+                    .is_some_and(|system| system.bus.carts[0].is_some());
+                if ui
+                    .add_enabled(cart_loaded, egui::Button::new("Launch cart"))
+                    .on_hover_text("On the BIOS main menu, hold the Cartridge icon for one second")
+                    .clicked()
+                {
+                    self.cartridge_tap.start();
+                    self.running = true;
+                    self.next_frame_at = Instant::now();
+                    self.status = "Selecting Cartridge on the BIOS menu".to_owned();
+                }
                 if ui.button("Eject cart").clicked()
                     && let Some(system) = &mut self.system
                 {
                     let _ = system.eject_cart(0);
                     system.power_on();
+                    self.cartridge_tap.cancel(&mut system.bus.input);
                     self.status = "Cartridge ejected".to_owned();
                 }
             });
@@ -260,7 +323,16 @@ impl eframe::App for DesktopApp {
             && Instant::now() >= self.next_frame_at
             && let Some(system) = &mut self.system
         {
-            match system.run_frame() {
+            self.cartridge_tap.apply(&mut system.bus.input);
+            let previous_frame = system.frame;
+            let reason = system.run_frame();
+            if system.frame != previous_frame
+                && self.cartridge_tap.frame_completed(&mut system.bus.input)
+            {
+                self.status =
+                    "Cartridge selection sent; if still in the BIOS menu, try again".to_owned();
+            }
+            match reason {
                 StopReason::Done => {}
                 reason => {
                     self.running = false;
@@ -341,6 +413,7 @@ impl eframe::App for DesktopApp {
                 ui.separator();
                 ui.label("Keyboard: arrows, A/B/C/D; M menu, P pause, S sound, O power");
                 ui.label("Hold the left mouse button on the screen to use the stylus.");
+                ui.label("At the BIOS menu, use Launch cart or hold the Cartridge icon.");
             });
         if add_breakpoint {
             self.add_breakpoint();
@@ -399,4 +472,120 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(DesktopApp::new(cc)))),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gc_core::bios::BiosError;
+    use gc_core::memory::BankSource;
+    use std::path::Path;
+
+    #[test]
+    fn cartridge_tap_is_held_for_completed_frames_and_released() {
+        let mut tap = CartridgeTap::default();
+        let mut input = InputState::default();
+        tap.start();
+        for frame in 0..CARTRIDGE_TAP_FRAMES {
+            tap.apply(&mut input);
+            assert_eq!(input.stylus, Some((1, 2)));
+            assert_eq!(
+                tap.frame_completed(&mut input),
+                frame == CARTRIDGE_TAP_FRAMES - 1
+            );
+        }
+        assert_eq!(input.stylus, None);
+        assert!(!tap.frame_completed(&mut input));
+
+        tap.start();
+        tap.apply(&mut input);
+        tap.cancel(&mut input);
+        assert_eq!(input.stylus, None);
+        assert!(!tap.frame_completed(&mut input));
+    }
+
+    #[test]
+    fn cartridge_tap_enters_real_cartridge_code() {
+        let dir = std::env::var_os("GC_ROM_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| {
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .ancestors()
+                    .nth(3)
+                    .expect("gc-desktop must remain in the emulator/crates workspace")
+                    .join("Roms")
+            });
+        if !dir.is_dir() {
+            eprintln!(
+                "skipping cartridge integration test; {} is absent",
+                dir.display()
+            );
+            return;
+        }
+        let bios = match Bios::find_in_dir(&dir) {
+            Ok(bios) => bios,
+            Err(BiosError::NotFound { .. }) => {
+                eprintln!("skipping cartridge integration test; BIOS files are absent");
+                return;
+            }
+            Err(error) => panic!("failed to load BIOS from {}: {error}", dir.display()),
+        };
+        assert!(bios.info().internal_known() && bios.info().kernel_known());
+
+        for (name, crc, offset) in [
+            ("Lights Out (1997) (71-735).tgc", 0x496E_FA62, 0x8_0000),
+            ("Resident Evil 2 (1998) (71-745).tgc", 0x4F09_457D, 0x4_0000),
+            ("Sonic Jam (1998) (71-734).tgc", 0x8B4A_63F9, 0x4_0000),
+        ] {
+            let path = dir.join(name);
+            if !path.exists() {
+                eprintln!("skipping missing cartridge: {}", path.display());
+                continue;
+            }
+            let cart = Cart::load(&path).expect("cartridge must load");
+            assert_eq!(cart.file_crc, crc, "unexpected ROM: {name}");
+            let mut system = System::new(bios.clone());
+            system.insert_cart(0, cart);
+            for _ in 0..1200 {
+                assert_eq!(system.run_frame(), StopReason::Done);
+            }
+
+            let mut tap = CartridgeTap::default();
+            tap.start();
+            let mut entered = false;
+            while system.frame < 1320 {
+                let frame = system.frame;
+                tap.apply(&mut system.bus.input);
+                while system.frame == frame {
+                    let info = system.step();
+                    if !info.halted
+                        && system.cpu.last_pc == 0x4020
+                        && system.bus.banks[1].source == BankSource::Cart(0)
+                        && system.bus.banks[1].offset == offset
+                    {
+                        entered = true;
+                    }
+                }
+                tap.frame_completed(&mut system.bus.input);
+            }
+            assert!(entered, "BIOS did not enter cartridge code: {name}");
+            assert_eq!(system.bus.input.stylus, None);
+
+            if name == "Lights Out (1997) (71-735).tgc" {
+                while system.frame < 2500 {
+                    if (1900..1960).contains(&system.frame) {
+                        system.bus.input.set_stylus_pixel(100, 103);
+                    } else {
+                        system.bus.input.stylus = None;
+                    }
+                    assert_eq!(system.run_frame(), StopReason::Done);
+                }
+                assert_eq!(
+                    gc_core::crc32::crc32(&system.framebuffer[..]),
+                    0x12F4_7492,
+                    "Lights Out did not reach its puzzle screen"
+                );
+            }
+        }
+    }
 }

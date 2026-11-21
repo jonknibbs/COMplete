@@ -26,9 +26,11 @@ not a claim of cycle-perfect hardware emulation.
 - The input touch-grid conversion is proportional over the visible screen and
   remains tentative.
 - Sound generation and several less-used peripheral details are not complete.
-- Cartridge launch behavior must be validated against more ROMs and input
-  sequences. The BIOS-menu regression test is not a cartridge-compatibility
-  test.
+- The known BIOS entered cartridge code for all 24 locally available `.tgc`
+  files when the Cartridge icon was held from frame 1200 for 60 frames.
+  Automated regressions cover Lights Out, Sonic Jam, and Resident Evil 2. This
+  is a boot-path check, not a claim that all games are fully playable. Brief
+  taps can be missed while the BIOS is busy drawing its menu.
 
 When a behavior differs from MAME, preserve a small trace and document the
 specific observation here before changing the emulation model. Do not copy
