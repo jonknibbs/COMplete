@@ -224,8 +224,13 @@ are informational and do not drive cartridge boot execution.
 Timer 0 and Timer 1 each have an enable bit, prescaler, and 8-bit upcounter
 limit. They advance using CPU-cycle counts from executed steps. On overflow,
 the counter resets and the timer interrupt is requested when its enable and
-priority conditions permit. Their prescaler choices follow the table in the
-bus implementation.
+priority conditions permit. Sharp's manual specifies the input prescalers as
+`fCK/2`, `/1024`, `/2048`, `/4096`, `/8192`, `/16384`, `/32768`, and `/65536`,
+where `fCK` is the main crystal clock, not the CPU clock. At crystal/2 CPU
+speed, these periods are `[1, 512, 1024, 2048, 4096, 8192, 16384, 32768]`
+CPU cycles. Applying the crystal divisors directly to CPU-cycle counts would
+make both timers twice as slow and lower the speech DAC update rate.
+See [Sharp's SM8521 manual, p. 31](https://datasheet.datasheetarchive.com/originals/library/Datasheet-021/DSA00369121.pdf).
 
 The clock timer is driven by CPU cycles and supports one-second or sixty-second
 periods based on its control bits. At each expiration it updates its counter
@@ -252,7 +257,9 @@ Stylus input is represented as a cell in a 13-column by 10-row grid. Frontends
 convert screen coordinates proportionally across the 200 × 160 display. The
 selected cell is reflected when software scans the touch grid through the P1
 and P2 mux. The physical touch-grid mapping is still tentative. A sustained
-touch can be necessary because BIOS code may poll the grid infrequently.
+touch can be necessary because BIOS code may poll the grid infrequently. The
+desktop can display this grid as a frontend-only overlay (View → Show touch
+grid, or F3); it does not affect the emulated framebuffer.
 
 ### 6.4 LCD and framebuffer
 
@@ -276,17 +283,43 @@ the rendered frame is black. The five RGB pen values are:
 The core offers an RGBA8 conversion of the current framebuffer. The CLI
 screenshot path writes the same frame as a binary PPM (P6) image.
 
-### 6.5 Incomplete peripherals
+### 6.5 Sound
 
-Sound registers have symbolic addresses but there is no complete audio
-generation/output path. Serial communication, watchdog behavior, and several
+SG0/SG1 each play 32 signed 4-bit samples from their 16-byte waveform tables,
+low nibble first. Their 12-bit time constants use `(n - 1)` crystal ticks
+per step; n=0/1 is forbidden by the manual and produces silence here.
+The bottom five bits of SG0L/SG1L/SG2L specify attenuation in steps of 1/32.
+SGC bit 7 gates output; bits 0-2 enable the generators. SGDA supplies unsigned
+8-bit DAC data (128 is the PCM midpoint) only in exclusive direct-output mode
+(`SGC & 0x8f == 0x88`).
+
+SG2 is an experimental 15-bit noise LFSR, seeded with `0x7fff`, shifting right
+with XOR feedback from bits 0 and 1. Timing/attenuation are documented but the
+noise sequence and reset/enable phase behavior are not. Waveform and noise
+phases freeze when disabled. The mixer integrates signal levels over each
+48 kHz sample interval and clamps to signed 16-bit PCM; analog speaker response
+is not modeled. Register writes are applied at instruction granularity.
+See Sharp's [SM8521 manual, pp. 41-44](https://datasheet.datasheetarchive.com/originals/library/Datasheet-021/DSA00369121.pdf)
+and [compatibility limitations](mame-compat.md).
+
+`GameComBus::audio` always advances with machine cycles, even with capture
+disabled. Consumers opt into `set_capture(true)` and drain mono PCM samples
+with `drain_samples()`. The bounded 100 ms queue counts discarded samples via
+`take_dropped_samples()`; frontends report overruns. Desktop playback uses CPAL
+and CLI `run --audio FILE` streams a WAV without storing the whole recording.
+Future overclocking must advance audio on the peripheral clock, not the boosted
+CPU clock.
+
+### 6.6 Incomplete peripherals
+
+Serial communication, watchdog behavior, and several
 less-used PIO/peripheral details are not fully implemented. Do not treat
 writes to these registers as proof that the corresponding device behavior is
 emulated.
 
 ## 7. Save-state format
 
-Save states use the `.gcs` extension and version 1 format. They represent the
+Save states use the `.gcs` extension and version 2 format. They represent the
 machine at an instruction boundary and are independent of host frontend state.
 
 The file envelope is little-endian:
@@ -294,14 +327,15 @@ The file envelope is little-endian:
 | Offset | Size | Contents |
 |---:|---:|---|
 | 0 | 8 | Magic `GCSTATE\x1A` |
-| 8 | 4 | Format version (`1`) |
+| 8 | 4 | Format version (`2`) |
 | 12 | 4 | Payload length |
 | 16 | variable | Machine identity and serialized snapshot |
 | End - 4 | 4 | CRC-32 of the entire preceding file |
 
 The payload records BIOS CRCs, each slot's cartridge file size and CRC, CPU
 registers and interrupt state, RAM, VRAM, extended RAM, MMU and selected-slot
-state, timers, clock timer, current controller/stylus input, cycle/frame
+state, timers, clock timer, current controller/stylus input, audio generator
+phases/positions, LFSR state and partial PCM sample accumulator, cycle/frame
 counters, and the last completed framebuffer. ROM bytes are not embedded. A
 load requires the same BIOS CRCs and the same cartridge identity in each slot.
 The state reader validates version, length, checksum, machine-state ranges, and
@@ -311,8 +345,15 @@ Breakpoints, write-watch ranges, the break-on-unknown setting, and pending
 write-watch hits are debugger state, not serialized. On load, debugger
 configuration is retained and a pending write-watch hit is cleared. Frontend
 pause/run state and key bindings are also outside the core save state.
+Audio capture enablement, mute/volume, and host queues are not serialized.
+Loading clears queued samples. Version 1 states are rejected, since their
+missing audio phases would prevent deterministic playback restoration.
+Earlier version-2 states containing the former, twice-too-large timer
+prescalers are accepted with their periods and phases divided by two; fractional
+phase rounds down to a CPU cycle. This preserves approximate timer progress,
+but continued execution uses the corrected timer clock.
 
-The current maximum accepted state file size is 256 KiB; version 1 states are
+The current maximum accepted state file size is 256 KiB; version 2 states are
 approximately 58 KiB. Because the format has a version field, future
 incompatible changes should use a new version and preserve validation behavior.
 
@@ -454,6 +495,7 @@ The source layout is:
 crates/
   gc-core/
     src/
+      audio.rs        Wavetable, experimental noise, DAC and PCM generation
       bios.rs         BIOS loading and identity
       cart.rs         Cartridge validation, normalization, header parsing
       crc32.rs        CRC-32 helper

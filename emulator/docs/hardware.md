@@ -44,6 +44,19 @@ This touch-grid mapping is still considered tentative.
 
 The core models two programmable timers, the clock timer, interrupt requests,
 and halted-CPU DMA. Timer and clock-timer work advances in CPU-cycle units.
-Programmable timer prescalers use the full period from the prescaler table.
-Sound, serial communication, and other unimplemented hardware behavior should
-not be assumed to produce complete output.
+Programmable timer divisors are specified in crystal ticks, not CPU cycles.
+At the default crystal/2 CPU clock, divisors 2 through 65536 correspond to
+prescaler periods of 1 through 32768 CPU cycles. Both timers use this conversion.
+Audio advances from the same machine-cycle source, using the 11.0592 MHz
+crystal. SG0 and SG1 each read 32 signed 4-bit waveform steps (low nibble
+first), with 12-bit timing constants and 5-bit attenuation. SGDA is an 8-bit
+direct DAC path, enabled only when all three generators are disabled.
+SG2 produces experimental pseudo-random rectangular noise: its clock and
+attenuation are documented, but the 15-bit LFSR sequence is not hardware
+verified. The core produces 48 kHz mono PCM; desktop playback and CLI WAV
+recording consume it without changing machine timing.
+
+See Sharp's [SM8521 manual, pp. 41-44](https://datasheet.datasheetarchive.com/originals/library/Datasheet-021/DSA00369121.pdf).
+The manual does not specify SG2's feedback taps, initial seed, or exact
+enable/disable phase behavior. Serial communication and other unimplemented
+hardware behavior should not be assumed to produce complete output.

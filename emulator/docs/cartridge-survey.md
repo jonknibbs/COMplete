@@ -5,6 +5,10 @@ alongside the deeper, game-specific analysis in
 [`lights-out-design.md`](lights-out-design.md). It records image identities and
 repeatable emulator observations. It is not a full reverse engineering of every
 game, a hardware compatibility claim, or a recommendation to patch any ROM.
+For a deeper analysis of the first surveyed cartridge, see
+[`batman-and-robin-design.md`](batman-and-robin-design.md). Sonic Jam's
+frame-rate limits and 60 Hz options are analyzed in
+[`sonic-jam-design.md`](sonic-jam-design.md).
 
 ## Scope and method
 

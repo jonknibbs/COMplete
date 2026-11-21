@@ -14,10 +14,20 @@ not a claim of cycle-perfect hardware emulation.
 - The LCD framebuffer uses the observed column-major VRAM layout and palette.
 - DMA is handled when the CPU is halted; timer and clock-timer state advances
   from instruction cycle counts.
-- Programmable timer prescalers use the full table period. MAME halves these
-  periods; its Game.com driver notes that TM1-based seconds counting runs twice
-  as fast as real hardware. Existing version-1 save states are migrated from
-  the old half-period values when loaded.
+- Programmable timer divisors are crystal-clock units (Sharp SM8521 manual,
+  p. 31). The CPU runs at crystal/2, so the stored CPU-cycle prescalers are
+  `[1, 512, 1024, 2048, 4096, 8192, 16384, 32768]`, as in MAME.
+  Previously treating the crystal divisors as CPU cycles slowed the timers and
+  boot speech. Earlier version-2 states using those full-size prescalers are
+  migrated on load: both period and phase are divided by two (phase rounds
+  down). Version-1 states remain unsupported because they lack sound state.
+- The correction changes BIOS animation phases and its software clock display.
+  Frame-1200 menu CRC is now `EB1F2E82` (previously `5301BD4E`).
+  The first boot speech segment takes approximately 3.65 seconds instead of
+  5.15 seconds; common DAC intervals decrease from about 1247 to 831 CPU cycles.
+  These are emulator measurements, not hardware calibration. MAME also notes
+  inaccurate TM1-based game countdowns; CPU/interrupt timing and software
+  clocks still need independent hardware comparison.
 
 ## Deliberate compatibility choices and limitations
 
@@ -29,7 +39,25 @@ not a claim of cycle-perfect hardware emulation.
   that instruction.
 - The input touch-grid conversion is proportional over the visible screen and
   remains tentative.
-- Sound generation and several less-used peripheral details are not complete.
+- Audio deliberately follows Sharp's SM8521 manual (pp. 41-44), rather than
+  MAME's known-inaccurate unsigned wavetable DACs. Samples are signed 4-bit,
+  low nibble first; attenuation is level/32, and each waveform/noise step
+  uses `(n - 1)` crystal ticks for the 12-bit time constant. The manual's
+  printed period formula is dimensionally ambiguous; this interpretation
+  still needs hardware pitch measurements. Reserved high bits are ignored
+  for synthesis; n=0/1 produces silence (the manual forbids these values).
+- SG2 noise uses an experimental 15-bit LFSR with XOR feedback from bits 0/1
+  and an all-ones seed. The datasheet specifies pseudo-random rectangular
+  output but not its sequence; MAME does not implement this channel.
+- Generator phases freeze while disabled and restart on machine reset.
+  Enable/reset behavior, noise amplitude, and mixer saturation (currently
+  clamped to PCM range) need hardware confirmation. Wave RAM retains the
+  existing bus read/write behavior even while enabled.
+- Register changes are resolved at instruction granularity, not individual
+  bus-cycle timestamps. PCM samples integrate output over each 48 kHz sample
+  interval, without emulating the physical speaker or analog filtering.
+- Several less-used peripheral details remain incomplete. Audio output is
+  useful for comparisons, not proof that timer/CPU timing is hardware-exact.
 - The known BIOS entered cartridge code for all 24 locally available `.tgc`
   files when the Cartridge icon was held from frame 1200 for 60 frames.
   Automated regressions cover Lights Out, Sonic Jam, and Resident Evil 2. This
