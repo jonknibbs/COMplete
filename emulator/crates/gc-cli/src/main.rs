@@ -54,6 +54,9 @@ enum Cmd {
         /// Write the final frame as a binary PPM image.
         #[arg(long)]
         screenshot: Option<PathBuf>,
+        /// Record emulated audio as a 48 kHz mono PCM WAV (experimental SG2 noise).
+        #[arg(long, value_name = "FILE")]
+        audio: Option<PathBuf>,
         /// Stop when this PC is reached (hex, repeatable).
         #[arg(long = "break", value_parser = parse_hex)]
         breakpoints: Vec<u32>,
@@ -110,6 +113,41 @@ enum Cmd {
     },
     /// Validate a save state file and show what it needs and contains.
     State { file: PathBuf },
+    /// Dump a memory region after an optional frame run or save-state restore.
+    Dump {
+        #[arg(long, value_enum)]
+        region: DumpRegion,
+        #[arg(long)]
+        cart: Option<PathBuf>,
+        #[arg(long)]
+        cart2: Option<PathBuf>,
+        /// Byte offset/address in hexadecimal.
+        #[arg(long, default_value = "0", value_parser = parse_hex)]
+        offset: u32,
+        /// Number of bytes to dump (maximum 1 MiB).
+        #[arg(long, default_value_t = 256)]
+        count: usize,
+        /// Run this many frames before reading memory.
+        #[arg(long, default_value_t = 0)]
+        frames: u64,
+        /// Write raw bytes to this file; otherwise print a hex listing.
+        #[arg(long, short)]
+        out: Option<PathBuf>,
+        #[command(flatten)]
+        state: StateArgs,
+    },
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+enum DumpRegion {
+    Cpu,
+    Ram,
+    Vram,
+    Ext,
+    Internal,
+    Kernel,
+    Cart1,
+    Cart2,
 }
 
 #[derive(clap::Args)]
@@ -254,15 +292,6 @@ fn load_bios(dir: &Option<PathBuf>) -> AnyResult<Bios> {
     Ok(Bios::find_in_dir(rom_dir(dir)?)?)
 }
 
-fn make_system(dir: &Option<PathBuf>, cart: &Option<PathBuf>) -> AnyResult<System> {
-    let mut sys = System::new(load_bios(dir)?);
-    if let Some(path) = cart {
-        let cart = Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        sys.insert_cart(0, cart);
-    }
-    Ok(sys)
-}
-
 /// Builds the machine and restores `--load-state` if given. Returns the
 /// frame the run starts at; scripted frame numbers are relative to it.
 fn start_system(
@@ -270,7 +299,21 @@ fn start_system(
     cart: &Option<PathBuf>,
     state: &StateArgs,
 ) -> AnyResult<(System, u64)> {
-    let mut sys = make_system(dir, cart)?;
+    start_system_with_carts(dir, [cart.clone(), None], state)
+}
+
+fn start_system_with_carts(
+    dir: &Option<PathBuf>,
+    carts: [Option<PathBuf>; 2],
+    state: &StateArgs,
+) -> AnyResult<(System, u64)> {
+    let mut sys = System::new(load_bios(dir)?);
+    for (slot, path) in carts.iter().enumerate() {
+        if let Some(path) = path {
+            let cart = Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            sys.insert_cart(slot, cart);
+        }
+    }
     if let Some(path) = &state.load_state {
         let data = savestate::read_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
         sys.load_state(&data)
@@ -414,22 +457,53 @@ fn run(cli: Cli) -> AnyResult<()> {
             cart,
             frames,
             screenshot,
+            audio,
             breakpoints,
             press,
             tap,
             state,
         } => {
             let (mut sys, start) = start_system(&cli.roms, &cart, &state)?;
+            let mut recording = audio
+                .as_ref()
+                .map(|path| {
+                    hound::WavWriter::create(
+                        path,
+                        hound::WavSpec {
+                            channels: 1,
+                            sample_rate: gc_core::audio::SAMPLE_RATE,
+                            bits_per_sample: 16,
+                            sample_format: hound::SampleFormat::Int,
+                        },
+                    )
+                })
+                .transpose()?;
+            sys.bus.audio.set_capture(recording.is_some());
             sys.breakpoints = breakpoints.iter().map(|&b| b as u16).collect();
             let mut reason = StopReason::Done;
             while sys.frame - start < frames {
                 apply_input(&mut sys, start, &press, &tap);
                 reason = sys.run_frame();
+                if let Some(writer) = &mut recording {
+                    let dropped = sys.bus.audio.take_dropped_samples();
+                    if dropped != 0 {
+                        return Err(
+                            format!("Audio capture overrun: dropped {dropped} samples").into()
+                        );
+                    }
+                    for sample in sys.bus.audio.drain_samples() {
+                        writer.write_sample(sample)?;
+                    }
+                }
                 if reason != StopReason::Done {
                     break;
                 }
             }
             println!("stopped: {reason:?}");
+            if let Some(writer) = recording {
+                writer.finalize()?;
+                println!("wrote audio {}", audio.as_ref().unwrap().display());
+            }
             println!(
                 "frames {}  cycles {}  pc {:04X}",
                 sys.frame, sys.cycles, sys.cpu.pc
@@ -544,8 +618,92 @@ fn run(cli: Cli) -> AnyResult<()> {
                 );
             }
         }
+        Cmd::Dump {
+            region,
+            cart,
+            cart2,
+            offset,
+            count,
+            frames,
+            out,
+            state,
+        } => {
+            if count == 0 || count > 0x10_0000 {
+                return Err("dump count must be between 1 and 1048576 bytes".into());
+            }
+            let (mut sys, start) = start_system_with_carts(&cli.roms, [cart, cart2], &state)?;
+            while sys.frame - start < frames {
+                let reason = sys.run_frame();
+                if reason != StopReason::Done {
+                    return Err(format!("execution stopped before dump: {reason:?}").into());
+                }
+            }
+            let bytes = dump_memory(&sys, region, offset as usize, count)?;
+            if let Some(path) = out {
+                std::fs::write(&path, &bytes)
+                    .map_err(|error| format!("{}: {error}", path.display()))?;
+                println!("wrote {} bytes to {}", bytes.len(), path.display());
+            } else {
+                for (line, chunk) in bytes.chunks(16).enumerate() {
+                    let address = offset as usize + line * 16;
+                    let hex = chunk
+                        .iter()
+                        .map(|byte| format!("{byte:02X}"))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    println!("{address:06X}: {hex}");
+                }
+            }
+            finish_state(&sys, &state)?;
+        }
     }
     Ok(())
+}
+
+fn dump_memory(
+    sys: &System,
+    region: DumpRegion,
+    offset: usize,
+    count: usize,
+) -> AnyResult<Vec<u8>> {
+    let length = match region {
+        DumpRegion::Cpu => 0x1_0000,
+        DumpRegion::Ram => sys.bus.ram.len(),
+        DumpRegion::Vram => sys.bus.vram.len(),
+        DumpRegion::Ext => sys.bus.ext_ram.len(),
+        DumpRegion::Internal => sys.bus.bios.internal.len(),
+        DumpRegion::Kernel => sys.bus.bios.kernel.len(),
+        DumpRegion::Cart1 => sys.bus.carts[0].as_ref().map_or(0, |cart| cart.rom.len()),
+        DumpRegion::Cart2 => sys.bus.carts[1].as_ref().map_or(0, |cart| cart.rom.len()),
+    };
+    let end = offset
+        .checked_add(count)
+        .filter(|&end| end <= length)
+        .ok_or_else(|| {
+            format!(
+                "dump range 0x{offset:X}..0x{:X} exceeds region size 0x{length:X}",
+                offset.saturating_add(count)
+            )
+        })?;
+
+    let bytes = match region {
+        DumpRegion::Cpu => (offset..end)
+            .map(|address| sys.cpu.peek_byte(&sys.bus, address as u16))
+            .collect(),
+        DumpRegion::Ram => sys.bus.ram[offset..end].to_vec(),
+        DumpRegion::Vram => sys.bus.vram[offset..end].to_vec(),
+        DumpRegion::Ext => sys.bus.ext_ram[offset..end].to_vec(),
+        DumpRegion::Internal => sys.bus.bios.internal[offset..end].to_vec(),
+        DumpRegion::Kernel => sys.bus.bios.kernel[offset..end].to_vec(),
+        DumpRegion::Cart1 | DumpRegion::Cart2 => {
+            let slot = usize::from(region == DumpRegion::Cart2);
+            let cart = sys.bus.carts[slot]
+                .as_ref()
+                .ok_or_else(|| format!("cartridge slot {} is empty", slot + 1))?;
+            cart.rom[offset..end].to_vec()
+        }
+    };
+    Ok(bytes)
 }
 
 /// Sets the pad and stylus from the script; frame numbers are relative to `start`.
@@ -595,6 +753,17 @@ fn write_ppm(path: &Path, sys: &System) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn test_system() -> System {
+        let internal = vec![0; gc_core::bios::INTERNAL_SIZE];
+        let kernel = vec![0; gc_core::bios::KERNEL_SIZE];
+        let mut system = System::new(Bios::from_bytes(&internal, &kernel).unwrap());
+        system.bus.ram[0x30] = 0xA5;
+        system.bus.vram[0] = 0x5A;
+        system.bus.ext_ram[0] = 0xC3;
+        system.insert_cart(1, Cart::from_bytes(&vec![0xA6; 0x8000]).unwrap());
+        system
+    }
 
     #[test]
     fn parses_stylus_tap_with_default_duration() {
@@ -671,5 +840,47 @@ mod tests {
         assert_eq!(state.save_state.as_deref(), Some(Path::new("b.gcs")));
         assert!(Cli::try_parse_from(["gc-cli", "trace", "--load-state", "a.gcs"]).is_ok());
         assert!(Cli::try_parse_from(["gc-cli", "state", "a.gcs"]).is_ok());
+    }
+
+    #[test]
+    fn dump_reads_cpu_and_physical_regions() {
+        let system = test_system();
+        assert_eq!(
+            dump_memory(&system, DumpRegion::Cpu, 0x30, 1).unwrap(),
+            [0xA5]
+        );
+        assert_eq!(
+            dump_memory(&system, DumpRegion::Vram, 0, 1).unwrap(),
+            [0x5A]
+        );
+        assert_eq!(dump_memory(&system, DumpRegion::Ext, 0, 1).unwrap(), [0xC3]);
+        assert_eq!(
+            dump_memory(&system, DumpRegion::Cart2, 0, 1).unwrap(),
+            [0xA6]
+        );
+        assert!(dump_memory(&system, DumpRegion::Ram, 0x3FF, 2).is_err());
+        assert!(dump_memory(&system, DumpRegion::Cart1, 0, 1).is_err());
+    }
+
+    #[test]
+    fn dump_command_parses_regions_and_frame_options() {
+        assert!(
+            Cli::try_parse_from([
+                "gc-cli",
+                "dump",
+                "--region",
+                "vram",
+                "--offset",
+                "10",
+                "--count",
+                "32",
+                "--frames",
+                "4",
+                "--cart2",
+                "second.tgc"
+            ])
+            .is_ok()
+        );
+        assert!(Cli::try_parse_from(["gc-cli", "dump", "--region", "unknown"]).is_err());
     }
 }

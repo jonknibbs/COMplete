@@ -249,7 +249,9 @@ fn unavailable_key_reason(key: Key) -> Option<&'static str> {
     match key {
         Key::Escape => Some("Escape cancels remapping and cannot be assigned."),
         Key::Tab => Some("Tab is reserved for navigating the interface."),
-        Key::F2 | Key::F5 | Key::F10 => Some("F2, F5 and F10 are reserved for the debugger."),
+        Key::F2 | Key::F3 | Key::F5 | Key::F10 => {
+            Some("F2, F3, F5 and F10 are reserved for the debugger.")
+        }
         Key::F6 | Key::F9 => Some("F6 and F9 are reserved for save states."),
         Key::Copy | Key::Cut | Key::Paste => Some("Choose a physical keyboard key."),
         _ => None,
@@ -452,6 +454,7 @@ mod tests {
             Key::Escape,
             Key::Tab,
             Key::F2,
+            Key::F3,
             Key::F5,
             Key::F6,
             Key::F9,

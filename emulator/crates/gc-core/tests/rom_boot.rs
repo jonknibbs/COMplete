@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use gc_core::bios::BiosError;
 use gc_core::crc32::crc32;
 use gc_core::{Bios, StopReason, System};
+use gc_core::{regs, system::CPU_HZ};
 
 fn rom_dir() -> PathBuf {
     std::env::var_os("GC_ROM_DIR")
@@ -16,15 +17,14 @@ fn rom_dir() -> PathBuf {
         })
 }
 
-#[test]
-fn known_bios_reaches_the_main_menu() {
+fn known_bios() -> Option<Bios> {
     let dir = rom_dir();
     if !dir.is_dir() {
         eprintln!(
             "skipping ROM integration test; ROM directory not found: {}",
             dir.display()
         );
-        return;
+        return None;
     }
 
     let bios = match Bios::find_in_dir(&dir) {
@@ -34,7 +34,7 @@ fn known_bios_reaches_the_main_menu() {
                 "skipping ROM integration test; BIOS images are not present in {}",
                 dir.display()
             );
-            return;
+            return None;
         }
         Err(error) => panic!("failed to load BIOS from {}: {error}", dir.display()),
     };
@@ -49,7 +49,14 @@ fn known_bios_reaches_the_main_menu() {
         "unexpected external BIOS CRC32: {:08X}",
         info.kernel_crc
     );
+    Some(bios)
+}
 
+#[test]
+fn known_bios_reaches_the_main_menu() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
     let mut system = System::new(bios);
     for _ in 0..600 {
         assert_eq!(system.run_frame(), StopReason::Done);
@@ -60,14 +67,91 @@ fn known_bios_reaches_the_main_menu() {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
     assert_eq!(system.frame, 1200);
-    assert_eq!(crc32(&system.framebuffer[..]), 0x5301_BD4E);
+    // Crystal-clocked timers change menu animation phases and the BIOS time
+    // display compared with the former, twice-as-slow timer implementation.
+    assert_eq!(crc32(&system.framebuffer[..]), 0xEB1F_2E82);
 
-    let mut restored = System::new(Bios::find_in_dir(&dir).unwrap());
+    let mut restored = System::new(known_bios().unwrap());
     restored.load_state(&state).unwrap();
     for _ in 0..600 {
         assert_eq!(restored.run_frame(), StopReason::Done);
     }
     assert_eq!(restored.frame, 1200);
-    assert_eq!(crc32(&restored.framebuffer[..]), 0x5301_BD4E);
+    assert_eq!(crc32(&restored.framebuffer[..]), 0xEB1F_2E82);
     assert!(restored.save_state() == system.save_state());
+}
+
+#[test]
+fn boot_speech_dac_pacing_uses_the_crystal_clock() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let mut system = System::new(bios);
+    system.bus.write_watches = vec![(regs::SGDA, regs::SGDA), (regs::TM1D, regs::TM1D)];
+    let mut first = None;
+    let mut last = None;
+    let mut samples = 0u64;
+    let mut completed = false;
+    while system.cycles < CPU_HZ * 6 {
+        system.step();
+        let Some(hit) = system.bus.watch_hit.take() else {
+            continue;
+        };
+        if hit.addr == regs::SGDA && system.bus.reg(regs::SGC) & 0x8f == 0x88 {
+            first.get_or_insert(system.cycles);
+            last = Some(system.cycles);
+            samples += 1;
+        } else if hit.addr == regs::TM1D && hit.value == 0x18 && first.is_some() {
+            completed = true;
+            break;
+        }
+    }
+    assert!(completed, "the first BIOS speech segment did not complete");
+    let duration = (last.unwrap() - first.unwrap()) as f64 / CPU_HZ as f64;
+    // Measured regression bounds, not a claim of hardware-perfect speech.
+    assert!(
+        (3.5..3.8).contains(&duration),
+        "boot speech duration: {duration:.6}s"
+    );
+    assert!(
+        samples as f64 / duration > 6000.0,
+        "boot DAC updates are too slow"
+    );
+}
+
+#[test]
+fn corrected_timer_clock_still_launches_representative_cartridges() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    for filename in [
+        "Lights Out (1997) (71-735).tgc",
+        "Sonic Jam (1998) (71-734).tgc",
+    ] {
+        let path = rom_dir().join(filename);
+        if !path.exists() {
+            eprintln!("skipping cartridge regression; missing {}", path.display());
+            continue;
+        }
+        let mut system = System::new(bios.clone());
+        system.insert_cart(0, gc_core::Cart::load(&path).unwrap());
+        let mut entered_cart = false;
+        while system.frame < 1800 {
+            if (1200..1260).contains(&system.frame) {
+                system.bus.input.set_stylus_pixel(30, 40);
+            } else {
+                system.bus.input.stylus = None;
+            }
+            assert_eq!(system.run_frame(), StopReason::Done);
+            let pc = system.cpu.pc;
+            if (0x2000..0xa000).contains(&pc)
+                && system.bus.banks[((pc - 0x2000) >> 13) as usize].source
+                    == gc_core::memory::BankSource::Cart(0)
+            {
+                entered_cart = true;
+                break;
+            }
+        }
+        assert!(entered_cart, "{filename} did not enter cartridge code");
+    }
 }

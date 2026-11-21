@@ -70,6 +70,7 @@ pub(crate) struct DesktopSettings {
     pub recent: Vec<RememberedCart>,
     pub auto_load: bool,
     pub auto_launch: bool,
+    pub show_touch_grid: bool,
 }
 
 impl Default for DesktopSettings {
@@ -80,6 +81,7 @@ impl Default for DesktopSettings {
             recent: Vec::new(),
             auto_load: true,
             auto_launch: false,
+            show_touch_grid: false,
         }
     }
 }
@@ -148,6 +150,7 @@ impl DesktopSettings {
                 }
                 "auto_load" => settings.auto_load = flag(value)?,
                 "auto_launch" => settings.auto_launch = flag(value)?,
+                "show_touch_grid" => settings.show_touch_grid = flag(value)?,
                 "bios_internal" => internal = Some(path(value)?),
                 "bios_external" => external = Some(path(value)?),
                 "cart" => settings.cart = Some(parse_cart(value, line_no)?),
@@ -178,6 +181,7 @@ impl DesktopSettings {
         let mut out = String::from("# Game.com desktop settings\nversion=1\n");
         out.push_str(&format!("auto_load={}\n", self.auto_load));
         out.push_str(&format!("auto_launch={}\n", self.auto_launch));
+        out.push_str(&format!("show_touch_grid={}\n", self.show_touch_grid));
         if let Some((internal, external)) = &self.bios
             && let (Some(internal), Some(external)) = (storable(internal), storable(external))
         {
@@ -296,6 +300,7 @@ mod tests {
             )),
             auto_load: false,
             auto_launch: true,
+            show_touch_grid: true,
             ..Default::default()
         };
         for index in 0..MAX_RECENT + 2 {
@@ -329,6 +334,11 @@ mod tests {
 
     #[test]
     fn invalid_settings_are_reported() {
+        assert!(
+            !DesktopSettings::parse("version=1\n")
+                .unwrap()
+                .show_touch_grid
+        );
         for (contents, error) in [
             ("auto_load=true\n", "missing settings version"),
             ("version=1\nauto_load=maybe\n", "true or false"),

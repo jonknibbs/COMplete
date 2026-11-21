@@ -97,6 +97,61 @@ fn fixture() -> System {
     sys
 }
 
+#[test]
+fn audio_continues_exactly_after_mid_sample_load() {
+    use crate::cpu::Bus;
+    use crate::regs;
+    let mut a = fixture();
+    for (addr, value) in [
+        (regs::SG0L, 12),
+        (regs::SG1L, 10),
+        (regs::SG2L, 8),
+        (regs::SG0TH, 1),
+        (regs::SG0TL, 37),
+        (regs::SG1TH, 2),
+        (regs::SG1TL, 91),
+        (regs::SG2TH, 1),
+        (regs::SG2TL, 19),
+        (regs::SG0W0, 0x78),
+        (regs::SG1W0, 0x97),
+        (regs::SGC, 0x87),
+    ] {
+        a.bus.write(addr, value);
+    }
+    a.bus.audio.set_capture(true);
+    for _ in 0..913 {
+        a.step();
+    }
+    assert_ne!(a.bus.audio.state.sample_phase, 0);
+    let saved = a.save_state();
+    a.bus.audio.clear_samples();
+    let mut b = fixture();
+    b.bus.audio.set_capture(true);
+    b.bus.audio.tick(3000, &b.bus.ram);
+    b.load_state(&saved).unwrap();
+    assert_eq!(b.bus.audio.drain_samples().count(), 0);
+    assert_lockstep(&mut a, &mut b, 20_000);
+    assert_eq!(
+        a.bus.audio.drain_samples().collect::<Vec<_>>(),
+        b.bus.audio.drain_samples().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn invalid_audio_state_is_rejected_without_mutation() {
+    let mut sys = fixture();
+    let before = sys.save_state();
+    let mut invalid = before.clone();
+    let audio_start = invalid.len() - TRAILER_LEN - FRAMEBUFFER_LEN - 16 - 44;
+    invalid[audio_start..audio_start + 8].copy_from_slice(&u64::MAX.to_le_bytes());
+    let invalid = reseal(invalid);
+    assert!(matches!(
+        sys.load_state(&invalid),
+        Err(StateError::Invalid(_))
+    ));
+    assert_eq!(sys.save_state(), before);
+}
+
 /// Steps both machines in lockstep and requires identical behaviour.
 fn assert_lockstep(a: &mut System, b: &mut System, steps: usize) {
     for n in 0..steps {
@@ -290,17 +345,17 @@ fn keeps_debugger_settings_and_clears_watch_hit() {
 }
 
 #[test]
-fn migrates_legacy_half_period_timers() {
+fn migrates_legacy_crystal_unit_timers() {
     let mut source = fixture();
     source.run_frame();
-    source.bus.timers[1].prescale_max = 512;
-    source.bus.timers[1].prescale_count = 100;
+    source.bus.timers[1].prescale_max = 1024;
+    source.bus.timers[1].prescale_count = 201;
     let legacy_state = source.save_state();
 
     let mut restored = fixture();
     restored.load_state(&legacy_state).unwrap();
-    assert_eq!(restored.bus.timers[1].prescale_max, 1024);
-    assert_eq!(restored.bus.timers[1].prescale_count, 200);
+    assert_eq!(restored.bus.timers[1].prescale_max, 512);
+    assert_eq!(restored.bus.timers[1].prescale_count, 100);
 }
 
 fn reseal(mut data: Vec<u8>) -> Vec<u8> {
@@ -344,9 +399,9 @@ fn rejects_bad_files_without_touching_the_machine() {
     flipped[HEADER_LEN + 100] ^= 0x01;
     cases.push(("flipped", flipped, |e| matches!(e, StateError::Corrupt)));
     let mut version = good.clone();
-    version[8] = 2;
+    version[8] = 1;
     cases.push(("version", version, |e| {
-        matches!(e, StateError::UnsupportedVersion(2))
+        matches!(e, StateError::UnsupportedVersion(1))
     }));
     let mut huge = good.clone();
     huge[12..16].copy_from_slice(&u32::MAX.to_le_bytes());

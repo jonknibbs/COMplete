@@ -104,6 +104,7 @@ impl System {
             self.bus.handle_dma();
         }
         self.bus.tick_timers(info.cycles);
+        self.bus.audio.tick(info.cycles, &self.bus.ram);
         self.cycles += info.cycles as u64;
         self.flush_irqs();
         if self.cycles >= vblank_cycle(self.frame + 1) {

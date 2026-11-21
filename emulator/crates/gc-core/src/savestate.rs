@@ -32,8 +32,8 @@ use crate::memory::{
 use crate::system::{CPU_HZ, PENS, REFRESH_UHZ, SCREEN_HEIGHT, SCREEN_WIDTH, System};
 
 pub const MAGIC: [u8; 8] = *b"GCSTATE\x1A";
-pub const VERSION: u32 = 1;
-/// Upper bound on accepted state files; a version 1 state is about 58 KiB.
+pub const VERSION: u32 = 2;
+/// Upper bound on accepted state files; a version 2 state is about 58 KiB.
 pub const MAX_STATE_SIZE: u64 = 256 * 1024;
 /// Conventional file extension for state files.
 pub const EXTENSION: &str = "gcs";
@@ -156,6 +156,7 @@ fn invalid(why: impl Into<String>) -> StateError {
 
 /// Everything restored by a load, fully validated before being applied.
 struct Snapshot {
+    audio: crate::audio::AudioState,
     machine: MachineId,
     cpu: Cpu,
     ram: [u8; RAM_SIZE],
@@ -322,6 +323,14 @@ impl System {
         w.bool(bus.clock_timer_period.is_some());
         w.u64(bus.clock_timer_period.unwrap_or(0));
         w.u64(bus.clock_timer_count);
+        let audio = &bus.audio.state;
+        for phase in audio.phase {
+            w.u64(phase);
+        }
+        w.bytes(&audio.position);
+        w.u16(audio.noise);
+        w.u64(audio.sample_phase);
+        w.bytes(&audio.integral.to_le_bytes());
 
         w.u64(self.cycles);
         w.u64(self.frame);
@@ -357,6 +366,7 @@ impl System {
         bus.clock_timer_period = snap.clock_timer_period;
         bus.clock_timer_count = snap.clock_timer_count;
         bus.watch_hit = None;
+        bus.audio.restore(snap.audio);
         self.cycles = snap.cycles;
         self.frame = snap.frame;
         self.framebuffer = snap.framebuffer;
@@ -545,10 +555,11 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
             !t.enabled && t.prescale_count == 0
         } else if t.prescale_max == current_max && t.prescale_count < current_max {
             true
-        } else if t.prescale_max == current_max >> 1 && t.prescale_count < t.prescale_max {
-            // Older states stored MAME's half-period timer prescaler.
+        } else if t.prescale_max == current_max * 2 && t.prescale_count < t.prescale_max {
+            // Earlier version-2 states treated crystal divisors as CPU cycles.
+            // Preserve fractional progress when converting to the corrected clock.
             t.prescale_max = current_max;
-            t.prescale_count *= 2;
+            t.prescale_count /= 2;
             true
         } else {
             false
@@ -594,6 +605,25 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         return Err(invalid("clock timer state is invalid"));
     }
 
+    let audio = crate::audio::AudioState {
+        phase: [r.u64()?, r.u64()?, r.u64()?],
+        position: r.array()?,
+        noise: r.u16()?,
+        sample_phase: r.u64()?,
+        integral: i64::from_le_bytes(r.array()?),
+    };
+    if audio.phase.iter().any(|&p| p >= crate::audio::MAX_PHASE)
+        || audio.position.iter().any(|&p| p >= 32)
+        || audio.noise == 0
+        || audio.noise > 0x7fff
+        || audio.sample_phase >= crate::audio::MASTER_HZ
+        || audio.integral.unsigned_abs() > 744 * audio.sample_phase
+    {
+        return Err(invalid(
+            "audio phase, noise sequence or sample accumulator is invalid",
+        ));
+    }
+
     let cycles = r.u64()?;
     let frame = r.u64()?;
     let frame_ok = match (checked_vblank_cycle(frame), frame.checked_add(1)) {
@@ -619,6 +649,7 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
     }
 
     Ok(Snapshot {
+        audio,
         machine,
         cpu,
         ram,

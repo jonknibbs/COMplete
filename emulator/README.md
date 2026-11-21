@@ -35,10 +35,13 @@ cargo run -p gc-cli -- scan
 cargo run -p gc-cli -- info "..\Roms\Lights Out (1997) (71-735).tgc"
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1200
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1800 --tap 1200:30:40:60 --screenshot lights-out.ppm
+cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1800 --tap 1200:30:40:60 --audio lights-out.wav
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 600 --save-state lights-out.gcs
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --load-state lights-out.gcs --frames 600 --save-state lights-out-next.gcs
 cargo run -p gc-cli -- state lights-out.gcs
 cargo run -p gc-cli -- trace --steps 100000 --from-frame 100 --out trace.txt
+cargo run -p gc-cli -- dump --region vram --offset 0 --count 8192 --out vram.bin
+cargo run -p gc-cli -- dump --region cpu --offset 2A40 --count 64 --frames 1200
 ```
 
 `run` supports scripted controller input (`--press FRAME:BUTTON[:FRAMES]`),
@@ -54,6 +57,20 @@ position. `trace` supports the same scripted input along with write watches
 and instruction-level output. Use `gc-cli --help` and
 `gc-cli <command> --help` for the complete option list.
 
+`dump` reads `cpu`, `ram`, `vram`, `ext`, `internal`, `kernel`, `cart1`, or
+`cart2` after an optional `--frames` run or `--load-state`. Offsets are
+hexadecimal byte offsets within the selected region; `cpu` addresses are the
+CPU-visible 16-bit address space. With `--out`, the command writes raw bytes;
+otherwise it prints a hex listing. Dumps are limited to 1 MiB per command.
+Pass `--cart` and/or `--cart2` to inspect inserted cartridge slots.
+
+`run --audio FILE` records 48 kHz, mono, signed 16-bit PCM WAV, using emulated
+time rather than host execution speed. Recording includes BIOS audio and stops
+at the requested frame or debugger stop. Without this option the CLI does not
+buffer audio. WAV capture also works after loading a state, including a partial
+first sample. This is useful for comparing timing patches without needing an
+audio device.
+
 ## Desktop app
 
 ```powershell
@@ -67,6 +84,56 @@ files. It displays the 200×160 screen and provides keyboard/mouse controller
 input plus a debugger with register values, disassembly, stepping, reset,
 pause/run, and breakpoints. The left mouse button held over the screen drives
 the stylus.
+
+Select **Memory...** in the toolbar to open the memory visualizer in a separate
+window. Its **Hex** tab shows live hex/ASCII data for CPU-visible memory, RAM,
+VRAM, extended RAM, BIOS, or either inserted cartridge. Use the address field
+or **PC**, **SP**, and **Regs** to jump; the CPU view also shows the MMU bank
+mappings. Select a byte to view it as a byte, big-endian word, or pointer.
+Changed bytes are briefly highlighted.
+
+The **Heat map** tab shows 4 KiB at a time, with 64 bytes per row and address
+labels. **Recent changes** highlights bytes whose values differ between
+samples; colors fade as emulation advances and remain visible while paused.
+This is not a write trace: writes that leave the same value or changes that
+revert between samples are not shown. **Byte values** displays `00` as black
+and `FF` as white. Use the page buttons or address field to navigate, hover
+for an address and value, and click a cell to inspect it in Hex. CPU-visible
+VRAM reads as zero; choose the VRAM region to inspect its actual contents.
+
+**VRAM pixels** decodes either 8 KiB display page in the Game.com's
+column-major 2-bit format, with the LCD palette or grayscale. Choose a start
+offset and dimensions; click a pixel to inspect its VRAM byte in the Hex tab.
+The **Search** tab finds byte or big-endian word values and narrows candidates
+as changed, unchanged, increased, or decreased.
+
+Editing is enabled only while paused, and only for writable RAM, VRAM, or
+extended RAM—not ROM or hardware registers. Select a byte to add a named write
+watch or breakpoint; watch lists are saved per cartridge configuration and
+installed as debugger write watches. Memory reads are side-effect-free.
+Keyboard game controls operate in the main window.
+
+### Audio
+
+Desktop sound is enabled by default. The **Audio** menu provides **Mute**, a
+volume slider (initially 50%), and **Restart audio device**. These controls
+affect host playback only, not the Game.com's Sound button or emulated timing,
+and last for the current session. Playback requires a default device supporting
+48 kHz f32/i16/u16 output; failures and buffer overruns appear in the Audio menu.
+Pausing, stepping, resetting, changing cartridges, and loading states clear old
+playback data. Audio underruns output silence instead of repeating stale audio.
+
+SG0 and SG1 are signed 4-bit, 32-step wavetable channels; SGDA supplies direct
+8-bit DAC output for speech. SG2 noise is **experimental**: its timing and
+attenuation follow Sharp's manual, but its deterministic 15-bit LFSR sequence
+is an approximation because the manual does not specify feedback taps or reset
+behavior. Audio is not yet validated against hardware recordings. The existing
+CPU/timer timing limitations can affect speech pitch and pacing.
+
+Save-state format is now version 2 and includes audio phases, noise state, and
+the partial PCM sample. Version 1 states are rejected explicitly because they
+cannot restore audio continuity. Host playback queues, mute, and volume are not
+saved; loading a state clears queued output.
 
 ### Cartridges
 
@@ -110,6 +177,10 @@ icon with the mouse for about a second. A brief click can be missed because
 the BIOS polls the touch grid infrequently; the A key alone is not a reliable
 way to launch a cartridge.
 
+To see which stylus cell a pointer selects, choose **View → Show touch grid**
+or press **F3**. The overlay highlights the pointer cell and the cell currently
+being pressed, and does not change the emulated display.
+
 The toolbar includes an FPS monitor. **Emu** is the number of
 emulated Game.com frames per second (target 59.73, also shown as a percentage)
 and **UI** is the number of window repaints per second. Both values are
@@ -123,6 +194,7 @@ Default controls:
 | A / B / C / D | Z / X / A / S |
 | Menu / Pause / Sound / Power | Enter / Space / M / P |
 | Stylus | Hold left mouse button on the screen |
+| Show touch grid | F3 |
 | Run or pause | F5 |
 | Single-step | F10 |
 | Reset | F2 |
@@ -170,6 +242,10 @@ it or press Escape to return to the game.
   [docs/mame-compat.md](docs/mame-compat.md).
 - The Lights Out ROM analysis and title-animation experiment are in
   [docs/lights-out-design.md](docs/lights-out-design.md).
+- The Batman and Robin cartridge analysis is in
+  [docs/batman-and-robin-design.md](docs/batman-and-robin-design.md).
+- The Sonic Jam performance analysis and 60 Hz options are in
+  [docs/sonic-jam-design.md](docs/sonic-jam-design.md).
 - Fingerprints and repeatable boot-probe observations for the other distinct
   cartridge images are in [docs/cartridge-survey.md](docs/cartridge-survey.md).
 - The implementation milestones are tracked in [PLAN.md](PLAN.md).

@@ -4,6 +4,7 @@
 //! driver, so traces can be compared. Enhancements (overclocking, patches) are
 //! layered on top and are always optional.
 
+pub mod audio;
 pub mod bios;
 pub mod cart;
 pub mod cpu;

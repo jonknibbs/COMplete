@@ -13,8 +13,9 @@ pub const RAM_SIZE: usize = 0x400;
 pub const VRAM_SIZE: usize = 0x4000;
 pub const EXT_RAM_SIZE: usize = 0x2000;
 
-/// Timer prescaler periods in CPU cycles.
-pub(crate) const TIMER_LIMIT: [u32; 8] = [2, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
+/// Timer prescaler periods in CPU cycles: Sharp's fCK divisors / 2.
+/// The 11.0592 MHz crystal advances twice per 5.5296 MHz CPU cycle.
+pub(crate) const TIMER_LIMIT: [u32; 8] = [1, 512, 1024, 2048, 4096, 8192, 16384, 32768];
 
 /// Where a 8 KiB bank window at 0x2000-0x9FFF currently points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,6 +103,7 @@ pub struct WatchHit {
 }
 
 pub struct GameComBus {
+    pub audio: crate::audio::Audio,
     /// 0x0000-0x03FF: on-chip RAM, including the register area.
     pub ram: [u8; RAM_SIZE],
     /// 0xA000-0xDFFF: write-only video RAM (two 8 KiB pages).
@@ -128,6 +130,7 @@ pub struct GameComBus {
 impl GameComBus {
     pub fn new(bios: Bios) -> Self {
         GameComBus {
+            audio: crate::audio::Audio::default(),
             ram: [0; RAM_SIZE],
             vram: Box::new([0; VRAM_SIZE]),
             ext_ram: Box::new([0; EXT_RAM_SIZE]),
@@ -163,6 +166,7 @@ impl GameComBus {
 
     /// MAME `machine_reset`: all banks to kernel offset 0, no cart selected.
     pub fn machine_reset(&mut self) {
+        self.audio.reset();
         self.banks = [Bank {
             source: BankSource::Kernel,
             offset: 0,
@@ -506,7 +510,7 @@ mod tests {
     use crate::bios::{INTERNAL_SIZE, KERNEL_SIZE};
 
     #[test]
-    fn timer1_uses_full_prescaler_period() {
+    fn timer1_converts_crystal_prescaler_to_cpu_cycles() {
         let bios = Bios::from_bytes(&vec![0; INTERNAL_SIZE], &vec![0; KERNEL_SIZE]).unwrap();
         let mut bus = GameComBus::new(bios);
         bus.write(regs::TM1D, 1);
@@ -514,11 +518,31 @@ mod tests {
         bus.ram[regs::IE1 as usize] = 0x40;
         bus.ram[regs::PS1 as usize] = 1;
 
-        bus.tick_timers(1023);
-        assert_eq!(bus.timers[1].prescale_max, 1024);
+        bus.tick_timers(511);
+        assert_eq!(bus.timers[1].prescale_max, 512);
         assert_eq!(bus.irq_requests, 0);
 
         bus.tick_timers(1);
         assert_ne!(bus.irq_requests & (1 << Irq::Tim1 as u8), 0);
+    }
+
+    #[test]
+    fn both_timers_follow_every_crystal_divisor() {
+        let bios = Bios::from_bytes(&vec![0; INTERNAL_SIZE], &vec![0; KERNEL_SIZE]).unwrap();
+        let mut bus = GameComBus::new(bios);
+        let crystal_divisors = [2, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
+        for (selection, divisor) in crystal_divisors.into_iter().enumerate() {
+            for control in [regs::TM0C, regs::TM1C] {
+                bus.write(control + 1, 2);
+                bus.write(control, 0x80 | selection as u8);
+            }
+            bus.tick_timers(divisor / 2 - 1);
+            assert_eq!(bus.reg(regs::TM0D), 0);
+            assert_eq!(bus.reg(regs::TM1D), 0);
+            bus.tick_timers(1);
+            assert_eq!(bus.reg(regs::TM0D), 1);
+            assert_eq!(bus.reg(regs::TM1D), 1);
+            assert!(bus.timers.iter().all(|t| t.prescale_count == 0));
+        }
     }
 }
