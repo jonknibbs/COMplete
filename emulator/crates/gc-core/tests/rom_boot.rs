@@ -73,12 +73,49 @@ fn known_bios_reaches_the_main_menu() {
 
     let mut restored = System::new(known_bios().unwrap());
     restored.load_state(&state).unwrap();
+    restored.set_graphics_tracing(true);
     for _ in 0..600 {
         assert_eq!(restored.run_frame(), StopReason::Done);
     }
     assert_eq!(restored.frame, 1200);
     assert_eq!(crc32(&restored.framebuffer[..]), 0xEB1F_2E82);
     assert!(restored.save_state() == system.save_state());
+    assert!(restored.bus.graphics_trace().unwrap().completed().is_some());
+}
+
+#[test]
+fn graphics_tracing_preserves_known_bios_instruction_trace() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let mut plain = System::new(bios.clone());
+    let mut traced = System::new(bios);
+    plain.bus.write_watches.push((0, u16::MAX));
+    traced.bus.write_watches.push((0, u16::MAX));
+    traced.set_graphics_tracing(true);
+    for step in 0..100_000 {
+        assert_eq!(traced.step(), plain.step(), "step {step}");
+        assert_eq!(traced.cpu.pc, plain.cpu.pc, "PC at step {step}");
+        assert_eq!(
+            traced.cpu.last_pc, plain.cpu.last_pc,
+            "last PC at step {step}"
+        );
+        assert_eq!(
+            traced.cpu.reg_ram, plain.cpu.reg_ram,
+            "registers at step {step}"
+        );
+        assert_eq!(
+            traced.cpu.iflags, plain.cpu.iflags,
+            "interrupts at step {step}"
+        );
+        assert_eq!(traced.cycles, plain.cycles, "cycles at step {step}");
+        assert_eq!(
+            traced.bus.watch_hit.take(),
+            plain.bus.watch_hit.take(),
+            "first bus write at step {step}"
+        );
+    }
+    assert_eq!(traced.save_state(), plain.save_state());
 }
 
 #[test]
@@ -117,6 +154,50 @@ fn boot_speech_dac_pacing_uses_the_crystal_clock() {
         samples as f64 / duration > 6000.0,
         "boot DAC updates are too slow"
     );
+}
+
+#[test]
+fn boot_speech_dac_ramps_do_not_step_the_speaker() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let mut system = System::new(bios);
+    system.bus.audio.set_capture(true);
+    let mut was_direct = false;
+    let mut started = None;
+    let mut stopped = None;
+    let mut samples = Vec::new();
+    while system.cycles < CPU_HZ * 5 {
+        system.step();
+        samples.extend(system.bus.audio.drain_speaker_samples());
+        let direct = system.bus.reg(regs::SGC) & 0x8f == 0x88;
+        if !was_direct && direct && started.is_none() {
+            started = Some(samples.len());
+        }
+        if was_direct && !direct && started.is_some() {
+            stopped = Some(samples.len());
+        }
+        was_direct = direct;
+        if stopped.is_some_and(|stop| samples.len() >= stop + 8) {
+            break;
+        }
+    }
+    let started = started.expect("the first BIOS speech segment did not start");
+    let stopped = stopped.expect("the first BIOS speech segment did not stop");
+    assert!(samples.len() >= stopped + 8, "no post-shutdown samples");
+    let max_step = |window: &[i32]| {
+        window
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]).abs())
+            .max()
+            .unwrap()
+    };
+    // The BIOS ramps SGDA 0->128 and back to 0 over about 27 samples. Before
+    // ramp suppression, each ramp moved the speaker about 1,200 per sample.
+    let ramp_in = max_step(&samples[started.saturating_sub(4)..started + 20]);
+    assert!(ramp_in < 300, "start-up ramp step was {ramp_in}");
+    let ramp_out = max_step(&samples[stopped - 12..stopped + 8]);
+    assert!(ramp_out < 300, "shutdown ramp step was {ramp_out}");
 }
 
 #[test]

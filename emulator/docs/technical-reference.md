@@ -307,6 +307,21 @@ disabled. Consumers opt into `set_capture(true)` and drain mono PCM samples
 with `drain_samples()`. The bounded 100 ms queue counts discarded samples via
 `take_dropped_samples()`; frontends report overruns. Desktop playback uses CPAL
 and CLI `run --audio FILE` streams a WAV without storing the whole recording.
+The raw capture retains the centered DAC mapping. For desktop playback,
+`drain_speaker_samples()` returns the raw mix plus a host-only offset. When
+direct DAC mode starts or stops, the offset absorbs the level change so the
+signal stays continuous. It also absorbs SGDA changes of exactly one code that
+arrive less than 256 CPU cycles after the previous change. These are the BIOS
+and cartridge anti-pop ramps (`0->128` after entering direct mode, then from
+the final sample value down to `0` before leaving), which step every 24-255
+cycles; measured sample streams write no faster than every ~626 cycles. The
+offset decays toward zero by a factor of e every 4096 output samples (~85 ms),
+then the desktop applies an approximate 80 Hz high-pass filter. Without this,
+each ramp moved the signal by half of full scale within ~0.5 ms, an audible pop
+at the start and end of every sample. The speaker signal may exceed 16-bit
+range before filtering. This is not a calibrated analog model. The offset is
+not in version 2 states: on load it restarts at zero, with the DAC mode taken
+from the restored control register.
 Future overclocking must advance audio on the peripheral clock, not the boosted
 CPU clock.
 

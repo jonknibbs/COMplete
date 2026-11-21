@@ -9,6 +9,8 @@ For a deeper analysis of the first surveyed cartridge, see
 [`batman-and-robin-design.md`](batman-and-robin-design.md). Sonic Jam's
 frame-rate limits and 60 Hz options are analyzed in
 [`sonic-jam-design.md`](sonic-jam-design.md).
+For Joust, Defender II, and Sinistar timing and 60 Hz investigation, see
+[`williams-arcade-classics-design.md`](williams-arcade-classics-design.md).
 
 ## Scope and method
 
@@ -116,3 +118,94 @@ for one identified revision at a time: capture its image and BIOS identities,
 record bank-qualified execution and input scenarios, locate the actual
 animation or gameplay update loop, and compare before/after behavior. No
 general refresh-rate patch has been established for these cartridges.
+
+## Sound-source audit (first pass)
+
+The new `gc-cli audio-profile` command watches every sound-register write,
+accounts for active generator time and direct-DAC write intervals, and reports
+the code location and `rr2` pointer mapping at each DAC write site. It does not
+save PCM or dump ROM bytes. For the table below, each image was cold-booted,
+launched with `--tap 1200:30:40:60`, and measured over frames 1200-2000:
+
+```powershell
+cargo run -p gc-cli -- --roms ..\Roms audio-profile `
+    --cart "..\Roms\<cartridge>.tgc" --frames 2000 --from-frame 1200 `
+    --tap 1200:30:40:60
+```
+
+The 13.39-second window is a repeatable startup/initial-gameplay probe, not a
+representative recording of every game mode. `SG0/SG1` columns are the
+approximate share of measured machine cycles with that generator enabled and
+its time constant valid. DAC counts include kernel/BIOS and cartridge writes;
+the listed dominant writer is its mapped code location, not necessarily the
+only source of a game's sound. `—` means no valid enabled tone period was
+observed in this window. All 22 distinct cartridges from the image survey are
+listed; the duplicate Sonic Jam image and Lights Out are excluded as above.
+
+| Cartridge | SG0 / SG1 active | SGDA writes | Dominant writer code |
+|---|---:|---:|---|
+| Batman and Robin | — / — | 60,408 | Cart1 + `0x041764` |
+| CastleVania - Symphony of the Night (Prototype) | 15.26% / 52.22% | 17,574 | Kernel + `0x00558E` |
+| Centipede | 15.03% / 15.11% | 17,609 | Kernel + `0x00558E` |
+| Duke Nukem 3D | 7.30% / 7.30% | 23,815 | Kernel + `0x00558E` |
+| Fighters MegaMix | 34.01% / 33.29% | 19,241 | Kernel + `0x00558E` |
+| Frogger | — / — | 17,521 | Kernel + `0x00558E` |
+| Game.com Internet | — / — | 17,521 | Kernel + `0x00558E` |
+| Henry | — / — | 68,360 | Cart1 + `0x10179F` |
+| Indy 500 | — / — | 56,086 | Cart1 + `0x101C8F` |
+| Jeopardy! | 36.01% / 40.89% | 17,575 | Kernel + `0x00558E` |
+| Lost World - Jurassic Park | 18.37% / 43.20% | 27,610 | Kernel + `0x00558E` |
+| Monopoly | 23.07% / 21.41% | 17,586 | Kernel + `0x00558E` |
+| Mortal Kombat Trilogy | — / — | 68,205 | Cart1 + `0x041B7D` |
+| Quiz Wiz - Cyber Trivia | — / — | 62,632 | Cart1 + `0x101FAA` |
+| Resident Evil 2 | — / — | 51,234 | Cart1 + `0x04134E` |
+| Scrabble | 15.01% / 15.09% | 17,574 | Kernel + `0x00558E` |
+| Sonic Jam | 67.11% / 63.12% | 17,565 | Kernel + `0x00558E` |
+| Tiger Casino | 32.02% / 32.02% | 34,013 | Kernel + `0x00558E` |
+| Tiger Web Link | 66.38% / 66.38% | 17,587 | Kernel + `0x00558E` |
+| Wheel of Fortune | — / — | 61,602 | Cart1 + `0x081DFD` |
+| Wheel of Fortune 2 | — / — | 61,603 | Cart1 + `0x081CCC` |
+| Williams Arcade Classics | — / — | 65,581 | Kernel + `0x00558E` |
+
+### Findings
+
+- The chip is the real resolution ceiling for wavetable sound: SG0/SG1 are
+  4-bit, 32-step tables; SG2 is noise. SGDA is an 8-bit direct DAC. The
+  emulator's 48 kHz, 16-bit mono stream is only the host output format and
+  cannot restore detail absent from the source or chip.
+- In the measured scenes, 11 of 22 games enabled at least one wavetable
+  channel. None enabled SG2 with a valid period. This does not rule out other
+  channels or content in scenes that were not reached.
+- Direct DAC streams mostly have a median write interval of 831-832 CPU cycles
+  (about 6.65 kHz); Quiz Wiz was 626 cycles (about 8.83 kHz). The 95th-percentile
+  intervals are roughly 837-1,038 cycles. Much larger maximum intervals are
+  pauses between sample bursts, not a sustained jitter measurement.
+- Mortal Kombat Trilogy's dominant cart writer is at `Cart1+0x041B7D`. Its
+  disassembly selects between `@rr2` and `(rr2)+` reads, then uses `swap` and
+  shifts before writing SGDA. At this site, consecutive DAC writes use the
+  same `rr2` address 25,144 times and the next byte 25,143 times, with no other
+  pointer movement. The pointer spans `Cart1+0x093038..0x09926F`. This is strong
+  evidence of two packed 4-bit source samples per byte, expanded/converted to
+  DAC values. That writer emits 256 distinct DAC codes in the measured window.
+- Resident Evil 2 has a similar cart-side writer at `Cart1+0x04134E`. Its
+  pointer spans `Cart1+0x0E4ABD..0x0E8C0B`; same-address and next-byte
+  transitions were 16,719 and 16,718, with no other movement. It emits 180
+  distinct DAC codes (`0x3C..0xFF`). This again fits packed 4-bit source
+  samples converted before reaching the 8-bit DAC; the higher DAC code count
+  is not evidence that the stored sample has 8-bit resolution.
+- The kernel writer at `Kernel+0x00558E` appears in all profiles, and several
+  games contain closely matching cart-side playback routines. Whole-window
+  DAC value diversity therefore mixes BIOS and game sources. The per-writer
+  pointer and output-code statistics are more useful than the aggregate count.
+- These two traced sample loops answer the central question for those games:
+  no hidden high-resolution PCM was found in the path we followed. The hardware
+  produces 8-bit DAC output, but at least these sample streams are packed
+  4-bit data. Clean interpolation/filtering may improve playback, but cannot
+  reconstruct missing source detail. The other titles still need targeted
+  sample-loop traces and scene-specific input before their source encoding can
+  be classified.
+
+The survey is not yet a real-hardware calibration. No source waveform has been
+compared against a line/headphone capture, and SG2 noise or the original
+speaker's frequency response remains unknown. Those checks are required before
+choosing filter coefficients or judging the clean/speaker output profiles.

@@ -8,4 +8,5 @@ publish.workspace = true
 cpal = "0.15"
 eframe = "0.31"
 gc-core = { version = "0.1.0", path = "../gc-core" }
+png = "0.18"
 rfd = "0.15"

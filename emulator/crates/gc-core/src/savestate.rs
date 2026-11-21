@@ -366,10 +366,15 @@ impl System {
         bus.clock_timer_period = snap.clock_timer_period;
         bus.clock_timer_count = snap.clock_timer_count;
         bus.watch_hit = None;
-        bus.audio.restore(snap.audio);
+        bus.audio.restore(
+            snap.audio,
+            bus.ram[crate::regs::SGC as usize],
+            bus.ram[crate::regs::SGDA as usize],
+        );
         self.cycles = snap.cycles;
         self.frame = snap.frame;
         self.framebuffer = snap.framebuffer;
+        self.clear_graphics_trace(true);
         Ok(())
     }
 }

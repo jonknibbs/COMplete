@@ -9,6 +9,7 @@ pub mod bios;
 pub mod cart;
 pub mod cpu;
 pub mod crc32;
+pub mod graphics;
 pub mod memory;
 pub mod regs;
 pub mod savestate;

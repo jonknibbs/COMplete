@@ -7,6 +7,7 @@
 use crate::bios::Bios;
 use crate::cart::Cart;
 use crate::cpu::{Bus, Irq};
+use crate::graphics::{DmaBlit, DmaRegion, DmaSurface, GraphicsTrace};
 use crate::regs;
 
 pub const RAM_SIZE: usize = 0x400;
@@ -125,6 +126,10 @@ pub struct GameComBus {
     /// Write watchpoints (inclusive ranges); the first hit is latched in `watch_hit`.
     pub write_watches: Vec<(u16, u16)>,
     pub watch_hit: Option<WatchHit>,
+    /// Also buffer every matching write, for instruction-level profilers.
+    pub log_all_writes: bool,
+    pub write_hits: Vec<WatchHit>,
+    pub(crate) graphics_trace: Option<GraphicsTrace>,
 }
 
 impl GameComBus {
@@ -148,7 +153,15 @@ impl GameComBus {
             clock_timer_count: 0,
             write_watches: Vec::new(),
             watch_hit: None,
+            log_all_writes: false,
+            write_hits: Vec::new(),
+            graphics_trace: None,
         }
+    }
+
+    /// Graphics diagnostics are allocated only while explicitly enabled.
+    pub fn graphics_trace(&self) -> Option<&GraphicsTrace> {
+        self.graphics_trace.as_ref()
     }
 
     /// Power-on state of everything except the BIOS and inserted carts.
@@ -161,6 +174,7 @@ impl GameComBus {
         self.clock_timer_period = None;
         self.clock_timer_count = 0;
         self.watch_hit = None;
+        self.write_hits.clear();
         self.machine_reset();
     }
 
@@ -268,6 +282,12 @@ impl GameComBus {
     }
 
     fn internal_write(&mut self, addr: u16, mut data: u8) {
+        if addr == regs::DMC
+            && let Some(trace) = &mut self.graphics_trace
+        {
+            trace.start_pc = None;
+            trace.dmc_written = trace.in_cpu_step && data & 0x80 != 0;
+        }
         match addr {
             regs::MMU1..=regs::MMU4 => self.set_mmu((addr - regs::MMU1) as usize, data),
             regs::DMBR => data &= 0x7F,
@@ -340,6 +360,14 @@ impl GameComBus {
 
     /// MAME `gamecom_handle_dma`. Only called while the CPU is halted.
     pub fn handle_dma(&mut self) {
+        if self.graphics_trace.is_some() {
+            self.handle_dma_impl::<true>();
+        } else {
+            self.handle_dma_impl::<false>();
+        }
+    }
+
+    fn handle_dma_impl<const TRACE: bool>(&mut self) {
         let r = |a: u16| self.ram[a as usize];
         let dmc = r(regs::DMC);
         if dmc & 0x80 == 0 {
@@ -351,6 +379,23 @@ impl GameComBus {
             Ext,
             Kernel(usize),
             Cart(usize, usize),
+        }
+        impl Mem {
+            fn surface(self, start: usize, mask: usize, stride: usize) -> DmaSurface {
+                let (region, base) = match self {
+                    Self::Vram(base) => (DmaRegion::Vram, base),
+                    Self::Ext => (DmaRegion::ExtendedRam, 0),
+                    Self::Kernel(base) => (DmaRegion::KernelRom, base),
+                    Self::Cart(slot, base) => (DmaRegion::CartridgeRom(slot), base),
+                };
+                DmaSurface {
+                    region,
+                    base,
+                    start,
+                    mask,
+                    stride,
+                }
+            }
         }
         let overwrite = dmc & 1 != 0;
         let transfer_mode = dmc & 0x06;
@@ -411,8 +456,44 @@ impl GameComBus {
         let mut source_x_current = (source_x & 3) as i32;
         let mut dest_x_current = (dest_x & 3) as i32;
 
-        for _ in 0..=block_height {
-            for _ in 0..=block_width {
+        let mut captured = if TRACE {
+            let trace = self
+                .graphics_trace
+                .as_mut()
+                .expect("graphics trace enabled");
+            let width = block_width + 1;
+            let height = block_height + 1;
+            Some(DmaBlit {
+                source: src.surface(
+                    (source_current as u16 as i32 & source_mask) as usize,
+                    source_mask as usize,
+                    source_width as usize,
+                ),
+                destination: dst.surface(
+                    (dest_current as u16 as i32 & dest_mask) as usize,
+                    dest_mask as usize,
+                    dest_width as usize,
+                ),
+                source_x,
+                source_y: source_y as u8,
+                destination_x: dest_x,
+                destination_y: dest_y as u8,
+                width,
+                height,
+                reverse_source_x: adjust_x < 0,
+                reverse_source_y: decrement_y,
+                palette,
+                transparent_zero: !overwrite,
+                start_pc: trace.start_pc,
+                pixels: trace.current_mut().preview(width, height),
+                destination_bounds: [None, None],
+            })
+        } else {
+            None
+        };
+
+        for row in 0..=block_height {
+            for column in 0..=block_width {
                 // MAME uses u16 addresses masked to the bank size.
                 let src_addr = (source_current as u16 as i32 & source_mask) as usize;
                 let dst_addr = (dest_current as u16 as i32 & dest_mask) as usize;
@@ -428,6 +509,24 @@ impl GameComBus {
                     };
                     if let Some(b) = slot {
                         *b = (*b & !(3 << dst_adj)) | (color << dst_adj);
+                        if TRACE {
+                            let blit = captured.as_mut().expect("DMA capture exists");
+                            if let Some(pixels) = &mut blit.pixels {
+                                pixels[usize::from(row) * usize::from(blit.width)
+                                    + usize::from(column)] = color;
+                            }
+                            if let Mem::Vram(base) = dst {
+                                self.graphics_trace
+                                    .as_mut()
+                                    .expect("graphics trace enabled")
+                                    .current_mut()
+                                    .mark_dma_write(
+                                        base + dst_addr,
+                                        usize::from((6 - dst_adj) / 2),
+                                        &mut blit.destination_bounds,
+                                    );
+                            }
+                        }
                     }
                 }
                 source_x_current += adjust_x;
@@ -453,18 +552,34 @@ impl GameComBus {
             dest_current = dest_line;
         }
 
+        if TRACE {
+            let trace = self
+                .graphics_trace
+                .as_mut()
+                .expect("graphics trace enabled");
+            trace
+                .current_mut()
+                .blits
+                .push(captured.expect("DMA capture exists"));
+            trace.start_pc = None;
+        }
         self.ram[regs::DMC as usize] &= 0x7F;
         self.request_irq(Irq::Dma);
     }
 
     fn check_watch(&mut self, addr: u16, value: u8) {
-        if self.watch_hit.is_none()
-            && self
-                .write_watches
-                .iter()
-                .any(|&(lo, hi)| (lo..=hi).contains(&addr))
+        if self
+            .write_watches
+            .iter()
+            .any(|&(lo, hi)| (lo..=hi).contains(&addr))
         {
-            self.watch_hit = Some(WatchHit { addr, value });
+            let hit = WatchHit { addr, value };
+            if self.watch_hit.is_none() {
+                self.watch_hit = Some(hit);
+            }
+            if self.log_all_writes {
+                self.write_hits.push(hit);
+            }
         }
     }
 }
@@ -497,7 +612,15 @@ impl Bus for GameComBus {
             0x0014..=0x0017 => self.pio_write(addr, val),
             0x0020..=0x007F => self.internal_write(addr, val),
             0x0000..=0x03FF => self.ram[addr as usize] = val,
-            0xA000..=0xDFFF => self.vram[(addr - 0xA000) as usize] = val,
+            0xA000..=0xDFFF => {
+                let offset = (addr - 0xA000) as usize;
+                self.vram[offset] = val;
+                if let Some(trace) = &mut self.graphics_trace
+                    && trace.in_cpu_step
+                {
+                    trace.current_mut().mark_cpu_write(offset);
+                }
+            }
             0xE000..=0xFFFF => self.ext_ram[(addr - 0xE000) as usize] = val,
             _ => {}
         }
@@ -524,6 +647,38 @@ mod tests {
 
         bus.tick_timers(1);
         assert_ne!(bus.irq_requests & (1 << Irq::Tim1 as u8), 0);
+    }
+
+    #[test]
+    fn write_log_records_all_matching_writes_without_changing_first_hit() {
+        let bios = Bios::from_bytes(&vec![0; INTERNAL_SIZE], &vec![0; KERNEL_SIZE]).unwrap();
+        let mut bus = GameComBus::new(bios);
+        bus.write_watches = vec![(regs::SGDA, regs::SGDA)];
+        bus.log_all_writes = true;
+
+        bus.write(regs::SGDA, 0x31);
+        bus.write(regs::SGDA, 0x72);
+
+        assert_eq!(
+            bus.watch_hit,
+            Some(WatchHit {
+                addr: regs::SGDA,
+                value: 0x31
+            })
+        );
+        assert_eq!(
+            bus.write_hits,
+            [
+                WatchHit {
+                    addr: regs::SGDA,
+                    value: 0x31
+                },
+                WatchHit {
+                    addr: regs::SGDA,
+                    value: 0x72
+                }
+            ]
+        );
     }
 
     #[test]

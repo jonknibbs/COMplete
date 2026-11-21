@@ -3,6 +3,7 @@
 use crate::bios::Bios;
 use crate::cart::Cart;
 use crate::cpu::{Cpu, Irq, StepInfo};
+use crate::graphics::GraphicsTrace;
 use crate::memory::GameComBus;
 use crate::regs;
 
@@ -21,6 +22,15 @@ pub const PENS: [[u8; 3]; 5] = [
     [0x8F, 0xCF, 0x8F],
     [0xDF, 0xFF, 0x8F],
 ];
+
+/// LCD pen indices for the four packed pixel values.
+pub fn lcd_palette(lcdc: u8) -> [u8; 4] {
+    match lcdc & 0x30 {
+        0x00 => [4, 3, 2, 0],
+        0x10 | 0x20 => [4, 3, 1, 0],
+        _ => [4, 2, 1, 0],
+    }
+}
 
 /// CPU cycle at which vblank `n` (1-based) fires.
 pub(crate) fn vblank_cycle(n: u64) -> u64 {
@@ -89,17 +99,65 @@ impl System {
         self.cycles = 0;
         self.frame = 0;
         self.framebuffer.fill(4);
+        self.clear_graphics_trace(false);
     }
 
     /// Warm reset (RAM contents survive), as MAME's soft reset.
     pub fn reset(&mut self) {
         self.bus.machine_reset();
         self.cpu.reset(&mut self.bus);
+        self.clear_graphics_trace(true);
+    }
+
+    /// Enable or disable host-only DMA and VRAM-write diagnostics.
+    pub fn set_graphics_tracing(&mut self, enabled: bool) {
+        if enabled {
+            if self.bus.graphics_trace.is_none() {
+                let partial = self.cycles != vblank_cycle(self.frame);
+                self.bus.graphics_trace = Some(GraphicsTrace::new(self.frame + 1, partial));
+            }
+        } else {
+            self.bus.graphics_trace = None;
+        }
+    }
+
+    pub(crate) fn clear_graphics_trace(&mut self, partial: bool) {
+        if let Some(trace) = &mut self.bus.graphics_trace {
+            trace.reset(self.frame + 1, partial);
+        }
     }
 
     /// Executes one CPU step, servicing DMA, timers and peripheral IRQs.
     pub fn step(&mut self) -> StepInfo {
+        if self.bus.graphics_trace.is_some() {
+            self.step_inner::<true>()
+        } else {
+            self.step_inner::<false>()
+        }
+    }
+
+    fn step_inner<const TRACE: bool>(&mut self) -> StepInfo {
+        if TRACE {
+            let trace = self
+                .bus
+                .graphics_trace
+                .as_mut()
+                .expect("graphics trace enabled");
+            trace.in_cpu_step = true;
+            trace.dmc_written = false;
+        }
         let info = self.cpu.step(&mut self.bus);
+        if TRACE {
+            let trace = self
+                .bus
+                .graphics_trace
+                .as_mut()
+                .expect("graphics trace enabled");
+            trace.in_cpu_step = false;
+            if trace.dmc_written && !info.halted {
+                trace.start_pc = Some(self.cpu.last_pc);
+            }
+        }
         if info.halted {
             self.bus.handle_dma();
         }
@@ -133,6 +191,9 @@ impl System {
     fn vblank(&mut self) {
         self.frame += 1;
         self.render();
+        if let Some(trace) = &mut self.bus.graphics_trace {
+            trace.finish_frame(self.frame);
+        }
         self.cpu.set_irq(&mut self.bus, Irq::Lcdc, true);
     }
 
@@ -180,11 +241,7 @@ impl System {
             return;
         }
         let base = if lcdc & 0x40 != 0 { 0x2000 } else { 0 };
-        let pal: [u8; 4] = match lcdc & 0x30 {
-            0x00 => [4, 3, 2, 0],
-            0x10 | 0x20 => [4, 3, 1, 0],
-            _ => [4, 2, 1, 0],
-        };
+        let pal = lcd_palette(lcdc);
         for x in 0..SCREEN_WIDTH {
             let line = &self.bus.vram[base + 40 * x..base + 40 * x + 40];
             for (i, &p) in line.iter().enumerate() {

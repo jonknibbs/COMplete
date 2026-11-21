@@ -11,6 +11,13 @@ pub const SAMPLE_RATE: u32 = 48_000;
 pub(crate) const MASTER_HZ: u64 = CPU_HZ * 2;
 pub(crate) const MAX_PHASE: u64 = 4094 * SAMPLE_RATE as u64;
 const QUEUE_LIMIT: usize = SAMPLE_RATE as usize / 10;
+/// SGDA changes of one code this soon after the previous change are anti-pop
+/// ramp steps. Measured ramps step every 24-255 CPU cycles; sample streams
+/// write no faster than every 626 cycles.
+const RAMP_STEP_SPAN: u64 = 256 * 2 * SAMPLE_RATE as u64;
+/// Output samples for the speaker offset to decay by a factor of e (~85 ms).
+const SPEAKER_OFFSET_DECAY: i64 = 4096;
+const SPEAKER_FRACTION_BITS: u32 = 16;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AudioState {
@@ -33,12 +40,74 @@ impl Default for AudioState {
     }
 }
 
+/// Host-only playback model, not part of save states. The speaker signal is
+/// the raw mix plus an offset that absorbs direct-DAC mode switches and
+/// fast SGDA ramps, then relaxes slowly back to zero. This removes the clicks
+/// those transitions would otherwise produce without altering sample content.
+#[derive(Default)]
+struct Speaker {
+    /// Offset from the raw level, in mixer level units with fraction bits.
+    offset: i64,
+    /// Offset integrated over the current partial sample.
+    bias: i64,
+    direct: bool,
+    level: i64,
+    dac: u8,
+    since_dac_change: u64,
+}
+
+impl Speaker {
+    fn new(direct: bool, dac: u8) -> Self {
+        Self {
+            direct,
+            level: if direct {
+                (i64::from(dac) - 128) * 2
+            } else {
+                0
+            },
+            dac,
+            since_dac_change: RAMP_STEP_SPAN,
+            ..Self::default()
+        }
+    }
+
+    fn update(&mut self, direct: bool, dac: u8, level: i64) {
+        if direct != self.direct {
+            self.offset += (self.level - level) << SPEAKER_FRACTION_BITS;
+            self.direct = direct;
+            self.since_dac_change = 0;
+        } else if direct && dac != self.dac {
+            let delta = i64::from(dac) - i64::from(self.dac);
+            if delta.abs() == 1 && self.since_dac_change < RAMP_STEP_SPAN {
+                self.offset -= (delta * 2) << SPEAKER_FRACTION_BITS;
+            }
+            self.since_dac_change = 0;
+        }
+        self.dac = dac;
+        self.level = level;
+    }
+
+    fn advance(&mut self, span: u64) {
+        self.bias += self.offset * span as i64;
+        self.since_dac_change = self.since_dac_change.saturating_add(span);
+    }
+
+    fn finish_sample(&mut self, integral: i64) -> i32 {
+        let scaled = (i128::from(integral) << SPEAKER_FRACTION_BITS) + i128::from(self.bias);
+        let sample = scaled * 32767 / ((256 * MASTER_HZ as i128) << SPEAKER_FRACTION_BITS);
+        self.bias = 0;
+        self.offset -= self.offset / SPEAKER_OFFSET_DECAY;
+        sample as i32
+    }
+}
+
 #[derive(Default)]
 pub struct Audio {
     pub(crate) state: AudioState,
     capture: bool,
-    samples: VecDeque<i16>,
+    samples: VecDeque<(i16, i32)>,
     dropped: u64,
+    speaker: Speaker,
 }
 
 impl Audio {
@@ -50,7 +119,14 @@ impl Audio {
     }
 
     pub fn drain_samples(&mut self) -> impl Iterator<Item = i16> + '_ {
-        self.samples.drain(..)
+        self.samples.drain(..).map(|(raw, _)| raw)
+    }
+
+    /// Drain the speaker signal, before host-side AC coupling. Direct-DAC
+    /// mode switches and anti-pop ramps are absorbed into a slowly decaying
+    /// offset, so values can briefly exceed i16.
+    pub fn drain_speaker_samples(&mut self) -> impl Iterator<Item = i32> + '_ {
+        self.samples.drain(..).map(|(_, speaker)| speaker)
     }
 
     pub fn clear_samples(&mut self) {
@@ -65,10 +141,14 @@ impl Audio {
 
     pub(crate) fn reset(&mut self) {
         self.state = AudioState::default();
+        self.speaker = Speaker::default();
         self.clear_samples();
     }
 
-    pub(crate) fn restore(&mut self, state: AudioState) {
+    pub(crate) fn restore(&mut self, state: AudioState, control: u8, dac: u8) {
+        // Version 2 states do not store the host-only speaker offset; assume
+        // a settled speaker in the restored mode.
+        self.speaker = Speaker::new(control & 0x8f == 0x88, dac);
         self.state = state;
         self.clear_samples();
     }
@@ -89,6 +169,8 @@ impl Audio {
                 self.state.phase[i] %= periods[i];
             }
         }
+        let direct = control & 0x8f == 0x88;
+        let dac = ram[regs::SGDA as usize];
         let mut remaining = cycles as u64 * 2 * SAMPLE_RATE as u64;
         while remaining > 0 {
             let mut span = remaining.min(MASTER_HZ - self.state.sample_phase);
@@ -98,8 +180,8 @@ impl Audio {
                 }
             }
             let mut level = 0i64;
-            if control & 0x8f == 0x88 {
-                level = (ram[regs::SGDA as usize] as i64 - 128) * 2;
+            if direct {
+                level = (dac as i64 - 128) * 2;
             } else {
                 for (i, &on) in enabled.iter().enumerate() {
                     if !on {
@@ -124,6 +206,8 @@ impl Audio {
                 }
             }
             self.state.integral += level * span as i64;
+            self.speaker.update(direct, dac, level);
+            self.speaker.advance(span);
             self.state.sample_phase += span;
             remaining -= span;
             for i in 0..3 {
@@ -143,12 +227,13 @@ impl Audio {
             if self.state.sample_phase == MASTER_HZ {
                 let sample = (self.state.integral * 32767 / (256 * MASTER_HZ as i64))
                     .clamp(i16::MIN as i64, i16::MAX as i64) as i16;
+                let speaker = self.speaker.finish_sample(self.state.integral);
                 if self.capture {
                     if self.samples.len() == QUEUE_LIMIT {
                         self.samples.pop_front();
                         self.dropped += 1;
                     }
-                    self.samples.push_back(sample);
+                    self.samples.push_back((sample, speaker));
                 }
                 self.state.sample_phase = 0;
                 self.state.integral = 0;
@@ -212,11 +297,127 @@ mod tests {
         ram[regs::SGDA as usize] = 255;
         audio.tick(2304, &ram); // Exactly 20 samples.
         assert_eq!(audio.samples.len(), 20);
-        assert!(audio.samples.iter().all(|&s| s == 32511));
+        assert!(audio.samples.iter().all(|&(s, _)| s == 32511));
         audio.clear_samples();
         ram[regs::SGC as usize] = 0x08;
         audio.tick(2304, &ram);
-        assert!(audio.samples.iter().all(|&s| s == 0));
+        assert!(audio.samples.iter().all(|&(s, _)| s == 0));
+    }
+
+    fn max_step(samples: &[i32]) -> i32 {
+        samples
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]).abs())
+            .max()
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn speaker_absorbs_dac_mode_switches_without_changing_raw_pcm() {
+        let mut ram = [0; RAM_SIZE];
+        let mut audio = Audio::default();
+        audio.set_capture(true);
+        ram[regs::SGC as usize] = 0x88;
+        audio.tick(2304, &ram);
+        ram[regs::SGC as usize] = 0;
+        audio.tick(2304, &ram);
+
+        let (raw, speaker): (Vec<_>, Vec<_>) = audio.samples.iter().copied().unzip();
+        assert!(raw[..20].iter().all(|&s| s == -32767));
+        assert!(raw[20..].iter().all(|&s| s == 0));
+        assert!(speaker.iter().all(|s| s.abs() < 500), "{speaker:?}");
+        assert!(max_step(&speaker) < 50, "{speaker:?}");
+    }
+
+    #[test]
+    fn speaker_hides_anti_pop_ramps_but_keeps_sample_content() {
+        let mut ram = [0; RAM_SIZE];
+        let mut audio = Audio::default();
+        audio.set_capture(true);
+        ram[regs::SGC as usize] = 0x88;
+        audio.tick(100, &ram);
+        for value in 1..=128 {
+            ram[regs::SGDA as usize] = value;
+            audio.tick(24, &ram);
+        }
+        let ramp_in_end = audio.samples.len();
+        for i in 0..200 {
+            ram[regs::SGDA as usize] = if i % 2 == 0 { 88 } else { 168 };
+            audio.tick(832, &ram);
+        }
+        let speech_end = audio.samples.len();
+        for value in (0..168).rev() {
+            ram[regs::SGDA as usize] = value;
+            audio.tick(24, &ram);
+        }
+        ram[regs::SGC as usize] = 0;
+        audio.tick(2304, &ram);
+
+        let (raw, speaker): (Vec<_>, Vec<_>) = audio
+            .samples
+            .iter()
+            .map(|&(raw, speaker)| (i32::from(raw), speaker))
+            .unzip();
+        assert!(
+            max_step(&raw[..ramp_in_end]) > 1000,
+            "ramp is visible in raw PCM"
+        );
+        assert!(
+            max_step(&speaker[..ramp_in_end]) < 100,
+            "{:?}",
+            &speaker[..ramp_in_end]
+        );
+        assert!(
+            max_step(&speaker[speech_end + 1..]) < 100,
+            "{:?}",
+            &speaker[speech_end..]
+        );
+        for i in ramp_in_end + 1..speech_end {
+            assert!(
+                (speaker[i] - raw[i]).abs() < 600,
+                "{i}: {} {}",
+                speaker[i],
+                raw[i]
+            );
+        }
+        assert!(max_step(&speaker[ramp_in_end + 1..speech_end]) > 10_000);
+    }
+
+    #[test]
+    fn speaker_treats_slow_single_steps_as_sample_content() {
+        let mut ram = [0; RAM_SIZE];
+        let mut audio = Audio::default();
+        audio.set_capture(true);
+        ram[regs::SGC as usize] = 0x88;
+        ram[regs::SGDA as usize] = 128;
+        audio.tick(832, &ram);
+        ram[regs::SGDA as usize] = 129;
+        audio.tick(2304, &ram);
+        let (_, speaker) = *audio.samples.back().unwrap();
+        assert_eq!(speaker, 255);
+    }
+
+    #[test]
+    fn speaker_recovers_after_loading_an_unchanged_dac_mode() {
+        let mut ram = [0; RAM_SIZE];
+        ram[regs::SGC as usize] = 0x88;
+        ram[regs::SGDA as usize] = 128;
+        let mut original = Audio::default();
+        original.set_capture(true);
+        original.tick(31, &ram);
+        let mut restored = Audio::default();
+        restored.set_capture(true);
+        restored.restore(
+            original.state.clone(),
+            ram[regs::SGC as usize],
+            ram[regs::SGDA as usize],
+        );
+        original.tick(200, &ram);
+        restored.tick(200, &ram);
+        assert_eq!(
+            original.drain_speaker_samples().collect::<Vec<_>>(),
+            restored.drain_speaker_samples().collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -274,14 +475,14 @@ mod tests {
         let mut audio = Audio::default();
         audio.set_capture(true);
         audio.tick(2304, &ram);
-        assert!(audio.samples.iter().all(|&s| s == i16::MAX));
+        assert!(audio.samples.iter().all(|&(s, _)| s == i16::MAX));
         for period in [0, 1] {
             ram[regs::SGC as usize] = 0x81;
             ram[regs::SG0TH as usize] = 0;
             ram[regs::SG0TL as usize] = period;
             audio.reset();
             audio.tick(2304, &ram);
-            assert!(audio.samples.iter().all(|&s| s == 0));
+            assert!(audio.samples.iter().all(|&(s, _)| s == 0));
         }
     }
 

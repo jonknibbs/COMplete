@@ -1,5 +1,6 @@
 mod audio;
 mod controls;
+mod graphics_viewer;
 mod memory_heatmap;
 mod settings;
 
@@ -371,11 +372,7 @@ fn vram_tile_image(
     let page_start = (page.min(1)) * 0x2000;
     let page_end = page_start + 0x2000;
     let lcdc = system.bus.reg(gc_core::regs::LCDC);
-    let lcd_palette = match lcdc & 0x30 {
-        0x00 => [4, 3, 2, 0],
-        0x10 | 0x20 => [4, 3, 1, 0],
-        _ => [4, 2, 1, 0],
-    };
+    let lcd_palette = gc_core::system::lcd_palette(lcdc);
     let grayscale = [0, 85, 170, 255];
     let mut image = ColorImage::new([width, height], egui::Color32::BLACK);
     for x in 0..width {
@@ -457,6 +454,7 @@ struct DesktopApp {
     slot_files: [Option<(u32, PathBuf)>; 2],
     slot_warning: Option<String>,
     auto_launch: Option<AutoLaunch>,
+    graphics: graphics_viewer::GraphicsViewer,
     memory_open: bool,
     memory_region: MemoryRegion,
     memory_address: String,
@@ -698,6 +696,7 @@ impl DesktopApp {
             slot_files: [None, None],
             slot_warning: None,
             auto_launch: None,
+            graphics: graphics_viewer::GraphicsViewer::default(),
             memory_open: false,
             memory_region: MemoryRegion::default(),
             memory_address: "0000".to_owned(),
@@ -856,6 +855,7 @@ impl DesktopApp {
             }
         }
         self.system = Some(system);
+        self.graphics.clear_capture();
         self.memory_heatmap.reset();
         self.cartridge_tap = CartridgeTap::default();
         if let Some((internal, external)) = paths {
@@ -2341,6 +2341,13 @@ impl DesktopApp {
                     }
                     self.memory_open = true;
                 }
+                if ui
+                    .add_enabled(self.system.is_some(), egui::Button::new("Graphics..."))
+                    .on_disabled_hover_text("Load a BIOS to inspect graphics")
+                    .clicked()
+                {
+                    self.graphics.open(ctx);
+                }
                 ui.menu_button(if self.audio_error.is_some() { "Audio (!)" } else { "Audio" }, |ui| {
                     ui.checkbox(&mut self.audio_muted, "Mute");
                     ui.add(egui::Slider::new(&mut self.audio_volume, 0.0..=1.0).text("Volume"));
@@ -2467,12 +2474,18 @@ impl DesktopApp {
                         self.load_state_dialog();
                     }
                 });
-                ui.monospace(format!(
-                    "Emu {:5.1} FPS ({:3.0}%)  UI {:5.1} FPS",
-                    self.emu_fps.fps,
-                    self.emu_fps.fps / TARGET_FPS * 100.0,
-                    self.ui_fps.fps
-                ))
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(format!(
+                            "Emu {:5.1} FPS ({:3.0}%)  UI {:5.1} FPS",
+                            self.emu_fps.fps,
+                            self.emu_fps.fps / TARGET_FPS * 100.0,
+                            self.ui_fps.fps
+                        ))
+                        .monospace(),
+                    )
+                    .extend(),
+                )
                 .on_hover_text(
                     "Emulated Game.com frames per second (target 59.73) and UI repaints per second",
                 );
@@ -2569,6 +2582,26 @@ impl DesktopApp {
                 .breakpoints
                 .retain(|&breakpoint| breakpoint != address);
         }
+        if let Some(system) = &mut self.system
+            && let Some(jump) = self.graphics.show(ctx, system)
+        {
+            self.memory_region = jump.region;
+            self.memory_start = jump.offset;
+            self.memory_selected_offset = Some(jump.offset);
+            self.memory_address = format!("{:04X}", jump.region.base_address() + jump.offset);
+            self.memory_edit_value = format!(
+                "{:02X}",
+                jump.region
+                    .read(system, jump.offset)
+                    .expect("graphics viewer selected a valid memory address")
+            );
+            self.memory_tab = MemoryTab::Hex;
+            self.memory_hex_reset_scroll = true;
+            self.memory_heatmap.reset();
+            self.memory_error = None;
+            self.memory_open = true;
+            ctx.send_viewport_cmd_to(memory_viewport_id(), egui::ViewportCommand::Focus);
+        }
         self.show_memory_window(ctx);
 
         let keyboard_enabled = !controls_were_open
@@ -2606,7 +2639,11 @@ impl DesktopApp {
         if let Some(system) = &mut self.system {
             system.bus.input.buttons = buttons;
         }
-        if controls_were_open || self.controls_open || self.cart_prompt.is_some() {
+        if controls_were_open
+            || self.controls_open
+            || self.cart_prompt.is_some()
+            || self.graphics.blocks_pointer(ctx)
+        {
             if let Some(system) = &mut self.system {
                 system.bus.input.stylus = None;
             }
@@ -2711,7 +2748,7 @@ impl DesktopApp {
                 }
                 if let Some(audio) = &self.audio {
                     if let Err(error) = audio.submit(
-                        system.bus.audio.drain_samples(),
+                        system.bus.audio.drain_speaker_samples(),
                         self.running && !self.audio_muted && self.cart_prompt.is_none(),
                         self.audio_volume,
                     ) {
@@ -3316,6 +3353,206 @@ mod tests {
         assert!(app.memory_open);
         assert!(visible_text_position(&output, "Memory Visualizer").is_some());
         assert!(visible_text_position(&output, "ADDRESS").is_some());
+    }
+
+    #[test]
+    fn graphics_native_viewport_controls_trace_lifecycle_without_changing_machine_state() {
+        use std::cell::{Cell, RefCell};
+        use std::rc::Rc;
+
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let mut app = test_app(test_directory("graphics-viewport").join("settings"));
+        let before = app.system.as_ref().unwrap().save_state();
+        let close = Rc::new(Cell::new(false));
+        let send_keys = Rc::new(Cell::new(false));
+        let child_outputs = Rc::new(RefCell::new(Vec::new()));
+        egui::Context::set_immediate_viewport_renderer({
+            let close = Rc::clone(&close);
+            let send_keys = Rc::clone(&send_keys);
+            let child_outputs = Rc::clone(&child_outputs);
+            move |ctx, mut viewport| {
+                assert_eq!(
+                    viewport.ids.this,
+                    egui::ViewportId::from_hash_of("graphics_viewer")
+                );
+                assert_eq!(viewport.builder.title.as_deref(), Some("Graphics Viewer"));
+                let mut input = egui::RawInput {
+                    viewport_id: viewport.ids.this,
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        Vec2::new(1080.0, 760.0),
+                    )),
+                    ..Default::default()
+                };
+                let mut info = egui::ViewportInfo {
+                    parent: Some(viewport.ids.parent),
+                    ..Default::default()
+                };
+                if close.replace(false) {
+                    info.events.push(egui::ViewportEvent::Close);
+                }
+                if send_keys.replace(false) {
+                    input.events.push(key_event(egui::Key::F5, true));
+                    input.events.push(key_event(egui::Key::Z, true));
+                }
+                input.viewports.insert(viewport.ids.this, info);
+                let output = ctx.run(input, |ctx| (viewport.viewport_ui_cb)(ctx));
+                child_outputs.borrow_mut().push(output);
+            }
+        });
+
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        click_text(&ctx, &mut app, &output, "Graphics...");
+        assert!(app.system.as_ref().unwrap().bus.graphics_trace().is_some());
+        assert_eq!(app.system.as_ref().unwrap().save_state(), before);
+        assert!(
+            visible_text_position(child_outputs.borrow().last().unwrap(), "VRAM pages").is_some()
+        );
+        send_keys.set(true);
+        ui_frame(&ctx, &mut app, vec![]);
+        assert!(!app.running);
+        assert_eq!(buttons(&app), 0);
+        assert_eq!(app.system.as_ref().unwrap().save_state(), before);
+
+        close.set(true);
+        ui_frame(&ctx, &mut app, vec![]);
+        assert!(app.system.as_ref().unwrap().bus.graphics_trace().is_none());
+        let calls_after_close = child_outputs.borrow().len();
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert_eq!(child_outputs.borrow().len(), calls_after_close);
+        click_text(&ctx, &mut app, &output, "Graphics...");
+        assert!(app.system.as_ref().unwrap().bus.graphics_trace().is_some());
+        assert_eq!(app.system.as_ref().unwrap().save_state(), before);
+    }
+
+    #[test]
+    fn graphics_browser_click_opens_memory_and_arrow_keys_do_not_press_game_controls() {
+        let ctx = egui::Context::default();
+        let mut app = test_app(test_directory("graphics-browser").join("settings"));
+        app.system.as_mut().unwrap().bus.vram[801] = 0xA5;
+        let before = app.system.as_ref().unwrap().save_state();
+
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        click_text(&ctx, &mut app, &output, "Graphics...");
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        click_text(&ctx, &mut app, &output, "Graphics browser");
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        let texture_id = app.graphics.browser_texture_id().unwrap();
+        let image_rect = |output: &egui::FullOutput| {
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect)
+                        if rect
+                            .brush
+                            .as_ref()
+                            .is_some_and(|brush| brush.fill_texture_id == texture_id) =>
+                    {
+                        Some((rect.rect, shape.clip_rect))
+                    }
+                    _ => None,
+                })
+                .expect("graphics browser image is visible")
+        };
+        let (image, _) = image_rect(&output);
+        let initial_pos = egui::pos2(image.left() + 41.0, image.top() + 11.0);
+        let output = ui_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(initial_pos)]);
+        let (image, clip) = image_rect(&output);
+        let pos = egui::pos2(image.left() + 41.0, image.top() + 11.0);
+        assert!(clip.contains(pos));
+        let pointer = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        ui_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(pos), pointer(true)],
+        );
+        assert_eq!(app.system.as_ref().unwrap().bus.input.stylus, None);
+        ui_frame(&ctx, &mut app, vec![pointer(false)]);
+        assert!(app.memory_open);
+        assert_eq!(app.memory_region, MemoryRegion::Vram);
+        assert_eq!(app.memory_start, 801);
+        assert_eq!(app.memory_selected_offset, Some(801));
+        assert_eq!(app.memory_edit_value, "A5");
+        assert_eq!(app.system.as_ref().unwrap().save_state(), before);
+
+        app.memory_open = false;
+        ui_frame(&ctx, &mut app, vec![]);
+        ui_frame(&ctx, &mut app, vec![key_event(egui::Key::ArrowRight, true)]);
+        assert_eq!(app.graphics.browser_cursor(), ("0001", SCREEN_WIDTH));
+        assert_eq!(buttons(&app), 0);
+        ui_frame(&ctx, &mut app, vec![key_event(egui::Key::ArrowUp, true)]);
+        assert_eq!(app.graphics.browser_cursor(), ("0001", SCREEN_WIDTH + 1));
+        assert_eq!(buttons(&app), 0);
+    }
+
+    #[test]
+    fn graphics_blit_log_freezes_outlines_and_opens_the_source() {
+        let ctx = egui::Context::default();
+        let mut app = test_app(test_directory("graphics-blits").join("settings"));
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        click_text(&ctx, &mut app, &output, "Graphics...");
+        let system = app.system.as_mut().unwrap();
+        system.bus.vram[0] = 0x1B;
+        for (reg, value) in [
+            (gc_core::regs::DMDX, 3),
+            (gc_core::regs::DMDY, 0),
+            (gc_core::regs::DMX2, 8),
+            (gc_core::regs::DMVP, 2),
+            (gc_core::regs::DMPL, 0xE4),
+            (gc_core::regs::DMC, 0x81),
+        ] {
+            system.bus.write(reg, value);
+        }
+        system.bus.handle_dma();
+
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        click_text(&ctx, &mut app, &output, "DMA blit log");
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        let output = click_text(&ctx, &mut app, &output, "#0  4×1  VRAM 00000 → VRAM 02002");
+        click_text(&ctx, &mut app, &output, "Freeze frame");
+        assert_eq!(app.graphics.frozen_vram_byte(0), Some(0x1B));
+        let system = app.system.as_mut().unwrap();
+        assert_eq!(system.run_frame(), StopReason::Done);
+        system.bus.vram[0] = 0xFF;
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, "Frame 1 (frozen) · 1 DMA transfers").is_some());
+        assert_eq!(app.graphics.frozen_vram_byte(0), Some(0x1B));
+
+        let output = click_text(&ctx, &mut app, &output, "VRAM pages");
+        fn yellow_outline(shape: &egui::Shape) -> bool {
+            match shape {
+                egui::Shape::Rect(rect) => rect.stroke.color == egui::Color32::YELLOW,
+                egui::Shape::Vec(shapes) => shapes.iter().any(yellow_outline),
+                _ => false,
+            }
+        }
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|shape| yellow_outline(&shape.shape))
+        );
+
+        let output = click_text(&ctx, &mut app, &output, "DMA blit log");
+        click_text(&ctx, &mut app, &output, "Open selected source");
+        assert_eq!(app.graphics.browser_cursor(), ("0000", 4));
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, "Row-major").is_some());
+        click_text(&ctx, &mut app, &output, "Resume live");
+        assert_eq!(app.graphics.frozen_vram_byte(0), None);
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        click_text(&ctx, &mut app, &output, "Freeze frame");
+        assert!(app.graphics.frozen_vram_byte(0).is_some());
+        app.system.as_mut().unwrap().reset();
+        ui_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.graphics.frozen_vram_byte(0), None);
     }
 
     #[test]
@@ -3994,6 +4231,8 @@ mod tests {
             "Step (F10)",
             "Reset (F2)",
             "Controls...",
+            "Memory...",
+            "Graphics...",
             "Load BIOS…",
             "GC_ROM_DIR",
             "Cartridge",

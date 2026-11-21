@@ -38,6 +38,7 @@ cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --fra
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1800 --tap 1200:30:40:60 --audio lights-out.wav
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 600 --save-state lights-out.gcs
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --load-state lights-out.gcs --frames 600 --save-state lights-out-next.gcs
+cargo run -p gc-cli -- audio-profile --cart "..\Roms\Sonic Jam (1998) (71-734).tgc" --frames 2000 --from-frame 1200 --tap 1200:30:40:60
 cargo run -p gc-cli -- state lights-out.gcs
 cargo run -p gc-cli -- trace --steps 100000 --from-frame 100 --out trace.txt
 cargo run -p gc-cli -- dump --region vram --offset 0 --count 8192 --out vram.bin
@@ -70,6 +71,16 @@ at the requested frame or debugger stop. Without this option the CLI does not
 buffer audio. WAV capture also works after loading a state, including a partial
 first sample. This is useful for comparing timing patches without needing an
 audio device.
+
+`audio-profile --cart FILE` observes sound-register writes and reports channel
+activity, time-constant and attenuation ranges, direct-DAC value diversity, and
+SGDA write intervals and the most frequent writer locations. For each writer it
+also summarizes the mapped `rr2` pointer observed at write time. `--from-frame`
+excludes startup activity from the measurements without skipping execution, so
+scripted `--press` and `--tap` inputs can reach gameplay and sound scenes. Write
+timestamps have CPU-instruction granularity; ROM offsets use the bank mapping
+at the write instruction. The command reports statistics only and does not
+extract or save audio data.
 
 ## Desktop app
 
@@ -113,6 +124,47 @@ watch or breakpoint; watch lists are saved per cartridge configuration and
 installed as debugger write watches. Memory reads are side-effect-free.
 Keyboard game controls operate in the main window.
 
+Select **Graphics...** to open the graphics viewer in another window. The
+Game.com has no hardware sprite table: the viewer shows its two bitmap VRAM
+pages, raw memory images, and the DMA transfers games use to draw graphics.
+
+- **VRAM pages** displays both 200×160 pages side by side, including the
+  off-screen page, at 1×–4× zoom. It identifies the selected LCD page and
+  offers the LCD palette or grayscale. Optional CPU and DMA overlays mark
+  pixels written in the selected frame: a CPU byte write marks all four
+  packed pixels, even if the value did not change; DMA marks only pixels
+  actually written after transparency. A selected blit's yellow bounding box
+  can include gaps when a transfer wraps or has an unusual stride.
+- **Graphics browser** reads VRAM, extended RAM, kernel ROM, or either
+  cartridge without side effects. Select an 8 KiB VRAM/RAM page or 16 KiB ROM
+  bank and a hexadecimal offset within it, dimensions of 1–256 pixels per
+  axis, and column-major or row-major packing. The stride, first pixel within
+  a byte, source directions, and bank wrapping can also be adjusted. Use
+  **Focus image keys** and the arrow keys to step the address (left/right) or
+  width (up/down). Clicking a pixel opens its physical byte in the memory
+  visualizer. Out-of-region pixels are red and cannot be exported.
+- **DMA blit log** lists the selected frame's transfers, including source and
+  destination addresses, size, strides, palette, transparency, directions,
+  and the PC that armed DMA if it was observed. Thumbnails capture the
+  palette-mapped pixels at transfer time in DMA coordinates, which can appear
+  transposed relative to the LCD. Select a transfer to outline its destination
+  on the VRAM pages or open its source in the browser; the browser reads the
+  *current* memory, which may have changed since the transfer.
+
+Choose the last completed or in-progress frame; the first capture can be
+partial. **Freeze frame** retains its log, overlays, LCD palette, and a VRAM
+snapshot while the machine continues running. Resume live to follow new
+frames. Each frame keeps at most 16 Mi pixels of blit previews; if that limit
+is reached the viewer reports omitted previews but still records transfer
+details and write overlays. Page, browser, and selected-blit PNG exports use
+the LCD pen colors regardless of the grayscale/overlay display settings;
+transparent blit pixels remain transparent.
+
+Tracing is allocated only while the graphics window is open. Closing it
+discards the log; reset, power-on, BIOS replacement, and successful state loads
+clear live and frozen captures. Graphics diagnostics are not part of save
+states and do not alter emulated timing, memory, or the framebuffer.
+
 ### Audio
 
 Desktop sound is enabled by default. The **Audio** menu provides **Mute**, a
@@ -122,6 +174,15 @@ and last for the current session. Playback requires a default device supporting
 48 kHz f32/i16/u16 output; failures and buffer overruns appear in the Audio menu.
 Pausing, stepping, resetting, changing cartridges, and loading states clear old
 playback data. Audio underruns output silence instead of repeating stale audio.
+Desktop playback uses a click-suppressed speaker signal. Entering or leaving
+direct DAC mode, and the BIOS's fast SGDA anti-pop ramps (single-code steps
+every 24-255 CPU cycles; sample streams write no faster than every ~626 cycles),
+are absorbed into an offset that relaxes back to zero over about 85 ms. An
+approximate 80 Hz high-pass filter then removes remaining DC. Sample content is
+unchanged; only the ramp and mode-switch steps that produced a pop at the start
+and end of each sample are hidden.
+The filter is a host playback approximation, not a measured speaker model;
+CLI WAV captures retain the unfiltered raw core output.
 
 SG0 and SG1 are signed 4-bit, 32-step wavetable channels; SGDA supplies direct
 8-bit DAC output for speech. SG2 noise is **experimental**: its timing and
@@ -134,6 +195,8 @@ Save-state format is now version 2 and includes audio phases, noise state, and
 the partial PCM sample. Version 1 states are rejected explicitly because they
 cannot restore audio continuity. Host playback queues, mute, and volume are not
 saved; loading a state clears queued output.
+The host-only speaker filter and click-suppression offset restart on a state
+load, assuming a settled speaker in the restored DAC mode.
 
 ### Cartridges
 
@@ -246,6 +309,8 @@ it or press Escape to return to the game.
   [docs/batman-and-robin-design.md](docs/batman-and-robin-design.md).
 - The Sonic Jam performance analysis and 60 Hz options are in
   [docs/sonic-jam-design.md](docs/sonic-jam-design.md).
+- The Williams Arcade Classics analysis and 60 Hz plan are in
+  [docs/williams-arcade-classics-design.md](docs/williams-arcade-classics-design.md).
 - Fingerprints and repeatable boot-probe observations for the other distinct
   cartridge images are in [docs/cartridge-survey.md](docs/cartridge-survey.md).
 - The implementation milestones are tracked in [PLAN.md](PLAN.md).

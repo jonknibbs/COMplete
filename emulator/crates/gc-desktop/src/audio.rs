@@ -5,13 +5,43 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use gc_core::audio::SAMPLE_RATE;
 
 const CAPACITY: usize = SAMPLE_RATE as usize / 10;
+const HIGH_PASS_COEFFICIENT: f32 = 0.989_583;
+
+#[derive(Default)]
+struct SpeakerFilter {
+    previous_input: f32,
+    previous_output: f32,
+}
+
+impl SpeakerFilter {
+    fn process(&mut self, sample: i32) -> f32 {
+        let input = sample as f32;
+        let output = HIGH_PASS_COEFFICIENT * (self.previous_output + (input - self.previous_input));
+        self.previous_input = input;
+        self.previous_output = output;
+        output
+    }
+}
 
 #[derive(Default)]
 struct Queue {
-    samples: VecDeque<i16>,
+    samples: VecDeque<i32>,
     active: bool,
     volume: f32,
     played: u64,
+    filter: SpeakerFilter,
+}
+
+impl Queue {
+    fn next_sample(&mut self) -> i16 {
+        if self.active {
+            if let Some(sample) = self.samples.pop_front() {
+                self.played += 1;
+                return (self.filter.process(sample) * self.volume) as i16;
+            }
+        }
+        0
+    }
 }
 
 pub struct AudioOutput {
@@ -57,17 +87,18 @@ impl AudioOutput {
     }
 
     pub fn clear(&self) -> Result<(), String> {
-        self.queue
+        let mut queue = self
+            .queue
             .lock()
-            .map_err(|e| format!("Audio queue lock failed: {e}"))?
-            .samples
-            .clear();
+            .map_err(|e| format!("Audio queue lock failed: {e}"))?;
+        queue.samples.clear();
+        queue.filter = SpeakerFilter::default();
         Ok(())
     }
 
     pub fn submit(
         &self,
-        samples: impl Iterator<Item = i16>,
+        samples: impl Iterator<Item = i32>,
         active: bool,
         volume: f32,
     ) -> Result<(), String> {
@@ -79,6 +110,7 @@ impl AudioOutput {
         queue.volume = volume;
         if !active {
             queue.samples.clear();
+            queue.filter = SpeakerFilter::default();
             return Ok(());
         }
         let mut dropped = 0;
@@ -124,17 +156,7 @@ fn build<T: cpal::SizedSample + cpal::FromSample<i16>>(
                     }
                 };
                 for frame in data.chunks_mut(channels) {
-                    let sample = if queue.active {
-                        match queue.samples.pop_front() {
-                            Some(sample) => {
-                                queue.played += 1;
-                                (sample as f32 * queue.volume) as i16
-                            }
-                            None => 0, // Host underrun: silence, never repeat stale game audio.
-                        }
-                    } else {
-                        0
-                    };
+                    let sample = queue.next_sample();
                     frame.fill(T::from_sample(sample));
                 }
             },
@@ -151,6 +173,34 @@ fn build<T: cpal::SizedSample + cpal::FromSample<i16>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speaker_filter_removes_dc_without_clipping_before_filtering() {
+        let mut filter = SpeakerFilter::default();
+        assert!(filter.process(65_279) > 60_000.0);
+        let mut output = 0.0;
+        for _ in 0..SAMPLE_RATE / 10 {
+            output = filter.process(65_279);
+        }
+        assert!(output.abs() < 0.01, "{output}");
+        assert!(filter.process(32_767) < -30_000.0);
+    }
+
+    #[test]
+    fn queue_outputs_silence_on_underrun_and_does_not_repeat_samples() {
+        let mut queue = Queue {
+            active: true,
+            volume: 0.5,
+            ..Queue::default()
+        };
+        queue.samples.push_back(1_000);
+        assert!(queue.next_sample() > 0);
+        assert_eq!(queue.next_sample(), 0);
+        assert_eq!(queue.played, 1);
+        queue.active = false;
+        queue.samples.push_back(1_000);
+        assert_eq!(queue.next_sample(), 0);
+    }
 
     #[test]
     #[ignore = "requires a real default audio device"]
