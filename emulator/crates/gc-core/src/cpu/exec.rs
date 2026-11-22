@@ -1115,6 +1115,7 @@ impl Cpu {
                 self.cyc_sp(10, 8)
             }
             0xF9 => {
+                self.irq_depth = self.irq_depth.saturating_sub(1);
                 self.ps1 = self.pop(bus);
                 let hi = self.pop(bus) as u16;
                 let lo = self.pop(bus) as u16;

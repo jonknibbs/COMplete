@@ -108,6 +108,8 @@ pub struct Cpu {
     /// until accepted (which clears the bit) or cleared by software, instead
     /// of being dropped while masked (MAME).
     pub irq_latch: bool,
+    /// Interrupts taken and not yet returned from with `iret`.
+    pub irq_depth: u8,
 }
 
 impl Default for Cpu {
@@ -131,6 +133,7 @@ impl Cpu {
             mirror_base: None,
             unknown_opcode: None,
             irq_latch: true,
+            irq_depth: 0,
         }
     }
 
@@ -141,6 +144,7 @@ impl Cpu {
         self.last_pc = RESET_PC;
         self.halted = false;
         self.iflags = 0;
+        self.irq_depth = 0;
         self.mirror_base = None;
         self.write_word(bus, regs::IE0, 0);
         self.write_word(bus, regs::IR0, 0);
@@ -306,6 +310,7 @@ impl Cpu {
         let ps1 = self.ps1;
         self.push(bus, ps1);
         self.ps1 &= !flags::I;
+        self.irq_depth = self.irq_depth.saturating_add(1);
         bus.write(regs::PS1, self.ps1);
         bus.write(regs::SPL, self.sp as u8);
         if self.sp16() {

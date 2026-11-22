@@ -328,9 +328,10 @@ fn lights_out_no_flicker_hides_half_drawn_boards_only() {
 
 const BATMAN: &str = "Batman and Robin (1997) (71-709).tgc";
 
-/// Boots Batman and Robin (optionally with the vblank-gate patch) and follows
-/// the documented route to gameplay: Cartridge icon, A three times, Start.
-fn batman_gameplay(patched: bool) -> Option<System> {
+/// Boots Batman and Robin (optionally with the vblank-gate patch and with DMA
+/// timing) and follows the documented route to gameplay: Cartridge icon, A
+/// three times, Start.
+fn batman_route(patched: bool, dma_timing: bool) -> Option<System> {
     let bios = known_bios()?;
     let path = rom_dir().join(BATMAN);
     if !path.exists() {
@@ -346,6 +347,7 @@ fn batman_gameplay(patched: bool) -> Option<System> {
     }
     let mut system = System::new(bios);
     system.insert_cart(0, cart);
+    system.set_dma_timing(dma_timing);
     while system.frame < 3700 {
         let f = system.frame;
         system.bus.input.stylus = None;
@@ -362,6 +364,37 @@ fn batman_gameplay(patched: bool) -> Option<System> {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
     Some(system)
+}
+
+fn batman_gameplay(patched: bool) -> Option<System> {
+    batman_route(patched, false)
+}
+
+#[test]
+fn batman_hero_select_survives_timed_dma() {
+    // With DMA timing, contention once also slowed interrupt handlers. The
+    // hero-select PCM sound then starved the game tick, which re-entered on
+    // the same register bank, walked through internal RAM and corrupted the
+    // kernel key-queue pointer; the misread key code 0x88 powered off.
+    let Some(mut system) = batman_route(false, true) else {
+        return;
+    };
+    let lives = system.bus.ram[0x2C1];
+    assert_eq!(lives, 3, "gameplay not reached");
+    let mut page = system.bus.reg(regs::LCDC) & 0x40;
+    let mut flipped = 0;
+    for _ in 0..120 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+        let now = system.bus.reg(regs::LCDC) & 0x40;
+        flipped += usize::from(now != page);
+        page = now;
+        assert!(
+            !(0x26C5..0x2720).contains(&system.cpu.pc),
+            "BIOS power-off at {:04X}",
+            system.cpu.pc
+        );
+    }
+    assert!(flipped > 20, "only {flipped} game updates in gameplay");
 }
 
 /// Runs `frames` frames and counts the LCD page flips (game updates).
@@ -428,8 +461,11 @@ fn batman_matches_hardware_update_rate() {
     system.load_state(&start).unwrap();
     system.set_dma_timing(true);
     for k in 0..4400 {
-        system.bus.input.buttons = if k % 10 < 8 { gc_core::button::RIGHT } else { 0 }
-            | if k % 30 < 2 { gc_core::button::A } else { 0 };
+        system.bus.input.buttons = if k % 10 < 8 {
+            gc_core::button::RIGHT
+        } else {
+            0
+        } | if k % 30 < 2 { gc_core::button::A } else { 0 };
         system.bus.ram[0x2C1] = 3;
         assert_eq!(system.run_frame(), StopReason::Done);
     }
@@ -477,8 +513,7 @@ fn batman_cheats_keep_health_and_lives() {
 
     // Infinite lives alone: health still drains and refills on each death.
     system.load_state(&start).unwrap();
-    let cheats =
-        gc_core::cheats::resolve(&["batman-and-robin/infinite-lives".to_owned()]).unwrap();
+    let cheats = gc_core::cheats::resolve(&["batman-and-robin/infinite-lives".to_owned()]).unwrap();
     system.set_cheats(cheats).unwrap();
     let mut health_lost = false;
     for _ in 0..2500 {

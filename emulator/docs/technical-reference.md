@@ -276,8 +276,13 @@ about 21 updates per second whatever the DMA model.
 The pixels are still copied and the completion interrupt raised at once, but
 each transfer adds `DMA_CYCLES_PER_KILOPIXEL` (1000, i.e. 1.0 machine cycle
 per pixel) times the block size to an outstanding DMA time. While that time is
-outstanding, every executed instruction takes up to twice its cycles, the
-extra half paying the time off; halted time pays it off without a stall.
+outstanding, every instruction executed at main level takes up to twice its
+cycles, the extra half paying the time off; halted time pays it off without a
+stall. Interrupt handlers (from an accepted interrupt to its `iret`) are not
+stalled and pay nothing: charging them let Batman and Robin's PCM handler
+starve its game tick, which then re-entered on the same register bank and
+corrupted the kernel key queue (see the Batman and Robin design document,
+"Hero-select power-off").
 Timers, sound
 and vblank see the stretched cycles. A CPU overclock divides the transfer time
 by the same factor. The outstanding time is capped at one second of machine
@@ -425,7 +430,7 @@ emulated.
 
 ## 7. Save-state format
 
-Save states use the `.gcs` extension and version 4 format. They represent the
+Save states use the `.gcs` extension and version 5 format. They represent the
 machine at an instruction boundary and are independent of host frontend state.
 
 The file envelope is little-endian:
@@ -433,7 +438,7 @@ The file envelope is little-endian:
 | Offset | Size | Contents |
 |---:|---:|---|
 | 0 | 8 | Magic `GCSTATE\x1A` |
-| 8 | 4 | Format version (`4`; `2` and `3` are still read) |
+| 8 | 4 | Format version (`5`; `2` to `4` are still read) |
 | 12 | 4 | Payload length |
 | 16 | variable | Machine identity and serialized snapshot |
 | End - 4 | 4 | CRC-32 of the entire preceding file |
@@ -442,7 +447,7 @@ The payload records BIOS CRCs, each slot's cartridge file size and CRC, CPU
 registers and interrupt state, RAM, VRAM, extended RAM, MMU and selected-slot
 state, timers, clock timer, current controller/stylus input, audio generator
 phases/positions, LFSR state and partial PCM sample accumulator, the
-outstanding timed-DMA bus time, cycle/frame
+outstanding timed-DMA bus time, the interrupt nesting depth, cycle/frame
 counters, and the last completed framebuffer. ROM bytes are not embedded. A
 load requires the same BIOS CRCs and the same cartridge identity in each slot.
 The state reader validates version, length, checksum, machine-state ranges, and
@@ -458,7 +463,8 @@ settings, not serialized, and are kept by a load; a state with outstanding DMA
 time loaded with DMA timing off drops that time. Version 2 states (without the
 DMA field) load with none. In version 3 the field delayed the DMA interrupt; a
 version 3 state with time left loads with the DMA interrupt requested and the
-time kept as bus contention. Version 1 states are rejected, since their
+time kept as bus contention. States before version 5 have no interrupt
+nesting depth and load at main level. Version 1 states are rejected, since their
 missing audio phases would prevent deterministic playback restoration.
 Timer prescale state is stored in the units of §6.1. States saved with
 earlier CPU-cycle prescaler periods (both the original twice-too-large ones
@@ -466,7 +472,7 @@ and the later halved ones) are recognised by their period, and their phase is
 scaled proportionally to the new period. This preserves approximate timer
 progress, but continued execution uses the corrected timer clock.
 
-The current maximum accepted state file size is 256 KiB; version 4 states are
+The current maximum accepted state file size is 256 KiB; version 5 states are
 approximately 58 KiB. Because the format has a version field, future
 incompatible changes should use a new version and preserve validation behavior.
 

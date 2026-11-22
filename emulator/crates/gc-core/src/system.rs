@@ -374,7 +374,12 @@ impl System {
             self.bus.handle_dma();
         }
         let mut cycles = self.machine_cycles(&info);
-        cycles += self.bus.dma_contention(cycles, info.halted);
+        // Interrupt handlers run at full speed: on hardware the transfer runs
+        // while the BIOS blit routine waits, and slowing handlers lets
+        // Batman's PCM handler starve its re-entrant game tick.
+        if info.halted || self.cpu.irq_depth == 0 {
+            cycles += self.bus.dma_contention(cycles, info.halted);
+        }
         self.bus.tick_timers(cycles);
         self.bus.audio.tick(cycles, &self.bus.ram);
         self.cycles += cycles as u64;

@@ -32,13 +32,14 @@ use crate::memory::{
 use crate::system::{CPU_HZ, PENS, REFRESH_UHZ, SCREEN_HEIGHT, SCREEN_WIDTH, System};
 
 pub const MAGIC: [u8; 8] = *b"GCSTATE\x1A";
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 /// Oldest format version [`System::load_state`] still accepts. Version 2 lacks
 /// the outstanding DMA transfer time and loads with none. In version 3 that
 /// time delayed the DMA completion interrupt; such a state loads with the
-/// interrupt raised and the time left as bus contention.
+/// interrupt raised and the time left as bus contention. Versions before 5
+/// lack the interrupt nesting depth and load at main level.
 pub const MIN_VERSION: u32 = 2;
-/// Upper bound on accepted state files; a version 4 state is about 58 KiB.
+/// Upper bound on accepted state files; a version 5 state is about 58 KiB.
 pub const MAX_STATE_SIZE: u64 = 256 * 1024;
 /// Conventional file extension for state files.
 pub const EXTENSION: &str = "gcs";
@@ -339,6 +340,7 @@ impl System {
         w.u64(audio.sample_phase);
         w.bytes(&audio.integral.to_le_bytes());
         w.u32(bus.dma_busy);
+        w.u8(self.cpu.irq_depth);
 
         w.u64(self.cycles);
         w.u64(self.frame);
@@ -667,6 +669,8 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
     if version == 3 && dma_busy != 0 {
         irq_requests |= 1 << crate::cpu::Irq::Dma as u8;
     }
+    let mut cpu = cpu;
+    cpu.irq_depth = if version >= 5 { r.u8()? } else { 0 };
 
     let cycles = r.u64()?;
     let frame = r.u64()?;

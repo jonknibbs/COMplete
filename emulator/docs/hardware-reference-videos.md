@@ -531,6 +531,12 @@ delayed-interrupt model.
 Lowering the cost makes Lost World typing and the RE2 drop steps, which
 already ran fast, slightly faster again. They have not been re-measured.
 
+Contention is no longer charged inside interrupt handlers: slowing them made
+Batman's PCM handler starve the game tick on the hero-select route and end in
+a BIOS power-off. With handlers exempt, the first scene runs 59 updates in 150
+vblanks (2.54 per update) and the three-enemy scene 95 in 300 (3.16), so the
+1.0 fit stands.
+
 ### Follow-up: timer clock and music speed
 
 Batman and Robin's music played far too fast and too high. The audio track of

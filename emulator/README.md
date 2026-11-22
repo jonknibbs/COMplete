@@ -283,8 +283,9 @@ is an approximation because the manual does not specify feedback taps or reset
 behavior. Audio is not yet validated against hardware recordings. The existing
 CPU/timer timing limitations can affect speech pitch and pacing.
 
-Save-state format is now version 4 and includes audio phases, noise state,
-the partial PCM sample and any outstanding timed-DMA bus time. Version 2 and 3
+Save-state format is now version 5 and includes audio phases, noise state,
+the partial PCM sample, any outstanding timed-DMA bus time and the interrupt
+nesting depth. Version 2 to 4
 states still load. Version 1 states are rejected explicitly because they
 cannot restore audio continuity. Host playback queues, mute, and volume are not
 saved; loading a state clears queued output.

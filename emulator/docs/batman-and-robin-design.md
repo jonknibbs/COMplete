@@ -424,7 +424,8 @@ halts until the DMA interrupt, so the CPU waits for every blit. The emulator,
 like MAME, completed each blit instantly. With `System::set_dma_timing` (CLI
 `--dma-timing`, desktop **Speed** → **Real-hardware DMA timing**) each
 transfer costs 1.0 machine cycle per pixel, charged as bus contention that
-slows the CPU after the blit. Most of the difference turned out to be the
+slows main-level code after the blit (interrupt handlers run at full speed;
+see "Hero-select power-off"). Most of the difference turned out to be the
 timer clock, though: the emulator's timers ran about 2.2 times too fast, and
 the game's update gate is a Timer1 software timer (see
 [Update gate](#update-gate-and-the-60-fps-patch)). With the corrected clock
@@ -499,6 +500,39 @@ frames on every seed with latched interrupts and the delayed DMA interrupt,
 and never with instant DMA or MAME's interrupt handling. With bus contention,
 four seeds ran 25,000 frames each without a wrap. A state saved after the
 wrap stays frozen until the count runs out; load an earlier state.
+
+### Hero-select power-off
+
+With the first bus-contention model, the route through the hero-select and
+equipment screens could end in a black screen instead of LEVEL 1 STAGE 1.
+The screen is the BIOS power-off routine (kernel `26C5`, looping on `stop` at
+`2708`), entered because the key dispatcher (`7E1A`/`4683`) read the key code
+`0x88`. No key produced that code. The kernel key-event queue holds 16-bit
+words in `0130`-`014F`, and its read pointer (`$B8`/`$B9`) had become odd, so
+the reader (`43D1`-`43DD`) read a misaligned word.
+
+The pointer was decremented by the software-timer loop of the game tick
+(`5825`-`583E`, the `movw $0001(rr2), rr0` at `583A`), running with `rr2` in
+internal RAM instead of the timer table near `8A0E`. While a PCM sound
+effect plays, the Timer 1 vector `$0102` points at the PCM handler at `5755`
+(about every 174 cycles), which chains to the game tick `57D0` every 40 ticks
+(divider `$AD`). The game tick runs on register bank `48` with interrupts
+enabled. That contention model also charged contention to interrupt handlers.
+The PCM handler, about 100 of every 174 cycles at full speed, then took most
+of its period, so the game tick did not finish before the next chained one,
+which reused bank `48` and overwrote the outer loop's `rr2` and `r4`. The 1.5
+cycle-per-pixel cost was also exposed to this race; the 1.0 refit only made
+the documented route reach it.
+
+On hardware the CPU waits in the blit routine while the transfer runs, so
+interrupt handlers that run later are not slowed by it. The emulator now
+tracks the interrupt nesting depth (incremented when an interrupt is taken,
+decremented by `iret`) and charges no contention while it is non-zero.
+Handlers run at full speed and the outstanding time is paid only by
+main-level code or halted time. The update rates hardly change: 59 updates
+in 150 vblanks in the first scene and 95 in 300 in the three-enemy scene.
+`batman_hero_select_survives_timed_dma` follows the route with DMA timing from
+boot and checks that gameplay starts and keeps updating.
 
 ## No-damage and infinite-lives cheats
 
