@@ -35,10 +35,12 @@ optional, experimental `batman-and-robin/vblank-gate` patch.
   (59.7/s), but it plays about 1.5× as fast. See
   [Update gate and the 60 fps patch](#update-gate-and-the-60-fps-patch).
 - **Real hardware is about half as fast as instant DMA.** A recording of the
-  physical console shows about 20 updates per second. With the optional DMA
-  timing (on by default in the desktop) the emulator matches it at 19.7/s; the
-  vblank-gate patch then needs a 3× overclock for 60 updates per second. See
-  [Speed on real hardware](#speed-on-real-hardware).
+  physical console shows about 20 updates per second (2.8-2.9 vblanks per
+  update) in a scrolling scene with enemies. With the optional DMA timing (on
+  by default in the desktop, 1.0 cycle per pixel) the emulator's scenes with
+  enemies run 2.8-3.2 vblanks per update; the lighter first scene runs about
+  2.5. The vblank-gate patch then needs a 2.5× overclock for 60 updates per
+  second. See [Speed on real hardware](#speed-on-real-hardware).
 
 ## Identity and evidence
 
@@ -347,13 +349,18 @@ counting writes to the per-update counter `0288`.
 | Patched | 1.5× | Right | 59.9 | 0: 15, 1: 271, 2: 14 |
 | Patched | 1.75×-4× | Idle or Right | 59.9 | 1: 299 (plus one at the start) |
 
-These use instant DMA. With DMA timing (the desktop default) the flip rates
-over the same 300 vblanks were:
+These use instant DMA. With DMA timing (the desktop default, 1.0 machine
+cycle per pixel) the flip rates over the same 300 idle vblanks were:
 
-| CPU | 1× | 1.5× | 2× | 2.5× | 3× | 3.5× | 4× |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| Stock | 19.7 | 26.5 | 28.5 | 29.9 | 32.7 | 33.4 | 35.2 |
-| Patched | 19.9 | 29.9 | 40.0 | 51.8 | 59.7 | 59.5 | 59.5 |
+| CPU | 1× | 1.5× | 1.75× | 2× | 2.5× | 3× | 3.5× | 4× |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Stock | 23.5 | 36.4 | 42.8 | 47.4 | 47.4 | 47.2 | 47.0 | 47.2 |
+| Patched | 23.7 | 36.6 | 43.0 | 49.6 | 59.5 | 59.5 | 59.5 | 59.5 |
+
+This first scene is lighter than later ones (see
+[Speed on real hardware](#speed-on-real-hardware)), so at 1× it runs about
+2.5 vblanks per update rather than 3. With the earlier 1.5 cycles per pixel
+the patched game needed 3× for 59.7 updates/s.
 
 From 1.75× the patched game produces exactly one update per vblank. At 1× it
 behaves almost like the stock game. The vblank poll removes the wait for the
@@ -370,8 +377,8 @@ title screen normally. The ROM-backed test
 `batman_vblank_gate_locks_updates_to_vblank` checks the image CRC, the
 frame-3700 gameplay framebuffer (`F5B47601`; `6CC0506C` before interrupts
 were latched) and the vblank lock at 2×, and at
-3× with DMA timing. With DMA timing the patched game at 3× plays about 3× as
-fast as real hardware.
+2.5× with DMA timing. With DMA timing the patched game at 2.5× plays about
+2.5-3× as fast as real hardware.
 
 Playing at the original speed and 60 fps would still need either interpolated
 frames, as described above, or rescaling every per-update velocity and timer
@@ -394,8 +401,8 @@ the emulator:
 
 This clip is now `reference/batmand_&_robin.mp4` in the reference-video
 toolkit (keyframes `bat-*`). Template tracking there gives 38.4 pixels per
-second, and shows that DMA timing at 1.5 cycles per pixel is about 20% too
-slow while the screen scrolls; see
+second in the first scroll and about 40 in the second. At 1.89 pixels per
+update these are 2.94 and 2.82 vblanks per update; see
 [hardware-reference-videos.md](hardware-reference-videos.md#batman-and-robin-scroll-batmand__robinmp4-quad-bat-truck-a).
 
 The difference is DMA time. The blit wrapper at kernel `34AE` saves the
@@ -403,18 +410,49 @@ interrupt enables, enables only the DMA interrupt, starts the transfer and
 halts until the DMA interrupt, so the CPU waits for every blit. The emulator,
 like MAME, completed each blit instantly. With `System::set_dma_timing` (CLI
 `--dma-timing`, desktop **Speed** → **Real-hardware DMA timing**) each
-transfer costs 1.5 machine cycles per pixel, about 134,000 cycles for
-this game's 89,000 pixels per loop, charged as bus contention that slows the
-CPU after the blit. With MAME's interrupt handling and a delayed DMA
-interrupt instead, the rate
-snapped to one update every third vblank for any cost between about 1.65 and
-2.4 cycles per pixel. With the default latched interrupts, which deliver the
-timer interrupts MAME dropped, the mean update interval from one gameplay
-state was 2.92 vblanks at 1.4 cycles per pixel and 3.11 at 1.6, so 1.5 is
-used; it is fitted, not a measured hardware figure. The ROM-backed test
+transfer costs 1.0 machine cycle per pixel, charged as bus contention that
+slows the CPU after the blit.
+
+#### Fitting the DMA cost
+
+The cost was first fitted at 1.5 cycles per pixel to give 3 vblanks per update
+in the first gameplay scene (the frame-3700 state). The recording, however,
+shows a later scene with enemies, and the first scene is the lightest in the
+level. The gameplay loop redraws the whole background every update, so walking
+does not change the blit load; enemies do. A probe recorded every blit's
+size and mode per update, holding Right, from states reached by walking right
+and jumping with lives (`02C1`) frozen:
+
+| Scene | Pixels per update | Of which transparent | Instant DMA (vblanks/update) | 1.5 cycles/px | 1.0 cycle/px |
+|---|---:|---:|---:|---:|---:|
+| First scene, Batman and one thug | 86,000 | 32,000 | 1.50 | 3.00 | 2.52 |
+| Parked car, two enemies | 107,000 | 56,000 | 1.56-1.62 | 3.43-3.53 | 2.83-2.88 |
+| "Tiger" graffiti, three enemies | 118,000 | 54,000 | 1.69-1.76 | 3.75-3.87 | 3.08-3.16 |
+
+Blit count (about 64-76 per update) and the wide opaque background blits
+are nearly constant; the extra pixels are sprites. At 1.5 cycles per pixel
+every scene with enemies ran 15-35% slower than the recording. A sweep from
+0.8 to 1.5 cycles per pixel gave 2.86 vblanks per update in the three-enemy
+scene at 0.8 and 3.16 at 1.0, and 2.70-2.75 in the car scene at 0.9.
+At 1.0 cycle per pixel the scenes with enemies span 2.83-3.16 vblanks per
+update (about 19-21 updates per second), which brackets the recording's
+2.82-2.94, so 1.0 is used. The recorded truck scene itself (score about
+18,000) could not be reached with scripted play, so its exact load is unknown.
+The fit is still not a measured hardware figure. The ROM-backed test
 `batman_timed_dma_matches_hardware_update_rate` checks about 97 updates in
-150 vblanks with instant DMA and about 50 with DMA timing, from the same
-state.
+150 vblanks with instant DMA and about 60 with DMA timing in the first scene,
+and about 170 and 96 in 300 vblanks in the three-enemy scene.
+
+Fighters MegaMix's round timer, the other calibration point, barely moves
+over this range: from its first round, the mean tick was 43.5 frames at 1.5
+cycles per pixel and 37.6 at 1.0, against about 55 on hardware. Many of its
+ticks take 21-22 frames at every cost, so it is limited by something other
+than DMA. See [hardware-reference-videos.md](hardware-reference-videos.md#follow-up-batman-dma-refit).
+
+Earlier fits: with MAME's interrupt handling and a delayed DMA interrupt,
+the first scene snapped to one update every third vblank for any cost between
+about 1.65 and 2.4 cycles per pixel. With latched interrupts it measured 2.92
+vblanks at 1.4 cycles per pixel and 3.11 at 1.6.
 
 ### Timer 1 re-entrancy freeze
 
@@ -439,6 +477,31 @@ frames on every seed with latched interrupts and the delayed DMA interrupt,
 and never with instant DMA or MAME's interrupt handling. With bus contention,
 four seeds ran 25,000 frames each without a wrap. A state saved after the
 wrap stays frozen until the count runs out; load an earlier state.
+
+## No-damage and infinite-lives cheats
+
+Player health is the byte at RAM `02C0`. It is `14` (20) when a life starts
+and counts down as Batman is hit; at `00` a life is lost and it resets to
+`14`. The life counter shown in the HUD is the next byte, `02C1` (`03` at the
+start). Both were found by idling from the frame-3700 gameplay state beside
+the first enemy: `02C0` fell from `11` to `00` over about 800 frames, then
+`02C1` went from `03` to `02`.
+
+The built-in cheat `batman-and-robin/no-damage` holds `02C0` at `14`
+(desktop **Cheats** menu, or CLI `--cheat batman-and-robin/no-damage`). A
+5,000-frame scripted run from that state (Right, B and A every 100 frames)
+lost a life without the cheat and ended with full health and three lives
+with it, in a later rooftop scene. Damage
+that kills without going through the health counter (for example falls, if
+the game has them) has not been checked.
+
+The built-in cheat `batman-and-robin/infinite-lives` holds `02C1` at `03`
+instead (CLI `--cheat batman-and-robin/infinite-lives`). Health still drains
+and Batman still dies, but every lost life is restored, so the counter never
+reaches zero. A 10,000-frame idle run from the gameplay state ended with three
+lives, against one without the cheat. The ROM-backed test
+`batman_cheats_keep_health_and_lives` checks both cheats; for this one it
+requires at least one death during the run.
 
 ## Reproduce the checks
 

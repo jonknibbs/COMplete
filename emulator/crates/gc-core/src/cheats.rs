@@ -15,6 +15,49 @@ pub struct Cheat {
     pub value: u8,
 }
 
+/// Definitions shipped with the emulator, each verified against the exact
+/// cartridge image named in its comment. Uses the same format as `parse`.
+pub const BUILTIN: &str = "\
+# Batman and Robin (1997) (71-709): health at 02C0 counts down to 00 from
+# 14 (full); lives are at 02C1. See docs/batman-and-robin-design.md.
+batman-and-robin/no-damage|B336E530|200000|02C0|14|No damage (Batman and Robin)
+batman-and-robin/infinite-lives|B336E530|200000|02C1|03|Infinite lives (Batman and Robin)
+";
+
+/// The built-in definitions.
+pub fn builtin() -> Vec<Cheat> {
+    parse(BUILTIN).expect("built-in cheats are valid")
+}
+
+/// Look up built-in cheats by id, rejecting unknown ids.
+pub fn resolve(ids: &[String]) -> Result<Vec<Cheat>, String> {
+    let all = builtin();
+    ids.iter()
+        .map(|id| {
+            all.iter()
+                .find(|cheat| cheat.id == *id)
+                .cloned()
+                .ok_or_else(|| format!("unknown cheat '{id}'"))
+        })
+        .collect()
+}
+
+/// The built-in definitions followed by user definitions parsed from
+/// `contents`. User ids must not reuse a built-in id.
+pub fn parse_with_builtin(contents: &str) -> Result<Vec<Cheat>, String> {
+    let mut cheats = builtin();
+    for cheat in parse(contents)? {
+        if cheats.iter().any(|other| other.id == cheat.id) {
+            return Err(format!(
+                "cheat id '{}' is already used by a built-in cheat",
+                cheat.id
+            ));
+        }
+        cheats.push(cheat);
+    }
+    Ok(cheats)
+}
+
 /// Parse pipe-separated definitions: id|CRC32|size|address|value|name.
 /// All numeric fields are hexadecimal. Empty lines and # comments are ignored.
 pub fn parse(contents: &str) -> Result<Vec<Cheat>, String> {
@@ -93,5 +136,19 @@ mod tests {
         ] {
             assert!(parse(invalid).is_err(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn builtin_cheats_merge_with_user_definitions() {
+        let builtin = builtin();
+        assert!(!builtin.is_empty());
+        let merged =
+            parse_with_builtin("sample/lives|1234ABCD|8000|E123|09|Infinite lives").unwrap();
+        assert_eq!(merged.len(), builtin.len() + 1);
+        assert_eq!(merged[..builtin.len()], builtin[..]);
+        let reused = format!("{}|1234ABCD|8000|E123|09|Clash", builtin[0].id);
+        assert!(parse_with_builtin(&reused).is_err());
+        assert_eq!(resolve(&[builtin[0].id.clone()]).unwrap(), vec![builtin[0].clone()]);
+        assert!(resolve(&["missing".to_owned()]).is_err());
     }
 }

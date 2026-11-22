@@ -45,6 +45,8 @@ cargo run -p gc-cli -- dump --region vram --offset 0 --count 8192 --out vram.bin
 cargo run -p gc-cli -- dump --region cpu --offset 2A40 --count 64 --frames 1200
 cargo run -p gc-cli -- patches
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 2000 --patch lights-out/no-flicker
+cargo run -p gc-cli -- cheats
+cargo run -p gc-cli -- run --cart "..\Roms\Batman and Robin (1997) (71-709).tgc" --load-state batman.gcs --frames 3000 --cheat batman-and-robin/no-damage
 ```
 
 `patches [CART]` lists the built-in cartridge patches, and `info` shows those
@@ -54,11 +56,13 @@ default). Patches are applied in memory only; the ROM file is never changed.
 A patch is refused if the cartridge CRC or the expected bytes do not match.
 Display-only patches, such as `lights-out/no-flicker`, leave the cartridge
 CRC unchanged. ROM-edit patches change it, so their save states are separate.
+`cheats [CART]` lists the built-in RAM-freeze cheats; `--cheat ID`
+(repeatable) enables one for the run. Cheats are not stored in save states.
 
 `run` and `trace` accept `--overclock MULT` (`2`, `1.5x`, or `250%`, from 1×
 to 4×). It speeds up only the CPU; vblank, timers, and sound stay at real
 time. Every command that starts a machine also accepts `--dma-timing`, which
-gives DMA transfers an estimated hardware duration (1.5 machine cycles per
+gives DMA transfers an estimated hardware duration (1.0 machine cycle per
 pixel) instead of completing them instantly as MAME does. Graphics-heavy games
 such as Batman and Robin then run at the speed seen on real hardware; the
 desktop enables it by default (**Speed** → **Real-hardware DMA timing**).
@@ -151,12 +155,23 @@ Keyboard game controls operate in the main window.
 ### Cheats
 
 The **Cheats** menu lists optional RAM-freeze cheats for the inserted
-cartridges. No game-specific cheats are bundled yet: addresses and values must
-be verified for the exact cartridge before adding them. Cheats start disabled
-each time the app opens.
+cartridges. The emulator includes these built-in cheats, each verified only
+for the listed image:
+
+| Id | Cartridge (CRC32) | Effect |
+|---|---|---|
+| `batman-and-robin/no-damage` | Batman and Robin (`B336E530`) | Freezes health at `02C0` at full (`14`), so Batman takes no damage |
+| `batman-and-robin/infinite-lives` | Batman and Robin (`B336E530`) | Freezes lives at `02C1` at `03`; Batman still takes damage and dies |
+
+Other cheats are not bundled: addresses and values must be verified for the
+exact cartridge before adding them. Cheats start disabled
+each time the app opens. The CLI enables built-in cheats with
+`--cheat ID` on any command that starts a machine (`run`, `trace`, `dump`,
+...), and `gc-cli cheats [CART]` lists them.
 
 To add definitions, create `cheats.txt` in the configuration directory shown
 in the **Cheats** menu (on Windows, `%APPDATA%\Game.com Emulator\cheats.txt`).
+Its definitions are listed after the built-in ones and cannot reuse a built-in id.
 Add one line per byte, then choose **Reload cheats**. Lines beginning with `#`
 are comments. The format is:
 

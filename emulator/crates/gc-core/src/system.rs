@@ -19,12 +19,13 @@ pub const OVERCLOCK_STOCK: u32 = 100;
 pub const OVERCLOCK_MIN: u32 = 100;
 pub const OVERCLOCK_MAX: u32 = 400;
 /// Estimated DMA transfer time in machine cycles per 1000 pixels, used when
-/// DMA timing is enabled (1.5 cycles per pixel). The time is charged as bus
+/// DMA timing is enabled (1.0 cycle per pixel). The time is charged as bus
 /// contention after the transfer, not as a delayed completion interrupt. An
-/// estimate fitted with latched interrupts: Batman and Robin's gameplay then
-/// updates about every third vblank, as in a hardware recording; see
-/// `docs/technical-reference.md`.
-pub const DMA_CYCLES_PER_KILOPIXEL: u32 = 1500;
+/// estimate fitted with latched interrupts: Batman and Robin's gameplay scenes
+/// with enemies then update about every third vblank (2.8-3.2 vblanks per
+/// update), as in a hardware recording of a scrolling scene; see
+/// `docs/batman-and-robin-design.md`.
+pub const DMA_CYCLES_PER_KILOPIXEL: u32 = 1000;
 pub const SCREEN_WIDTH: usize = 200;
 pub const SCREEN_HEIGHT: usize = 160;
 

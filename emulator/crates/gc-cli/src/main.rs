@@ -34,6 +34,8 @@ enum Cmd {
     Scan { dir: Option<PathBuf> },
     /// List built-in cartridge patches, optionally only those for one cart.
     Patches { cart: Option<PathBuf> },
+    /// List built-in RAM-freeze cheats, optionally only those for one cart.
+    Cheats { cart: Option<PathBuf> },
     /// Linear disassembly of ROM bytes.
     Disasm {
         /// `internal`, `kernel`, or a cartridge path.
@@ -196,6 +198,9 @@ struct StateArgs {
     save_state: Option<PathBuf>,
     #[command(flatten)]
     patches: PatchArgs,
+    /// Enable a built-in cheat by id (repeatable); see `cheats`.
+    #[arg(long = "cheat", value_name = "ID")]
+    cheats: Vec<String>,
     /// Run the CPU faster than stock, keeping vblank, timers and sound at
     /// real time: a multiplier from 1 to 4, e.g. `2`, `1.5x` or `250%`.
     #[arg(long, value_name = "MULT", default_value = "1", value_parser = parse_overclock)]
@@ -797,6 +802,23 @@ fn start_system_with_carts(
             .into());
         }
     }
+    let cheats = gc_core::cheats::resolve(&state.cheats)?;
+    for cheat in &cheats {
+        if !sys.bus.carts.iter().flatten().any(|cart| {
+            cart.original_crc == cheat.cart_crc && cart.file_size == cheat.cart_size
+        }) {
+            return Err(format!(
+                "cheat '{}' is for CRC32 {:08X}, which is not inserted",
+                cheat.id, cheat.cart_crc
+            )
+            .into());
+        }
+        eprintln!(
+            "cheat {} enabled (freeze {:04X} at {:02X})",
+            cheat.id, cheat.address, cheat.value
+        );
+    }
+    sys.set_cheats(cheats)?;
     if let Some(path) = &state.load_state {
         let data = savestate::read_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
         sys.load_state(&data)
@@ -901,6 +923,27 @@ fn run(cli: Cli) -> AnyResult<()> {
                     p.cart_size / 1024
                 );
                 println!("  {}", p.description);
+            }
+        }
+        Cmd::Cheats { cart } => {
+            let mut list = gc_core::cheats::builtin();
+            if let Some(path) = &cart {
+                let c = Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                list.retain(|ch| ch.cart_crc == c.original_crc && ch.cart_size == c.file_size);
+            }
+            if list.is_empty() {
+                println!("no cheats");
+            }
+            for ch in list {
+                println!("{}", ch.id);
+                println!(
+                    "  {} (CRC32 {:08X}, {} KiB): freeze {:04X} at {:02X}",
+                    ch.name,
+                    ch.cart_crc,
+                    ch.cart_size / 1024,
+                    ch.address,
+                    ch.value
+                );
             }
         }
         Cmd::Scan { dir } => {

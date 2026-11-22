@@ -258,7 +258,7 @@ walked twice as fast.
 `System::set_dma_timing(true)` (CLI `--dma-timing`; desktop **Speed** →
 **Real-hardware DMA timing**, on by default) models this as bus contention.
 The pixels are still copied and the completion interrupt raised at once, but
-each transfer adds `DMA_CYCLES_PER_KILOPIXEL` (1500, i.e. 1.5 machine cycles
+each transfer adds `DMA_CYCLES_PER_KILOPIXEL` (1000, i.e. 1.0 machine cycle
 per pixel) times the block size to an outstanding DMA time. While that time is
 outstanding, every executed instruction takes up to twice its cycles, the
 extra half paying the time off; halted time pays it off without a stall.
@@ -278,22 +278,25 @@ timer loop, an expired timer wrapped from 0 to `FFFF`, and gameplay froze
 for about 24 minutes. Bus contention keeps the per-blit cost but leaves the
 masked window as short as instant DMA.
 
-The cost is an estimate, fitted with latched interrupts (§6.2.1) to that
-one Batman scene: from the same gameplay state, the mean interval between
-updates was 2.92 vblanks at 1400 and 3.11 at 1600 with the delayed
-interrupt, so 1500 gives the recording's one update every third vblank.
-(With MAME's dropped interrupts the same rate needed 1650-2400.) Bus
-contention charges the same total time, and the ROM-backed test
-`batman_timed_dma_matches_hardware_update_rate` still sees about 50 updates
-in 150 vblanks. Real DMA may well be faster and the slowdown come from
-elsewhere (for example wait states); the model only redistributes a fitted
-cost. There is no per-transfer overhead or dependence on source, palette or
-transparency. Fighters MegaMix's round timer (about 59 frames per tick
-against about 55 on hardware) also fit with the delayed interrupt, but Lost
-World's text typing (about 6 frames per character against 8-10) and the
-boot sequence fit costs nearer 5 cycles per pixel; no simple per-pixel or
-per-transfer model fits all of them. Those scenes have not been re-measured
-with bus contention. See `docs/hardware-reference-videos.md`.
+The cost is an estimate, fitted with latched interrupts (§6.2.1) and bus
+contention to Batman and Robin's gameplay. The recording shows a scrolling
+scene with enemies at 2.82-2.94 vblanks per update. At 1000, the emulator's
+scenes with two or three enemies (107,000-118,000 pixels per update) run
+2.83-3.16 vblanks per update, and the lighter first scene (86,000 pixels)
+2.52. The ROM-backed test `batman_timed_dma_matches_hardware_update_rate`
+checks the first scene and a three-enemy scene. An earlier fit of 1500 used
+only the first scene, where it gives exactly 3, and ran the scenes with
+enemies 15-35% slow. (With MAME's dropped interrupts and a delayed interrupt
+the first scene needed 1650-2400.) Real DMA may well be faster and the
+slowdown come from elsewhere (for example wait states); the model only
+redistributes a fitted cost. There is no per-transfer overhead or dependence
+on source, palette or transparency. Fighters MegaMix's round timer (about 38
+frames per tick at 1000 and 44 at 1500, against about 55 on hardware) has
+many fast ticks that no DMA cost removes. Lost World's text typing (about 6
+frames per character against 8-10) and the boot sequence fit costs nearer 5
+cycles per pixel; no simple per-pixel or per-transfer model fits all of
+them. See `docs/hardware-reference-videos.md` and
+`docs/batman-and-robin-design.md`.
 
 #### 6.2.1 Interrupt requests
 

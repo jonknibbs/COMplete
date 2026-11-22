@@ -387,9 +387,9 @@ fn batman_vblank_gate_locks_updates_to_vblank() {
     let flipped = page_flips(&mut system, 120);
     assert!(flipped >= 119, "only {flipped} of 120 vblanks flipped");
 
-    // Timed DMA needs a 3x CPU for the same.
+    // Timed DMA needs a 2.5x CPU for the same.
     system.set_dma_timing(true);
-    system.set_overclock(300);
+    system.set_overclock(250);
     let flipped = page_flips(&mut system, 120);
     assert!(
         flipped >= 119,
@@ -403,17 +403,77 @@ fn batman_timed_dma_matches_hardware_update_rate() {
         return;
     };
     // Instant DMA (as in MAME) updates at almost every vblank; a hardware
-    // recording shows about 20 updates per second, one every third vblank.
-    // Both runs start from the same state: longer runs diverge into other
-    // game situations.
+    // recording of a scrolling scene with an enemy shows about 20 updates per
+    // second, one every third vblank. Each pair of runs starts from the same
+    // state: longer runs diverge into other game situations.
     let start = system.save_state();
     let instant = page_flips(&mut system, 150);
     assert!((90..=105).contains(&instant), "{instant} instant-DMA flips");
     system.load_state(&start).unwrap();
     system.set_dma_timing(true);
     let timed = page_flips(&mut system, 150);
-    assert!((47..=53).contains(&timed), "{timed} timed-DMA flips");
+    assert!((55..=65).contains(&timed), "{timed} timed-DMA flips in the first scene");
+
+    // Walk right, jumping, to a heavier scene with three enemies by the
+    // "Tiger" graffiti. Lives (`02C1`) are frozen so the scripted play cannot
+    // reach GAME OVER. The walk uses DMA timing, the desktop default.
+    system.load_state(&start).unwrap();
+    system.set_dma_timing(true);
+    for k in 0..4400 {
+        system.bus.input.buttons = if k % 10 < 8 { gc_core::button::RIGHT } else { 0 }
+            | if k % 30 < 2 { gc_core::button::A } else { 0 };
+        system.bus.ram[0x2C1] = 3;
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    system.bus.input.buttons = gc_core::button::RIGHT;
+    system.set_dma_timing(false);
+    let busy = system.save_state();
+    let instant = page_flips(&mut system, 300);
+    assert!((160..=185).contains(&instant), "{instant} instant-DMA flips in the busy scene");
+    system.load_state(&busy).unwrap();
+    system.set_dma_timing(true);
+    let timed = page_flips(&mut system, 300);
+    assert!((90..=102).contains(&timed), "{timed} timed-DMA flips in the busy scene");
 }
+#[test]
+fn batman_cheats_keep_health_and_lives() {
+    let Some(mut system) = batman_gameplay(false) else {
+        return;
+    };
+    const HEALTH: usize = 0x02C0;
+    const LIVES: usize = 0x02C1;
+    assert_eq!(system.bus.ram[LIVES], 3);
+    let start = system.save_state();
+
+    // Standing still beside the first enemy drains health and loses a life.
+    for _ in 0..1000 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    assert_eq!(system.bus.ram[LIVES], 2);
+
+    system.load_state(&start).unwrap();
+    let cheats = gc_core::cheats::resolve(&["batman-and-robin/no-damage".to_owned()]).unwrap();
+    system.set_cheats(cheats).unwrap();
+    for _ in 0..1500 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+        assert_eq!(system.bus.ram[LIVES], 3);
+    }
+    assert_eq!(system.bus.ram[HEALTH], 0x14);
+
+    // Infinite lives alone: health still drains and refills on each death.
+    system.load_state(&start).unwrap();
+    let cheats =
+        gc_core::cheats::resolve(&["batman-and-robin/infinite-lives".to_owned()]).unwrap();
+    system.set_cheats(cheats).unwrap();
+    let mut health_lost = false;
+    for _ in 0..2500 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+        assert_eq!(system.bus.ram[LIVES], 3);
+        health_lost |= system.bus.ram[HEALTH] == 0;
+    }
+    assert!(health_lost, "Batman never lost a life to test against");
+}
+
 #[test]
 fn lights_out_fast_title_patch_matches_documented_image() {
     let Some((bios, cart)) = lights_out() else {

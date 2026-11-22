@@ -372,12 +372,15 @@ for 3,770 frames past the state, which reaches an unobstructed scroll. From
 there, Right was held for 240 frames and `activity --motion --roi 0 30 200 100`
 was run on the dump.
 
-| Measure | Real | Instant DMA | DMA timing (1.5 cycles/pixel) |
-|---|---|---|---|
-| Scroll speed (px/s) | **38.4** (80 px in 2.08 s; second scroll ~40) | 65.7 | **31.2** |
-| Scroll per update (px) | — | 1.90 | 1.89 |
-| Vblanks per update | ~2.9 (from 38.4 px/s at 1.89 px) | 1.75 | **3.68** (3 or 4) |
-| Speed relative to hardware | 1 | 1.71× | 0.81× |
+| Measure | Real | Instant DMA | DMA timing (1.5 cycles/pixel) | DMA timing (1.0 cycle/pixel) |
+|---|---|---|---|---|
+| Scroll speed (px/s) | **38.4** (80 px in 2.08 s; second scroll ~40) | 65.7 | **31.2** | ~36-40† |
+| Scroll per update (px) | — | 1.90 | 1.89 | 1.89 |
+| Vblanks per update | ~2.9 (from 38.4 px/s at 1.89 px) | 1.75 | **3.68** (3 or 4) | 2.83-3.16† |
+| Speed relative to hardware | 1 | 1.71× | 0.81× | 0.93-1.04× |
+
+† From scenes with two or three enemies; see
+[Follow-up: Batman DMA refit](#follow-up-batman-dma-refit).
 
 - Both emulator modes scroll the same 1.9 px per update, so the game advances
   a fixed step per update, and the real update rate is about 20 per second.
@@ -502,15 +505,38 @@ Interrupt entry cost was also tested as an explanation. Adding up to tens of
 cycles per accepted interrupt changed boot phases erratically and did not
 affect Lost World typing, so it was not adopted.
 
+### Follow-up: Batman DMA refit
+
+The 1.5 cycles per pixel fit used Batman's first gameplay scene, but the
+recording shows a later scene with enemies. Sprites add 20,000-32,000 pixels
+per update to the first scene's 86,000, and at 1.5 the scenes with enemies ran
+3.4-3.9 vblanks per update, against 2.82-2.94 on hardware. The cost is now
+1.0 cycle per pixel. Scenes with two or three enemies then run 2.83-3.16
+vblanks per update, and the first scene runs 2.52. Details, including the blit
+loads per scene, are in
+[batman-and-robin-design.md](batman-and-robin-design.md#fitting-the-dma-cost).
+
+The FMM round timer was re-measured with contention-charged DMA. From a state
+at the start of round 1 (Cartridge icon tapped at frame 1200, A for 10 frames
+at 1600, 1900, 2200, 2500, 2800 and 3100, saved at 3250; no fight input),
+the timer ROI changed every 43.5 frames on average over 2,400 frames at 1.5
+cycles per pixel, 41.8 at 1.2 and 37.6 at 1.0, against about 55 on hardware.
+Long runs of 21-22-frame ticks appear at every cost, while hardware never
+ticks faster than 46 frames, so FMM's remaining error is not a DMA-cost
+problem. The earlier figure of 59 frames per tick was measured with the
+delayed-interrupt model.
+
+Lowering the cost makes Lost World typing and the RE2 drop steps, which
+already ran fast, slightly faster again. They have not been re-measured.
+
 ## Suggested follow-up
 
 1. Done in part: interrupt requests now latch and the DMA cost is refitted
-   (see "Follow-up: latched interrupts and DMA recalibration"). FMM and
-   Batman match. Lost World typing, the RE2 drop steps and boot phases still
-   need a further model, such as memory and VRAM wait states, or a check of
-   the SM85 cycle table on real silicon. Batman's scroll, which runs about
-   20% slow with DMA timing (see "Batman and Robin scroll"), is a fifth data
-   point for any new DMA model.
+   to Batman's scenes with enemies (see "Follow-up: Batman DMA refit").
+   Batman's scroll now matches within about 7%. FMM ticks, Lost World typing,
+   the RE2 drop steps and boot phases still run fast and need a further model,
+   such as memory and VRAM wait states, or a check of the SM85 cycle table on
+   real silicon.
 2. Find a longer real-hardware menu recording to confirm whether the menu icons
    animate. If they don't, fix the BIOS menu.
 3. Check the RE2 insert sequence, where the normal cart should reappear for

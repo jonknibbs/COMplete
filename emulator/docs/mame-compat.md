@@ -49,7 +49,7 @@ not a claim of cycle-perfect hardware emulation.
   remains tentative.
 - DMA completes instantly, as in MAME, unless DMA timing is enabled
   (`System::set_dma_timing`, CLI `--dma-timing`). The desktop enables it by
-  default: each transfer then charges an estimated 1.5 machine cycles per
+  default: each transfer then charges an   estimated 1.0 machine cycle per
   pixel as bus contention that slows the running CPU, fitted to a hardware
   recording of Batman and Robin. This
   deliberately departs from MAME timing; see

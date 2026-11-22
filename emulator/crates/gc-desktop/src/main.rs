@@ -190,22 +190,27 @@ struct DesktopCheat {
     enabled: bool,
 }
 
+fn disabled_cheats(definitions: Vec<Cheat>) -> Vec<DesktopCheat> {
+    definitions
+        .into_iter()
+        .map(|definition| DesktopCheat {
+            definition,
+            enabled: false,
+        })
+        .collect()
+}
+
+/// Built-in cheats followed by any definitions in the user's file.
 fn read_cheats(path: &Path) -> Result<Vec<DesktopCheat>, String> {
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(disabled_cheats(gc_core::cheats::builtin()));
+        }
         Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
     };
-    gc_core::cheats::parse(&contents)
-        .map(|cheats| {
-            cheats
-                .into_iter()
-                .map(|definition| DesktopCheat {
-                    definition,
-                    enabled: false,
-                })
-                .collect()
-        })
+    gc_core::cheats::parse_with_builtin(&contents)
+        .map(disabled_cheats)
         .map_err(|error| format!("Invalid cheats in {}: {error}", path.display()))
 }
 
@@ -708,9 +713,12 @@ impl DesktopApp {
         let (cheats, cheats_error) = match &cheats_path {
             Ok(path) => match read_cheats(path) {
                 Ok(cheats) => (cheats, None),
-                Err(error) => (Vec::new(), Some(error)),
+                Err(error) => (disabled_cheats(gc_core::cheats::builtin()), Some(error)),
             },
-            Err(error) => (Vec::new(), Some(error.clone())),
+            Err(error) => (
+                disabled_cheats(gc_core::cheats::builtin()),
+                Some(error.clone()),
+            ),
         };
         let mut system = system;
         if let Some(system) = &mut system {
@@ -3536,18 +3544,19 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("cheats.txt");
         let mut app = test_app(dir.join("controls.txt"));
+        let user = gc_core::cheats::builtin().len();
         fs::write(&path, "test|12345678|8000|E123|09|Test\n").unwrap();
         app.reload_cheats();
-        assert_eq!(app.cheats.len(), 1);
-        app.set_cheat(0, true);
+        assert_eq!(app.cheats.len(), user + 1);
+        app.set_cheat(user, true);
         fs::write(&path, "bad definition").unwrap();
         app.reload_cheats();
-        assert!(app.cheats[0].enabled);
+        assert!(app.cheats[user].enabled);
         assert!(app.cheats_error.as_ref().unwrap().contains("line 1"));
         fs::write(&path, "test|12345678|8000|E123|05|Test\n").unwrap();
         app.reload_cheats();
-        assert!(!app.cheats[0].enabled);
-        assert_eq!(app.cheats[0].definition.value, 5);
+        assert!(!app.cheats[user].enabled);
+        assert_eq!(app.cheats[user].definition.value, 5);
         assert!(app.cheats_error.is_none());
         fs::remove_file(path).unwrap();
         fs::remove_dir(dir).unwrap();

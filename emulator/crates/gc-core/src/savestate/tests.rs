@@ -317,8 +317,8 @@ fn start_fixture_dma(sys: &mut System) -> u64 {
 
 #[test]
 fn timed_dma_wakes_at_once_and_charges_bus_contention() {
-    // 17 x 17 pixels at 1.5 cycles each, halved at 2x (rounded down).
-    for (overclock, expected) in [(100, 433), (200, 216)] {
+    // 17 x 17 pixels at 1 cycle each, halved at 2x (rounded down).
+    for (overclock, expected) in [(100, 289), (200, 144)] {
         let mut sys = fixture();
         sys.set_overclock(overclock);
         sys.set_dma_timing(true);
