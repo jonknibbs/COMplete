@@ -479,6 +479,89 @@ impl Cpu {
         }
     }
 
+    pub(crate) fn step_with_opcode<B, F>(
+        &mut self,
+        bus: &mut B,
+        opcode: u8,
+        before_execute: F,
+    ) -> StepInfo
+    where
+        B: Bus,
+        F: FnOnce(&mut Self, &mut B),
+    {
+        let took_interrupt = self.process_interrupts(bus);
+        if self.halted {
+            return StepInfo {
+                cycles: 4,
+                halted: true,
+                took_interrupt,
+                unknown_opcode: None,
+            };
+        }
+
+        self.last_pc = self.pc;
+        self.sys = bus.read(regs::SYS);
+        self.ps0 = bus.read(regs::PS0);
+        self.ps1 = bus.read(regs::PS1);
+        self.load_sp(bus);
+        self.unknown_opcode = None;
+        let op = if took_interrupt.is_some() {
+            self.fetch(bus)
+        } else {
+            before_execute(self, bus);
+            opcode
+        };
+        let cycles = self.execute(bus, op);
+        if self.sp16() {
+            bus.write(regs::SPH, (self.sp >> 8) as u8);
+        }
+        bus.write(regs::SPL, self.sp as u8);
+        let ps0 = self.ps0;
+        self.write_byte(bus, regs::PS0, ps0);
+        bus.write(regs::PS1, self.ps1);
+        StepInfo {
+            cycles,
+            halted: false,
+            took_interrupt,
+            unknown_opcode: self.unknown_opcode,
+        }
+    }
+
+    pub(crate) fn step_waiting(&mut self, bus: &mut impl Bus) -> StepInfo {
+        let took_interrupt = self.process_interrupts(bus);
+        if took_interrupt.is_none() {
+            self.halted = true;
+            return StepInfo {
+                cycles: 4,
+                halted: true,
+                took_interrupt,
+                unknown_opcode: None,
+            };
+        }
+
+        self.last_pc = self.pc;
+        let op = self.fetch(bus);
+        self.sys = bus.read(regs::SYS);
+        self.ps0 = bus.read(regs::PS0);
+        self.ps1 = bus.read(regs::PS1);
+        self.load_sp(bus);
+        self.unknown_opcode = None;
+        let cycles = self.execute(bus, op);
+        if self.sp16() {
+            bus.write(regs::SPH, (self.sp >> 8) as u8);
+        }
+        bus.write(regs::SPL, self.sp as u8);
+        let ps0 = self.ps0;
+        self.write_byte(bus, regs::PS0, ps0);
+        bus.write(regs::PS1, self.ps1);
+        StepInfo {
+            cycles,
+            halted: false,
+            took_interrupt,
+            unknown_opcode: self.unknown_opcode,
+        }
+    }
+
     #[inline]
     fn fetch<B: Bus>(&mut self, bus: &mut B) -> u8 {
         let v = self.read_byte(bus, self.pc);

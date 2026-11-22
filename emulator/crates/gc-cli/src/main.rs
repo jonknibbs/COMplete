@@ -176,6 +176,30 @@ enum Cmd {
         #[command(flatten)]
         state: StateArgs,
     },
+    /// Record selected on-chip RAM at each display-page flip.
+    RamTrace {
+        #[arg(long)]
+        cart: PathBuf,
+        #[arg(long)]
+        cart2: Option<PathBuf>,
+        /// Maximum number of vblanks to run, counted from the start or loaded state.
+        #[arg(long, default_value_t = 3_600)]
+        frames: u64,
+        /// On-chip RAM addresses/ranges in hex, e.g. E1-EF,FC-FF.
+        #[arg(long, default_value = "E1-EF,FC-FF")]
+        addresses: String,
+        /// Write the CSV trace to this file.
+        #[arg(long, short)]
+        out: PathBuf,
+        /// Scripted input, as for `run`.
+        #[arg(long, value_parser = parse_press)]
+        press: Vec<Press>,
+        /// Scripted stylus taps, as for `run`.
+        #[arg(long, value_parser = parse_tap)]
+        tap: Vec<Tap>,
+        #[command(flatten)]
+        state: StateArgs,
+    },
 }
 
 #[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -363,6 +387,30 @@ fn parse_range(s: &str) -> Result<(u16, u16), String> {
         return Err(format!("invalid address range '{s}'"));
     }
     Ok((lo as u16, hi as u16))
+}
+
+fn parse_ram_addresses(s: &str) -> Result<Vec<u16>, String> {
+    let mut addresses = Vec::new();
+    let mut seen = [false; gc_core::memory::RAM_SIZE];
+    for part in s.split(',') {
+        let (lo, hi) = parse_range(part.trim())?;
+        if usize::from(hi) >= gc_core::memory::RAM_SIZE {
+            return Err(format!(
+                "RAM address range '{part}' must be within 0000-03FF"
+            ));
+        }
+        for address in lo..=hi {
+            if seen[usize::from(address)] {
+                return Err(format!("RAM address {address:04X} appears more than once"));
+            }
+            seen[usize::from(address)] = true;
+            addresses.push(address);
+        }
+    }
+    if addresses.is_empty() {
+        return Err("at least one RAM address is required".to_owned());
+    }
+    Ok(addresses)
 }
 
 type AnyResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -844,6 +892,8 @@ fn start_system_with_carts(
 fn patch_tags(p: &patches::Patch) -> String {
     let mut tags = vec![if p.changes_rom() {
         "rom edit"
+    } else if p.runtime_effect.is_some() {
+        "emulator runtime"
     } else {
         "display only"
     }];
@@ -1310,8 +1360,71 @@ fn run(cli: Cli) -> AnyResult<()> {
             }
             finish_state(&sys, &state)?;
         }
+        Cmd::RamTrace {
+            cart,
+            cart2,
+            frames,
+            addresses,
+            out,
+            press,
+            tap,
+            state,
+        } => {
+            if frames == 0 {
+                return Err("--frames must be greater than zero".into());
+            }
+            let addresses = parse_ram_addresses(&addresses)?;
+            let (mut sys, start) =
+                start_system_with_carts(&cli.roms, [Some(cart), cart2], &state)?;
+            let mut writer = BufWriter::new(File::create(&out)?);
+            write_ram_trace_header(&mut writer, &addresses)?;
+            let mut old_page = sys.bus.reg(regs::LCDC) & 0x40;
+            let mut loops = 0u64;
+            while sys.frame - start < frames {
+                apply_input(&mut sys, start, &press, &tap);
+                sys.step();
+                let page = sys.bus.reg(regs::LCDC) & 0x40;
+                if page != old_page {
+                    loops += 1;
+                    write_ram_trace_row(&mut writer, loops, &sys, &addresses)?;
+                    old_page = page;
+                }
+            }
+            writer.flush()?;
+            println!(
+                "recorded {loops} page flips over {} vblanks to {}",
+                sys.frame - start,
+                out.display()
+            );
+            finish_state(&sys, &state)?;
+        }
     }
     Ok(())
+}
+
+fn write_ram_trace_header(writer: &mut dyn Write, addresses: &[u16]) -> io::Result<()> {
+    write!(writer, "loop,frame,cycles,pc")?;
+    for address in addresses {
+        write!(writer, ",ram_{address:02X}")?;
+    }
+    writeln!(writer)
+}
+
+fn write_ram_trace_row(
+    writer: &mut dyn Write,
+    loop_number: u64,
+    sys: &System,
+    addresses: &[u16],
+) -> io::Result<()> {
+    write!(
+        writer,
+        "{loop_number},{},{},{:04X}",
+        sys.frame, sys.cycles, sys.cpu.pc
+    )?;
+    for address in addresses {
+        write!(writer, ",{:02X}", sys.bus.ram[usize::from(*address)])?;
+    }
+    writeln!(writer)
 }
 
 fn dump_memory(
@@ -1553,6 +1666,55 @@ mod tests {
             .is_ok()
         );
         assert!(Cli::try_parse_from(["gc-cli", "dump", "--region", "unknown"]).is_err());
+    }
+
+    #[test]
+    fn parses_ram_trace_addresses_and_ranges() {
+        assert_eq!(
+            parse_ram_addresses("E1-E3,FC").unwrap(),
+            [0xE1, 0xE2, 0xE3, 0xFC]
+        );
+        for invalid in ["", "400", "3FF-400", "E3-E1", "E1,E1"] {
+            assert!(parse_ram_addresses(invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn ram_trace_writes_csv_header_and_values() {
+        let mut system = test_system();
+        system.bus.ram[0xE1] = 0xA5;
+        let addresses = [0xE1];
+        let mut csv = Vec::new();
+        write_ram_trace_header(&mut csv, &addresses).unwrap();
+        write_ram_trace_row(&mut csv, 1, &system, &addresses).unwrap();
+        assert_eq!(
+            String::from_utf8(csv).unwrap(),
+            format!(
+                "loop,frame,cycles,pc,ram_E1\n1,0,0,{:04X},A5\n",
+                system.cpu.pc
+            )
+        );
+    }
+
+    #[test]
+    fn ram_trace_command_accepts_state_and_scripted_input() {
+        assert!(
+            Cli::try_parse_from([
+                "gc-cli",
+                "ram-trace",
+                "--cart",
+                "sonic.tgc",
+                "--load-state",
+                "gameplay.gcs",
+                "--addresses",
+                "E1-EF,FC-FF",
+                "--press",
+                "10:right:30",
+                "--out",
+                "trace.csv",
+            ])
+            .is_ok()
+        );
     }
 
     #[test]

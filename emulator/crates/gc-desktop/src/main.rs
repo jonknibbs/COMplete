@@ -2811,6 +2811,8 @@ impl DesktopApp {
                             }
                             let effect = if patch.changes_rom() {
                                 "Edits ROM bytes in memory (the file is untouched); toggling power-cycles the machine and save states are kept separate."
+                            } else if patch.runtime_effect.is_some() {
+                                "Changes emulator behavior only; the ROM is untouched and the patch will not work in other emulators."
                             } else {
                                 "Display only; takes effect immediately."
                             };

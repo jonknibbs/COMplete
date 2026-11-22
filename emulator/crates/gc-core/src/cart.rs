@@ -283,6 +283,7 @@ mod tests {
             }],
             display_holds: &[],
             presentation_effect: None,
+            runtime_effect: None,
         }));
 
         let patched = cart.with_patches(&[patch]).unwrap();

@@ -6,7 +6,7 @@ use crate::cheats::Cheat;
 use crate::cpu::{Cpu, Irq, StepInfo};
 use crate::graphics::GraphicsTrace;
 use crate::memory::{Bank, BankSource, GameComBus};
-use crate::patches::MAX_HELD_FRAMES;
+use crate::patches::{MAX_HELD_FRAMES, RuntimeEffect};
 use crate::presentation::FrameOwner;
 use crate::regs;
 
@@ -89,6 +89,31 @@ pub(crate) struct ActiveHold {
     since_frame: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SonicPhysicsHook {
+    Ground,
+    PreserveGroundVelocity,
+    CancelSlopeSlide,
+    Jump,
+    AirControl,
+    Gravity,
+    LoopSpeedCheck,
+    LoopRun,
+}
+
+impl SonicPhysicsHook {
+    fn opcode(self) -> u8 {
+        match self {
+            Self::Ground | Self::Gravity | Self::CancelSlopeSlide => 0xF8,
+            Self::PreserveGroundVelocity
+            | Self::Jump
+            | Self::AirControl
+            | Self::LoopSpeedCheck
+            | Self::LoopRun => 0xFF,
+        }
+    }
+}
+
 pub struct System {
     pub cpu: Cpu,
     pub bus: GameComBus,
@@ -108,6 +133,10 @@ pub struct System {
     /// Rebuilt by [`Self::insert_cart`] and [`Self::eject_cart`].
     display_holds: Vec<HoldPoint>,
     pub(crate) display_hold: Option<ActiveHold>,
+    runtime_effect: Option<RuntimeEffect>,
+    runtime_cart_slot: Option<usize>,
+    pub(crate) sonic_physics: crate::sonic_physics::State,
+    pub(crate) last_paced_frame: Option<u64>,
     /// CPU speed in percent of stock; a host setting, not machine state.
     overclock: u32,
     /// CPU cycles x 100 not yet converted into a whole machine cycle.
@@ -152,6 +181,10 @@ impl System {
             cheats: Vec::new(),
             display_holds: Vec::new(),
             display_hold: None,
+            runtime_effect: None,
+            runtime_cart_slot: None,
+            sonic_physics: crate::sonic_physics::State::default(),
+            last_paced_frame: None,
             overclock: OVERCLOCK_STOCK,
             overclock_remainder: 0,
             dma_timing: false,
@@ -315,12 +348,36 @@ impl System {
         });
         self.bus.carts[slot] = Some(cart);
         self.refresh_display_holds(same_image);
+        self.refresh_runtime_effect();
     }
 
     pub fn eject_cart(&mut self, slot: usize) -> Option<Cart> {
         let cart = self.bus.carts[slot].take();
         self.refresh_display_holds(false);
+        self.refresh_runtime_effect();
         cart
+    }
+
+    fn refresh_runtime_effect(&mut self) {
+        let runtime_patch = self
+            .bus
+            .carts
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, cart)| Some((slot, cart.as_ref()?)))
+            .find_map(|(slot, cart)| {
+                cart.patches
+                    .iter()
+                    .find_map(|patch| patch.runtime_effect.map(|effect| (slot, effect)))
+            });
+        if self.runtime_effect != runtime_patch.map(|(_, effect)| effect)
+            || self.runtime_cart_slot != runtime_patch.map(|(slot, _)| slot)
+        {
+            self.runtime_effect = runtime_patch.map(|(_, effect)| effect);
+            self.runtime_cart_slot = runtime_patch.map(|(slot, _)| slot);
+            self.sonic_physics = crate::sonic_physics::State::default();
+            self.last_paced_frame = None;
+        }
     }
 
     fn refresh_display_holds(&mut self, preserve_active: bool) {
@@ -364,6 +421,8 @@ impl System {
         self.cycles = 0;
         self.frame = 0;
         self.overclock_remainder = 0;
+        self.sonic_physics = crate::sonic_physics::State::default();
+        self.last_paced_frame = None;
         self.framebuffer.fill(4);
         self.display_hold = None;
         self.launch = LaunchState::Bios;
@@ -376,6 +435,8 @@ impl System {
         self.bus.machine_reset();
         self.cpu.reset(&mut self.bus);
         self.display_hold = None;
+        self.sonic_physics = crate::sonic_physics::State::default();
+        self.last_paced_frame = None;
         // The presented frame keeps its owner until the BIOS draws.
         self.launch = LaunchState::Bios;
         self.clear_graphics_trace(true);
@@ -442,7 +503,72 @@ impl System {
             trace.dmc_written = false;
         }
         let launch_from = (self.launch != LaunchState::Launched).then_some((self.cpu.pc, self.cpu.sp));
-        let info = self.cpu.step(&mut self.bus);
+        let pc = self.cpu.pc;
+        if self.sonic_physics.vertical_initialized
+            && !crate::sonic_physics::owns_vertical(&self.sonic_physics, &self.bus.ram)
+        {
+            crate::sonic_physics::release_vertical(&mut self.sonic_physics);
+        }
+        let runtime_hook = self.sonic_physics_hook(pc);
+        let pace_wait = self.should_wait_for_sonic_flip(pc);
+        let info = if pace_wait {
+            self.cpu.step_waiting(&mut self.bus)
+        } else if let Some(hook) = runtime_hook {
+            let physics = &mut self.sonic_physics;
+            self.cpu
+                .step_with_opcode(&mut self.bus, hook.opcode(), |cpu, bus| {
+                    use crate::sonic_physics;
+                    match hook {
+                        SonicPhysicsHook::Ground => {
+                            sonic_physics::update_ground(physics, &mut bus.ram);
+                        }
+                        SonicPhysicsHook::PreserveGroundVelocity => {
+                            cpu.pc = cpu.pc.wrapping_add(8);
+                        }
+                        SonicPhysicsHook::CancelSlopeSlide => {
+                            sonic_physics::cancel_slope_slide(&mut bus.ram);
+                        }
+                        SonicPhysicsHook::Jump => {
+                            cpu.pc = cpu.pc.wrapping_add(3);
+                            sonic_physics::start_jump(physics, &mut bus.ram);
+                        }
+                        SonicPhysicsHook::AirControl => {
+                            cpu.pc = cpu.pc.wrapping_add(3);
+                            sonic_physics::update_air(physics, &mut bus.ram);
+                        }
+                        SonicPhysicsHook::Gravity => {
+                            sonic_physics::update_vertical(physics, &mut bus.ram);
+                        }
+                        // `23:6986`: keep path mode (skip to `69BE`) or drop
+                        // it (`6990: bclr $EC,#0`).
+                        SonicPhysicsHook::LoopSpeedCheck => {
+                            cpu.pc = if sonic_physics::loop_speed_reached(&bus.ram) {
+                                0x69BE
+                            } else {
+                                0x6990
+                            };
+                        }
+                        // `29:6740`: the loop path's double friction while a
+                        // direction is held; run our ground model once and
+                        // carry on at `6839` without touching `$E1` again.
+                        SonicPhysicsHook::LoopRun => {
+                            cpu.pc = 0x6839;
+                            sonic_physics::update_ground(physics, &mut bus.ram);
+                        }
+                    }
+                })
+        } else {
+            self.cpu.step(&mut self.bus)
+        };
+        if pc == 0x55BD
+            && self.sonic_bank_mapped(pc, 0x20)
+            && !pace_wait
+            && !info.halted
+            && info.took_interrupt.is_none()
+            && self.runtime_effect.is_some()
+        {
+            self.last_paced_frame = Some(self.frame);
+        }
         if let Some((pc, sp)) = launch_from {
             self.track_cart_launch(pc, sp, &info);
         }
@@ -478,6 +604,108 @@ impl System {
             self.vblank();
         }
         info
+    }
+
+    fn sonic_bank_mapped(&self, pc: u16, bank_number: u8) -> bool {
+        if !(0x2000..0xA000).contains(&pc) {
+            return false;
+        }
+        let window = usize::from((pc - 0x2000) >> 13);
+        self.runtime_cart_slot.is_some_and(|slot| {
+            self.bus.banks[window]
+                == (Bank {
+                    source: BankSource::Cart(slot),
+                    offset: u32::from(bank_number) << 13,
+                })
+        })
+    }
+
+    fn should_wait_for_sonic_flip(&self, pc: u16) -> bool {
+        let Some(RuntimeEffect::SonicJamPhysics { vblanks_per_loop }) = self.runtime_effect else {
+            return false;
+        };
+        if pc != 0x55BD || !self.sonic_bank_mapped(pc, 0x20) {
+            return false;
+        }
+        self.last_paced_frame
+            .is_some_and(|last| self.frame.saturating_sub(last) < u64::from(vblanks_per_loop))
+    }
+
+    fn sonic_physics_hook(&self, pc: u16) -> Option<SonicPhysicsHook> {
+        if !matches!(
+            self.runtime_effect,
+            Some(RuntimeEffect::SonicJamPhysics { .. })
+        ) {
+            return None;
+        }
+        // Path type 1 (running loops inside trees) wants the original speed
+        // scale (`$E1` > 0x13 of 0x1F); judge it against our top speed.
+        if pc == 0x6986 && self.sonic_bank_mapped(pc, 0x23) {
+            return Some(SonicPhysicsHook::LoopSpeedCheck);
+        }
+        if !self.sonic_bank_mapped(pc, 0x29) {
+            return None;
+        }
+
+        let owns_vertical =
+            crate::sonic_physics::owns_vertical(&self.sonic_physics, &self.bus.ram);
+        match pc {
+            // Friction (6850) and decelerate-to-4 (6860) also run while
+            // airborne; skip them for our own arcs so momentum carries.
+            0x6850 | 0x6860
+                if self.sonic_ground_mode() || self.bus.ram[0xEC] & 0x08 != 0 && owns_vertical =>
+            {
+                Some(SonicPhysicsHook::Ground)
+            }
+            0x6871 if self.sonic_ground_mode() && matches!(self.bus.ram[0xDF], 0x01 | 0x1A) => {
+                Some(SonicPhysicsHook::Ground)
+            }
+            0x6831 if self.sonic_ground_mode() => Some(SonicPhysicsHook::PreserveGroundVelocity),
+            // Tree loop path (`$EC` bit 0, `$023C` = 1), reached from `6737`
+            // with a direction held; released, the game coasts without friction.
+            0x6740
+                if self.bus.ram[0xEC] & 0x09 == 0x01
+                    && self.bus.ram[0x023C] == 1
+                    && self.bus.ram[0xEA] & 0x0C != 0 =>
+            {
+                Some(SonicPhysicsHook::LoopRun)
+            }
+            // `add $E3, r0; ret`: replaced by `ret` when the slide hinders.
+            0x6968
+                if self.sonic_ground_mode()
+                    && crate::sonic_physics::slope_slide_hinders(&self.bus.ram) =>
+            {
+                Some(SonicPhysicsHook::CancelSlopeSlide)
+            }
+            // The launch runs twice in `$DF` 07; keep the second pass ours even
+            // if jump was already let go, so a tap still gives a short hop.
+            0x68A0
+                if self.bus.ram[0xEA] & 0x80 != 0
+                    || owns_vertical && self.bus.ram[0xDF] == 0x07 =>
+            {
+                Some(SonicPhysicsHook::Jump)
+            }
+            0x69CF
+                if owns_vertical
+                    && self.bus.ram[0xDF] < 0x21
+                    && !matches!(self.bus.ram[0xDF], 0x09 | 0x0B) =>
+            {
+                Some(SonicPhysicsHook::AirControl)
+            }
+            0x69DC if owns_vertical && self.bus.ram[0xDF] != 0x24 => {
+                Some(SonicPhysicsHook::Gravity)
+            }
+            _ => None,
+        }
+    }
+
+    /// Grounded running states. The tree loop path (`$EC` bit 0 with
+    /// `$023C` = 1, `29:6737`) is handled by `LoopRun` instead.
+    fn sonic_ground_mode(&self) -> bool {
+        let ram = &self.bus.ram;
+        ram[0xEC] & 0x08 == 0
+            && matches!(ram[0xDF], 0x00 | 0x01 | 0x1A)
+            && !(ram[0xEC] & 0x01 != 0 && ram[0x023C] == 1)
     }
 
     /// The BIOS probes the cartridge entry with calls (the stack grows) and

@@ -11,6 +11,8 @@
 //!   routine, the emulator keeps showing the last completed frame instead of
 //!   a half-drawn one. Emulated machine state is unaffected.
 //! - [`PresentationEffect`]s change only the host-side colour conversion.
+//! - [`RuntimeEffect`]s alter host-side emulation behavior without editing the
+//!   ROM, so they work only in this emulator.
 //!
 //! The ROM file on disk is never modified, and ROM bytes are never distributed
 //! here: only offsets, expected bytes and replacements.
@@ -42,6 +44,11 @@ pub enum PresentationEffect {
     LightsOutColor,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuntimeEffect {
+    SonicJamPhysics { vblanks_per_loop: u8 },
+}
+
 /// A held frame is shown for at most this many vblanks, so that a routine
 /// that never returns cannot freeze the display.
 pub const MAX_HELD_FRAMES: u64 = 4;
@@ -61,6 +68,7 @@ pub struct Patch {
     pub rom_edits: &'static [RomEdit],
     pub display_holds: &'static [DisplayHold],
     pub presentation_effect: Option<PresentationEffect>,
+    pub runtime_effect: Option<RuntimeEffect>,
 }
 
 impl Patch {
@@ -95,6 +103,7 @@ pub static PATCHES: &[Patch] = &[
             entry: 0x55D0,
         }],
         presentation_effect: None,
+        runtime_effect: None,
     },
     Patch {
         id: "lights-out/colour",
@@ -110,6 +119,7 @@ pub static PATCHES: &[Patch] = &[
         rom_edits: &[],
         display_holds: &[],
         presentation_effect: Some(PresentationEffect::LightsOutColor),
+        runtime_effect: None,
     },
     Patch {
         id: "lights-out/fast-title",
@@ -129,6 +139,7 @@ pub static PATCHES: &[Patch] = &[
         }],
         display_holds: &[],
         presentation_effect: None,
+        runtime_effect: None,
     },
     Patch {
         id: "batman-and-robin/vblank-gate",
@@ -157,6 +168,28 @@ pub static PATCHES: &[Patch] = &[
         }],
         display_holds: &[],
         presentation_effect: None,
+        runtime_effect: None,
+    },
+    Patch {
+        id: "sonic-jam/physics",
+        game: "Sonic Jam",
+        name: "Momentum-based physics (prototype)",
+        description: "Experimental emulator-only prototype: applies fixed-point \
+            ground and air movement hooks and paces gameplay to at least five \
+            vblanks per loop. It does not modify the ROM and will not work in \
+            other emulators or on flash carts. Constants use a provisional \
+            0.5 spatial scale; collision and level compatibility still need \
+            playtesting.",
+        cart_crc: 0x8B4A_63F9,
+        cart_size: 0x20_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[],
+        display_holds: &[],
+        presentation_effect: None,
+        runtime_effect: Some(RuntimeEffect::SonicJamPhysics {
+            vblanks_per_loop: 5,
+        }),
     },
 ];
 
@@ -345,6 +378,7 @@ mod tests {
                 !patch.rom_edits.is_empty()
                     || !patch.display_holds.is_empty()
                     || patch.presentation_effect.is_some()
+                    || patch.runtime_effect.is_some()
             );
             for edit in patch.rom_edits {
                 assert_eq!(edit.original.len(), edit.patched.len(), "{}", patch.id);
@@ -374,6 +408,7 @@ mod tests {
             rom_edits: edits,
             display_holds: &[],
             presentation_effect: None,
+            runtime_effect: None,
         })
     }
 

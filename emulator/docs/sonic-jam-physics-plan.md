@@ -7,6 +7,54 @@ A plan for an optional patch that makes Sonic's movement in the Game.com
 `29:6871` means bank `29` mapped at CPU `6871` (file offset `(bank << 13) +
 (pc & 1FFF)`, so `29:6871` is file offset `052871`).
 
+## Implementation status
+
+The emulator-only prototype is implemented as the experimental
+`sonic-jam/physics` runtime patch. It paces the game to at least five vblanks
+per loop and substitutes fixed-point ground, jump, air-control, and gravity
+updates at bank-scoped hook sites. Its state is included in save-state version
+8. The ROM-backed regression checks rightward ground movement, a jump,
+horizontal momentum after releasing Right, and landing back on the same floor.
+
+How the hooks behave:
+- **Ground.** Every grounded call to friction (`6850`) or acceleration
+  (`6871`) runs one input-driven update from `$EA`:
+  - With no direction held, friction applies.
+  - Holding the direction opposite the current motion brakes to a stop.
+  - Otherwise Sonic accelerates in the held direction.
+  The game chooses which routine to call from the net motion (`$E1` + the slope
+  slide in `$E3`). The held direction decides instead, so Sonic can start from
+  rest on a slope and keep pushing uphill against the slide.
+- **Slopes.** The game's slope slide (`$E5`, added to `$E3` at `29:6968`) is
+  dropped whenever it would push against the held direction, or when nothing
+  is held. Sonic climbs at his full run speed and doesn't slip when standing on
+  a slope. Running downhill still gets the slide as a boost.
+- **Tree loops.** Path type 1 (running up the inside of trees) keeps Sonic on
+  the path only while `$E1` speed is above `13` of the game's `1F` top speed
+  (`23:6986`, checked every loop). The patch applies the same share of its own
+  top speed (10 of 15). On the path, a held direction runs the ground model
+  once per loop instead of the game's double friction (`29:6740`), so Sonic
+  keeps his speed up the tree. Released, he coasts as in the original.
+- **Vertical.** The physics owns the vertical speed only for arcs it started.
+  When the game writes `$E4` itself (springs, damage knockback), the physics
+  lets go and the original code runs.
+- **Jump.** Launch speed is 19 px/loop. A full hold peaks at 74 px, a little
+  above the original's 72, so Sonic clears 64 px ledges. Releasing early caps
+  the rise (a tap gives about 31 px). The game runs the launch (`29:68A0`)
+  twice in `$DF` 07; both passes are the patch's, so a quick tap no longer
+  falls back to the original jump.
+- **Fall speed.** Capped at the game's own `$E4` limit, `64`.
+
+Version 7 states predate that ownership, so they load with the vertical state
+cleared.
+
+This is not a portable ROM patch: the cartridge bytes are unchanged, and the
+prototype works only in this emulator. The 0.5 spatial scale and physics
+constants remain provisional. Movement through every card, level, slope,
+spring, damage state, water state, and special action has not been validated.
+Phases 1 and 5–6 therefore remain open, and the ROM assembler, trampolines, and
+portable ROM edits described below have not been implemented.
+
 Everything under [Findings so far](#findings-so-far) came from one probe
 session: RAM snapshots at every page flip from the frame-3100 gameplay state,
 `trace --log-writes` on the speed bytes, and disassembly. These are working
@@ -29,9 +77,10 @@ interpretations, not verified definitions.
 4. **Air momentum is lost.** After jumping from 10 px/loop with no input,
    horizontal speed fell 7 → 5 → 3 → 1 → 0 in the air. On the Mega Drive,
    horizontal speed is kept in the air apart from mild drag near the apex.
-5. **No real braking or skidding.** Reversing direction appears to use the
-   same 1 px/loop friction (still to confirm), not the Mega Drive's 0.5 px/f
-   deceleration, which is 10× friction.
+5. **No real braking or skidding.** Reversing direction goes through the same
+   1 px/loop friction (`67FC` → `6850`), not the Mega Drive's 0.5 px/f
+   deceleration, which is 10× friction. `6860` (decelerate to 4) is called
+   only on the airborne path (`678A`–`67A3`), after `6850`.
 6. **Top speed is capped inconsistently.** Acceleration stops at `1D` only when
    `$EE` bit 5 is set. Otherwise speed may climb to the 5-bit limit `1F`.
 
@@ -41,13 +90,14 @@ interpretations, not verified definitions.
 |---|---|
 | `$E1` | Ground motion: bit 7 = facing left, bit 6 = grounded/moving flag, bits 0–4 = speed in px/loop. |
 | `$E2` | Vertical motion/state byte loaded from the motion tables. |
-| `$E3` | Per-loop X adjustment; air steering adds to it. |
-| `$E4` | Vertical velocity with a bias, about `1E` = 0. Rises by 8 per loop while airborne; capped near `64`. |
-| `$E5` | Animation step counter. |
+| `$E3` | Per-loop X adjustment. Cleared at `6845`, then `68DF` adds the slope slide, `sign_extend($E5) >> 2`; air steering also adds to it. |
+| `$E4` | Vertical speed biased by `1E`: Y moves by `$E4 − 1E` px per loop. Gravity adds 8 per loop before the move; `$E4 ≥ 5C` (signed) snaps to `64`. Springs write it directly (`C6`, `E2`, `9C`, or `E8`); damage knockback writes `00`. |
+| `$E5` | Slope slide accumulator. On slope types 5–7 it rises by 4 to `7C`; on types 1–3 it falls to `80`; on flat ground it decays by 2. Updates happen every N loops, with N from the table at `6978`. |
 | `$E7` | Index into the current motion table. |
-| `$EA`/`$EB` | Input-derived bits; `$EB` & `0C` looks like left/right held. |
-| `$EC` | Player state flags: bit 3 = airborne. |
-| `$EE` | Mode bits: bits 0–2 select a motion set; bit 5 caps speed and lowers gravity (water or shoes?). |
+| `$EA` | Held input: bit 2 = Left, bit 3 = Right, bit 7 = jump. |
+| `$EB` | Not the held input: it stays `48` in play whatever is pressed. |
+| `$EC` | Player state flags: bit 0 = path mode (tree loops when `$023C` = 1, see `6737`); bit 2 = facing left; bit 3 = airborne; bit 4 = moving left, from the sign of `$E1` speed + `$E3` (copied from bit 2 when that sum is 0). |
+| `$EE` | Bits 0–2 = slope type under Sonic (0 = flat); bit 5 caps speed and lowers gravity (water). |
 | `$EF` | Air steering: signed high nibble is air X velocity; low nibble is a counter. |
 | `$DF` | Player action/animation ID: `01`/`1A` = run, `0B` = roll/spin?, `24`, `28`, `29` = special states. |
 | `$02B6` | Bit 6 doubles acceleration (speed shoes?). |
@@ -55,17 +105,21 @@ interpretations, not verified definitions.
 | `$F8–F9`, `$D0–D1` / `$FA–FB` | Camera X / Y. |
 | `$E8` / `$E9` | Sonic screen X / Y. |
 
-### Code map (bank `29`)
+### Code map (banks `29` and `23`)
 
 | Routine | Behaviour |
 |---|---|
 | `29:6724` | Per-loop player update: calls `676A` (ground), `68DF` (animation), `6980` (air), and `68C2`. |
-| `29:676A`–`6847` | Ground logic. It reads `(r2, r3)` from the motion table at `[$0229] + $E7*2`. It decides accelerate (`6871`), friction (`6850`), or decelerate to 4 (`6860`), then stores `r2`→`$E1` and `r3`→`$E2`. `FE`/`FF` entries are special. |
+| `29:6737` | Path mode with `$023C` = 1 (tree loops): a held direction calls friction twice (`6746`, `67FC`) and skips the table store; nothing held skips friction. |
+| `29:676A`–`6847` | Ground logic. It reads `(r2, r3)` from the motion table at `[$0229] + $E7*2`. With no direction held it calls friction (`67BA` → `6850`). Holding against the motion flag (`$EC` bit 4) also calls friction (`67FC`). Holding with the motion flag calls acceleration (`6807` → `6871`), but only in `$DF` `01`/`1A`. At `6816`–`6836` it stores `r2`→`$E1` when `r2` bit 5 is set or the table speed is at least the current speed, flipping bit 7 if `$EC` bit 4 is set. It then stores `r3`→`$E2`. `FE`/`FF` entries are special. On slopes, that table store is Sonic's only thrust. |
 | `29:6850` | Friction: `speed -= 1` while above 0. |
-| `29:6860` | Deceleration that stops at 4. |
+| `29:6860` | Deceleration that stops at 4; airborne path only. |
 | `29:6871` | Acceleration, gated on `($EE & 7) == 0`: `speed += 1`, or +2 if `$02B6` bit 6 is set; capped at `1D` only if `$EE` bit 5 is set. |
+| `29:68DF` | Slope slide: updates `$E5` per slope type and adds it to `$E3`. |
 | `29:6897` | Jump/launch: sets `$E4 = FE` and loads `$E1` from a per-mode table at `68B2`. |
 | `29:6980`–`69FD` | Airborne: air steering through `$EF`/`$E3`; gravity `add $E4, #8` (−1 if `$EE` bit 5), clamped at `64`. Some `$DF` states use a gentler +2 gravity capped at `0C`. |
+| `29:73FB`, `7440`, `746C`, `7803` | Springs: set `$DF = 12`, `$EC` bit 3, `$E2 = 9F`, a launch `$E4`, and sometimes `$E1 = 1F`. |
+| `23:6A0A`, `6949`–`69DF` | Level path entries. Crossing one stores its type `$F7` in `$023C` and dispatches through the table at `696C` (`0`/`2` → `69B6`, `1` → `6976`, `3` → `6994`). Type 1 sets `$EC` bit 0 while `$E1 & 1F > 13`, otherwise clears it at `6990`. Type 3 sets `$DF` `03`/`04` and needs speed above `3`. |
 
 ### Free space
 
@@ -176,9 +230,17 @@ supported rate.
 
 ### Phase 0 — Tooling and baseline
 
-- Turn the temporary RAM-snapshot probe into a maintained example or CLI
-  subcommand. It should record selected RAM per loop under scripted input and
-  write CSV.
+- `gc-cli ram-trace` records selected on-chip RAM at every display-page flip
+  under scripted input and writes CSV. Use `--load-state` to start from a
+  gameplay save state; `--addresses` accepts comma-separated hexadecimal
+  addresses or inclusive ranges (default: `E1-EF,FC-FF`). For example:
+
+  ```text
+  gc-cli ram-trace --cart "Sonic Jam (1998) (71-734).tgc" \
+    --load-state gameplay.gcs --frames 3600 \
+    --press 0:right:300 --press 300:a:1 --out sonic-run.csv
+  ```
+
 - Record baseline traces from the frame-3100 state: standing start, running
   to top speed, release, reverse, tap jump, held jump, running jump, roll, and
   spin dash (if present). Use them as regression fixtures and for before and

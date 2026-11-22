@@ -157,6 +157,12 @@ frame 1200 for 60 frames, then press A for 10 frames at frames 2150, 2450, and
 | 3100 | `090FAE73` | Gameplay; HUD shows score, time, rings, and lives. The state saved here (PC `6586`) is the gameplay sample used below. |
 | 4000 | `1BFDFB84` | Gameplay, later in the same idle run. |
 
+The frame-3100 checkpoint is not currently reproducible from the documented
+inputs in this worktree: a fresh run produced framebuffer CRC `BBBE544C` at PC
+`4C46`, rather than `090FAE73` at `6586`. The resulting screen is gameplay, but
+the mismatch is unresolved; treat the listed checkpoint and its save state as
+historical reference data until it is reconciled.
+
 ## Timing observations
 
 ### Native clock

@@ -6,7 +6,8 @@
 //! records their identity, and loading requires the same images in the same
 //! slots. Debugger settings (breakpoints, write watches), the CPU overclock,
 //! DMA timing, and BIOS auto-power-off setting are not part of a state and
-//! are kept by [`System::load_state`].
+//! are kept by [`System::load_state`]. Experimental Sonic Jam physics
+//! accumulators and its pacing phase are included when present.
 //!
 //! File layout (little-endian):
 //!
@@ -34,7 +35,7 @@ use crate::presentation::FrameOwner;
 use crate::system::{CPU_HZ, LaunchState, PENS, REFRESH_UHZ, SCREEN_HEIGHT, SCREEN_WIDTH, System};
 
 pub const MAGIC: [u8; 8] = *b"GCSTATE\x1A";
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 8;
 /// Oldest format version [`System::load_state`] still accepts. Version 2 lacks
 /// the outstanding DMA transfer time and loads with none. In version 3 that
 /// time delayed the DMA completion interrupt; such a state loads with the
@@ -42,8 +43,12 @@ pub const VERSION: u32 = 6;
 /// lack the interrupt nesting depth and load at main level. Versions before 6
 /// lack the cartridge launch tracking used by BIOS colour; their frames count
 /// as of unknown ownership until the main menu appears or the machine resets.
+/// Version 7 adds the optional Sonic Jam fixed-point physics state and pacing
+/// phase. Version 8 records which vertical speed the physics last wrote so
+/// game-written launches take the arc back; version 7 states load with the
+/// vertical physics state cleared.
 pub const MIN_VERSION: u32 = 2;
-/// Upper bound on accepted state files; a version 6 state is about 58 KiB.
+/// Upper bound on accepted state files; a version 8 state is about 58 KiB.
 pub const MAX_STATE_SIZE: u64 = 256 * 1024;
 /// Conventional file extension for state files.
 pub const EXTENSION: &str = "gcs";
@@ -186,6 +191,8 @@ struct Snapshot {
     framebuffer: Box<[u8; FRAMEBUFFER_LEN]>,
     launch: LaunchState,
     frame_owner: FrameOwner,
+    sonic_physics: crate::sonic_physics::State,
+    last_paced_frame: Option<u64>,
 }
 
 struct Writer(Vec<u8>);
@@ -201,6 +208,9 @@ impl Writer {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
     fn u32(&mut self, v: u32) {
+        self.0.extend_from_slice(&v.to_le_bytes());
+    }
+    fn i32(&mut self, v: i32) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
     fn u64(&mut self, v: u64) {
@@ -245,6 +255,9 @@ impl<'a> Reader<'a> {
     }
     fn u32(&mut self) -> Result<u32, StateError> {
         Ok(u32::from_le_bytes(self.array()?))
+    }
+    fn i32(&mut self) -> Result<i32, StateError> {
+        Ok(i32::from_le_bytes(self.array()?))
     }
     fn u64(&mut self) -> Result<u64, StateError> {
         Ok(u64::from_le_bytes(self.array()?))
@@ -353,6 +366,17 @@ impl System {
         w.bytes(&self.framebuffer[..]);
         w.u8(launch_code(self.launch));
         w.u8(owner_code(self.frame_owner));
+        let physics = self.sonic_physics;
+        w.bool(physics.horizontal_initialized);
+        w.i32(physics.horizontal_velocity);
+        w.i32(physics.horizontal_position_fraction);
+        w.u8(physics.horizontal_last_emitted);
+        w.bool(physics.vertical_initialized);
+        w.i32(physics.vertical_velocity);
+        w.i32(physics.vertical_position_fraction);
+        w.u8(physics.vertical_last_emitted);
+        w.bool(self.last_paced_frame.is_some());
+        w.u64(self.last_paced_frame.unwrap_or(0));
 
         let mut out = w.0;
         let payload_len = (out.len() - HEADER_LEN) as u32;
@@ -406,6 +430,8 @@ impl System {
         self.overclock_remainder = 0;
         self.framebuffer = snap.framebuffer;
         self.display_hold = None;
+        self.sonic_physics = snap.sonic_physics;
+        self.last_paced_frame = snap.last_paced_frame;
         self.launch = snap.launch;
         self.frame_owner = snap.frame_owner;
         // The launch carry-over is not resumed.
@@ -718,6 +744,57 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
     } else {
         (LaunchState::Unknown, FrameOwner::Unknown)
     };
+    let (sonic_physics, last_paced_frame) = if version >= 7 {
+        let mut physics = crate::sonic_physics::State {
+            horizontal_initialized: r.bool("Sonic horizontal physics")?,
+            horizontal_velocity: r.i32()?,
+            horizontal_position_fraction: r.i32()?,
+            horizontal_last_emitted: r.u8()?,
+            vertical_initialized: r.bool("Sonic vertical physics")?,
+            vertical_velocity: r.i32()?,
+            vertical_position_fraction: r.i32()?,
+            vertical_last_emitted: if version >= 8 { r.u8()? } else { 0 },
+        };
+        // Version 7 had no fall-speed cap or arc ownership, so its vertical
+        // state may be unbounded; drop it and let the game own the arc.
+        if version < 8 {
+            crate::sonic_physics::release_vertical(&mut physics);
+        }
+        if !(0..256).contains(&physics.horizontal_position_fraction)
+            || !(0..256).contains(&physics.vertical_position_fraction)
+            || physics.horizontal_velocity.unsigned_abs() > 31 * 256
+            || !(-crate::sonic_physics::MAX_RISE_SPEED..=crate::sonic_physics::MAX_FALL_SPEED)
+                .contains(&physics.vertical_velocity)
+            || physics.horizontal_last_emitted & !0x9F != 0
+            || physics.vertical_last_emitted > 0x64
+            || !physics.horizontal_initialized
+                && (physics.horizontal_velocity != 0
+                    || physics.horizontal_position_fraction != 0
+                    || physics.horizontal_last_emitted != 0)
+            || !physics.vertical_initialized
+                && (physics.vertical_velocity != 0
+                    || physics.vertical_position_fraction != 0
+                    || physics.vertical_last_emitted != 0)
+        {
+            return Err(invalid("Sonic physics accumulator state is invalid"));
+        }
+        let has_paced_frame = r.bool("Sonic pacing phase")?;
+        let paced_frame = r.u64()?;
+        let last_paced_frame = if has_paced_frame {
+            if paced_frame > frame {
+                return Err(invalid("Sonic pacing phase is ahead of the current frame"));
+            }
+            Some(paced_frame)
+        } else {
+            if paced_frame != 0 {
+                return Err(invalid("empty Sonic pacing phase has a nonzero frame"));
+            }
+            None
+        };
+        (physics, last_paced_frame)
+    } else {
+        (crate::sonic_physics::State::default(), None)
+    };
     if r.pos != r.data.len() {
         return Err(invalid(format!(
             "{} unexpected bytes after the framebuffer",
@@ -746,6 +823,8 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         framebuffer,
         launch,
         frame_owner,
+        sonic_physics,
+        last_paced_frame,
     })
 }
 

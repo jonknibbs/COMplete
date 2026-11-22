@@ -6,8 +6,10 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const CODE: u16 = 0x1020;
-/// Bytes after the framebuffer in a version 6 state: launch state and owner.
+/// Launch state and owner bytes.
 const LAUNCH_LEN: usize = 2;
+/// Version 7 adds 19 bytes of physics state and 9 bytes of pacing phase.
+const FRAME_TAIL_LEN: usize = LAUNCH_LEN + 20 + 9;
 /// (vector, RAM counter incremented by its handler).
 const COUNTERS: [(u16, u16); 5] = [
     (0x1000, 0x80), // DMA
@@ -145,7 +147,7 @@ fn invalid_audio_state_is_rejected_without_mutation() {
     let before = sys.save_state();
     let mut invalid = before.clone();
     let audio_start =
-        invalid.len() - TRAILER_LEN - LAUNCH_LEN - FRAMEBUFFER_LEN - 16 - 4 - 44;
+        invalid.len() - TRAILER_LEN - FRAME_TAIL_LEN - FRAMEBUFFER_LEN - 16 - 4 - 44;
     invalid[audio_start..audio_start + 8].copy_from_slice(&u64::MAX.to_le_bytes());
     let invalid = reseal(invalid);
     assert!(matches!(
@@ -260,6 +262,105 @@ fn mid_frame_state_replays_identically() {
 }
 
 #[test]
+fn sonic_fixed_point_physics_round_trips_and_version_6_defaults_it() {
+    let mut source = fixture();
+    source.run_frame();
+    source.sonic_physics = crate::sonic_physics::State {
+        horizontal_velocity: 1234,
+        horizontal_position_fraction: 17,
+        horizontal_initialized: true,
+        horizontal_last_emitted: 5,
+        vertical_velocity: -1000,
+        vertical_position_fraction: 23,
+        vertical_initialized: true,
+        vertical_last_emitted: 0x1A,
+    };
+    source.last_paced_frame = Some(source.frame);
+    let current = source.save_state();
+
+    let mut restored = fixture();
+    restored.load_state(&current).unwrap();
+    assert_eq!(restored.sonic_physics, source.sonic_physics);
+    assert_eq!(restored.last_paced_frame, source.last_paced_frame);
+    assert_eq!(restored.save_state(), current);
+
+    let mut version_6 = current[..current.len() - TRAILER_LEN - 20 - 9].to_vec();
+    version_6[8..12].copy_from_slice(&6u32.to_le_bytes());
+    let payload_len = (version_6.len() - HEADER_LEN) as u32;
+    version_6[12..16].copy_from_slice(&payload_len.to_le_bytes());
+    version_6.extend_from_slice(&crc32(&version_6).to_le_bytes());
+
+    let mut legacy = fixture();
+    legacy.load_state(&version_6).unwrap();
+    assert_eq!(legacy.sonic_physics, crate::sonic_physics::State::default());
+    assert_eq!(legacy.last_paced_frame, None);
+    assert_eq!(legacy.frame, source.frame);
+}
+
+#[test]
+fn version_7_sonic_state_drops_unbounded_vertical_physics() {
+    let mut source = fixture();
+    source.run_frame();
+    source.sonic_physics = crate::sonic_physics::State {
+        horizontal_velocity: 1234,
+        horizontal_position_fraction: 17,
+        horizontal_initialized: true,
+        horizontal_last_emitted: 5,
+        vertical_initialized: true,
+        vertical_last_emitted: 0x64,
+        ..Default::default()
+    };
+    source.last_paced_frame = Some(source.frame);
+    let current = source.save_state();
+
+    // Version 7 has no last-emitted byte; its fall speed was uncapped.
+    let tail = current.len() - TRAILER_LEN - 9;
+    let mut version_7 = current[..tail - 9].to_vec();
+    version_7.extend_from_slice(&90_340i32.to_le_bytes());
+    version_7.extend_from_slice(&0i32.to_le_bytes());
+    version_7.extend_from_slice(&current[tail..current.len() - TRAILER_LEN]);
+    version_7[8..12].copy_from_slice(&7u32.to_le_bytes());
+    let payload_len = (version_7.len() - HEADER_LEN) as u32;
+    version_7[12..16].copy_from_slice(&payload_len.to_le_bytes());
+    version_7.extend_from_slice(&crc32(&version_7).to_le_bytes());
+
+    let mut legacy = fixture();
+    legacy.load_state(&version_7).unwrap();
+    assert_eq!(
+        legacy.sonic_physics,
+        crate::sonic_physics::State {
+            vertical_initialized: false,
+            vertical_last_emitted: 0,
+            ..source.sonic_physics
+        }
+    );
+    assert_eq!(legacy.last_paced_frame, source.last_paced_frame);
+}
+
+#[test]
+fn invalid_sonic_physics_accumulators_are_rejected_without_mutation() {
+    let mut system = fixture();
+    system.run_frame();
+    system.sonic_physics = crate::sonic_physics::State {
+        horizontal_velocity: 512,
+        horizontal_position_fraction: 12,
+        horizontal_initialized: true,
+        horizontal_last_emitted: 2,
+        ..Default::default()
+    };
+    let before = system.save_state();
+    let mut invalid_state = before.clone();
+    let horizontal_fraction = invalid_state.len() - TRAILER_LEN - FRAME_TAIL_LEN + LAUNCH_LEN + 7;
+    invalid_state[horizontal_fraction..horizontal_fraction + 4]
+        .copy_from_slice(&256i32.to_le_bytes());
+    assert!(matches!(
+        system.load_state(&reseal(invalid_state)),
+        Err(StateError::Invalid(_))
+    ));
+    assert_eq!(system.save_state(), before);
+}
+
+#[test]
 fn frame_boundary_state_replays_identically() {
     let mut a = fixture();
     for _ in 0..31 {
@@ -301,7 +402,7 @@ fn halted_state_with_pending_dma_interrupt_replays_identically() {
 
 /// Byte offset of the interrupt nesting depth in a version 6 state.
 fn irq_depth_offset(state: &[u8]) -> usize {
-    state.len() - TRAILER_LEN - LAUNCH_LEN - FRAMEBUFFER_LEN - 16 - 1
+    state.len() - TRAILER_LEN - FRAME_TAIL_LEN - FRAMEBUFFER_LEN - 16 - 1
 }
 
 /// Byte offset of the outstanding DMA transfer time in a version 6 state.
@@ -312,7 +413,7 @@ fn dma_busy_offset(state: &[u8]) -> usize {
 /// A state without its launch tracking and CRC, for comparing a current
 /// state with one restored from an older version.
 fn without_launch(state: &[u8]) -> &[u8] {
-    &state[..state.len() - TRAILER_LEN - LAUNCH_LEN]
+    &state[..state.len() - TRAILER_LEN - FRAME_TAIL_LEN]
 }
 
 /// Re-labels a current state as `version`, dropping the interrupt nesting
@@ -649,19 +750,19 @@ fn rejects_bad_files_without_touching_the_machine() {
         matches!(e, StateError::Invalid(_))
     }));
     let mut pen = good.clone();
-    let fb = pen.len() - TRAILER_LEN - LAUNCH_LEN - 1;
+    let fb = pen.len() - TRAILER_LEN - FRAME_TAIL_LEN - 1;
     pen[fb] = 9;
     cases.push(("pen", reseal(pen), |e| matches!(e, StateError::Invalid(_))));
     for at in 0..LAUNCH_LEN {
         let mut launch = good.clone();
-        let offset = launch.len() - TRAILER_LEN - LAUNCH_LEN + at;
+        let offset = launch.len() - TRAILER_LEN - FRAME_TAIL_LEN + at;
         launch[offset] = 3;
         cases.push(("launch tracking", reseal(launch), |e| {
             matches!(e, StateError::Invalid(_))
         }));
     }
     let mut frame = good.clone();
-    let frame_at = good.len() - TRAILER_LEN - LAUNCH_LEN - FRAMEBUFFER_LEN - 8;
+    let frame_at = good.len() - TRAILER_LEN - FRAME_TAIL_LEN - FRAMEBUFFER_LEN - 8;
     frame[frame_at..frame_at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
     cases.push(("frame", reseal(frame), |e| {
         matches!(e, StateError::Invalid(_))

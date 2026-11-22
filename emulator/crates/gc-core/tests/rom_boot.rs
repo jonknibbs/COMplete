@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use gc_core::bios::BiosError;
 use gc_core::crc32::crc32;
 use gc_core::presentation::{LightsOutOverlay, LightsOutScene};
-use gc_core::{Bios, StopReason, System};
+use gc_core::{Bios, Cart, StopReason, System, button};
 use gc_core::{regs, system::CPU_HZ};
 
 fn rom_dir() -> PathBuf {
@@ -157,6 +157,153 @@ fn run_bios_tap(system: &mut System, taps: &[(u64, u32, u32)], until: u64) {
 }
 
 #[test]
+fn sonic_jam_physics_prototype_paces_and_updates_gameplay() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let cart_path = rom_dir().join("Sonic Jam (1998) (71-734).tgc");
+    let cart = match Cart::load(&cart_path) {
+        Ok(cart) => cart,
+        Err(error) => panic!("failed to load {}: {error}", cart_path.display()),
+    };
+    assert_eq!(cart.original_crc, 0x8B4A_63F9);
+    let patch = gc_core::patches::find("sonic-jam/physics").unwrap();
+    let patched_cart = cart.with_patches(&[patch]).unwrap();
+    let mut system = System::new(bios.clone());
+    system.insert_cart(0, cart);
+
+    while system.frame < 3100 {
+        let frame = system.frame;
+        system.bus.input.buttons = if [2150..2160, 2450..2460, 2650..2660]
+            .iter()
+            .any(|range| range.contains(&frame))
+        {
+            button::A
+        } else {
+            0
+        };
+        if (1200..1260).contains(&frame) {
+            system.bus.input.set_stylus_pixel(30, 40);
+        } else {
+            system.bus.input.stylus = None;
+        }
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+
+    assert_eq!(
+        system.frame_owner(),
+        gc_core::presentation::FrameOwner::Cartridge
+    );
+    let baseline_state = system.save_state();
+    system.insert_cart(0, patched_cart.clone());
+    system.load_state(&baseline_state).unwrap();
+    system.set_overclock(200);
+    let start_x = u16::from_be_bytes([system.bus.ram[0xFC], system.bus.ram[0xFD]]);
+    system.bus.input.buttons = button::RIGHT;
+    let mut page = system.bus.ram[0x94];
+    let mut flips = Vec::new();
+    let mut speeds = Vec::new();
+    for _ in 0..120 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+        let next_page = system.bus.ram[0x94];
+        if next_page != page {
+            page = next_page;
+            flips.push(system.frame);
+            speeds.push(system.bus.ram[0xE1]);
+        }
+    }
+    assert!(flips.len() >= 5, "expected gameplay page flips: {flips:?}");
+    for pair in flips.windows(2) {
+        assert!(
+            pair[1] - pair[0] >= 5,
+            "page flips were closer than five vblanks: {flips:?}"
+        );
+    }
+
+    let running_x = u16::from_be_bytes([system.bus.ram[0xFC], system.bus.ram[0xFD]]);
+    assert!(running_x > start_x, "Right did not move Sonic");
+    assert!(
+        system.bus.ram[0xE1] & 0x1F >= 3,
+        "ground acceleration did not raise speed: E1={:02X}, DF={:02X}, EC={:02X}, EB={:02X}, PC={:04X}, last PC={:04X}, speeds={speeds:?}",
+        system.bus.ram[0xE1],
+        system.bus.ram[0xDF],
+        system.bus.ram[0xEC],
+        system.bus.ram[0xEB],
+        system.cpu.pc,
+        system.cpu.last_pc
+    );
+
+    let start_y = u16::from_be_bytes([system.bus.ram[0xFE], system.bus.ram[0xFF]]);
+    system.bus.input.buttons = button::RIGHT | button::A;
+    for _ in 0..20 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    assert_ne!(
+        system.bus.ram[0xEC] & 0x08,
+        0,
+        "jump input did not enter the airborne state"
+    );
+    let air_start_x = u16::from_be_bytes([system.bus.ram[0xFC], system.bus.ram[0xFD]]);
+    let air_start_speed = system.bus.ram[0xE1] & 0x1F;
+    system.bus.input.buttons = button::A;
+    for _ in 0..20 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    let jumped_y = u16::from_be_bytes([system.bus.ram[0xFE], system.bus.ram[0xFF]]);
+    let jump_delta = jumped_y.wrapping_sub(start_y) as i16;
+    assert!(
+        (-100..=-10).contains(&jump_delta),
+        "jump did not produce the expected upward displacement: {jump_delta}"
+    );
+    let air_end_x = u16::from_be_bytes([system.bus.ram[0xFC], system.bus.ram[0xFD]]);
+    let air_end_speed = system.bus.ram[0xE1] & 0x1F;
+    assert!(
+        air_end_x > air_start_x,
+        "air momentum was lost after releasing Right: {air_start_x} -> {air_end_x}"
+    );
+    assert!(
+        air_end_speed + 2 >= air_start_speed,
+        "air speed dropped after releasing Right: {air_start_speed} -> {air_end_speed}"
+    );
+
+    system.bus.input.buttons = 0;
+    for _ in 0..240 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+        if system.bus.ram[0xEC] & 0x08 == 0 {
+            break;
+        }
+    }
+    assert_eq!(
+        system.bus.ram[0xEC] & 0x08,
+        0,
+        "Sonic did not land within 240 vblanks"
+    );
+    let landed_y = u16::from_be_bytes([system.bus.ram[0xFE], system.bus.ram[0xFF]]);
+    let landing_delta = landed_y.wrapping_sub(start_y) as i16;
+    assert!(
+        (-8..=8).contains(&landing_delta),
+        "landing did not return to the original floor: delta={landing_delta}"
+    );
+    for _ in 0..10 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+
+    system.set_overclock(100);
+    let state = system.save_state();
+    let mut restored = System::new(bios);
+    restored.insert_cart(0, patched_cart);
+    restored.load_state(&state).unwrap();
+    assert_eq!(restored.save_state(), state);
+    for _ in 0..20 {
+        assert_eq!(system.run_frame(), restored.run_frame());
+        assert_eq!(system.bus.ram[0xE1], restored.bus.ram[0xE1]);
+        assert_eq!(system.bus.ram[0xE4], restored.bus.ram[0xE4]);
+        assert_eq!(system.framebuffer, restored.framebuffer);
+    }
+    assert_eq!(system.save_state(), restored.save_state());
+}
+
+#[test]
 fn bios_colour_covers_the_intro_and_every_application() {
     use gc_core::presentation::BiosColorScene as Scene;
     let Some(bios) = known_bios() else {
@@ -267,9 +414,9 @@ fn bios_colour_stops_at_cartridge_launch() {
     );
     assert_eq!(restored.save_state(), game_state);
 
-    // A version 5 state has no launch tracking: its frames stay uncoloured
-    // unless they show the exact menu or logo.
-    let payload_end = game_state.len() - 4 - 2;
+    // A version 5 state has no launch tracking or Sonic physics tail:
+    // its frames stay uncoloured unless they show the exact menu or logo.
+    let payload_end = game_state.len() - 4 - 31;
     let mut legacy = game_state[..payload_end].to_vec();
     legacy[8..12].copy_from_slice(&5u32.to_le_bytes());
     let payload_len = (payload_end - 16) as u32;
