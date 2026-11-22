@@ -70,7 +70,7 @@ time. Every command that starts a machine also accepts `--dma-timing`, which
 gives DMA transfers an estimated hardware duration (1.0 machine cycle per
 pixel) instead of completing them instantly as MAME does. Graphics-heavy games
 such as Batman and Robin then run at the speed seen on real hardware; the
-desktop enables it by default (**Speed** → **Real-hardware DMA timing**).
+desktop enables it by default (**System → Speed → Real-hardware DMA timing**).
 Interrupt requests latch until the CPU can take them, as on the SM8521;
 `--mame-irq` drops requests that arrive while interrupts are masked, as MAME
 does, which loses timer interrupts and runs some games too fast.
@@ -132,12 +132,18 @@ cargo run -p gc-desktop -- --cart "..\Roms\Lights Out (1997) (71-735).tgc"
 
 The app loads BIOS images from `GC_ROM_DIR` on startup, falls back to the
 BIOS files used last time, or lets you choose the internal and external BIOS
-files. It displays the 200×160 screen and provides keyboard/mouse controller
-input plus a debugger with register values, disassembly, stepping, reset,
-pause/run, and breakpoints. The left mouse button held over the screen drives
-the stylus.
+files through **System → BIOS**. It displays the 200×160 screen and provides
+keyboard/mouse controller input plus a debugger with register values,
+disassembly, stepping, reset, pause/run, and breakpoints. The left mouse button
+held over the screen drives the stylus.
 
-Select **Memory...** in the toolbar to open the memory visualizer in a separate
+The menus group display options under **View**; BIOS, controls, audio, and speed
+under **System**; diagnostic windows under **Tools**; and patches and cheats
+under **Cartridge**. **States** remains available alongside the
+run/pause, step, reset, and launch buttons. The **System** label shows `!` for
+an audio error and displays the CPU multiplier when it is not at stock speed.
+
+Select **Tools → Memory...** to open the memory visualizer in a separate
 window. Its **Hex** tab shows live hex/ASCII data for CPU-visible memory, RAM,
 VRAM, extended RAM, BIOS, or either inserted cartridge. Use the address field
 or **PC**, **SP**, and **Regs** to jump; the CPU view also shows the MMU bank
@@ -167,9 +173,9 @@ Keyboard game controls operate in the main window.
 
 ### Cheats
 
-The **Cheats** menu lists optional RAM-freeze cheats for the inserted
-cartridges. The emulator includes these built-in cheats, each verified only
-for the listed image:
+The **Cartridge → Cheats** menu lists optional RAM-freeze cheats for the
+inserted cartridges. The emulator includes these built-in cheats, each verified
+only for the listed image:
 
 | Id | Cartridge (CRC32) | Effect |
 |---|---|---|
@@ -183,7 +189,7 @@ each time the app opens. The CLI enables built-in cheats with
 ...), and `gc-cli cheats [CART]` lists them.
 
 To add definitions, create `cheats.txt` in the configuration directory shown
-in the **Cheats** menu (on Windows, `%APPDATA%\Game.com Emulator\cheats.txt`).
+in **Cartridge → Cheats** (on Windows, `%APPDATA%\Game.com Emulator\cheats.txt`).
 Its definitions are listed after the built-in ones and cannot reuse a built-in id.
 Add one line per byte, then choose **Reload cheats**. Lines beginning with `#`
 are comments. The format is:
@@ -195,10 +201,10 @@ example/lives|1234ABCD|8000|E123|09|Example infinite lives
 
 This example is illustrative, not a working cheat. Numeric fields are
 hexadecimal without `0x`; CRC32 must have eight digits, and size is the
-original cartridge file size. The **Cheats** menu shows each inserted cartridge's
-original CRC32 and size in hexadecimal, even if a ROM patch is enabled. A patch
-may still change whether a cheat works. IDs must be unique and contain only
-letters, digits, `-`, `_`, or `/`. Supported addresses are
+original cartridge file size. The **Cartridge → Cheats** menu shows each
+inserted cartridge's original CRC32 and size in hexadecimal, even if a ROM patch
+is enabled. A patch may still change whether a cheat works. IDs must be unique
+and contain only letters, digits, `-`, `_`, or `/`. Supported addresses are
 `0080`–`03FF` (on-chip RAM outside registers) and `E000`–`FFFF` (extended RAM).
 Use the memory visualizer's search to investigate values; do not assume an
 address works for a different cartridge version.
@@ -215,8 +221,8 @@ successfully disables all cheats; a malformed file leaves the previous
 definitions and enabled cheats intact and shows an error. Cheats can change
 saved game data or game behavior, so use them with care.
 
-Select **Graphics...** to open the graphics viewer in another window. The
-Game.com has no hardware sprite table: the viewer shows its two bitmap VRAM
+Select **Tools → Graphics...** to open the graphics viewer in another window.
+The Game.com has no hardware sprite table: the viewer shows its two bitmap VRAM
 pages, raw memory images, and the DMA transfers games use to draw graphics.
 
 - **VRAM pages** displays both 200×160 pages side by side, including the
@@ -258,11 +264,11 @@ states and do not alter emulated timing, memory, or the framebuffer.
 
 ### Speed
 
-The **Speed** menu has a CPU overclock slider from 1× to 4× in 0.25× steps,
-plus a reset to stock. Only the CPU runs faster; vblank, timers, and sound stay
-at real time, so CPU-bound games can draw more frames without speeding up
-their music. Some games may still run faster if they time themselves by main
-loop iterations.
+The **System → Speed** menu has a CPU overclock slider from 1× to 4× in
+0.25× steps, plus a reset to stock. Only the CPU runs faster; vblank, timers,
+and sound stay at real time, so CPU-bound games can draw more frames without
+speeding up their music. Some games may still run faster if they time themselves
+by main loop iterations.
 
 **Real-hardware DMA timing** (on by default) makes each graphics transfer
 take an estimated hardware time instead of finishing instantly. Without it,
@@ -272,11 +278,12 @@ saved in `desktop.txt` and are not stored in save states.
 
 ### Audio
 
-Desktop sound is enabled by default. The **Audio** menu provides **Mute**, a
-volume slider (initially 50%), and **Restart audio device**. These controls
-affect host playback only, not the Game.com's Sound button or emulated timing,
-and last for the current session. Playback requires a default device supporting
-48 kHz f32/i16/u16 output; failures and buffer overruns appear in the Audio menu.
+Desktop sound is enabled by default. The **System → Audio** menu provides
+**Mute**, a volume slider (initially 50%), and **Restart audio device**. These
+controls affect host playback only, not the Game.com's Sound button or emulated
+timing, and last for the current session. Playback requires a default device
+supporting 48 kHz f32/i16/u16 output; failures and buffer overruns appear in the
+Audio submenu.
 Pausing, stepping, resetting, changing cartridges, and loading states clear old
 playback data. Audio underruns output silence instead of repeating stale audio.
 Desktop playback uses a click-suppressed speaker signal. Entering or leaving
@@ -382,7 +389,7 @@ Default controls:
 | Reset | F2 |
 | Save/load selected state slot | F6 / F9 |
 
-Select **Controls...** in the toolbar to view or change any Game.com button.
+Select **System → Controls...** to view or change any Game.com button.
 Click its current key and press the replacement; Escape cancels. Assigning a
 key already in use swaps the two bindings. **Restore defaults** resets all
 bindings. Tab is reserved for interface navigation, and F2, F5, and F10 are

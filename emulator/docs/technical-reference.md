@@ -271,7 +271,7 @@ fast. Batman's game loop is in fact paced by a BIOS software timer counted
 down by its Timer1 handler, so with the corrected timer clock it is capped at
 about 21 updates per second whatever the DMA model.
 
-`System::set_dma_timing(true)` (CLI `--dma-timing`; desktop **Speed** →
+`System::set_dma_timing(true)` (CLI `--dma-timing`; desktop **System → Speed** →
 **Real-hardware DMA timing**, on by default) models this as bus contention.
 The pixels are still copied and the completion interrupt raised at once, but
 each transfer adds `DMA_CYCLES_PER_KILOPIXEL` (1000, i.e. 1.0 machine cycle

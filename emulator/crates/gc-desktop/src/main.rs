@@ -2511,146 +2511,173 @@ impl DesktopApp {
             self.choose_startup_cart(&path);
         }
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            ui.menu_button("View", |ui| {
-                if ui
-                    .checkbox(&mut self.settings.show_touch_grid, "Show touch grid (F3)")
-                    .on_hover_text("Overlay the 13×10 stylus grid on the game screen")
-                    .changed()
-                {
-                    self.save_settings();
-                }
-                if ui
-                    .checkbox(&mut self.settings.bios_color, "BIOS colour")
-                    .on_hover_text(
-                        "Colour verified startup-logo and main-menu scenes for the known BIOS. \
-                         Other screens keep the original LCD palette.",
-                    )
-                    .changed()
-                {
-                    self.save_settings();
-                }
-                if self.settings.bios_color {
-                    if self
-                        .system
-                        .as_ref()
-                        .is_some_and(|system| !system.bios_color_supported())
-                    {
-                        ui.colored_label(
-                            egui::Color32::YELLOW,
-                            "BIOS colour requires the known internal and external BIOS ROMs.",
-                        );
-                    } else {
-                        ui.label("Only positively identified BIOS logo/menu images are coloured.");
-                    }
-                }
-            });
             ui.horizontal_wrapped(|ui| {
-                if ui
-                    .button(if self.running {
-                        "Pause (F5)"
-                    } else {
-                        "Run (F5)"
-                    })
-                    .clicked()
-                {
-                    toggle_requested = true;
-                }
-                if ui.button("Step (F10)").clicked() {
-                    step_requested = true;
-                }
-                if ui.button("Reset (F2)").clicked() {
-                    reset_requested = true;
-                }
-                if ui.button("Controls...").clicked() {
-                    self.set_controls_open(!self.controls_open, ctx);
-                }
-                if ui
-                    .add_enabled(self.system.is_some(), egui::Button::new("Memory..."))
-                    .on_disabled_hover_text("Load a BIOS to inspect memory")
-                    .clicked()
-                {
-                    if self.memory_open {
-                        ctx.send_viewport_cmd_to(memory_viewport_id(), egui::ViewportCommand::Focus);
+                ui.menu_button("View", |ui| {
+                    if ui
+                        .checkbox(&mut self.settings.show_touch_grid, "Show touch grid (F3)")
+                        .on_hover_text("Overlay the 13×10 stylus grid on the game screen")
+                        .changed()
+                    {
+                        self.save_settings();
                     }
-                    self.memory_open = true;
-                }
-                if ui
-                    .add_enabled(self.system.is_some(), egui::Button::new("Graphics..."))
-                    .on_disabled_hover_text("Load a BIOS to inspect graphics")
-                    .clicked()
-                {
-                    self.graphics.open(ctx);
-                }
-                ui.menu_button(if self.audio_error.is_some() { "Audio (!)" } else { "Audio" }, |ui| {
-                    ui.checkbox(&mut self.audio_muted, "Mute");
-                    ui.add(egui::Slider::new(&mut self.audio_volume, 0.0..=1.0).text("Volume"));
-                    ui.label("SG2 noise is experimental (unverified feedback circuit).");
-                    if let Some(error) = &self.audio_error {
-                        ui.colored_label(egui::Color32::YELLOW, error);
+                    if ui
+                        .checkbox(&mut self.settings.bios_color, "BIOS colour")
+                        .on_hover_text(
+                            "Colour verified startup-logo and main-menu scenes for the known BIOS. \
+                             Other screens keep the original LCD palette.",
+                        )
+                        .changed()
+                    {
+                        self.save_settings();
                     }
-                    if ui.button("Restart audio device").clicked() {
-                        self.open_audio();
+                    if self.settings.bios_color {
+                        if self
+                            .system
+                            .as_ref()
+                            .is_some_and(|system| !system.bios_color_supported())
+                        {
+                            ui.colored_label(
+                                egui::Color32::YELLOW,
+                                "BIOS colour requires the known internal and external BIOS ROMs.",
+                            );
+                        } else {
+                            ui.label("Only positively identified BIOS logo/menu images are coloured.");
+                        }
                     }
                 });
-                ui.menu_button(
-                    if self.settings.overclock == OVERCLOCK_STOCK {
-                        "Speed".to_owned()
-                    } else {
-                        format!("Speed ({})", overclock_label(self.settings.overclock))
-                    },
-                    |ui| {
-                        let mut multiplier = self.settings.overclock as f32 / 100.0;
-                        if ui
-                            .add(
-                                egui::Slider::new(
-                                    &mut multiplier,
-                                    OVERCLOCK_MIN as f32 / 100.0..=OVERCLOCK_MAX as f32 / 100.0,
-                                )
-                                .step_by(0.25)
-                                .suffix("×")
-                                .text("CPU speed"),
-                            )
-                            .on_hover_text(
-                                "Runs the CPU faster while vblank, timers and sound stay at real time. \
-                                 CPU-bound games draw more frames, but games that advance once per \
-                                 frame also play faster.",
-                            )
-                            .changed()
-                        {
-                            self.set_overclock((multiplier * 100.0).round() as u32);
+                let system_label = match (
+                    self.audio_error.is_some(),
+                    self.settings.overclock != OVERCLOCK_STOCK,
+                ) {
+                    (false, false) => "System".to_owned(),
+                    (true, false) => "System (!)".to_owned(),
+                    (false, true) => {
+                        format!("System ({})", overclock_label(self.settings.overclock))
+                    }
+                    (true, true) => {
+                        format!("System (!, {})", overclock_label(self.settings.overclock))
+                    }
+                };
+                ui.menu_button(system_label, |ui| {
+                    ui.menu_button("BIOS", |ui| {
+                        if ui.button("Load BIOS…").clicked() {
+                            ui.close_menu();
+                            self.load_bios_dialog();
                         }
                         if ui
-                            .add_enabled(
-                                self.settings.overclock != OVERCLOCK_STOCK,
-                                egui::Button::new("Reset to stock speed (1×)"),
-                            )
+                            .button("GC_ROM_DIR")
+                            .on_hover_text("Load BIOS images from the GC_ROM_DIR directory")
                             .clicked()
                         {
-                            self.set_overclock(OVERCLOCK_STOCK);
                             ui.close_menu();
+                            self.load_bios_from_env();
                         }
-                        ui.separator();
-                        let mut dma_timing = self.settings.dma_timing;
-                        if ui
-                            .checkbox(&mut dma_timing, "Real-hardware DMA timing")
-                            .on_hover_text(
-                                "Gives each graphics transfer an estimated hardware duration instead \
-                                 of finishing it instantly (as MAME does). Graphics-heavy games such \
-                                 as Batman and Robin then run at their real speed. A higher CPU \
-                                 speed also shortens transfers.",
-                            )
-                            .changed()
-                        {
-                            self.set_dma_timing(dma_timing);
+                    });
+                    if ui.button("Controls...").clicked() {
+                        ui.close_menu();
+                        self.set_controls_open(!self.controls_open, ctx);
+                    }
+                    ui.separator();
+                    ui.menu_button(
+                        if self.audio_error.is_some() {
+                            "Audio (!)"
+                        } else {
+                            "Audio"
+                        },
+                        |ui| {
+                            ui.checkbox(&mut self.audio_muted, "Mute");
+                            ui.add(
+                                egui::Slider::new(&mut self.audio_volume, 0.0..=1.0).text("Volume"),
+                            );
+                            ui.label("SG2 noise is experimental (unverified feedback circuit).");
+                            if let Some(error) = &self.audio_error {
+                                ui.colored_label(egui::Color32::YELLOW, error);
+                            }
+                            if ui.button("Restart audio device").clicked() {
+                                self.open_audio();
+                            }
+                        },
+                    );
+                    ui.menu_button(
+                        if self.settings.overclock == OVERCLOCK_STOCK {
+                            "Speed".to_owned()
+                        } else {
+                            format!("Speed ({})", overclock_label(self.settings.overclock))
+                        },
+                        |ui| {
+                            let mut multiplier = self.settings.overclock as f32 / 100.0;
+                            if ui
+                                .add(
+                                    egui::Slider::new(
+                                        &mut multiplier,
+                                        OVERCLOCK_MIN as f32 / 100.0..=OVERCLOCK_MAX as f32 / 100.0,
+                                    )
+                                    .step_by(0.25)
+                                    .suffix("×")
+                                    .text("CPU speed"),
+                                )
+                                .on_hover_text(
+                                    "Runs the CPU faster while vblank, timers and sound stay at real time. \
+                                     CPU-bound games draw more frames, but games that advance once per \
+                                     frame also play faster.",
+                                )
+                                .changed()
+                            {
+                                self.set_overclock((multiplier * 100.0).round() as u32);
+                            }
+                            if ui
+                                .add_enabled(
+                                    self.settings.overclock != OVERCLOCK_STOCK,
+                                    egui::Button::new("Reset to stock speed (1×)"),
+                                )
+                                .clicked()
+                            {
+                                self.set_overclock(OVERCLOCK_STOCK);
+                                ui.close_menu();
+                            }
+                            ui.separator();
+                            let mut dma_timing = self.settings.dma_timing;
+                            if ui
+                                .checkbox(&mut dma_timing, "Real-hardware DMA timing")
+                                .on_hover_text(
+                                    "Gives each graphics transfer an estimated hardware duration instead \
+                                     of finishing it instantly (as MAME does). Graphics-heavy games such \
+                                     as Batman and Robin then run at their real speed. A higher CPU \
+                                     speed also shortens transfers.",
+                                )
+                                .changed()
+                            {
+                                self.set_dma_timing(dma_timing);
+                            }
+                        },
+                    );
+                })
+                .response
+                .on_hover_text("System settings; ! indicates an audio error");
+                ui.menu_button("Tools", |ui| {
+                    if ui
+                        .add_enabled(self.system.is_some(), egui::Button::new("Memory..."))
+                        .on_disabled_hover_text("Load a BIOS to inspect memory")
+                        .clicked()
+                    {
+                        ui.close_menu();
+                        if self.memory_open {
+                            ctx.send_viewport_cmd_to(
+                                memory_viewport_id(),
+                                egui::ViewportCommand::Focus,
+                            );
                         }
-                    },
-                );
-                if ui.button("Load BIOS…").clicked() {
-                    self.load_bios_dialog();
-                }
-                if ui.button("GC_ROM_DIR").clicked() {
-                    self.load_bios_from_env();
-                }
+                        self.memory_open = true;
+                    }
+                    if ui
+                        .add_enabled(self.system.is_some(), egui::Button::new("Graphics..."))
+                        .on_disabled_hover_text("Load a BIOS to inspect graphics")
+                        .clicked()
+                    {
+                        ui.close_menu();
+                        self.graphics.open(ctx);
+                    }
+                });
                 ui.menu_button("Cartridge", |ui| {
                     for slot in 0..2 {
                         if ui
@@ -2759,76 +2786,60 @@ impl DesktopApp {
                             }
                         }
                     });
-                });
-                ui.menu_button("Cheats", |ui| {
-                    if let Ok(path) = &self.cheats_path {
-                        ui.label(format!("Definitions: {}", path.display()));
-                    }
-                    if let Some(system) = &self.system {
-                        for (slot, cart) in system.bus.carts.iter().enumerate() {
-                            if let Some(cart) = cart {
-                                ui.label(format!(
-                                    "Slot {}: original CRC32 {:08X}, size {:X} hex",
-                                    slot + 1,
-                                    cart.original_crc,
-                                    cart.file_size
-                                ));
+                    ui.menu_button("Cheats", |ui| {
+                        if let Ok(path) = &self.cheats_path {
+                            ui.label(format!("Definitions: {}", path.display()));
+                        }
+                        if let Some(system) = &self.system {
+                            for (slot, cart) in system.bus.carts.iter().enumerate() {
+                                if let Some(cart) = cart {
+                                    ui.label(format!(
+                                        "Slot {}: original CRC32 {:08X}, size {:X} hex",
+                                        slot + 1,
+                                        cart.original_crc,
+                                        cart.file_size
+                                    ));
+                                }
                             }
                         }
-                    }
-                    ui.label("Cheats are off by default and apply only while cartridge code runs.");
-                    if let Some(error) = &self.cheats_error {
-                        ui.colored_label(egui::Color32::YELLOW, error);
-                    }
-                    if ui.button("Reload cheats").clicked() {
-                        cart_action = Some(CartAction::ReloadCheats);
-                        ui.close_menu();
-                    }
-                    ui.separator();
-                    let mut available = false;
-                    for (index, cheat) in self.cheats.iter().enumerate() {
-                        let matches_cart = self.system.as_ref().is_some_and(|system| {
-                            system.bus.carts.iter().flatten().any(|cart| {
-                                cart.original_crc == cheat.definition.cart_crc
-                                    && cart.file_size == cheat.definition.cart_size
-                            })
-                        });
-                        if !matches_cart {
-                            continue;
+                        ui.label("Cheats are off by default and apply only while cartridge code runs.");
+                        if let Some(error) = &self.cheats_error {
+                            ui.colored_label(egui::Color32::YELLOW, error);
                         }
-                        available = true;
-                        let mut enabled = cheat.enabled;
-                        if ui
-                            .checkbox(&mut enabled, &cheat.definition.name)
-                            .on_hover_text(format!(
-                                "{}\nFreeze {:04X} at {:02X}",
-                                cheat.definition.id, cheat.definition.address, cheat.definition.value
-                            ))
-                            .changed()
-                        {
-                            cart_action = Some(CartAction::SetCheat(index, enabled));
+                        if ui.button("Reload cheats").clicked() {
+                            cart_action = Some(CartAction::ReloadCheats);
+                            ui.close_menu();
                         }
-                    }
-                    if !available {
-                        ui.label("No cheats defined for the inserted cartridges");
-                    }
+                        ui.separator();
+                        let mut available = false;
+                        for (index, cheat) in self.cheats.iter().enumerate() {
+                            let matches_cart = self.system.as_ref().is_some_and(|system| {
+                                system.bus.carts.iter().flatten().any(|cart| {
+                                    cart.original_crc == cheat.definition.cart_crc
+                                        && cart.file_size == cheat.definition.cart_size
+                                })
+                            });
+                            if !matches_cart {
+                                continue;
+                            }
+                            available = true;
+                            let mut enabled = cheat.enabled;
+                            if ui
+                                .checkbox(&mut enabled, &cheat.definition.name)
+                                .on_hover_text(format!(
+                                    "{}\nFreeze {:04X} at {:02X}",
+                                    cheat.definition.id, cheat.definition.address, cheat.definition.value
+                                ))
+                                .changed()
+                            {
+                                cart_action = Some(CartAction::SetCheat(index, enabled));
+                            }
+                        }
+                        if !available {
+                            ui.label("No cheats defined for the inserted cartridges");
+                        }
+                    });
                 });
-                let cart_loaded = self
-                    .system
-                    .as_ref()
-                    .is_some_and(|system| system.bus.carts[0].is_some());
-                if ui
-                    .add_enabled(cart_loaded, egui::Button::new("Launch cart"))
-                    .on_hover_text("On the BIOS main menu, hold the Cartridge icon for one second")
-                    .on_disabled_hover_text("Insert a cartridge into slot 1 to launch it")
-                    .clicked()
-                {
-                    self.auto_launch = None;
-                    self.cartridge_tap.start();
-                    self.running = true;
-                    self.next_frame_at = Instant::now();
-                    self.status = "Selecting Cartridge on the BIOS menu".to_owned();
-                }
                 let mut states_open = false;
                 ui.menu_button(format!("States (slot {})", self.state_slot), |ui| {
                     states_open = true;
@@ -2859,6 +2870,38 @@ impl DesktopApp {
                 if !states_open {
                     self.state_preview = None;
                     self.state_preview_texture = None;
+                }
+                if ui
+                    .button(if self.running {
+                        "Pause (F5)"
+                    } else {
+                        "Run (F5)"
+                    })
+                    .clicked()
+                {
+                    toggle_requested = true;
+                }
+                if ui.button("Step (F10)").clicked() {
+                    step_requested = true;
+                }
+                if ui.button("Reset (F2)").clicked() {
+                    reset_requested = true;
+                }
+                let cart_loaded = self
+                    .system
+                    .as_ref()
+                    .is_some_and(|system| system.bus.carts[0].is_some());
+                if ui
+                    .add_enabled(cart_loaded, egui::Button::new("Launch cart"))
+                    .on_hover_text("On the BIOS main menu, hold the Cartridge icon for one second")
+                    .on_disabled_hover_text("Insert a cartridge into slot 1 to launch it")
+                    .clicked()
+                {
+                    self.auto_launch = None;
+                    self.cartridge_tap.start();
+                    self.running = true;
+                    self.next_frame_at = Instant::now();
+                    self.status = "Selecting Cartridge on the BIOS menu".to_owned();
                 }
                 ui.add(
                     egui::Label::new(
@@ -2956,7 +2999,7 @@ impl DesktopApp {
                     ui.label("Load a BIOS to start emulation.");
                 }
                 ui.separator();
-                ui.label("Choose Controls... to view or change keyboard bindings.");
+                ui.label("Choose System > Controls... to view or change keyboard bindings.");
                 ui.label("Hold the left mouse button on the screen to use the stylus.");
                 ui.label("At the BIOS menu, use Launch cart or hold the Cartridge icon.");
             });
@@ -3605,6 +3648,16 @@ mod tests {
         output: &egui::FullOutput,
         text: &str,
     ) -> egui::FullOutput {
+        click_text_at_size(ctx, app, output, text, Vec2::new(1100.0, 720.0))
+    }
+
+    fn click_text_at_size(
+        ctx: &egui::Context,
+        app: &mut DesktopApp,
+        output: &egui::FullOutput,
+        text: &str,
+        size: Vec2,
+    ) -> egui::FullOutput {
         let pos = visible_text_position(output, text)
             .unwrap_or_else(|| panic!("could not find UI text {text:?}"));
         let pointer = |pressed| egui::Event::PointerButton {
@@ -3613,12 +3666,38 @@ mod tests {
             pressed,
             modifiers: egui::Modifiers::NONE,
         };
-        let _ = ui_frame(
+        let _ = ui_frame_at_size(
             ctx,
             app,
             vec![egui::Event::PointerMoved(pos), pointer(true)],
+            size,
         );
-        ui_frame(ctx, app, vec![pointer(false)])
+        ui_frame_at_size(ctx, app, vec![pointer(false)], size)
+    }
+
+    fn hover_submenu_at_size(
+        ctx: &egui::Context,
+        app: &mut DesktopApp,
+        output: &egui::FullOutput,
+        text: &str,
+        size: Vec2,
+    ) -> egui::FullOutput {
+        let pos = visible_text_position(output, text)
+            .unwrap_or_else(|| panic!("could not find submenu {text:?}"));
+        let _ = ui_frame_at_size(ctx, app, vec![egui::Event::PointerMoved(pos)], size);
+        ui_frame_at_size(ctx, app, vec![], size)
+    }
+
+    fn click_menu_item(
+        ctx: &egui::Context,
+        app: &mut DesktopApp,
+        output: &egui::FullOutput,
+        menu: &str,
+        item: &str,
+    ) -> egui::FullOutput {
+        let _ = click_text(ctx, app, output, menu);
+        let output = ui_frame(ctx, app, vec![]);
+        click_text(ctx, app, &output, item)
     }
 
     fn buttons(app: &DesktopApp) -> u16 {
@@ -3657,20 +3736,23 @@ mod tests {
         ];
         let system = app.system.as_mut().unwrap();
         system.insert_cart(0, cart);
+        system.insert_cart(1, Cart::from_bytes(&[1; 0x8000]).unwrap());
         system.cpu.pc = 0x2000;
         system.bus.banks[0].source = BankSource::Cart(0);
 
         let ctx = egui::Context::default();
-        let output = ui_frame(&ctx, &mut app, Vec::new());
-        click_text(&ctx, &mut app, &output, "Cheats");
-        let output = ui_frame(&ctx, &mut app, Vec::new());
+        let size = Vec2::new(800.0, 400.0);
+        let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+        click_text_at_size(&ctx, &mut app, &output, "Cartridge", size);
+        let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+        let output = hover_submenu_at_size(&ctx, &mut app, &output, "Cheats", size);
         assert!(visible_text_position(&output, "Other game").is_none());
-        click_text(&ctx, &mut app, &output, "Test lives");
+        click_text_at_size(&ctx, &mut app, &output, "Test lives", size);
         assert!(app.cheats[0].enabled);
         app.system.as_mut().unwrap().step();
         assert_eq!(app.system.as_ref().unwrap().bus.ext_ram[0x123], 9);
-        let output = ui_frame(&ctx, &mut app, Vec::new());
-        click_text(&ctx, &mut app, &output, "Test lives");
+        let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+        click_text_at_size(&ctx, &mut app, &output, "Test lives", size);
         assert!(!app.cheats[0].enabled);
     }
 
@@ -3887,7 +3969,7 @@ mod tests {
         });
 
         let output = ui_frame(&ctx, &mut app, vec![]);
-        let output = click_text(&ctx, &mut app, &output, "Memory...");
+        let output = click_menu_item(&ctx, &mut app, &output, "Tools", "Memory...");
         assert!(app.memory_open);
         assert!(visible_text_position(&output, "ADDRESS").is_none());
         assert!(visible_text_position(child_outputs.borrow().last().unwrap(), "ADDRESS").is_some());
@@ -3912,7 +3994,7 @@ mod tests {
         ui_frame(&ctx, &mut app, vec![]);
         assert_eq!(child_outputs.borrow().len(), calls_after_close);
 
-        click_text(&ctx, &mut app, &output, "Memory...");
+        click_menu_item(&ctx, &mut app, &output, "Tools", "Memory...");
         assert!(app.memory_open);
         assert!(child_outputs.borrow().len() > calls_after_close);
         assert_eq!(app.memory_start, 0x30);
@@ -3978,7 +4060,7 @@ mod tests {
         });
 
         let output = ui_frame(&ctx, &mut app, vec![]);
-        click_text(&ctx, &mut app, &output, "Graphics...");
+        click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics...");
         assert!(app.system.as_ref().unwrap().bus.graphics_trace().is_some());
         assert_eq!(app.system.as_ref().unwrap().save_state(), before);
         assert!(
@@ -3996,7 +4078,7 @@ mod tests {
         let calls_after_close = child_outputs.borrow().len();
         let output = ui_frame(&ctx, &mut app, vec![]);
         assert_eq!(child_outputs.borrow().len(), calls_after_close);
-        click_text(&ctx, &mut app, &output, "Graphics...");
+        click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics...");
         assert!(app.system.as_ref().unwrap().bus.graphics_trace().is_some());
         assert_eq!(app.system.as_ref().unwrap().save_state(), before);
     }
@@ -4009,7 +4091,7 @@ mod tests {
         let before = app.system.as_ref().unwrap().save_state();
 
         let output = ui_frame(&ctx, &mut app, vec![]);
-        click_text(&ctx, &mut app, &output, "Graphics...");
+        click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics...");
         let output = ui_frame(&ctx, &mut app, vec![]);
         click_text(&ctx, &mut app, &output, "Graphics browser");
         let output = ui_frame(&ctx, &mut app, vec![]);
@@ -4072,7 +4154,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut app = test_app(test_directory("graphics-blits").join("settings"));
         let output = ui_frame(&ctx, &mut app, vec![]);
-        click_text(&ctx, &mut app, &output, "Graphics...");
+        click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics...");
         let system = app.system.as_mut().unwrap();
         system.bus.vram[0] = 0x1B;
         for (reg, value) in [
@@ -4962,28 +5044,294 @@ mod tests {
     fn toolbar_wraps_without_hiding_controls_on_a_small_display() {
         let directory = test_directory("small-toolbar");
         let mut app = test_app(directory.join("controls.txt"));
+        app.settings.overclock = OVERCLOCK_MAX;
+        app.audio_error = Some("Test audio failure".to_owned());
         let ctx = egui::Context::default();
         let output = ui_frame_at_size(&ctx, &mut app, vec![], Vec2::new(800.0, 400.0));
         let fps_text = format!("Emu {:5.1} FPS ({:3.0}%)  UI {:5.1} FPS", 0.0, 0.0, 0.0);
+        let fps_rect = output
+            .shapes
+            .iter()
+            .find_map(|shape| text_rect(&shape.shape, &fps_text))
+            .unwrap();
+        assert!(fps_rect.right() <= 800.0);
         for text in [
+            "View",
+            "System (!, 4×)",
+            "Tools",
+            "Cartridge",
+            "States (slot 1)",
             "Run (F5)",
             "Step (F10)",
             "Reset (F2)",
-            "Controls...",
-            "Memory...",
-            "Graphics...",
-            "Load BIOS…",
-            "GC_ROM_DIR",
-            "Cartridge",
             "Launch cart",
-            "States (slot 1)",
             &fps_text,
         ] {
             assert!(
                 visible_text_position(&output, text).is_some(),
                 "{text:?} should remain visible"
             );
+            if text != fps_text {
+                let rect = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| text_rect(&shape.shape, text))
+                    .unwrap();
+                assert!(rect.right() <= 800.0, "{text:?} is outside the window");
+                assert!(
+                    !rect.expand(2.0).intersects(fps_rect),
+                    "{text:?} overlaps FPS"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn system_menu_groups_settings_and_keeps_status_indicators_visible() {
+        let directory = test_directory("system-menu");
+        let path = directory.join("controls.txt");
+        let mut app = test_app(path.clone());
+        app.set_overclock(150);
+        let ctx = egui::Context::default();
+        let size = Vec2::new(1100.0, 720.0);
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, "System (1.5×)").is_some());
+        app.audio_error = Some("Test audio failure".to_owned());
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, "System (!, 1.5×)").is_some());
+        for text in [
+            "BIOS",
+            "Controls...",
+            "Audio (!)",
+            "Speed (1.5×)",
+            "Load BIOS…",
+            "GC_ROM_DIR",
+        ] {
+            assert!(
+                visible_text_position(&output, text).is_none(),
+                "{text:?} should be grouped in the System menu"
+            );
+        }
+
+        click_text(&ctx, &mut app, &output, "System (!, 1.5×)");
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        for text in ["BIOS", "Controls...", "Audio (!)", "Speed (1.5×)"] {
+            assert!(
+                visible_text_position(&output, text).is_some(),
+                "{text:?} should be visible in the System menu"
+            );
+        }
+        let output = hover_submenu_at_size(&ctx, &mut app, &output, "BIOS", size);
+        assert!(visible_text_position(&output, "Load BIOS…").is_some());
+        assert!(visible_text_position(&output, "GC_ROM_DIR").is_some());
+
+        let output = hover_submenu_at_size(&ctx, &mut app, &output, "Audio (!)", size);
+        assert!(visible_text_position(&output, "Test audio failure").is_some());
+        assert!(visible_text_position(&output, "Restart audio device").is_some());
+        click_text(&ctx, &mut app, &output, "Mute");
+        assert!(app.audio_muted);
+
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        let output = hover_submenu_at_size(&ctx, &mut app, &output, "Speed (1.5×)", size);
+        assert!(visible_text_position(&output, "CPU speed").is_some());
+        click_text(&ctx, &mut app, &output, "Real-hardware DMA timing");
+        assert!(!app.system.as_ref().unwrap().dma_timing());
+        assert!(
+            !DesktopSettings::load(&path.with_file_name(settings::FILE_NAME))
+                .unwrap()
+                .dma_timing
+        );
+
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        let reset_rect = output
+            .shapes
+            .iter()
+            .find_map(|shape| text_rect(&shape.shape, "Reset to stock speed (1×)"))
+            .unwrap();
+        let slider_y = visible_text_position(&output, "CPU speed").unwrap().y;
+        let slider_width = ctx.style().spacing.slider_width;
+        let start = egui::pos2(reset_rect.left() + slider_width / 6.0, slider_y);
+        let end = egui::pos2(reset_rect.left() + slider_width * 0.75, slider_y);
+        let pointer = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        ui_frame(
+            &ctx,
+            &mut app,
+            vec![egui::Event::PointerMoved(start), pointer(start, true)],
+        );
+        ui_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(end)]);
+        ui_frame(&ctx, &mut app, vec![pointer(end, false)]);
+        assert!(app.settings.overclock > 150);
+        assert_eq!(
+            app.system.as_ref().unwrap().overclock(),
+            app.settings.overclock
+        );
+        assert_eq!(
+            DesktopSettings::load(&path.with_file_name(settings::FILE_NAME))
+                .unwrap()
+                .overclock,
+            app.settings.overclock
+        );
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(
+            visible_text_position(
+                &output,
+                &format!("System (!, {})", overclock_label(app.settings.overclock))
+            )
+            .is_some()
+        );
+        assert!(
+            visible_text_position(&output, "Real-hardware DMA timing").is_some(),
+            "changing the speed indicator must not close the submenu"
+        );
+        click_text(&ctx, &mut app, &output, "Reset to stock speed (1×)");
+        assert_eq!(app.system.as_ref().unwrap().overclock(), OVERCLOCK_STOCK);
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, "System (!)").is_some());
+        app.audio_error = None;
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, "System").is_some());
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn bios_submenu_loads_from_environment_or_reports_the_error() {
+        let directory = test_directory("bios-menu");
+        let mut app = test_app(directory.join("controls.txt"));
+        let expected = match load_bios_from_env() {
+            Ok(_) => "BIOS loaded; machine reset".to_owned(),
+            Err(error) => error,
+        };
+        let ctx = egui::Context::default();
+        let size = Vec2::new(1100.0, 720.0);
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        click_text(&ctx, &mut app, &output, "System");
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        let output = hover_submenu_at_size(&ctx, &mut app, &output, "BIOS", size);
+        click_text(&ctx, &mut app, &output, "GC_ROM_DIR");
+        assert_eq!(app.status, expected);
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, "Load BIOS…").is_none());
+        if directory.exists() {
+            fs::remove_dir_all(directory).unwrap();
+        }
+    }
+
+    #[test]
+    fn toolbar_quick_actions_still_control_emulation() {
+        let mut app = test_app(test_directory("toolbar-actions").join("controls.txt"));
+        let ctx = egui::Context::default();
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        click_text(&ctx, &mut app, &output, "Run (F5)");
+        assert!(app.running);
+
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        click_text(&ctx, &mut app, &output, "Pause (F5)");
+        assert!(!app.running);
+        let cycles = app.system.as_ref().unwrap().cycles;
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        click_text(&ctx, &mut app, &output, "Step (F10)");
+        assert!(app.system.as_ref().unwrap().cycles > cycles);
+
+        app.system.as_mut().unwrap().cpu.pc = 0x4321;
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        click_text(&ctx, &mut app, &output, "Reset (F2)");
+        assert_eq!(app.system.as_ref().unwrap().cpu.pc, gc_core::cpu::RESET_PC);
+    }
+
+    #[test]
+    fn nested_menus_remain_usable_on_a_small_display() {
+        let directory = test_directory("small-menus");
+        let mut app = test_app(directory.join("controls.txt"));
+        let ctx = egui::Context::default();
+        let size = Vec2::new(800.0, 400.0);
+        let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+        click_text_at_size(&ctx, &mut app, &output, "System", size);
+        let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+        let output = hover_submenu_at_size(&ctx, &mut app, &output, "BIOS", size);
+        assert!(visible_text_position(&output, "Load BIOS…").is_some());
+        assert!(visible_text_position(&output, "GC_ROM_DIR").is_some());
+        let output = hover_submenu_at_size(&ctx, &mut app, &output, "Speed", size);
+        assert!(visible_text_position(&output, "Real-hardware DMA timing").is_some());
+        click_text_at_size(&ctx, &mut app, &output, "Real-hardware DMA timing", size);
+        assert!(!app.system.as_ref().unwrap().dma_timing());
+
+        let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+        click_text_at_size(&ctx, &mut app, &output, "Cartridge", size);
+        let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+        let output = hover_submenu_at_size(&ctx, &mut app, &output, "Recent cartridges", size);
+        assert!(visible_text_position(&output, "No recent cartridges").is_some());
+        let output = hover_submenu_at_size(&ctx, &mut app, &output, "Patches", size);
+        assert!(visible_text_position(&output, "No patches for the inserted cartridges").is_some());
+        let output = hover_submenu_at_size(&ctx, &mut app, &output, "Cheats", size);
+        assert!(visible_text_position(&output, "Reload cheats").is_some());
+        click_text_at_size(&ctx, &mut app, &output, "Reload cheats", size);
+        assert_eq!(app.status, "Cheats reloaded; all cheats are disabled");
+
+        let (cart, crc) = write_cart(&directory, "recent.tgc", b"RECENT   ", 0x11);
+        app.insert_cart_file(0, &cart).unwrap();
+        app.eject_cart(0);
+        let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+        click_text_at_size(&ctx, &mut app, &output, "Cartridge", size);
+        let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+        let output = hover_submenu_at_size(&ctx, &mut app, &output, "Recent cartridges", size);
+        click_text_at_size(&ctx, &mut app, &output, "recent.tgc", size);
+        assert_eq!(slot_crc(&app, 0), Some(crc));
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn cartridge_patch_submenu_still_applies_and_saves_choices() {
+        let directory = test_directory("patch-menu");
+        let path = directory.join("controls.txt");
+        let mut app = test_app(path.clone());
+        let patch = gc_core::patches::find("lights-out/no-flicker").unwrap();
+        let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
+        cart.original_crc = patch.cart_crc;
+        app.system.as_mut().unwrap().insert_cart(0, cart);
+        let ctx = egui::Context::default();
+        let size = Vec2::new(800.0, 400.0);
+
+        let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+        click_text_at_size(&ctx, &mut app, &output, "Cartridge", size);
+        let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+        let output = hover_submenu_at_size(&ctx, &mut app, &output, "Patches", size);
+        click_text_at_size(&ctx, &mut app, &output, patch.name, size);
+        assert!(app.settings.patch_enabled(patch));
+        assert!(
+            app.system.as_ref().unwrap().bus.carts[0]
+                .as_ref()
+                .unwrap()
+                .has_patch(patch.id)
+        );
+        assert!(
+            DesktopSettings::load(&path.with_file_name(settings::FILE_NAME))
+                .unwrap()
+                .patch_enabled(patch)
+        );
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn tools_menu_requires_a_loaded_bios() {
+        let mut app = test_app(test_directory("tools-without-bios").join("controls.txt"));
+        app.system = None;
+        let ctx = egui::Context::default();
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        let output = click_menu_item(&ctx, &mut app, &output, "Tools", "Memory...");
+        assert!(!app.memory_open);
+        click_text(&ctx, &mut app, &output, "Graphics...");
+        app.system = Some(System::new(zero_bios()));
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(app.system.as_ref().unwrap().bus.graphics_trace().is_none());
+        assert!(visible_text_position(&output, "Graphics Viewer").is_none());
     }
 
     #[test]
@@ -5214,7 +5562,7 @@ mod tests {
         );
         assert_eq!(buttons(&app), button::A | button::UP);
 
-        let _ = click_text(&ctx, &mut app, &output, "Controls...");
+        let _ = click_menu_item(&ctx, &mut app, &output, "System", "Controls...");
         assert!(app.controls_open);
         assert_eq!(buttons(&app), 0);
         let output = ui_frame(
@@ -5260,7 +5608,7 @@ mod tests {
         let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, false)]);
         let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, true)]);
         assert_eq!(buttons(&app), button::A);
-        let output = click_text(&ctx, &mut app, &output, "Controls...");
+        let output = click_menu_item(&ctx, &mut app, &output, "System", "Controls...");
         let output = click_text(&ctx, &mut app, &output, "Restore defaults");
         assert_eq!(app.bindings, KeyBindings::default());
         assert_eq!(KeyBindings::load(&path).unwrap(), KeyBindings::default());

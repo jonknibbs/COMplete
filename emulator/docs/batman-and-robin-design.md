@@ -422,7 +422,7 @@ The difference was first attributed to DMA time. The blit wrapper at kernel `34A
 interrupt enables, enables only the DMA interrupt, starts the transfer and
 halts until the DMA interrupt, so the CPU waits for every blit. The emulator,
 like MAME, completed each blit instantly. With `System::set_dma_timing` (CLI
-`--dma-timing`, desktop **Speed** → **Real-hardware DMA timing**) each
+`--dma-timing`, desktop **System → Speed → Real-hardware DMA timing**) each
 transfer costs 1.0 machine cycle per pixel, charged as bus contention that
 slows main-level code after the blit (interrupt handlers run at full speed;
 see "Hero-select power-off"). Most of the difference turned out to be the
@@ -544,7 +544,7 @@ the first enemy: `02C0` fell from `11` to `00` over about 800 frames, then
 `02C1` went from `03` to `02`.
 
 The built-in cheat `batman-and-robin/no-damage` holds `02C0` at `14`
-(desktop **Cheats** menu, or CLI `--cheat batman-and-robin/no-damage`). A
+(desktop **Cartridge → Cheats** menu, or CLI `--cheat batman-and-robin/no-damage`). A
 5,000-frame scripted run from that state (Right, B and A every 100 frames)
 lost a life without the cheat and ended with full health and three lives
 with it, in a later rooftop scene. Damage
