@@ -77,6 +77,7 @@ pub(crate) struct DesktopSettings {
     pub auto_launch: bool,
     pub show_touch_grid: bool,
     pub bios_color: bool,
+    pub disable_auto_power_off: bool,
     /// Patch ids switched away from their built-in default. Ids of patches
     /// this build does not know are kept so newer settings survive.
     pub patches: BTreeMap<String, bool>,
@@ -98,6 +99,7 @@ impl Default for DesktopSettings {
             auto_launch: false,
             show_touch_grid: false,
             bios_color: false,
+            disable_auto_power_off: false,
             patches: BTreeMap::new(),
             overclock: OVERCLOCK_STOCK,
             dma_timing: true,
@@ -185,6 +187,7 @@ impl DesktopSettings {
                 "auto_launch" => settings.auto_launch = flag(value)?,
                 "show_touch_grid" => settings.show_touch_grid = flag(value)?,
                 "bios_color" => settings.bios_color = flag(value)?,
+                "disable_auto_power_off" => settings.disable_auto_power_off = flag(value)?,
                 "dma_timing" => settings.dma_timing = flag(value)?,
                 "patch" => {
                     let (id, on) = value
@@ -240,6 +243,9 @@ impl DesktopSettings {
         out.push_str(&format!("show_touch_grid={}\n", self.show_touch_grid));
         if self.bios_color {
             out.push_str("bios_color=true\n");
+        }
+        if self.disable_auto_power_off {
+            out.push_str("disable_auto_power_off=true\n");
         }
         out.push_str(&format!("dma_timing={}\n", self.dma_timing));
         if self.overclock != OVERCLOCK_STOCK {
@@ -371,6 +377,7 @@ mod tests {
             auto_launch: true,
             show_touch_grid: true,
             bios_color: true,
+            disable_auto_power_off: true,
             patches: BTreeMap::from([
                 ("lights-out/no-flicker".to_owned(), true),
                 ("future/patch".to_owned(), false),
@@ -423,6 +430,11 @@ mod tests {
                 .show_touch_grid
         );
         assert!(!DesktopSettings::parse("version=1\n").unwrap().bios_color);
+        assert!(
+            !DesktopSettings::parse("version=1\n")
+                .unwrap()
+                .disable_auto_power_off
+        );
         assert!(DesktopSettings::parse("version=1\n").unwrap().dma_timing);
         assert_eq!(DesktopSettings::parse("version=1\n").unwrap().cart2, None);
         for (contents, error) in [
@@ -444,6 +456,7 @@ mod tests {
             ("version=1\noverclock=2x\n", "percentage from 100 to 400"),
             ("version=1\ndma_timing=on\n", "true or false"),
             ("version=1\nbios_color=on\n", "true or false"),
+            ("version=1\ndisable_auto_power_off=on\n", "true or false"),
         ] {
             let result = DesktopSettings::parse(contents).unwrap_err();
             assert!(result.contains(error), "{contents:?}: {result}");

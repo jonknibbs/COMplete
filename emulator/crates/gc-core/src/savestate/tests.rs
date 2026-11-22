@@ -867,18 +867,27 @@ fn stock_overclock_is_bit_identical() {
 }
 
 #[test]
-fn overclock_is_clamped_and_kept_across_power_on_and_loads() {
+fn host_settings_are_kept_across_power_on_and_loads() {
     let mut sys = fixture();
     sys.set_overclock(1000);
     assert_eq!(sys.overclock(), crate::system::OVERCLOCK_MAX);
     sys.set_overclock(50);
     assert_eq!(sys.overclock(), crate::system::OVERCLOCK_MIN);
+    assert!(!sys.auto_power_off_disable_supported());
+    sys.set_auto_power_off_disabled(true);
+    sys.bus.ram[0x012F] = 0;
+    sys.step();
+    assert_eq!(sys.bus.ram[0x012F], 0);
     sys.run_frame();
     let state = sys.save_state();
     sys.set_overclock(175);
+    sys.set_auto_power_off_disabled(false);
     sys.load_state(&state).unwrap();
     assert_eq!(sys.overclock(), 175);
+    assert!(!sys.auto_power_off_disabled());
+    sys.set_auto_power_off_disabled(true);
     sys.power_on();
     sys.reset();
     assert_eq!(sys.overclock(), 175);
+    assert!(sys.auto_power_off_disabled());
 }

@@ -125,6 +125,25 @@ fn known_bios_reaches_the_main_menu() {
     assert!(restored.bus.graphics_trace().unwrap().completed().is_some());
 }
 
+#[test]
+fn disabling_bios_auto_power_off_keeps_the_console_awake() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let mut system = System::new(bios);
+    assert!(system.auto_power_off_disable_supported());
+    system.set_auto_power_off_disabled(true);
+
+    for _ in 0..12_000 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+
+    assert!(
+        system.framebuffer.iter().any(|&pen| pen != 0),
+        "the BIOS turned off despite auto power-off being disabled"
+    );
+}
+
 /// Holds each `(start, x, y)` tap for 30 frames while running until `until`.
 fn run_bios_tap(system: &mut System, taps: &[(u64, u32, u32)], until: u64) {
     while system.frame < until {
@@ -482,6 +501,57 @@ fn run_lights_out(
         }
     }
     (system, crcs)
+}
+
+#[test]
+fn lights_out_auto_power_off_can_be_disabled_during_gameplay() {
+    let Some((bios, cart)) = lights_out() else {
+        return;
+    };
+    let (mut system, _) = run_lights_out(&bios, cart, 2620, 0..0);
+    system.bus.input.stylus = None;
+    assert!(!system.auto_power_off_disabled());
+    assert_eq!(
+        system.frame_owner(),
+        gc_core::presentation::FrameOwner::Cartridge
+    );
+    let board = gc_core::presentation::lights_out_color_scene(&system.framebuffer, bios.info());
+    assert!(matches!(
+        board,
+        Some(LightsOutScene::Board {
+            overlay: LightsOutOverlay::None,
+            ..
+        })
+    ));
+    let state = system.save_state();
+    let end = system.frame + 12_000;
+    system.set_auto_power_off_disabled(true);
+    while system.frame < end {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    assert_ne!(system.bus.reg(regs::LCDC) & 0x80, 0);
+    assert_eq!(
+        gc_core::presentation::lights_out_color_scene(&system.framebuffer, bios.info()),
+        board,
+        "Lights Out should remain on its active board after inactivity"
+    );
+
+    let tap = system.frame;
+    run_bios_tap(&mut system, &[(tap, 18, 18)], tap + 90);
+    let after_tap = gc_core::presentation::lights_out_color_scene(&system.framebuffer, bios.info());
+    assert!(matches!(after_tap, Some(LightsOutScene::Board { .. })));
+    assert_ne!(after_tap, board, "the board should still respond to touch");
+
+    system.set_auto_power_off_disabled(false);
+    system.load_state(&state).unwrap();
+    while system.frame < end {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    assert_eq!(system.bus.reg(regs::LCDC) & 0x80, 0);
+    assert!(
+        system.framebuffer.iter().all(|&pen| pen == 0),
+        "normal inactivity power-off should remain enabled by default"
+    );
 }
 
 fn run_lights_out_with_snapshots(

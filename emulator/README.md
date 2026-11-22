@@ -276,6 +276,14 @@ graphics-heavy games such as Batman and Robin run about twice as fast as on a
 real console. A higher CPU speed also shortens transfers. Both settings are
 saved in `desktop.txt` and are not stored in save states.
 
+The **System → Disable BIOS auto power-off** option keeps the known BIOS from
+turning the emulated console off after inactivity, both in the BIOS menu and
+in games that use its inactivity timer (including Lights Out). It does not
+disable normal CPU halts or Windows sleep. It is off by default and
+requires the known internal and external BIOS ROMs; other BIOS versions are
+left unchanged. If the console is already off, press **Power** to wake it.
+This setting is saved in `desktop.txt`, not in save states.
+
 ### Audio
 
 Desktop sound is enabled by default. The **System → Audio** menu provides

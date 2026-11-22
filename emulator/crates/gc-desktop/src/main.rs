@@ -727,6 +727,7 @@ impl DesktopApp {
         if let Some(system) = &mut system {
             system.set_overclock(settings.overclock);
             system.set_dma_timing(settings.dma_timing);
+            system.set_auto_power_off_disabled(settings.disable_auto_power_off);
         }
         Self {
             audio: None,
@@ -993,6 +994,7 @@ impl DesktopApp {
         let mut system = System::new(bios);
         system.set_overclock(self.settings.overclock);
         system.set_dma_timing(self.settings.dma_timing);
+        system.set_auto_power_off_disabled(self.settings.disable_auto_power_off);
         let cheats = self
             .cheats
             .iter()
@@ -1262,6 +1264,20 @@ impl DesktopApp {
             self.save_settings();
         }
         self.status = format!("DMA timing {}", if enabled { "on" } else { "off" });
+    }
+
+    fn set_auto_power_off_disabled(&mut self, disabled: bool) {
+        if let Some(system) = &mut self.system {
+            system.set_auto_power_off_disabled(disabled);
+        }
+        if self.settings.disable_auto_power_off != disabled {
+            self.settings.disable_auto_power_off = disabled;
+            self.save_settings();
+        }
+        self.status = format!(
+            "BIOS auto power-off {}",
+            if disabled { "disabled" } else { "enabled" }
+        );
     }
 
     fn load_bios_dialog(&mut self) {
@@ -2576,6 +2592,31 @@ impl DesktopApp {
                     if ui.button("Controls...").clicked() {
                         ui.close_menu();
                         self.set_controls_open(!self.controls_open, ctx);
+                    }
+                    let mut disable_auto_power_off = self.settings.disable_auto_power_off;
+                    if ui
+                        .checkbox(
+                            &mut disable_auto_power_off,
+                            "Disable BIOS auto power-off",
+                        )
+                        .on_hover_text(
+                            "Prevents the verified BIOS from powering off after inactivity. \
+                             If the console is already off, press Power to wake it.",
+                        )
+                        .changed()
+                    {
+                        self.set_auto_power_off_disabled(disable_auto_power_off);
+                    }
+                    if self.settings.disable_auto_power_off
+                        && self
+                            .system
+                            .as_ref()
+                            .is_some_and(|system| !system.auto_power_off_disable_supported())
+                    {
+                        ui.colored_label(
+                            egui::Color32::YELLOW,
+                            "This setting requires the known internal and external BIOS ROMs.",
+                        );
                     }
                     ui.separator();
                     ui.menu_button(
@@ -4421,11 +4462,75 @@ mod tests {
     }
 
     #[test]
+    fn auto_power_off_setting_applies_and_persists_across_bios_loads() {
+        let directory = test_directory("auto-power-off");
+        let path = directory.join("controls.txt");
+        let mut app = test_app(path.clone());
+        assert!(!app.system.as_ref().unwrap().auto_power_off_disabled());
+
+        app.set_auto_power_off_disabled(true);
+        assert!(app.system.as_ref().unwrap().auto_power_off_disabled());
+        assert_eq!(app.status, "BIOS auto power-off disabled");
+        let settings_path = path.with_file_name(settings::FILE_NAME);
+        assert!(
+            DesktopSettings::load(&settings_path)
+                .unwrap()
+                .disable_auto_power_off
+        );
+
+        app.install_bios(zero_bios(), None, "BIOS reloaded");
+        assert!(app.system.as_ref().unwrap().auto_power_off_disabled());
+        let reopened = test_app(path.clone());
+        assert!(reopened.system.as_ref().unwrap().auto_power_off_disabled());
+
+        app.set_auto_power_off_disabled(false);
+        assert!(!app.system.as_ref().unwrap().auto_power_off_disabled());
+        assert!(
+            !DesktopSettings::load(&settings_path)
+                .unwrap()
+                .disable_auto_power_off
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn overclock_labels_are_compact() {
         assert_eq!(overclock_label(100), "1×");
         assert_eq!(overclock_label(150), "1.5×");
         assert_eq!(overclock_label(175), "1.75×");
         assert_eq!(overclock_label(400), "4×");
+    }
+
+    #[test]
+    fn auto_power_off_option_is_available_in_the_system_menu() {
+        let directory = test_directory("auto-power-off-menu");
+        let path = directory.join("controls.txt");
+        let mut app = test_app(path.clone());
+        let ctx = egui::Context::default();
+
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        click_text(&ctx, &mut app, &output, "System");
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, "Disable BIOS auto power-off").is_some());
+        click_text(&ctx, &mut app, &output, "Disable BIOS auto power-off");
+
+        assert!(app.settings.disable_auto_power_off);
+        assert!(app.system.as_ref().unwrap().auto_power_off_disabled());
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(
+            visible_text_position(
+                &output,
+                "This setting requires the known internal and external BIOS ROMs."
+            )
+            .is_some()
+        );
+        assert!(
+            DesktopSettings::load(&path.with_file_name(settings::FILE_NAME))
+                .unwrap()
+                .disable_auto_power_off
+        );
+
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

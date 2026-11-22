@@ -4,8 +4,9 @@
 //! current emulated input, cycle/frame counters and the last completed
 //! framebuffer. It never contains BIOS or cartridge ROM bytes; instead it
 //! records their identity, and loading requires the same images in the same
-//! slots. Debugger settings (breakpoints, write watches) and the CPU
-//! overclock are not part of a state and are kept by [`System::load_state`].
+//! slots. Debugger settings (breakpoints, write watches), the CPU overclock,
+//! DMA timing, and BIOS auto-power-off setting are not part of a state and
+//! are kept by [`System::load_state`].
 //!
 //! File layout (little-endian):
 //!

@@ -29,6 +29,10 @@ pub const OVERCLOCK_MAX: u32 = 400;
 pub const DMA_CYCLES_PER_KILOPIXEL: u32 = 1000;
 pub const SCREEN_WIDTH: usize = 200;
 pub const SCREEN_HEIGHT: usize = 160;
+// This inactivity countdown is specific to the verified BIOS pair.
+const BIOS_AUTO_POWER_OFF_COUNTER: usize = 0x012F;
+const BIOS_AUTO_POWER_OFF_RESET: u8 = 0x5A;
+const BIOS_AUTO_POWER_OFF_COUNTER_READ: u32 = 0x0B234;
 
 /// MAME palette pens: 0 = black .. 4 = white (RGB).
 pub const PENS: [[u8; 3]; 5] = [
@@ -110,6 +114,9 @@ pub struct System {
     pub(crate) overclock_remainder: u32,
     /// Whether DMA transfers take time; a host setting, not machine state.
     dma_timing: bool,
+    /// Prevents the known BIOS's inactivity shutdown; not machine state.
+    auto_power_off_disabled: bool,
+    auto_power_off_disable_supported: bool,
     /// Whether the BIOS has handed control to a cartridge since reset. Display
     /// only: it decides which frames BIOS colour may touch.
     pub(crate) launch: LaunchState,
@@ -132,6 +139,8 @@ pub(crate) enum LaunchState {
 
 impl System {
     pub fn new(bios: Bios) -> Self {
+        let auto_power_off_disable_supported =
+            crate::presentation::bios_color_supported(bios.info());
         let mut s = System {
             cpu: Cpu::new(),
             bus: GameComBus::new(bios),
@@ -146,6 +155,8 @@ impl System {
             overclock: OVERCLOCK_STOCK,
             overclock_remainder: 0,
             dma_timing: false,
+            auto_power_off_disabled: false,
+            auto_power_off_disable_supported,
             launch: LaunchState::Bios,
             frame_owner: FrameOwner::Bios,
             frames_since_launch: 0,
@@ -224,6 +235,22 @@ impl System {
     /// Whether DMA transfers take time (see [`Self::set_dma_timing`]).
     pub fn dma_timing(&self) -> bool {
         self.dma_timing
+    }
+
+    /// Whether BIOS auto power-off is disabled for this machine.
+    pub fn auto_power_off_disabled(&self) -> bool {
+        self.auto_power_off_disabled
+    }
+
+    /// Whether this BIOS is verified for auto-power-off control.
+    pub fn auto_power_off_disable_supported(&self) -> bool {
+        self.auto_power_off_disable_supported
+    }
+
+    /// Disables the known BIOS's inactivity shutdown. This host setting
+    /// survives resets and save-state loads.
+    pub fn set_auto_power_off_disabled(&mut self, disabled: bool) {
+        self.auto_power_off_disabled = disabled;
     }
 
     /// Gives each DMA transfer an estimated hardware cost
@@ -377,10 +404,30 @@ impl System {
         if !self.cheats.is_empty() {
             self.apply_cheats();
         }
+        self.prevent_bios_auto_power_off();
         if self.bus.graphics_trace.is_some() {
             self.step_inner::<true>()
         } else {
             self.step_inner::<false>()
+        }
+    }
+
+    fn prevent_bios_auto_power_off(&mut self) {
+        if !self.auto_power_off_disabled
+            || !self.auto_power_off_disable_supported
+            || !(0x2000..=0x9FFF).contains(&self.cpu.pc)
+        {
+            return;
+        }
+
+        let window = usize::from((self.cpu.pc - 0x2000) >> 13);
+        let bank = self.bus.banks[window];
+        if bank.source == BankSource::Kernel
+            && bank.offset + u32::from(self.cpu.pc & 0x1FFF) == BIOS_AUTO_POWER_OFF_COUNTER_READ
+        {
+            // Refresh before the shared BIOS routine reads and decrements the
+            // counter, including during cartridge gameplay.
+            self.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER] = BIOS_AUTO_POWER_OFF_RESET;
         }
     }
 
@@ -659,6 +706,51 @@ impl System {
 mod tests {
     use super::*;
     use crate::bios::{INTERNAL_SIZE, KERNEL_SIZE};
+
+    #[test]
+    fn auto_power_off_override_only_targets_the_verified_kernel_counter_read() {
+        let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
+        let mut system = System::new(bios);
+        // Exercise address scoping without requiring local BIOS ROM files.
+        system.auto_power_off_disable_supported = true;
+        system.set_auto_power_off_disabled(true);
+
+        for launch in [LaunchState::Bios, LaunchState::Launched, LaunchState::Unknown] {
+            system.launch = launch;
+            for window in 0..4 {
+                system.cpu.pc = 0x3234 + window as u16 * 0x2000;
+                system.bus.banks[window] = Bank {
+                    source: BankSource::Kernel,
+                    offset: 0xA000,
+                };
+                system.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER] = 1;
+                system.prevent_bios_auto_power_off();
+                assert_eq!(
+                    system.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER],
+                    BIOS_AUTO_POWER_OFF_RESET
+                );
+            }
+        }
+
+        for (pc, source, offset, enabled, supported) in [
+            (0x3233, BankSource::Kernel, 0xA000, true, true),
+            (0x3235, BankSource::Kernel, 0xA000, true, true),
+            (0x3234, BankSource::Kernel, 0x8000, true, true),
+            (0x3234, BankSource::Cart(0), 0xA000, true, true),
+            (0x1234, BankSource::Kernel, 0xA000, true, true),
+            (0xA234, BankSource::Kernel, 0xA000, true, true),
+            (0x3234, BankSource::Kernel, 0xA000, false, true),
+            (0x3234, BankSource::Kernel, 0xA000, true, false),
+        ] {
+            system.cpu.pc = pc;
+            system.bus.banks[0] = Bank { source, offset };
+            system.set_auto_power_off_disabled(enabled);
+            system.auto_power_off_disable_supported = supported;
+            system.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER] = 1;
+            system.prevent_bios_auto_power_off();
+            assert_eq!(system.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER], 1);
+        }
+    }
 
     fn cheat_test_system() -> (System, Cheat) {
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
