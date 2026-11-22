@@ -106,6 +106,32 @@ pub static PATCHES: &[Patch] = &[
         }],
         display_holds: &[],
     },
+    Patch {
+        id: "batman-and-robin/vblank-gate",
+        game: "Batman and Robin",
+        name: "60 fps update gate",
+        description: "The main loop (20:41F7) allows one game update per expiry of \
+            a BIOS software timer that the Timer 1 handler counts down every 10th \
+            interrupt, capping overclocked play at about 46 updates/s. This \
+            replaces that check with a poll of the latched LCDC (vblank) request \
+            bit IR0.0, allowing at most one update per vblank. With a CPU \
+            overclock of 1.75x or more (3x with DMA timing) it runs one \
+            update on every vblank (59.7/s). The game advances a fixed step \
+            per update, so it then plays faster than unpatched at 1x: about \
+            1.5x with instant DMA, or 3x with DMA timing (hardware speed). \
+            Experimental; see docs/batman-and-robin-design.md.",
+        cart_crc: 0xB336_E530,
+        cart_size: 0x20_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[RomEdit {
+            // bbs IR0,#0,$4203 / jmp $4296 / bclr IR0,#0 / br $4223
+            offset: 0x0401FD,
+            original: &[0x38, 0x98, 0x02, 0x1C, 0x00, 0x02, 0x4D, 0x03, 0x02, 0x38],
+            patched: &[0x88, 0x12, 0x03, 0x98, 0x42, 0x96, 0xA0, 0x12, 0xD8, 0x1C],
+        }],
+        display_holds: &[],
+    },
 ];
 
 pub fn find(id: &str) -> Option<&'static Patch> {
@@ -171,7 +197,10 @@ impl fmt::Display for PatchError {
                 size / 1024
             ),
             PatchError::OutOfRange { id, offset } => {
-                write!(f, "patch '{id}' edits offset {offset:X}, past the end of the image")
+                write!(
+                    f,
+                    "patch '{id}' edits offset {offset:X}, past the end of the image"
+                )
             }
             PatchError::BytesMismatch {
                 id,

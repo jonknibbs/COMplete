@@ -57,7 +57,12 @@ CRC unchanged. ROM-edit patches change it, so their save states are separate.
 
 `run` and `trace` accept `--overclock MULT` (`2`, `1.5x`, or `250%`, from 1×
 to 4×). It speeds up only the CPU; vblank, timers, and sound stay at real
-time. Save states do not store the multiplier.
+time. Every command that starts a machine also accepts `--dma-timing`, which
+gives DMA transfers an estimated hardware duration (2 machine cycles per
+pixel) instead of completing them instantly as MAME does. Graphics-heavy games
+such as Batman and Robin then run at the speed seen on real hardware; the
+desktop enables it by default (**Speed** → **Real-hardware DMA timing**).
+Save states store neither setting.
 
 `run` supports scripted controller input (`--press FRAME:BUTTON[:FRAMES]`),
 stylus input (`--tap FRAME:X:Y[:FRAMES]`, screen pixels), breakpoints, and PPM
@@ -224,8 +229,13 @@ The **Speed** menu has a CPU overclock slider from 1× to 4× in 0.25× steps,
 plus a reset to stock. Only the CPU runs faster; vblank, timers, and sound stay
 at real time, so CPU-bound games can draw more frames without speeding up
 their music. Some games may still run faster if they time themselves by main
-loop iterations. The setting is saved in `desktop.txt` and is not stored in
-save states.
+loop iterations.
+
+**Real-hardware DMA timing** (on by default) makes each graphics transfer
+take an estimated hardware time instead of finishing instantly. Without it,
+graphics-heavy games such as Batman and Robin run about twice as fast as on a
+real console. A higher CPU speed also shortens transfers. Both settings are
+saved in `desktop.txt` and are not stored in save states.
 
 ### Audio
 
@@ -253,8 +263,9 @@ is an approximation because the manual does not specify feedback taps or reset
 behavior. Audio is not yet validated against hardware recordings. The existing
 CPU/timer timing limitations can affect speech pitch and pacing.
 
-Save-state format is now version 2 and includes audio phases, noise state, and
-the partial PCM sample. Version 1 states are rejected explicitly because they
+Save-state format is now version 3 and includes audio phases, noise state,
+the partial PCM sample and any timed-DMA transfer in flight. Version 2 states
+still load. Version 1 states are rejected explicitly because they
 cannot restore audio continuity. Host playback queues, mute, and volume are not
 saved; loading a state clears queued output.
 The host-only speaker filter and click-suppression offset restart on a state

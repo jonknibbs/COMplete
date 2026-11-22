@@ -1,7 +1,7 @@
 use super::*;
 use crate::bios::{Bios, INTERNAL_SIZE, KERNEL_SIZE};
 use crate::cart::Cart;
-use crate::cpu::{decode, disasm};
+use crate::cpu::{Irq, decode, disasm};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -142,7 +142,7 @@ fn invalid_audio_state_is_rejected_without_mutation() {
     let mut sys = fixture();
     let before = sys.save_state();
     let mut invalid = before.clone();
-    let audio_start = invalid.len() - TRAILER_LEN - FRAMEBUFFER_LEN - 16 - 44;
+    let audio_start = invalid.len() - TRAILER_LEN - FRAMEBUFFER_LEN - 16 - 4 - 44;
     invalid[audio_start..audio_start + 8].copy_from_slice(&u64::MAX.to_le_bytes());
     let invalid = reseal(invalid);
     assert!(matches!(
@@ -294,6 +294,140 @@ fn halted_state_with_pending_dma_interrupt_replays_identically() {
     b.load_state(&a.save_state()).unwrap();
     assert!(b.cpu.halted);
     assert_lockstep(&mut a, &mut b, 200_000);
+}
+
+/// Byte offset of the DMA transfer time remaining in a version 3 state.
+fn dma_busy_offset(state: &[u8]) -> usize {
+    state.len() - TRAILER_LEN - FRAMEBUFFER_LEN - 16 - 4
+}
+
+/// Runs to the first halt of the fixture, then through the step that starts
+/// its DMA; returns the cycle count before that step.
+fn start_fixture_dma(sys: &mut System) -> u64 {
+    for _ in 0..5 {
+        sys.run_frame();
+    }
+    while !sys.cpu.halted {
+        sys.step();
+    }
+    let start = sys.cycles;
+    sys.step();
+    start
+}
+
+#[test]
+fn timed_dma_delays_only_the_completion_interrupt() {
+    // 17 x 17 pixels at 2 cycles each, halved at 2x.
+    for (overclock, expected) in [(100, 578), (200, 289)] {
+        let mut sys = fixture();
+        sys.set_overclock(overclock);
+        sys.set_dma_timing(true);
+        let start = start_fixture_dma(&mut sys);
+        let first_step = (sys.cycles - start) as u32;
+        assert_eq!(
+            sys.bus.dma_busy + first_step,
+            expected,
+            "overclock {overclock}"
+        );
+        let mut instant = fixture();
+        instant.set_overclock(overclock);
+        start_fixture_dma(&mut instant);
+        assert_eq!(instant.bus.dma_busy, 0);
+        // Same pixels, but the CPU stays halted until the transfer time passes.
+        assert_eq!(sys.bus.vram, instant.bus.vram);
+        assert_ne!(instant.cpu.iflags, 0);
+
+        while sys.bus.dma_busy != 0 {
+            sys.step();
+        }
+        let waited = sys.cycles - start;
+        assert!(
+            (expected as u64..expected as u64 + 32).contains(&waited),
+            "finished after {waited} cycles at {overclock}%"
+        );
+    }
+}
+
+#[test]
+fn dma_timing_off_matches_instant_dma() {
+    let mut a = fixture();
+    let mut b = fixture();
+    b.set_dma_timing(true);
+    b.set_dma_timing(false);
+    assert_eq!(b.bus.dma_cycles_per_kilopixel, 0);
+    assert_lockstep(&mut a, &mut b, 300_000);
+}
+
+#[test]
+fn disabling_dma_timing_completes_the_transfer_in_flight() {
+    let mut sys = fixture();
+    sys.set_dma_timing(true);
+    start_fixture_dma(&mut sys);
+    assert_ne!(sys.bus.dma_busy, 0);
+    sys.set_dma_timing(false);
+    assert_eq!(sys.bus.dma_busy, 0);
+    assert_ne!(sys.bus.irq_requests & 1 << Irq::Dma as u8, 0);
+}
+
+#[test]
+fn mid_dma_state_replays_identically() {
+    let mut a = fixture();
+    a.set_dma_timing(true);
+    start_fixture_dma(&mut a);
+    for _ in 0..20 {
+        a.step();
+    }
+    assert_ne!(a.bus.dma_busy, 0);
+    let state = a.save_state();
+    assert_eq!(
+        u32::from_le_bytes(state[dma_busy_offset(&state)..][..4].try_into().unwrap()),
+        a.bus.dma_busy
+    );
+    let mut b = fixture();
+    b.set_dma_timing(true);
+    b.load_state(&state).unwrap();
+    assert_eq!(b.bus.dma_busy, a.bus.dma_busy);
+    assert_lockstep(&mut a, &mut b, 200_000);
+
+    // Without DMA timing the saved transfer completes on load.
+    let mut c = fixture();
+    c.load_state(&state).unwrap();
+    assert_eq!(c.bus.dma_busy, 0);
+    assert_ne!(c.bus.irq_requests & 1 << Irq::Dma as u8, 0);
+}
+
+#[test]
+fn version_2_state_loads_with_no_dma_in_flight() {
+    let mut a = fixture();
+    for _ in 0..12 {
+        a.run_frame();
+    }
+    let v3 = a.save_state();
+    let at = dma_busy_offset(&v3);
+    let mut v2 = [&v3[..at], &v3[at + 4..]].concat();
+    v2[8..12].copy_from_slice(&2u32.to_le_bytes());
+    let len = (v2.len() - HEADER_LEN - TRAILER_LEN) as u32;
+    v2[12..16].copy_from_slice(&len.to_le_bytes());
+    let v2 = reseal(v2);
+    assert_eq!(inspect(&v2).unwrap().version, 2);
+    let mut b = fixture();
+    b.load_state(&v2).unwrap();
+    assert!(b.save_state() == v3);
+    assert_lockstep(&mut a, &mut b, 100_000);
+}
+
+#[test]
+fn oversized_dma_time_is_rejected() {
+    let mut sys = fixture();
+    let before = sys.save_state();
+    let mut bad = before.clone();
+    let at = dma_busy_offset(&bad);
+    bad[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(matches!(
+        sys.load_state(&reseal(bad)),
+        Err(StateError::Invalid(_))
+    ));
+    assert!(sys.save_state() == before);
 }
 
 #[test]
@@ -598,7 +732,10 @@ fn overclock_speeds_cpu_but_keeps_machine_clock() {
     for (_, counter) in COUNTERS.into_iter().filter(|&(_, c)| c != 0x80) {
         let a = stock.bus.ram[counter as usize];
         let b = fast.bus.ram[counter as usize];
-        assert!((a.wrapping_sub(b) as i8).abs() <= 1, "counter {counter:02X}: {a} vs {b}");
+        assert!(
+            (a.wrapping_sub(b) as i8).abs() <= 1,
+            "counter {counter:02X}: {a} vs {b}"
+        );
     }
     assert!(fast.bus.ram[0x80] > stock.bus.ram[0x80]);
     assert_eq!(stock.bus.ram[0x82], fast.bus.ram[0x82], "vblank count");

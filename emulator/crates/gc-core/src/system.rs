@@ -18,6 +18,12 @@ pub const OVERCLOCK_STOCK: u32 = 100;
 /// Lowest and highest supported CPU overclock percentages (1x to 4x).
 pub const OVERCLOCK_MIN: u32 = 100;
 pub const OVERCLOCK_MAX: u32 = 400;
+/// Estimated DMA transfer time in machine cycles per 1000 pixels, used when
+/// DMA timing is enabled (2 cycles per pixel). An estimate: Batman and Robin's
+/// gameplay updates at the ~20 per second seen in a hardware recording for
+/// any value from about 1650 to 2400, and this is mid-range; see
+/// `docs/technical-reference.md`.
+pub const DMA_CYCLES_PER_KILOPIXEL: u32 = 2000;
 pub const SCREEN_WIDTH: usize = 200;
 pub const SCREEN_HEIGHT: usize = 160;
 
@@ -99,6 +105,8 @@ pub struct System {
     overclock: u32,
     /// CPU cycles x 100 not yet converted into a whole machine cycle.
     pub(crate) overclock_remainder: u32,
+    /// Whether DMA transfers take time; a host setting, not machine state.
+    dma_timing: bool,
 }
 
 impl System {
@@ -116,6 +124,7 @@ impl System {
             display_hold: None,
             overclock: OVERCLOCK_STOCK,
             overclock_remainder: 0,
+            dma_timing: false,
         };
         s.power_on();
         s
@@ -173,16 +182,45 @@ impl System {
     }
 
     /// Runs the CPU at `percent` of its stock speed, clamped to
-    /// [`OVERCLOCK_MIN`]..=[`OVERCLOCK_MAX`]. Vblank, timers, the clock timer,
-    /// DMA and sound stay on the real machine clock, so only the time the
-    /// game's code takes shrinks. The setting survives resets and save-state
-    /// loads, and can be changed at any instruction boundary.
+    /// [`OVERCLOCK_MIN`]..=[`OVERCLOCK_MAX`]. Vblank, timers, the clock timer
+    /// and sound stay on the real machine clock, so only the time the game's
+    /// code (and, with [`Self::set_dma_timing`], its DMA transfers) takes
+    /// shrinks. The setting survives resets and save-state loads, and can be
+    /// changed at any instruction boundary.
     pub fn set_overclock(&mut self, percent: u32) {
         let percent = percent.clamp(OVERCLOCK_MIN, OVERCLOCK_MAX);
         if percent != self.overclock {
             self.overclock = percent;
             self.overclock_remainder = 0;
+            self.update_dma_cost();
         }
+    }
+
+    /// Whether DMA transfers take time (see [`Self::set_dma_timing`]).
+    pub fn dma_timing(&self) -> bool {
+        self.dma_timing
+    }
+
+    /// Makes each DMA transfer take an estimated hardware time
+    /// ([`DMA_CYCLES_PER_KILOPIXEL`]) before its completion interrupt, instead
+    /// of completing instantly as in MAME. The pixels are still copied at the
+    /// start; only the interrupt that wakes the halted CPU is delayed. The
+    /// overclock shortens transfers in proportion. Disabling it completes a
+    /// transfer in flight. The setting survives resets and save-state loads.
+    pub fn set_dma_timing(&mut self, enabled: bool) {
+        self.dma_timing = enabled;
+        self.update_dma_cost();
+        if !enabled {
+            self.bus.finish_dma();
+        }
+    }
+
+    fn update_dma_cost(&mut self) {
+        self.bus.dma_cycles_per_kilopixel = if self.dma_timing {
+            DMA_CYCLES_PER_KILOPIXEL * OVERCLOCK_STOCK / self.overclock
+        } else {
+            0
+        };
     }
 
     /// Converts a step's CPU cycles into machine-clock cycles. Halted slices
@@ -317,6 +355,7 @@ impl System {
         }
         let cycles = self.machine_cycles(&info);
         self.bus.tick_timers(cycles);
+        self.bus.tick_dma(cycles);
         self.bus.audio.tick(cycles, &self.bus.ram);
         self.cycles += cycles as u64;
         self.flush_irqs();

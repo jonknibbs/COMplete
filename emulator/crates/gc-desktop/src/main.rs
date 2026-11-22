@@ -16,9 +16,7 @@ use gc_core::cheats::Cheat;
 use gc_core::cpu::{Bus, decode, format_instr};
 use gc_core::memory::{BankSource, GRID_COLUMNS, GRID_ROWS, InputState};
 use gc_core::patches::Patch;
-use gc_core::system::{
-    OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK, SCREEN_HEIGHT, SCREEN_WIDTH,
-};
+use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK, SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Bios, Cart, StopReason, System, savestate};
 use settings::{DesktopSettings, RememberedCart};
 
@@ -717,6 +715,7 @@ impl DesktopApp {
         let mut system = system;
         if let Some(system) = &mut system {
             system.set_overclock(settings.overclock);
+            system.set_dma_timing(settings.dma_timing);
         }
         Self {
             audio: None,
@@ -907,6 +906,7 @@ impl DesktopApp {
             .unwrap_or([None, None]);
         let mut system = System::new(bios);
         system.set_overclock(self.settings.overclock);
+        system.set_dma_timing(self.settings.dma_timing);
         let cheats = self
             .cheats
             .iter()
@@ -1138,6 +1138,18 @@ impl DesktopApp {
             self.save_settings();
         }
         self.status = format!("CPU speed {}", overclock_label(percent));
+    }
+
+    /// Switches DMA timing on the running machine and remembers it.
+    fn set_dma_timing(&mut self, enabled: bool) {
+        if let Some(system) = &mut self.system {
+            system.set_dma_timing(enabled);
+        }
+        if self.settings.dma_timing != enabled {
+            self.settings.dma_timing = enabled;
+            self.save_settings();
+        }
+        self.status = format!("DMA timing {}", if enabled { "on" } else { "off" });
     }
 
     fn load_bios_dialog(&mut self) {
@@ -2481,6 +2493,20 @@ impl DesktopApp {
                             self.set_overclock(OVERCLOCK_STOCK);
                             ui.close_menu();
                         }
+                        ui.separator();
+                        let mut dma_timing = self.settings.dma_timing;
+                        if ui
+                            .checkbox(&mut dma_timing, "Real-hardware DMA timing")
+                            .on_hover_text(
+                                "Gives each graphics transfer an estimated hardware duration instead \
+                                 of finishing it instantly (as MAME does). Graphics-heavy games such \
+                                 as Batman and Robin then run at their real speed. A higher CPU \
+                                 speed also shortens transfers.",
+                            )
+                            .changed()
+                        {
+                            self.set_dma_timing(dma_timing);
+                        }
                     },
                 );
                 if ui.button("Load BIOS…").clicked() {
@@ -3160,7 +3186,10 @@ impl DesktopApp {
             }
         }
         self.status = if !swapped {
-            format!("Patch {} {state}; it applies when {} is inserted", patch.id, patch.game)
+            format!(
+                "Patch {} {state}; it applies when {} is inserted",
+                patch.id, patch.game
+            )
         } else if patch.changes_rom() {
             self.boot();
             self.running = true;
@@ -4120,7 +4149,10 @@ mod tests {
         assert_eq!(app.system.as_ref().unwrap().overclock(), 250);
         assert_eq!(app.status, "CPU speed 2.5×");
         let settings_path = path.with_file_name(settings::FILE_NAME);
-        assert_eq!(DesktopSettings::load(&settings_path).unwrap().overclock, 250);
+        assert_eq!(
+            DesktopSettings::load(&settings_path).unwrap().overclock,
+            250
+        );
 
         app.install_bios(zero_bios(), None, "BIOS reloaded");
         assert_eq!(app.system.as_ref().unwrap().overclock(), 250);
@@ -4135,6 +4167,29 @@ mod tests {
             DesktopSettings::load(&settings_path).unwrap().overclock,
             OVERCLOCK_STOCK
         );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn dma_timing_defaults_on_and_persists_across_bios_loads() {
+        let directory = test_directory("dma-timing");
+        let path = directory.join("controls.txt");
+        let mut app = test_app(path.clone());
+        assert!(app.system.as_ref().unwrap().dma_timing());
+
+        app.set_dma_timing(false);
+        assert!(!app.system.as_ref().unwrap().dma_timing());
+        assert_eq!(app.status, "DMA timing off");
+        let settings_path = path.with_file_name(settings::FILE_NAME);
+        assert!(!DesktopSettings::load(&settings_path).unwrap().dma_timing);
+        app.install_bios(zero_bios(), None, "BIOS reloaded");
+        assert!(!app.system.as_ref().unwrap().dma_timing());
+        let reopened = test_app(path.clone());
+        assert!(!reopened.system.as_ref().unwrap().dma_timing());
+
+        app.set_dma_timing(true);
+        assert!(app.system.as_ref().unwrap().dma_timing());
+        assert!(DesktopSettings::load(&settings_path).unwrap().dma_timing);
         fs::remove_dir_all(directory).unwrap();
     }
 

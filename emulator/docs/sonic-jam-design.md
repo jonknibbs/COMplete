@@ -25,8 +25,11 @@ modification is recommended here.
   fast as at the native clock.
 - All drawing is done by DMA: 173–235 blits and 100–122 thousand pixels per
   loop (three to four full screens), including a full-screen clear and a
-  background redrawn from 16×16 tiles every loop. The emulator completes DMA
-  instantly, so real hardware is likely to be slower than these numbers.
+  background redrawn from 16×16 tiles every loop. These numbers use instant
+  DMA, so real hardware is likely to be slower. With `--dma-timing` (2 cycles
+  per pixel, fitted to Batman and Robin) each loop would take roughly
+  200–245 thousand cycles longer, about 7–8 loops per second; this has not
+  been checked against hardware.
 - The Timer 1 interrupt, a PCM sample streamer, consumes about 12% of all
   cycles (~440 interrupts per loop). Suppressing it raised the flip rate by
   about 18%, far short of 60 Hz.

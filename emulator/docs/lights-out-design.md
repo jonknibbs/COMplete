@@ -228,8 +228,8 @@ emulation fault: the cartridge routine at `40:55D0` clears and redraws the
 board top to bottom on the **visible** VRAM page (no LCDC page flips occur
 during play, so there is no double buffering). A redraw takes about 54,000
 modeled cycles, roughly 0.6 frame, so the image captured at the next vertical
-blank can show the lower rows blank. DMA is already instantaneous in the
-emulator, so real hardware is not faster. A real LCD's slow response would
+blank can show the lower rows blank. These cycles use instant DMA (the core
+default), so real hardware is not faster; with DMA timing the redraw is longer. A real LCD's slow response would
 soften the effect; the emulator shows each captured frame sharply. `55D0` is
 also called on every input poll and returns quickly when nothing is dirty.
 

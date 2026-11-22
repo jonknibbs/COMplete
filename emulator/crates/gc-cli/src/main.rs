@@ -188,6 +188,11 @@ struct StateArgs {
     /// real time: a multiplier from 1 to 4, e.g. `2`, `1.5x` or `250%`.
     #[arg(long, value_name = "MULT", default_value = "1", value_parser = parse_overclock)]
     overclock: u32,
+    /// Give DMA transfers an estimated hardware duration instead of
+    /// completing them instantly as MAME does. Slower games such as Batman
+    /// and Robin then run at their real-hardware speed.
+    #[arg(long)]
+    dma_timing: bool,
 }
 
 /// Parses an overclock multiplier into a whole percentage of stock speed.
@@ -733,6 +738,10 @@ fn start_system_with_carts(
     if state.overclock != gc_core::system::OVERCLOCK_STOCK {
         eprintln!("CPU overclock {}%", state.overclock);
     }
+    if state.dma_timing {
+        sys.set_dma_timing(true);
+        eprintln!("DMA timing on");
+    }
     let enable = patches::resolve(&state.patches.enable)?;
     let disable = patches::resolve(&state.patches.disable)?;
     let mut used = Vec::new();
@@ -783,8 +792,16 @@ fn start_system_with_carts(
 }
 
 fn patch_tags(p: &patches::Patch) -> String {
-    let mut tags = vec![if p.changes_rom() { "rom edit" } else { "display only" }];
-    tags.push(if p.default_enabled { "default on" } else { "default off" });
+    let mut tags = vec![if p.changes_rom() {
+        "rom edit"
+    } else {
+        "display only"
+    }];
+    tags.push(if p.default_enabled {
+        "default on"
+    } else {
+        "default off"
+    });
     if p.experimental {
         tags.push("experimental");
     }

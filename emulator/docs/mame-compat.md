@@ -39,6 +39,12 @@ not a claim of cycle-perfect hardware emulation.
   that instruction.
 - The input touch-grid conversion is proportional over the visible screen and
   remains tentative.
+- DMA completes instantly, as in MAME, unless DMA timing is enabled
+  (`System::set_dma_timing`, CLI `--dma-timing`). The desktop enables it by
+  default: the DMA interrupt is then delayed by an estimated 2 machine cycles
+  per pixel, fitted to a hardware recording of Batman and Robin. This
+  deliberately departs from MAME timing; see
+  [technical reference §6.2](technical-reference.md#62-dma).
 - Audio deliberately follows Sharp's SM8521 manual (pp. 41-44), rather than
   MAME's known-inaccurate unsigned wavetable DACs. Samples are signed 4-bit,
   low nibble first; attenuation is level/32, and each waveform/noise step

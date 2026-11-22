@@ -322,6 +322,95 @@ fn lights_out_no_flicker_hides_half_drawn_boards_only() {
     assert!(patched.save_state() == plain.save_state());
 }
 
+const BATMAN: &str = "Batman and Robin (1997) (71-709).tgc";
+
+/// Boots Batman and Robin (optionally with the vblank-gate patch) and follows
+/// the documented route to gameplay: Cartridge icon, A three times, Start.
+fn batman_gameplay(patched: bool) -> Option<System> {
+    let bios = known_bios()?;
+    let path = rom_dir().join(BATMAN);
+    if !path.exists() {
+        eprintln!("skipping Batman regression; missing {}", path.display());
+        return None;
+    }
+    let mut cart = gc_core::Cart::load(&path).unwrap();
+    assert_eq!(cart.original_crc, 0xB336_E530);
+    if patched {
+        let patch = gc_core::patches::find("batman-and-robin/vblank-gate").unwrap();
+        cart = cart.with_patches(&[patch]).unwrap();
+        assert_eq!(cart.file_crc, 0x780F_0679);
+    }
+    let mut system = System::new(bios);
+    system.insert_cart(0, cart);
+    while system.frame < 3700 {
+        let f = system.frame;
+        system.bus.input.stylus = None;
+        if (1200..1260).contains(&f) {
+            system.bus.input.set_stylus_pixel(30, 40);
+        } else if (3300..3360).contains(&f) {
+            system.bus.input.set_stylus_pixel(82, 135);
+        }
+        system.bus.input.buttons = if [2100, 2800, 3000].iter().any(|&s| (s..s + 60).contains(&f)) {
+            gc_core::button::A
+        } else {
+            0
+        };
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    Some(system)
+}
+
+/// Runs `frames` frames and counts the LCD page flips (game updates).
+fn page_flips(system: &mut System, frames: usize) -> usize {
+    let mut page = system.bus.reg(regs::LCDC) & 0x40;
+    let mut flipped = 0;
+    for _ in 0..frames {
+        assert_eq!(system.run_frame(), StopReason::Done);
+        let now = system.bus.reg(regs::LCDC) & 0x40;
+        flipped += usize::from(now != page);
+        page = now;
+    }
+    flipped
+}
+
+#[test]
+fn batman_vblank_gate_locks_updates_to_vblank() {
+    let Some(mut system) = batman_gameplay(true) else {
+        return;
+    };
+    assert_eq!(crc32(&system.framebuffer[..]), 0x6CC0_506C);
+
+    // With a 2x CPU, every vblank shows a new game update.
+    system.set_overclock(200);
+    let flipped = page_flips(&mut system, 120);
+    assert!(flipped >= 119, "only {flipped} of 120 vblanks flipped");
+
+    // Timed DMA needs a 3x CPU for the same.
+    system.set_dma_timing(true);
+    system.set_overclock(300);
+    let flipped = page_flips(&mut system, 120);
+    assert!(
+        flipped >= 119,
+        "only {flipped} of 120 timed-DMA vblanks flipped"
+    );
+}
+
+#[test]
+fn batman_timed_dma_matches_hardware_update_rate() {
+    let Some(mut system) = batman_gameplay(false) else {
+        return;
+    };
+    // Instant DMA (as in MAME) runs about 39 updates per second; a hardware
+    // recording shows about 20, one every third vblank.
+    let instant = page_flips(&mut system, 300);
+    assert!(
+        (185..=200).contains(&instant),
+        "{instant} instant-DMA flips"
+    );
+    system.set_dma_timing(true);
+    let timed = page_flips(&mut system, 300);
+    assert!((97..=103).contains(&timed), "{timed} timed-DMA flips");
+}
 #[test]
 fn lights_out_fast_title_patch_matches_documented_image() {
     let Some((bios, cart)) = lights_out() else {

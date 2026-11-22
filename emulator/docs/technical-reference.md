@@ -246,12 +246,40 @@ On completion, the active bit is cleared and a DMA interrupt is requested.
 This models the transfer behavior needed by current compatibility work; it does
 not imply every hardware DMA edge case is verified.
 
+By default the whole transfer happens instantly, as in MAME. On real hardware
+it takes time, and graphics-heavy games run slower than the instant model.
+A hardware recording of Batman and Robin shows about 20 game updates per
+second (one every third vblank) and Batman walking about 36 pixels per
+second; with instant DMA the emulator ran about 39 updates per second and
+walked twice as fast.
+
+`System::set_dma_timing(true)` (CLI `--dma-timing`; desktop **Speed** →
+**Real-hardware DMA timing**, on by default) models this. The pixels are still
+copied at once, but the completion interrupt is delayed by
+`DMA_CYCLES_PER_KILOPIXEL` (2000, i.e. 2 machine cycles per pixel) times the
+block size. The BIOS blit routine (kernel `34AE`) masks every interrupt except
+DMA and halts until that interrupt, so the CPU sleeps for the transfer time
+while timers, sound and vblank keep running. A CPU overclock divides the
+transfer time by the same factor. A new transfer started during a timed one
+completes the earlier one first. Disabling the setting completes a transfer in
+flight.
+
+The cost is an estimate. It is fitted to that one Batman scene, which runs
+19.7-20.3 updates per second for any value from about 1650 to 2400, and is
+taken from the middle of that range. There is no per-transfer overhead or
+dependence on source, palette or transparency. Other games are slowed too
+(Sonic Jam moves about 100-120 thousand pixels per game loop), but none has
+been checked against hardware yet.
+
 ### 6.3 Controller and stylus
 
 Controller inputs are provided to the core as a 12-bit pressed-button mask.
 The host-facing flags are Up, Down, Left, Right, Menu, Pause, Sound, A, B, C,
 Power, and D. The Game.com controller lines are active-low and are exposed
-through the P1/P2 input mux and P0/P1 reads.
+through the P1/P2 input mux and P0/P1 reads. Writing P1/P2 latches the
+selected lines into P0/P1, and a P0/P1 read re-latches them if host input has
+changed since then. This lets Power wake the BIOS auto-off loop, which selects
+the Power line once and then only polls P0.
 
 Stylus input is represented as a cell in a 13-column by 10-row grid. Frontends
 convert screen coordinates proportionally across the 200 × 160 display. The
@@ -320,7 +348,7 @@ then the desktop applies an approximate 80 Hz high-pass filter. Without this,
 each ramp moved the signal by half of full scale within ~0.5 ms, an audible pop
 at the start and end of every sample. The speaker signal may exceed 16-bit
 range before filtering. This is not a calibrated analog model. The offset is
-not in version 2 states: on load it restarts at zero, with the DAC mode taken
+not saved in states: on load it restarts at zero, with the DAC mode taken
 from the restored control register.
 Future overclocking must advance audio on the peripheral clock, not the boosted
 CPU clock.
@@ -334,7 +362,7 @@ emulated.
 
 ## 7. Save-state format
 
-Save states use the `.gcs` extension and version 2 format. They represent the
+Save states use the `.gcs` extension and version 3 format. They represent the
 machine at an instruction boundary and are independent of host frontend state.
 
 The file envelope is little-endian:
@@ -342,7 +370,7 @@ The file envelope is little-endian:
 | Offset | Size | Contents |
 |---:|---:|---|
 | 0 | 8 | Magic `GCSTATE\x1A` |
-| 8 | 4 | Format version (`2`) |
+| 8 | 4 | Format version (`3`; `2` is still read) |
 | 12 | 4 | Payload length |
 | 16 | variable | Machine identity and serialized snapshot |
 | End - 4 | 4 | CRC-32 of the entire preceding file |
@@ -350,7 +378,8 @@ The file envelope is little-endian:
 The payload records BIOS CRCs, each slot's cartridge file size and CRC, CPU
 registers and interrupt state, RAM, VRAM, extended RAM, MMU and selected-slot
 state, timers, clock timer, current controller/stylus input, audio generator
-phases/positions, LFSR state and partial PCM sample accumulator, cycle/frame
+phases/positions, LFSR state and partial PCM sample accumulator, the timed-DMA
+cycles remaining before the DMA interrupt, cycle/frame
 counters, and the last completed framebuffer. ROM bytes are not embedded. A
 load requires the same BIOS CRCs and the same cartridge identity in each slot.
 The state reader validates version, length, checksum, machine-state ranges, and
@@ -361,14 +390,17 @@ write-watch hits are debugger state, not serialized. On load, debugger
 configuration is retained and a pending write-watch hit is cleared. Frontend
 pause/run state and key bindings are also outside the core save state.
 Audio capture enablement, mute/volume, and host queues are not serialized.
-Loading clears queued samples. Version 1 states are rejected, since their
+Loading clears queued samples. The CPU overclock and DMA timing setting are host
+settings, not serialized, and are kept by a load; a state saved mid-transfer
+loaded with DMA timing off completes the transfer immediately. Version 2 states
+(without the DMA field) load with no transfer in flight. Version 1 states are rejected, since their
 missing audio phases would prevent deterministic playback restoration.
 Earlier version-2 states containing the former, twice-too-large timer
 prescalers are accepted with their periods and phases divided by two; fractional
 phase rounds down to a CPU cycle. This preserves approximate timer progress,
 but continued execution uses the corrected timer clock.
 
-The current maximum accepted state file size is 256 KiB; version 2 states are
+The current maximum accepted state file size is 256 KiB; version 3 states are
 approximately 58 KiB. Because the format has a version field, future
 incompatible changes should use a new version and preserve validation behavior.
 

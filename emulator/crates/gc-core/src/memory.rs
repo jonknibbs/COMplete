@@ -134,6 +134,12 @@ pub struct GameComBus {
     pub log_all_writes: bool,
     pub write_hits: Vec<WatchHit>,
     pub(crate) graphics_trace: Option<GraphicsTrace>,
+    /// Machine cycles until the running DMA transfer raises its completion
+    /// interrupt; 0 when no timed transfer is in flight.
+    pub(crate) dma_busy: u32,
+    /// Duration of a DMA transfer in machine cycles per 1000 pixels; 0
+    /// completes transfers instantly, as MAME does. Set by [`crate::System`].
+    pub(crate) dma_cycles_per_kilopixel: u32,
 }
 
 impl GameComBus {
@@ -162,6 +168,8 @@ impl GameComBus {
             log_all_writes: false,
             write_hits: Vec::new(),
             graphics_trace: None,
+            dma_busy: 0,
+            dma_cycles_per_kilopixel: 0,
         }
     }
 
@@ -179,6 +187,7 @@ impl GameComBus {
         self.irq_requests = 0;
         self.clock_timer_period = None;
         self.clock_timer_count = 0;
+        self.dma_busy = 0;
         self.watch_hit = None;
         self.write_hits.clear();
         self.machine_reset();
@@ -572,7 +581,33 @@ impl GameComBus {
             trace.start_pc = None;
         }
         self.ram[regs::DMC as usize] &= 0x7F;
-        self.request_irq(Irq::Dma);
+        let pixels = (u32::from(block_width) + 1) * (u32::from(block_height) + 1);
+        // A transfer started before the last one finished completes that one.
+        self.finish_dma();
+        self.dma_busy = pixels * self.dma_cycles_per_kilopixel / 1000;
+        if self.dma_busy == 0 {
+            self.request_irq(Irq::Dma);
+        }
+    }
+
+    /// Advances a timed DMA transfer, raising its completion interrupt when
+    /// it finishes. `cycles` are machine cycles.
+    pub fn tick_dma(&mut self, cycles: u32) {
+        if self.dma_busy == 0 {
+            return;
+        }
+        self.dma_busy = self.dma_busy.saturating_sub(cycles);
+        if self.dma_busy == 0 {
+            self.request_irq(Irq::Dma);
+        }
+    }
+
+    /// Completes a timed DMA transfer immediately.
+    pub(crate) fn finish_dma(&mut self) {
+        if self.dma_busy != 0 {
+            self.dma_busy = 0;
+            self.request_irq(Irq::Dma);
+        }
     }
 
     fn check_watch(&mut self, addr: u16, value: u8) {
@@ -655,7 +690,11 @@ mod tests {
         assert_eq!(bus.read(regs::P0) & 1, 1);
 
         bus.input.buttons = button::POWER;
-        assert_eq!(bus.read(regs::P0) & 1, 0, "Power must wake the auto-off loop");
+        assert_eq!(
+            bus.read(regs::P0) & 1,
+            0,
+            "Power must wake the auto-off loop"
+        );
 
         bus.input.buttons = 0;
         assert_eq!(bus.read(regs::P0) & 1, 1);

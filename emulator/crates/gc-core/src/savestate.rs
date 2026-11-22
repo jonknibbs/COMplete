@@ -32,8 +32,11 @@ use crate::memory::{
 use crate::system::{CPU_HZ, PENS, REFRESH_UHZ, SCREEN_HEIGHT, SCREEN_WIDTH, System};
 
 pub const MAGIC: [u8; 8] = *b"GCSTATE\x1A";
-pub const VERSION: u32 = 2;
-/// Upper bound on accepted state files; a version 2 state is about 58 KiB.
+pub const VERSION: u32 = 3;
+/// Oldest format version [`System::load_state`] still accepts. Version 2 lacks
+/// the DMA transfer time remaining and loads with no transfer in flight.
+pub const MIN_VERSION: u32 = 2;
+/// Upper bound on accepted state files; a version 3 state is about 58 KiB.
 pub const MAX_STATE_SIZE: u64 = 256 * 1024;
 /// Conventional file extension for state files.
 pub const EXTENSION: &str = "gcs";
@@ -108,7 +111,7 @@ impl fmt::Display for StateError {
             StateError::NotAState => write!(f, "not a Game.com save state"),
             StateError::UnsupportedVersion(v) => write!(
                 f,
-                "save state format version {v} is not supported (expected {VERSION})"
+                "save state format version {v} is not supported (expected {MIN_VERSION} to {VERSION})"
             ),
             StateError::Truncated => write!(f, "save state is truncated"),
             StateError::Corrupt => write!(f, "save state is corrupt (checksum mismatch)"),
@@ -156,6 +159,7 @@ fn invalid(why: impl Into<String>) -> StateError {
 
 /// Everything restored by a load, fully validated before being applied.
 struct Snapshot {
+    version: u32,
     audio: crate::audio::AudioState,
     machine: MachineId,
     cpu: Cpu,
@@ -169,6 +173,7 @@ struct Snapshot {
     irq_requests: u16,
     clock_timer_period: Option<u64>,
     clock_timer_count: u64,
+    dma_busy: u32,
     cycles: u64,
     frame: u64,
     framebuffer: Box<[u8; FRAMEBUFFER_LEN]>,
@@ -331,6 +336,7 @@ impl System {
         w.u16(audio.noise);
         w.u64(audio.sample_phase);
         w.bytes(&audio.integral.to_le_bytes());
+        w.u32(bus.dma_busy);
 
         w.u64(self.cycles);
         w.u64(self.frame);
@@ -369,6 +375,11 @@ impl System {
         bus.irq_requests = snap.irq_requests;
         bus.clock_timer_period = snap.clock_timer_period;
         bus.clock_timer_count = snap.clock_timer_count;
+        bus.dma_busy = snap.dma_busy;
+        if bus.dma_cycles_per_kilopixel == 0 {
+            // DMA timing is off here, so a saved transfer in flight completes.
+            bus.finish_dma();
+        }
         bus.watch_hit = None;
         bus.audio.restore(
             snap.audio,
@@ -411,7 +422,7 @@ pub fn check_machine(state: &MachineId, current: &MachineId) -> Result<(), State
 pub fn inspect(data: &[u8]) -> Result<StateInfo, StateError> {
     let snap = parse(data)?;
     Ok(StateInfo {
-        version: VERSION,
+        version: snap.version,
         machine: snap.machine,
         frame: snap.frame,
         cycles: snap.cycles,
@@ -420,8 +431,9 @@ pub fn inspect(data: &[u8]) -> Result<StateInfo, StateError> {
     })
 }
 
-/// Checks the envelope (magic, version, length, checksum) and returns the payload.
-fn payload(data: &[u8]) -> Result<&[u8], StateError> {
+/// Checks the envelope (magic, version, length, checksum) and returns the
+/// version and payload.
+fn payload(data: &[u8]) -> Result<(u32, &[u8]), StateError> {
     if data.len() < MAGIC.len() {
         return Err(if MAGIC.starts_with(data) && !data.is_empty() {
             StateError::Truncated
@@ -436,7 +448,7 @@ fn payload(data: &[u8]) -> Result<&[u8], StateError> {
         return Err(StateError::Truncated);
     }
     let version = u32::from_le_bytes(data[8..12].try_into().unwrap());
-    if version != VERSION {
+    if !(MIN_VERSION..=VERSION).contains(&version) {
         return Err(StateError::UnsupportedVersion(version));
     }
     let len = u32::from_le_bytes(data[12..16].try_into().unwrap()) as u64;
@@ -459,14 +471,12 @@ fn payload(data: &[u8]) -> Result<&[u8], StateError> {
     if crc32(body) != stored {
         return Err(StateError::Corrupt);
     }
-    Ok(&body[HEADER_LEN..])
+    Ok((version, &body[HEADER_LEN..]))
 }
 
 fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
-    let mut r = Reader {
-        data: payload(data)?,
-        pos: 0,
-    };
+    let (version, data) = payload(data)?;
+    let mut r = Reader { data, pos: 0 };
 
     let internal_crc = r.u32()?;
     let kernel_crc = r.u32()?;
@@ -637,6 +647,14 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         ));
     }
 
+    let dma_busy = if version >= 3 { r.u32()? } else { 0 };
+    let max_dma = 0x1_0000 * crate::system::DMA_CYCLES_PER_KILOPIXEL / 1000;
+    if dma_busy > max_dma {
+        return Err(invalid(format!(
+            "DMA transfer time {dma_busy} exceeds the longest transfer"
+        )));
+    }
+
     let cycles = r.u64()?;
     let frame = r.u64()?;
     let frame_ok = match (checked_vblank_cycle(frame), frame.checked_add(1)) {
@@ -662,6 +680,7 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
     }
 
     Ok(Snapshot {
+        version,
         audio,
         machine,
         cpu,
@@ -675,6 +694,7 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         irq_requests,
         clock_timer_period,
         clock_timer_count,
+        dma_busy,
         cycles,
         frame,
         framebuffer,

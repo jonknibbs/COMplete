@@ -299,6 +299,9 @@ mod tests {
         assert_eq!(reverted.rom, cart.rom);
 
         // Already patched bytes no longer match, but re-patching starts from the original.
-        assert_eq!(patched.with_patches(&[patch]).unwrap().file_crc, patched.file_crc);
+        assert_eq!(
+            patched.with_patches(&[patch]).unwrap().file_crc,
+            patched.file_crc
+        );
     }
 }

@@ -79,6 +79,9 @@ pub(crate) struct DesktopSettings {
     pub patches: BTreeMap<String, bool>,
     /// CPU speed in percent of stock (see `System::set_overclock`).
     pub overclock: u32,
+    /// Whether DMA transfers take their estimated hardware time (see
+    /// `System::set_dma_timing`), so games run at real-hardware speed.
+    pub dma_timing: bool,
 }
 
 impl Default for DesktopSettings {
@@ -92,6 +95,7 @@ impl Default for DesktopSettings {
             show_touch_grid: false,
             patches: BTreeMap::new(),
             overclock: OVERCLOCK_STOCK,
+            dma_timing: true,
         }
     }
 }
@@ -175,6 +179,7 @@ impl DesktopSettings {
                 "auto_load" => settings.auto_load = flag(value)?,
                 "auto_launch" => settings.auto_launch = flag(value)?,
                 "show_touch_grid" => settings.show_touch_grid = flag(value)?,
+                "dma_timing" => settings.dma_timing = flag(value)?,
                 "patch" => {
                     let (id, on) = value
                         .trim()
@@ -226,6 +231,7 @@ impl DesktopSettings {
         out.push_str(&format!("auto_load={}\n", self.auto_load));
         out.push_str(&format!("auto_launch={}\n", self.auto_launch));
         out.push_str(&format!("show_touch_grid={}\n", self.show_touch_grid));
+        out.push_str(&format!("dma_timing={}\n", self.dma_timing));
         if self.overclock != OVERCLOCK_STOCK {
             out.push_str(&format!("overclock={}\n", self.overclock));
         }
@@ -356,6 +362,7 @@ mod tests {
                 ("future/patch".to_owned(), false),
             ]),
             overclock: 275,
+            dma_timing: false,
             ..Default::default()
         };
         for index in 0..MAX_RECENT + 2 {
@@ -394,6 +401,7 @@ mod tests {
                 .unwrap()
                 .show_touch_grid
         );
+        assert!(DesktopSettings::parse("version=1\n").unwrap().dma_timing);
         for (contents, error) in [
             ("auto_load=true\n", "missing settings version"),
             ("version=1\nauto_load=maybe\n", "true or false"),
@@ -402,10 +410,14 @@ mod tests {
             ("version=1\nbios_internal=a.bin\n", "both BIOS paths"),
             ("version=1\ncolour=green\n", "unknown setting"),
             ("version=1\npatch=lights-out/no-flicker\n", "<patch id>"),
-            ("version=1\npatch=lights-out/no-flicker yes\n", "true or false"),
+            (
+                "version=1\npatch=lights-out/no-flicker yes\n",
+                "true or false",
+            ),
             ("version=1\noverclock=99\n", "percentage from 100 to 400"),
             ("version=1\noverclock=401\n", "percentage from 100 to 400"),
             ("version=1\noverclock=2x\n", "percentage from 100 to 400"),
+            ("version=1\ndma_timing=on\n", "true or false"),
         ] {
             let result = DesktopSettings::parse(contents).unwrap_err();
             assert!(result.contains(error), "{contents:?}: {result}");

@@ -4,7 +4,8 @@ These notes describe the supplied Game.com *Batman and Robin* cartridge as
 observed in this emulator. They are a reverse-engineered working model, not
 recovered source code or a verified hardware specification. Addresses, bank
 numbers, and bytes are hexadecimal unless otherwise stated. Gameplay and patch
-analysis remain incomplete; no ROM modification is recommended here.
+analysis remain incomplete. The only ROM modification described is the
+optional, experimental `batman-and-robin/vblank-gate` patch.
 
 ## Summary
 
@@ -22,6 +23,22 @@ analysis remain incomplete; no ROM modification is recommended here.
   sampled gameplay page changes. The main cartridge path also polls input and
   checks timer state, but no particular wait has yet been proven to be a safe
   frame-rate patch.
+- A later profile with the current emulator found gameplay **CPU-bound, with
+  one game update per page flip** at about 38.8 updates per second. A 1.5×
+  overclock raises this to about 46 updates per second without speeding the
+  game up. Higher multipliers add nothing because the game has its own pacing
+  gate. See [Frame-limiter profile](#frame-limiter-profile).
+- That gate is a BIOS software timer checked at `20:41F7` and counted down by
+  the cartridge's Timer 1 handler every tenth interrupt. The experimental
+  `batman-and-robin/vblank-gate` patch replaces it with a vblank poll. With a
+  CPU overclock of 1.75× or more the game then updates on every vblank
+  (59.7/s), but it plays about 1.5× as fast. See
+  [Update gate and the 60 fps patch](#update-gate-and-the-60-fps-patch).
+- **Real hardware is about half as fast as instant DMA.** A recording of the
+  physical console shows about 20 updates per second. With the optional DMA
+  timing (on by default in the desktop) the emulator matches it at 19.7/s; the
+  vblank-gate patch then needs a 3× overclock for 60 updates per second. See
+  [Speed on real hardware](#speed-on-real-hardware).
 
 ## Identity and evidence
 
@@ -101,11 +118,12 @@ directly from the disassembly.
 | `20:40CF` | `0400CF` | Repeated path in the tested title/menu/game sequence; calls `2A:6000` with `MMU3=2A` |
 | `20:411B` | `04011B` | Selects banks and an indirect target using state and lookup data |
 | `20:4143` | `040143` | Reads input and updates bit fields at `C2` and `C3` |
-| `20:41F7` | `0401F7` | Checks a three-byte-indexed entry beginning at `0150`; on one path invokes timer service `31` and updates several counters/flags |
+| `20:41F7` | `0401F7` | Update gate and per-update counters: runs an update only when its BIOS software timer (slot `$021C` of the table at `0150`) has expired, then starts a new one through service `31`; see [Update gate](#update-gate-and-the-60-fps-patch) |
 | `20:4B76` | `040B76` | Compares values at `02B0`, `02B8`, and `02BA` against fields addressed by `rr10`; returns carry according to the comparisons |
 | `20:5073` | `041073` | BIOS input-service wrapper, service `2F` |
 | `20:507F` | `04107F` | BIOS timer-service wrapper, service `31` |
 | `20:5132` / `20:5139` | `041132` / `041139` | BIOS service `54` / `55` wrappers |
+| `20:57D0` | `0417D0` | Timer 1 interrupt handler (installed at `0102` by `20:44A1`); every tenth interrupt it counts down the software timers at `0150` |
 | `20:58F6` | `0418F6` | Decrement-and-branch loop using `rr0`; seen during the sampled title interval |
 | `2A:6000` | `054000` | Called from `20:40D9` after setting `MMU3=2A`; branches on state flags |
 | `2A:6628` | `054628` | Secondary `r2` dispatcher, reached from the cartridge's `20:40C7` path |
@@ -183,6 +201,207 @@ not proof that these are the only paths that can change pages in other modes.
 The existing CLI write log does not include bank mappings, so the kernel
 mapping and preceding cartridge instructions were checked separately with
 the probe.
+
+## Frame-limiter profile
+
+This profile was made after later emulator changes. The same cold-boot input
+sequence now gives framebuffer CRC `2048D0DA` at frame 3700 instead of
+`8F5541BD`, so the checkpoint CRCs and the 23.3/s rate above are historical.
+The profile ran from that frame-3700 state for 300 vblanks. The
+`cartridge_timing` example gave these results:
+
+| Input | Halted | Page flips | Flips/s | Cycle gap per flip | Vblank gaps |
+|---|---:|---:|---:|---|---|
+| Idle | 0.19% | 194 | 38.7 | 135,340-153,387 | 1: 89, 2: 104 |
+| Right | 0.19% | 195 | 38.8 | 136,020-154,711 | 1: 90, 2: 104 |
+
+A temporary out-of-tree probe kept a bank-qualified shadow call stack built
+from decoded calls, taken interrupts, and stack-pointer returns. It found that
+the main-loop entries `20:40CF`, `20:4143`, and `20:41F7` ran once per flip
+interval in 192 of 194 intervals, and twice in the other two. Gameplay is
+therefore **CPU-bound**: there is no vblank wait or timer cap to remove, and
+each loop costs about 142,000 cycles. A 60 Hz loop has about 92,600 cycles.
+
+The profile below holds Right. Percentages are of all cycles. Inclusive costs
+overlap.
+
+| Routine | Inclusive | Calls per flip | Notes |
+|---|---:|---:|---|
+| `20:43C9` -> `28:6017` | 80.9% | 1 | Gameplay frame, reached through the `$BE` state table at `20:4020`/`4025` |
+| `28:620B` | 46.0% | 5 | Under `28:6017` |
+| `28:6226` / `28:6287` | 42.1% / 38.2% | 1 | Under `28:6017` |
+| `28:6B28` / `28:6D52` | 39.4% / 35.5% | 44 / 26 | Hottest exclusive code (`28:6D52`, 10.6%) |
+| `20:5006` | 17.8% | 28 | Calls the BIOS blit wrappers |
+| `K02:31EB` + `K02:31F6` | 12.6% | 68 | 13,301 calls, equal to the DMA blit count; emulated DMA itself takes no time |
+| `IRQ1012` (Timer 1) | 9.6% | 11.4 | Probably sound |
+| `20:5073` -> `K05:441A` | 6.3% | 1 | BIOS input service, service `2F` |
+| `20:43DF` -> `24:6134`, `20:43D4` -> `26:6000` | 6.2%, 5.9% | 1 each | Other per-frame passes |
+
+DMA requests averaged about 68 blits and 89,000 pixels per loop, roughly 2.8
+screens. Physical hardware spends time on DMA, and its update rate is about
+half this emulator's 38.8/s; see [Speed on real hardware](#speed-on-real-hardware).
+
+### Game speed is per loop
+
+The main loop does not check the carry result of `20:41F7`. Every pass polls
+input, runs `20:41F7`, which decrements loop-counted timers at `0288`, `020F`,
+`02CC`, `02E1`, and `02E3` by one, and then dispatches on `$BE`. The `0288`
+counter reloads with `0C` and advances `D1`, an animation phase.
+
+A RAM-delta probe holding Right compared RAM at every flip. `00B9`, probably a
+scroll or horizontal position, changed by `+2` in 180 of 194 loops, and `0288`
+changed by `-1` in 178 of 194. These steps did not depend on whether a loop
+took one or two vblanks. Simulation therefore advances a fixed step per loop.
+
+This has the following consequences for higher refresh rates:
+
+- **Overclocking alone** ([PLAN.md](../PLAN.md) item 15, now implemented)
+  was measured from `game.gcs` with no input. Page flips rose from 38.8/s at
+  1× to 45.8/s at 1.5×, then levelled off at 46.4–47.0/s from 2× to 4×. Main
+  loop passes grew from 39/s to about 2,100/s at 3×, mostly cheap passes that
+  did not flip. With Right held for 180 frames, the 1× and 3× screenshots show
+  almost the same scroll position, so game speed does not race. The game
+  therefore has its own pacing gate above about 46 updates per second; see
+  [Update gate](#update-gate-and-the-60-fps-patch). Below that gate the
+  per-loop analysis above holds. Overclocking at 1.5× gives about 18% more
+  frames at normal speed; higher multipliers add nothing.
+- **Overclock plus pacing** at the service `54`/`55` flip can make every loop
+  take exactly two vblanks, a steady 29.9 Hz at about 0.77 times the current
+  speed. Alternatively, a mixed 1-2 vblank cadence can hold the current average
+  rate steady. Both remove judder but add no frames.
+- **True 60 Hz at native game speed** needs synthesized frames: keep the
+  simulation at its native rate and present interpolated camera and object
+  positions. This requires mapping the object table and camera (`00B9` and
+  `00BB` are starting candidates) and separating `28:6017`'s logic from its
+  drawing.
+- Cutting about 35% of a loop's cycles, for example by reducing BIOS blit-call
+  overhead, would still require retuning every per-loop velocity and timer to
+  keep the original speed.
+
+## Update gate and the 60 fps patch
+
+### How the game paces itself
+
+Every main-loop pass (`20:40CF`) calls `20:41F7`, which decides whether this
+pass is a game update:
+
+```text
+41F7: bclr $D0,#4 / bclr $D0,#7 / bclr $C0,#4
+41FD: mov r3,$021C ; clr r2 ; mult rr2,#3
+4206: mov r1,$0150(rr2) ; cmp r1,#0
+420D: jmp nz,$4296          ; timer still running: no update this pass
+4210: movw rr0,#1 ; call $507F   ; BIOS service 31: start a 1-unit timer
+421D: mov $021C,r0          ; remember its slot
+4223: bset $C0,#4           ; update flag; then per-update counters
+```
+
+The gameplay routine `28:6017` returns at once unless `$C0` bit 4 is set,
+and the per-update counters (`0288`, `020F`, `02CC`, `02E1`, `02E3`) are only
+decremented after `4223`. The software-timer table at `0150` has eight
+three-byte slots (state, 16-bit count). The cartridge's Timer 1 handler at
+`20:57D0` (about 444 interrupts per second in gameplay) decrements every active
+count once per ten interrupts (`$B4` reloaded with `0A`) and frees or reposts
+expired slots. A one-unit timer therefore allows roughly 44-46 updates per
+second. At 1× each update costs about 1.5 vblanks, so the gate rarely matters.
+When overclocked, the gate is what stops the rate at about 46 per second.
+
+The game never enables the LCDC (vblank) interrupt. Its request bit IR0.0 is
+still latched at every vblank, as in MAME's model. This is what the patch
+polls.
+
+### The `batman-and-robin/vblank-gate` patch
+
+One 10-byte edit at file offset `0401FD` replaces the timer test:
+
+| CPU address | Original | Patched |
+|---|---|---|
+| `41FD` | `38 98 02 1C` `mov r3,$021C` | `88 12 03` `bbs IR0,#0,$4203` |
+| `4200` | ... | `98 42 96` `jmp $4296` (no update this pass) |
+| `4203` | ... | `A0 12` `bclr IR0,#0` (acknowledge the vblank) |
+| `4205` | `4D 03` ... | `D8 1C` `br $4223` (run the update) |
+
+Original bytes `38 98 02 1C 00 02 4D 03 02 38`; patched bytes
+`88 12 03 98 42 96 A0 12 D8 1C`. The bytes after `4207` are left in place but
+are no longer reached. The patched image has CRC32 `780F0679`. The software
+timer slot is simply no longer used, and other timers at `0150` keep their
+normal rate.
+
+The patch is off by default and marked experimental. Enable it with
+`--patch batman-and-robin/vblank-gate` or **Cartridge > Patches**. Because it
+changes ROM bytes it takes effect at the next power cycle, and its save states
+are separate from the unpatched image's.
+
+### Measurements
+
+All results start from a gameplay state at frame 3700, made with the
+[documented inputs](#reproduce-the-checks) and the matching image. They cover
+300 vblanks with the `cartridge_timing` example. Updates were cross-checked by
+counting writes to the per-update counter `0288`.
+
+| Image | CPU | Input | Updates (page flips)/s | Vblank gaps between flips |
+|---|---:|---|---:|---|
+| Stock | 1× | Idle | 38.6 | 1: 89, 2: 104 |
+| Stock | 1.5× | Idle | 45.6 | 1: 157, 2: 71 |
+| Stock | 3× | Idle | 46.4 | 1: 166, 2: 66 |
+| Patched | 1× | Idle | 39.8 | 1: 99, 2: 100 |
+| Patched | 1.5× | Right | 59.9 | 0: 15, 1: 271, 2: 14 |
+| Patched | 1.75×-4× | Idle or Right | 59.9 | 1: 299 (plus one at the start) |
+
+These use instant DMA. With DMA timing (the desktop default) the flip rates
+over the same 300 vblanks were:
+
+| CPU | 1× | 1.5× | 2× | 2.5× | 3× | 3.5× | 4× |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Stock | 19.7 | 26.5 | 28.5 | 29.9 | 32.7 | 33.4 | 35.2 |
+| Patched | 19.9 | 29.9 | 40.0 | 51.8 | 59.7 | 59.5 | 59.5 |
+
+From 1.75× the patched game produces exactly one update per vblank. At 1× it
+behaves almost like the stock game. The vblank poll removes the wait for the
+next ten-interrupt tick, which adds about 3%.
+
+Because the game advances a fixed step per update (see
+[Game speed is per loop](#game-speed-is-per-loop)), 59.7 updates/s plays
+about **1.54× as fast** as the stock game at 1×, and about 1.29× as fast as
+the stock overclocked cap. Movement, animation, enemy timers and the
+per-update counters all speed up together. Sound and the software timers at
+`0150` keep real time. A 3,000-frame 2× run with scripted Right/A/B input
+progressed through the level, lost lives, reached GAME OVER and returned to the
+title screen normally. The ROM-backed test
+`batman_vblank_gate_locks_updates_to_vblank` checks the image CRC, the
+frame-3700 gameplay framebuffer (`6CC0506C`) and the vblank lock at 2×, and at
+3× with DMA timing. With DMA timing the patched game at 3× plays about 3× as
+fast as real hardware.
+
+Playing at the original speed and 60 fps would still need either interpolated
+frames, as described above, or rescaling every per-update velocity and timer
+by about 0.65.
+
+### Speed on real hardware
+
+A camera recording of a physical Game.com (an 18-second, 29.8 fps clip from a
+longplay, in a later scene with a truck and a sun emblem) was compared with
+the emulator:
+
+- The background scrolled at about 36-37 game pixels per second while Batman
+  walked at a fixed screen position, measured by tracking the emblem over
+  1.9 s. Nearly every third video frame repeats the previous one, consistent
+  with about 20 updates per second.
+- In the emulator with instant DMA, Batman walks about 70.6 pixels per second
+  (39 pixels over 33 vblanks), 1.82 pixels per update at 38.7 updates/s. The
+  same step at 20 updates/s gives about 36 pixels per second, matching the
+  recording. The emulator was therefore running the game about twice as fast.
+
+The difference is DMA time. The blit wrapper at kernel `34AE` saves the
+interrupt enables, enables only the DMA interrupt, starts the transfer and
+halts until the DMA interrupt, so the CPU waits for every blit. The emulator,
+like MAME, completed each blit instantly. With `System::set_dma_timing` (CLI
+`--dma-timing`, desktop **Speed** → **Real-hardware DMA timing**) the
+interrupt is delayed by 2 machine cycles per pixel, about 178,000 cycles for
+this game's 89,000 pixels per loop. The rate snaps to one update every third
+vblank (19.7-20.3/s) for any cost between about 1.65 and 2.4 cycles per pixel,
+so 2 is a mid-range estimate rather than a measured hardware figure. The
+ROM-backed test `batman_timed_dma_matches_hardware_update_rate` checks about 39
+updates/s with instant DMA and about 20 with DMA timing.
 
 ## Reproduce the checks
 

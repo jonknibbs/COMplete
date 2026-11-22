@@ -9,9 +9,10 @@ use gc_core::{Bios, Cart, System, button, regs};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().collect();
-    if !(5..=6).contains(&args.len()) {
+    if args.len() < 5 {
         return Err(
-            "usage: cartridge_timing ROM_DIR CART STATE idle|right [OVERCLOCK_PERCENT]".into(),
+            "usage: cartridge_timing ROM_DIR CART STATE idle|right [OVERCLOCK_PERCENT [PATCH_ID...]]"
+                .into(),
         );
     }
 
@@ -19,7 +20,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(percent) = args.get(5) {
         system.set_overclock(percent.parse()?);
     }
-    system.insert_cart(0, Cart::load(Path::new(&args[2]))?);
+    let patches = gc_core::patches::resolve(args.get(6..).unwrap_or_default())?;
+    system.insert_cart(0, Cart::load(Path::new(&args[2]))?.with_patches(&patches)?);
     system.load_state(&std::fs::read(&args[3])?)?;
     system.bus.input.buttons = match args[4].as_str() {
         "idle" => 0,
