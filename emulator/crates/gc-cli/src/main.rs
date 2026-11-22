@@ -58,6 +58,18 @@ enum Cmd {
         /// Write the final frame as a binary PPM image.
         #[arg(long)]
         screenshot: Option<PathBuf>,
+        /// Append every frame's raw pen indices (200x160 bytes, 0-4, row-major) to FILE,
+        /// for frame-accurate timing analysis.
+        #[arg(long, value_name = "FILE")]
+        dump_frames: Option<PathBuf>,
+        /// First frame (counted like --frames) written by --dump-frames.
+        #[arg(
+            long,
+            value_name = "FRAME",
+            default_value_t = 0,
+            requires = "dump_frames"
+        )]
+        dump_from: u64,
         /// Record emulated audio as a 48 kHz mono PCM WAV (experimental SG2 noise).
         #[arg(long, value_name = "FILE")]
         audio: Option<PathBuf>,
@@ -962,6 +974,8 @@ fn run(cli: Cli) -> AnyResult<()> {
             cart,
             frames,
             screenshot,
+            dump_frames,
+            dump_from,
             audio,
             breakpoints,
             press,
@@ -969,6 +983,10 @@ fn run(cli: Cli) -> AnyResult<()> {
             state,
         } => {
             let (mut sys, start) = start_system(&cli.roms, &cart, &state)?;
+            let mut frame_dump = dump_frames
+                .as_ref()
+                .map(|path| File::create(path).map(BufWriter::new))
+                .transpose()?;
             let mut recording = audio
                 .as_ref()
                 .map(|path| {
@@ -989,6 +1007,11 @@ fn run(cli: Cli) -> AnyResult<()> {
             while sys.frame - start < frames {
                 apply_input(&mut sys, start, &press, &tap);
                 reason = sys.run_frame();
+                if let Some(writer) = &mut frame_dump
+                    && sys.frame - start > dump_from
+                {
+                    writer.write_all(&sys.framebuffer[..])?;
+                }
                 if let Some(writer) = &mut recording {
                     let dropped = sys.bus.audio.take_dropped_samples();
                     if dropped != 0 {
@@ -1014,6 +1037,10 @@ fn run(cli: Cli) -> AnyResult<()> {
                 sys.frame, sys.cycles, sys.cpu.pc
             );
             println!("framebuffer crc32 {:08X}", crc32(&sys.framebuffer[..]));
+            if let Some(mut writer) = frame_dump {
+                writer.flush()?;
+                println!("wrote frames {}", dump_frames.as_ref().unwrap().display());
+            }
             if let Some(path) = screenshot {
                 write_ppm(&path, &sys)?;
                 println!("wrote {}", path.display());

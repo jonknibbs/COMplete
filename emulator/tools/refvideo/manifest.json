@@ -1,0 +1,124 @@
+{
+  "about": "Real-hardware reference keyframes for the Game.com emulator. Used by refvideo.py (same folder); videos are expected in <repo>/reference/ (git-ignored). Documented in emulator/docs/hardware-reference-videos.md. quad = LCD glass corners in video pixels, order TL,TR,BR,BL. t = seconds into the local mp4. avg = consecutive frames averaged. mask = [x0,y0,x1,y1] rectangles in 200x160 LCD pixels ignored by compare (glare, player UI, hands).",
+  "videos": [
+    {
+      "file": "boot_up.mp4",
+      "source": "Classic Game Room - FIGHTERS MEGAMIX review for Game.com (YouTube, player shows ~1:31-1:47 of 4:22), browser screen capture",
+      "content": "Power-on: BIOS intro animation (planets, starburst, TIGER logo, game.com logo, copyright) then the main menu.",
+      "keyframes": [
+        {"id": "boot-planets", "t": 8.0, "avg": 1, "quad": [[268,228],[835,226],[858,680],[265,682]],
+         "note": "Intro animation: shaded sphere(s) on a dark background."},
+        {"id": "boot-starburst", "t": 9.5, "avg": 1, "quad": [[268,228],[835,226],[858,680],[265,682]],
+         "note": "Intro animation: light starburst/particle explosion on dark background."},
+        {"id": "boot-tiger", "t": 11.0, "avg": 1, "quad": [[268,228],[835,226],[858,680],[265,682]],
+         "note": "Large light TIGER wordmark on a dark background, no game.com logo yet."},
+        {"id": "boot-tiger-gamecom", "t": 13.0, "avg": 3, "quad": [[268,228],[835,226],[858,680],[265,682]],
+         "note": "TIGER + outlined game.com(TM) logo, '(c)1997 TIGER ELECTRONICS, INC. / PATENTS PENDING ALL RIGHTS RESERVED' at the bottom. Dark background.",
+         "emulator": {"frames": 440}},
+        {"id": "boot-menu", "t": 15.3, "avg": 3, "quad": [[274,260],[844,250],[866,681],[265,681]],
+         "note": "Main menu, 3x2 icons: CARTRIDGE, PHONE BOOK, CALENDAR / CALCULATOR, HIGH SCORE, SOLITAIRE. Light background. Icons animate, so expect residual differences from animation phase. Quad calibrated against emulator frame 600; this shot is framed differently from the earlier boot keyframes.",
+         "emulator": {"frames": 600}}
+      ]
+    },
+    {
+      "file": "cart_select.mp4",
+      "source": "Classic Game Room - GAME.COM console review (YouTube, player shows ~1:55-2:09 of 4:57), browser screen capture",
+      "content": "Stylus taps CARTRIDGE on the main menu with TWO cartridges inserted; BIOS shows a 2-slot cartridge chooser (Lights Out | Resident Evil 2). RE2 is chosen and its intro animation and title play.",
+      "keyframes": [
+        {"id": "cartsel-dual-slot", "t": 7.0, "avg": 3, "quad": [[360,263],[746,263],[750,570],[352,570]],
+         "note": "BIOS cartridge chooser with both slots populated: slot icons 'LIGHTS OUT' (left) and 'RESIDENT EVIL 2' (right), each a dark framed box on a light background."},
+        {"id": "cartsel-re2-intro", "t": 9.0, "avg": 1, "quad": [[360,263],[746,263],[750,570],[352,570]],
+         "note": "Resident Evil 2 boot animation (dithered arch / corridor scene)."},
+        {"id": "cartsel-re2-title-fade", "t": 13.0, "avg": 3, "quad": [[203,210],[862,210],[873,712],[190,712]],
+         "mask": [[0,150,200,160]],
+         "note": "RESIDENT EVIL 2 title appearing (dim) on dark background; YouTube seek bar overlaps the bottom rows."}
+      ]
+    },
+    {
+      "file": "resident_evil_2.mp4",
+      "source": "Classic Game Room - GAME.COM console review (YouTube, player shows ~2:04-2:22 of 4:57), browser screen capture",
+      "content": "Resident Evil 2 title, street scene with Leon and zombies, death sequence (blood splats) and 'YOU DIED'. Ends with box art.",
+      "keyframes": [
+        {"id": "re2-title", "t": 3.9, "avg": 3, "quad": [[203,210],[862,210],[873,712],[190,712]],
+         "mask": [[0,88,60,140],[0,150,200,160]],
+         "note": "RESIDENT EVIL 2 in large light letters across the top half, dark background."},
+        {"id": "re2-street", "t": 6.0, "avg": 1, "quad": [[213,205],[877,205],[885,718],[200,718]],
+         "mask": [[0,150,200,160]],
+         "note": "Raccoon City street: building facade background, Leon and a zombie in dark silhouettes, rubble along the bottom."},
+        {"id": "re2-death-splat", "t": 13.0, "avg": 1, "quad": [[213,205],[877,205],[885,718],[200,718]],
+         "mask": [[0,150,200,160]],
+         "note": "Death sequence: light blood splats growing over a dark screen."},
+        {"id": "re2-you-died", "t": 15.6, "avg": 3, "quad": [[213,205],[877,205],[885,718],[200,718]],
+         "note": "Dripping 'YOU DIED' text."}
+      ]
+    },
+    {
+      "file": "fighters_megamix.mp4",
+      "source": "Classic Game Room - FIGHTERS MEGAMIX review for Game.com (YouTube, player shows ~1:47-2:24 of 4:22), browser screen capture",
+      "content": "Gameplay (Stage 1, Pai vs Bark). 0-19 s: whole console in frame; 20-36 s: zoomed on the LCD. Round timer (top centre) and elapsed timer (bottom right) are readable and usable as timing anchors.",
+      "keyframes": [
+        {"id": "fmm-stage1-a", "t": 21.0, "avg": 1, "quad": [[258,243],[823,243],[845,695],[250,697]],
+         "note": "Stage 1: PAI (left) vs BARK (right) name plates, health bars, round timer, horizontal-stripe sky, trees, 'STAGE 1' and elapsed time at the bottom."},
+        {"id": "fmm-stage1-b", "t": 25.0, "avg": 1, "quad": [[255,250],[820,248],[843,697],[243,698]],
+         "mask": [[0,145,40,160]],
+         "note": "Same stage, later; fighters overlapping in the centre."}
+      ]
+    },
+    {
+      "file": "the_lost_world_1.mp4",
+      "source": "Classic Game Room - THE LOST WORLD: JURASSIC PARK review for Game.com (YouTube, player shows ~2:04-2:39 of 5:05), browser screen capture",
+      "content": "Side-scrolling jungle gameplay; status bar (lives, time, CAUTION, score) at top, inventory/ammo at bottom.",
+      "keyframes": [
+        {"id": "lw1-jungle-a", "t": 2.0, "avg": 1, "quad": [[292,262],[868,265],[868,712],[258,712]],
+         "mask": [[0,150,200,160]],
+         "note": "Jungle level, tree trunks and vines, HUD at the top."},
+        {"id": "lw1-jungle-b", "t": 10.0, "avg": 1, "quad": [[213,215],[892,208],[900,775],[205,775]],
+         "note": "Jungle level, player in centre; top HUD '4 ... CAUTION 00002900'."},
+        {"id": "lw1-cliff", "t": 20.0, "avg": 1, "quad": [[208,212],[890,205],[897,772],[203,772]],
+         "note": "Dense dithered foliage/cliff section; HUD 'CAUTION 00002500'."},
+        {"id": "lw1-cave", "t": 30.0, "avg": 1, "quad": [[208,212],[890,205],[897,772],[203,772]],
+         "note": "Cave/arch section with dithered fill and the player in the middle."}
+      ]
+    },
+    {
+      "file": "the_lost_world_2.mp4",
+      "source": "Classic Game Room - THE LOST WORLD: JURASSIC PARK review for Game.com (YouTube, player shows ~1:11-1:48 of 5:05), browser screen capture",
+      "content": "Title screen (OPTIONS / START / PASSWORD), character select (HARDING / TEMBO), area intro (AREA 1 STEGOSAURUS), Humvee screens, stegosaurus info card, then the Humvee chase level.",
+      "keyframes": [
+        {"id": "lw2-title", "t": 2.0, "avg": 3, "quad": [[165,185],[865,205],[845,760],[135,740]],
+         "mask": [[0,150,200,160]],
+         "note": "THE LOST WORLD JURASSIC PARK logo; OPTIONS, START (boxed), PASSWORD along the bottom. Strong camera angle and the bottom edge touches the video frame; corners are approximate."},
+        {"id": "lw2-char-select", "t": 5.5, "avg": 3, "quad": [[250,264],[780,258],[785,683],[225,684]],
+         "note": "Two outlined characters with name labels HARDING and TEMBO."},
+        {"id": "lw2-area-map", "t": 7.5, "avg": 3, "quad": [[250,264],[780,258],[785,683],[225,684]],
+         "note": "Light island silhouette, 'AREA 1 / STEGOSAURUS'."},
+        {"id": "lw2-humvee", "t": 10.0, "avg": 3, "quad": [[250,264],[780,258],[785,683],[225,684]],
+         "note": "Outlined Humvee picture with caption 'HUMVEE CARGO CARRIER'."},
+        {"id": "lw2-stego-info", "t": 12.5, "avg": 3, "quad": [[250,264],[780,258],[785,683],[225,684]],
+         "note": "STEGOSAURUS info card: two light stegosaurus images and a bar chart."},
+        {"id": "lw2-humvee-chase", "t": 20.0, "avg": 1, "quad": [[305,255],[880,272],[875,715],[265,710]],
+         "mask": [[0,150,200,160]],
+         "note": "Humvee chase: HUD 'x1', score and TRAIL %, grassland background with the Humvee in the centre."}
+      ]
+    },
+    {
+      "file": "williams_arcade_robotron.mp4",
+      "source": "Classic Game Room - GAME.COM console review (YouTube, position not visible in capture), browser screen capture",
+      "content": "Williams Arcade Classics - Robotron gameplay, 'PLAYER 1 WAVE 03' intermission and the concentric-rectangle wave transition.",
+      "keyframes": [
+        {"id": "wac-robotron-play-a", "t": 3.0, "avg": 1, "quad": [[288,295],[828,300],[848,722],[268,720]],
+         "mask": [[0,148,200,160]],
+         "note": "Two-line HUD 'PLAYER1 [man] =02 PLAYER2 [man] =00' / 'SCORE: 5000 SCORE: 0', separator line, play field with grunts, electrodes, hulk."},
+        {"id": "wac-robotron-wave", "t": 27.0, "avg": 3, "quad": [[268,320],[808,320],[835,745],[255,745]],
+         "mask": [[0,136,200,160]],
+         "note": "Large 'PLAYER 1 / WAVE 03' text over the faded play field."},
+        {"id": "wac-robotron-transition", "t": 28.0, "avg": 1, "quad": [[268,320],[808,320],[835,745],[255,745]],
+         "mask": [[0,136,200,160]],
+         "note": "Concentric rectangles wave-start transition."},
+        {"id": "wac-robotron-play-b", "t": 34.0, "avg": 1, "quad": [[325,312],[845,312],[850,740],[318,740]],
+         "mask": [[168,96,200,128]],
+         "note": "Wave 3 gameplay; HUD 'PLAYER1 =03 PLAYER2 =00' / 'SCORE: 5000 SCORE: 0'."}
+      ]
+    }
+  ]
+}

@@ -66,7 +66,9 @@ Save states store neither setting.
 
 `run` supports scripted controller input (`--press FRAME:BUTTON[:FRAMES]`),
 stylus input (`--tap FRAME:X:Y[:FRAMES]`, screen pixels), breakpoints, and PPM
-screenshots. Both `run` and `trace` accept `--load-state FILE` and
+screenshots. `run --dump-frames FILE [--dump-from N]` appends every frame's
+raw 200×160 pen buffer (32,000 bytes per frame) after frame N, for frame-exact
+timing comparisons with `tools/refvideo`. Both `run` and `trace` accept `--load-state FILE` and
 `--save-state FILE`; the BIOS and cartridge images (including their slots)
 must match the state. State files contain no ROM data. `run --frames N` counts
 vblank boundaries after the starting state, so the first frame can be partial.
@@ -391,6 +393,10 @@ it or press Escape to return to the game.
   [docs/sonic-jam-design.md](docs/sonic-jam-design.md).
 - The Williams Arcade Classics analysis and 60 Hz plan are in
   [docs/williams-arcade-classics-design.md](docs/williams-arcade-classics-design.md).
-- Fingerprints and repeatable boot-probe observations for the other distinct
-  cartridge images are in [docs/cartridge-survey.md](docs/cartridge-survey.md).
+- The cartridge survey with fingerprints and repeatable boot-probe observations
+  for the other distinct cartridge images is in
+  [docs/cartridge-survey.md](docs/cartridge-survey.md).
+- Real-hardware reference videos, the `refvideo` comparison tool, and the
+  measured boot, menu and game timing and animation-speed comparison are in
+  [docs/hardware-reference-videos.md](docs/hardware-reference-videos.md).
 - The implementation milestones are tracked in [PLAN.md](PLAN.md).
