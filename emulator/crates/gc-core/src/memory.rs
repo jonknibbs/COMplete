@@ -13,6 +13,8 @@ use crate::regs;
 pub const RAM_SIZE: usize = 0x400;
 pub const VRAM_SIZE: usize = 0x4000;
 pub const EXT_RAM_SIZE: usize = 0x2000;
+/// Cap on outstanding DMA transfer time: one second of machine cycles.
+pub(crate) const MAX_DMA_BUSY: u32 = 5_529_600;
 
 /// Timer prescaler periods in CPU cycles: Sharp's fCK divisors / 2.
 /// The 11.0592 MHz crystal advances twice per 5.5296 MHz CPU cycle.
@@ -134,12 +136,15 @@ pub struct GameComBus {
     pub log_all_writes: bool,
     pub write_hits: Vec<WatchHit>,
     pub(crate) graphics_trace: Option<GraphicsTrace>,
-    /// Machine cycles until the running DMA transfer raises its completion
-    /// interrupt; 0 when no timed transfer is in flight.
+    /// Machine cycles of estimated DMA transfer time that the CPU has not yet
+    /// lost to bus contention (see [`Self::dma_contention`]); 0 when none.
     pub(crate) dma_busy: u32,
-    /// Duration of a DMA transfer in machine cycles per 1000 pixels; 0
-    /// completes transfers instantly, as MAME does. Set by [`crate::System`].
+    /// Estimated DMA transfer time in machine cycles per 1000 pixels; 0
+    /// makes transfers free, as in MAME. Set by [`crate::System`].
     pub(crate) dma_cycles_per_kilopixel: u32,
+    /// Timer matches always set their IR bit (hardware latching) instead of
+    /// only when the interrupt would be taken (MAME). Set by [`crate::System`].
+    pub(crate) irq_latch: bool,
 }
 
 impl GameComBus {
@@ -170,6 +175,7 @@ impl GameComBus {
             graphics_trace: None,
             dma_busy: 0,
             dma_cycles_per_kilopixel: 0,
+            irq_latch: true,
         }
     }
 
@@ -352,7 +358,9 @@ impl GameComBus {
                     let ei = self.reg(regs::PS1) & 0x01 != 0;
                     // MAME-COMPAT: MAME only raises the line when it would be taken,
                     // to avoid flooding the interrupt queue.
-                    if i == 0 && ie && ei {
+                    if self.irq_latch {
+                        self.request_irq(if i == 0 { Irq::Tim0 } else { Irq::Tim1 });
+                    } else if i == 0 && ie && ei {
                         self.request_irq(Irq::Tim0);
                     } else if i == 1 && ie && ei && self.reg(regs::PS0) & 7 < 4 {
                         self.request_irq(Irq::Tim1);
@@ -581,33 +589,21 @@ impl GameComBus {
             trace.start_pc = None;
         }
         self.ram[regs::DMC as usize] &= 0x7F;
+        self.request_irq(Irq::Dma);
         let pixels = (u32::from(block_width) + 1) * (u32::from(block_height) + 1);
-        // A transfer started before the last one finished completes that one.
-        self.finish_dma();
-        self.dma_busy = pixels * self.dma_cycles_per_kilopixel / 1000;
-        if self.dma_busy == 0 {
-            self.request_irq(Irq::Dma);
-        }
+        let cost = pixels * self.dma_cycles_per_kilopixel / 1000;
+        self.dma_busy = self.dma_busy.saturating_add(cost).min(MAX_DMA_BUSY);
     }
 
-    /// Advances a timed DMA transfer, raising its completion interrupt when
-    /// it finishes. `cycles` are machine cycles.
-    pub fn tick_dma(&mut self, cycles: u32) {
-        if self.dma_busy == 0 {
-            return;
-        }
-        self.dma_busy = self.dma_busy.saturating_sub(cycles);
-        if self.dma_busy == 0 {
-            self.request_irq(Irq::Dma);
-        }
-    }
-
-    /// Completes a timed DMA transfer immediately.
-    pub(crate) fn finish_dma(&mut self) {
-        if self.dma_busy != 0 {
-            self.dma_busy = 0;
-            self.request_irq(Irq::Dma);
-        }
+    /// Charges DMA bus contention for a step of `cycles` machine cycles and
+    /// returns the extra machine cycles the CPU loses. While transfer time is
+    /// outstanding a running CPU gets every other bus cycle, so its step takes
+    /// up to twice as long; a halted CPU leaves the bus to the DMA, which then
+    /// catches up without a stall.
+    pub fn dma_contention(&mut self, cycles: u32, halted: bool) -> u32 {
+        let paid = self.dma_busy.min(cycles);
+        self.dma_busy -= paid;
+        if halted { 0 } else { paid }
     }
 
     fn check_watch(&mut self, addr: u16, value: u8) {

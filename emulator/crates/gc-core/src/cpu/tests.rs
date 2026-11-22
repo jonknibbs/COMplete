@@ -184,14 +184,52 @@ fn interrupt_and_iret() {
 }
 
 #[test]
-fn masked_interrupt_is_dropped() {
+fn masked_interrupt_is_dropped_in_mame_mode() {
     let (mut cpu, mut bus) = setup(&[0xFF, 0xFF]);
+    cpu.irq_latch = false;
     bus.mem[regs::IE0 as usize] = 0x01;
     cpu.set_irq(&mut bus, Irq::Lcdc, true); // interrupts disabled (I clear)
     let info = cpu.step(&mut bus);
     assert_eq!(info.took_interrupt, None);
     assert_eq!(cpu.iflags, 0);
     assert_eq!(cpu.pc, 0x1021);
+}
+
+#[test]
+fn masked_interrupt_is_latched_until_enabled() {
+    // nop ; ei ; nop
+    let (mut cpu, mut bus) = setup(&[0xFF, 0xFD, 0xFF]);
+    assert!(cpu.irq_latch);
+    bus.mem[regs::IE0 as usize] = 0x01;
+    bus.mem[0x100E] = 0x11;
+    bus.mem[0x1100] = 0xF9; // iret
+    cpu.set_irq(&mut bus, Irq::Lcdc, true); // interrupts disabled (I clear)
+    assert_eq!(cpu.step(&mut bus).took_interrupt, None);
+    assert_eq!(bus.mem[regs::IR0 as usize] & 0x01, 0x01);
+    cpu.step(&mut bus); // ei
+    let info = cpu.step(&mut bus);
+    assert_eq!(info.took_interrupt, Some(0x100E));
+    assert_eq!(
+        bus.mem[regs::IR0 as usize] & 0x01,
+        0,
+        "acceptance clears IR"
+    );
+    cpu.step(&mut bus); // iret
+    assert_eq!(cpu.step(&mut bus).took_interrupt, None, "taken once");
+}
+
+#[test]
+fn latched_request_wakes_halt_without_ei() {
+    // halt ; nop
+    let (mut cpu, mut bus) = setup(&[0xF1, 0xFF]);
+    bus.mem[regs::IE0 as usize] = 0x01;
+    cpu.step(&mut bus);
+    assert!(cpu.halted);
+    cpu.set_irq(&mut bus, Irq::Lcdc, true);
+    let info = cpu.step(&mut bus);
+    assert!(!cpu.halted);
+    assert_eq!(info.took_interrupt, None);
+    assert_eq!(bus.mem[regs::IR0 as usize] & 0x01, 0x01, "still pending");
 }
 
 #[test]

@@ -368,7 +368,8 @@ per-update counters all speed up together. Sound and the software timers at
 progressed through the level, lost lives, reached GAME OVER and returned to the
 title screen normally. The ROM-backed test
 `batman_vblank_gate_locks_updates_to_vblank` checks the image CRC, the
-frame-3700 gameplay framebuffer (`6CC0506C`) and the vblank lock at 2×, and at
+frame-3700 gameplay framebuffer (`F5B47601`; `6CC0506C` before interrupts
+were latched) and the vblank lock at 2×, and at
 3× with DMA timing. With DMA timing the patched game at 3× plays about 3× as
 fast as real hardware.
 
@@ -391,17 +392,53 @@ the emulator:
   same step at 20 updates/s gives about 36 pixels per second, matching the
   recording. The emulator was therefore running the game about twice as fast.
 
+This clip is now `reference/batmand_&_robin.mp4` in the reference-video
+toolkit (keyframes `bat-*`). Template tracking there gives 38.4 pixels per
+second, and shows that DMA timing at 1.5 cycles per pixel is about 20% too
+slow while the screen scrolls; see
+[hardware-reference-videos.md](hardware-reference-videos.md#batman-and-robin-scroll-batmand__robinmp4-quad-bat-truck-a).
+
 The difference is DMA time. The blit wrapper at kernel `34AE` saves the
 interrupt enables, enables only the DMA interrupt, starts the transfer and
 halts until the DMA interrupt, so the CPU waits for every blit. The emulator,
 like MAME, completed each blit instantly. With `System::set_dma_timing` (CLI
-`--dma-timing`, desktop **Speed** → **Real-hardware DMA timing**) the
-interrupt is delayed by 2 machine cycles per pixel, about 178,000 cycles for
-this game's 89,000 pixels per loop. The rate snaps to one update every third
-vblank (19.7-20.3/s) for any cost between about 1.65 and 2.4 cycles per pixel,
-so 2 is a mid-range estimate rather than a measured hardware figure. The
-ROM-backed test `batman_timed_dma_matches_hardware_update_rate` checks about 39
-updates/s with instant DMA and about 20 with DMA timing.
+`--dma-timing`, desktop **Speed** → **Real-hardware DMA timing**) each
+transfer costs 1.5 machine cycles per pixel, about 134,000 cycles for
+this game's 89,000 pixels per loop, charged as bus contention that slows the
+CPU after the blit. With MAME's interrupt handling and a delayed DMA
+interrupt instead, the rate
+snapped to one update every third vblank for any cost between about 1.65 and
+2.4 cycles per pixel. With the default latched interrupts, which deliver the
+timer interrupts MAME dropped, the mean update interval from one gameplay
+state was 2.92 vblanks at 1.4 cycles per pixel and 3.11 at 1.6, so 1.5 is
+used; it is fitted, not a measured hardware figure. The ROM-backed test
+`batman_timed_dma_matches_hardware_update_rate` checks about 97 updates in
+150 vblanks with instant DMA and about 50 with DMA timing, from the same
+state.
+
+### Timer 1 re-entrancy freeze
+
+Delaying the DMA interrupt, as the first model did, froze gameplay after
+roughly 10,000-17,000 frames of play: the screen stopped updating while the
+CPU kept running. The update gate at `41F7` waits on the software timer in
+slot `$021C` (3) of the table at `0150`. That slot was left in state `01`
+with a count that had wrapped past zero (`FE1D` in the reported state), so
+it would only expire again after about 24 minutes.
+
+The cause was a nested Timer 1 interrupt. During a full-screen blit
+(about 48,000 cycles, four Timer 1 periods) kernel `34AE` masks everything
+but DMA, so Timer 1 requests latched and were delivered late, close to the
+next one. The handler at `20:57D0` sets `PS0` to `48` and executes `EI`, so
+the next request nested inside it. Both copies use the same register bank,
+and the nested one overwrote `rr2`/`r4` in the slot loop at `5825`-`5874`.
+The expiry step at `5840` then skipped the slot, which kept state `01` at
+count 0 and was decremented to `FFFF`.
+
+Random-input runs from the frame-3700 state wrapped a slot within 25,000
+frames on every seed with latched interrupts and the delayed DMA interrupt,
+and never with instant DMA or MAME's interrupt handling. With bus contention,
+four seeds ran 25,000 frames each without a wrap. A state saved after the
+wrap stays frozen until the count runs out; load an earlier state.
 
 ## Reproduce the checks
 

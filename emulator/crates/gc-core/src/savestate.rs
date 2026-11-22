@@ -32,11 +32,13 @@ use crate::memory::{
 use crate::system::{CPU_HZ, PENS, REFRESH_UHZ, SCREEN_HEIGHT, SCREEN_WIDTH, System};
 
 pub const MAGIC: [u8; 8] = *b"GCSTATE\x1A";
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 /// Oldest format version [`System::load_state`] still accepts. Version 2 lacks
-/// the DMA transfer time remaining and loads with no transfer in flight.
+/// the outstanding DMA transfer time and loads with none. In version 3 that
+/// time delayed the DMA completion interrupt; such a state loads with the
+/// interrupt raised and the time left as bus contention.
 pub const MIN_VERSION: u32 = 2;
-/// Upper bound on accepted state files; a version 3 state is about 58 KiB.
+/// Upper bound on accepted state files; a version 4 state is about 58 KiB.
 pub const MAX_STATE_SIZE: u64 = 256 * 1024;
 /// Conventional file extension for state files.
 pub const EXTENSION: &str = "gcs";
@@ -360,6 +362,7 @@ impl System {
         let snap = parse(data)?;
         check_machine(&snap.machine, &self.machine_id())?;
         self.cpu = snap.cpu;
+        self.cpu.irq_latch = self.bus.irq_latch;
         let bus = &mut self.bus;
         bus.ram = snap.ram;
         bus.vram = snap.vram;
@@ -377,8 +380,8 @@ impl System {
         bus.clock_timer_count = snap.clock_timer_count;
         bus.dma_busy = snap.dma_busy;
         if bus.dma_cycles_per_kilopixel == 0 {
-            // DMA timing is off here, so a saved transfer in flight completes.
-            bus.finish_dma();
+            // DMA timing is off here, so outstanding transfer time is dropped.
+            bus.dma_busy = 0;
         }
         bus.watch_hit = None;
         bus.audio.restore(
@@ -648,11 +651,15 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
     }
 
     let dma_busy = if version >= 3 { r.u32()? } else { 0 };
-    let max_dma = 0x1_0000 * crate::system::DMA_CYCLES_PER_KILOPIXEL / 1000;
-    if dma_busy > max_dma {
+    if dma_busy > crate::memory::MAX_DMA_BUSY {
         return Err(invalid(format!(
             "DMA transfer time {dma_busy} exceeds the longest transfer"
         )));
+    }
+    // Version 3 held the completion interrupt back until the time had passed.
+    let mut irq_requests = irq_requests;
+    if version == 3 && dma_busy != 0 {
+        irq_requests |= 1 << crate::cpu::Irq::Dma as u8;
     }
 
     let cycles = r.u64()?;

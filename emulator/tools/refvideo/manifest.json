@@ -119,6 +119,25 @@
          "mask": [[168,96,200,128]],
          "note": "Wave 3 gameplay; HUD 'PLAYER1 =03 PLAYER2 =00' / 'SCORE: 5000 SCORE: 0'."}
       ]
+    },
+    {
+      "file": "batmand_&_robin.mp4",
+      "source": "Yahweasel Longplays - Longplay Batman & Robin for Tiger Game.com (YouTube, player shows ~5:28-5:46 of 1:45:23), browser screen capture of a camera recording",
+      "content": "Batman and Robin gameplay in one continuous head-on shot: street with a truck and a sun-emblem wall, then a scroll right to a chain-link gate. HUD (Batman head, lives 03, health bar, weapon box, 8-digit score) is readable. Quad fitted to the HUD (lives and score digits) of an emulator gameplay frame with square pixels; the top of the glass is hidden under the YouTube header.",
+      "keyframes": [
+        {"id": "bat-truck-a", "t": 2.0, "avg": 1, "quad": [[93,182],[971,182],[971,884],[93,884]],
+         "mask": [[0,150,200,160]],
+         "note": "Truck (left) and sun-emblem brick wall (right); HUD lives 03, score 00017750."},
+        {"id": "bat-truck-b", "t": 6.0, "avg": 1, "quad": [[93,182],[971,182],[971,884],[93,884]],
+         "mask": [[0,144,200,160]],
+         "note": "Same scene after a fight; score 00018250. YouTube controls overlay the bottom rows; mouse cursor over the truck."},
+        {"id": "bat-gate-a", "t": 12.0, "avg": 1, "quad": [[93,182],[971,182],[971,884],[93,884]],
+         "mask": [[0,144,200,160]],
+         "note": "Mid-scroll (second scroll, 11.4-12.1 s): sun emblem on the left, chain-link gate on the right. Strong LCD ghosting of the emblem; mouse cursor near the centre."},
+        {"id": "bat-gate-b", "t": 17.5, "avg": 1, "quad": [[93,182],[971,182],[971,884],[93,884]],
+         "mask": [[0,144,200,160]],
+         "note": "Gate scene, Batman fighting at the left of the gate."}
+      ]
     }
   ]
 }

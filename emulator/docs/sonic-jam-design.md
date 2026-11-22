@@ -5,7 +5,9 @@ this emulator, with a focus on what limits its frame rate and what it would
 take to present gameplay at 60 Hz. They are a reverse-engineered working model,
 not recovered source code or a verified hardware specification. Addresses,
 bank numbers, and bytes are hexadecimal unless otherwise stated. No ROM
-modification is recommended here.
+modification is recommended here. For movement physics (speed, jump, and
+gravity variables and a plan for a physics patch), see
+[sonic-jam-physics-plan.md](sonic-jam-physics-plan.md).
 
 ## Summary
 
@@ -27,9 +29,9 @@ modification is recommended here.
   loop (three to four full screens), including a full-screen clear and a
   background redrawn from 16×16 tiles every loop. These numbers use instant
   DMA, so real hardware is likely to be slower. With `--dma-timing` (2 cycles
-  per pixel, fitted to Batman and Robin) each loop would take roughly
-  200–245 thousand cycles longer, about 7–8 loops per second; this has not
-  been checked against hardware.
+  per pixel at the time, fitted to Batman and Robin; now 1.5) each loop would
+  take roughly 200–245 thousand cycles longer, about 7–8 loops per second;
+  this has not been checked against hardware.
 - The Timer 1 interrupt, a PCM sample streamer, consumes about 12% of all
   cycles (~440 interrupts per loop). Suppressing it raised the flip rate by
   about 18%, far short of 60 Hz.

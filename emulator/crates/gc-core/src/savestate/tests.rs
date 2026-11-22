@@ -296,7 +296,7 @@ fn halted_state_with_pending_dma_interrupt_replays_identically() {
     assert_lockstep(&mut a, &mut b, 200_000);
 }
 
-/// Byte offset of the DMA transfer time remaining in a version 3 state.
+/// Byte offset of the outstanding DMA transfer time in a version 3 or 4 state.
 fn dma_busy_offset(state: &[u8]) -> usize {
     state.len() - TRAILER_LEN - FRAMEBUFFER_LEN - 16 - 4
 }
@@ -316,13 +316,14 @@ fn start_fixture_dma(sys: &mut System) -> u64 {
 }
 
 #[test]
-fn timed_dma_delays_only_the_completion_interrupt() {
-    // 17 x 17 pixels at 2 cycles each, halved at 2x.
-    for (overclock, expected) in [(100, 578), (200, 289)] {
+fn timed_dma_wakes_at_once_and_charges_bus_contention() {
+    // 17 x 17 pixels at 1.5 cycles each, halved at 2x (rounded down).
+    for (overclock, expected) in [(100, 433), (200, 216)] {
         let mut sys = fixture();
         sys.set_overclock(overclock);
         sys.set_dma_timing(true);
         let start = start_fixture_dma(&mut sys);
+        // The halted step that ran the transfer absorbed its own cycles.
         let first_step = (sys.cycles - start) as u32;
         assert_eq!(
             sys.bus.dma_busy + first_step,
@@ -333,18 +334,24 @@ fn timed_dma_delays_only_the_completion_interrupt() {
         instant.set_overclock(overclock);
         start_fixture_dma(&mut instant);
         assert_eq!(instant.bus.dma_busy, 0);
-        // Same pixels, but the CPU stays halted until the transfer time passes.
+        // Same pixels, and the completion interrupt is pending in both.
         assert_eq!(sys.bus.vram, instant.bus.vram);
-        assert_ne!(instant.cpu.iflags, 0);
+        assert_eq!(sys.cpu.iflags, instant.cpu.iflags);
+        assert_ne!(sys.cpu.iflags, 0);
 
+        // A running CPU is slowed by the outstanding time until it is paid.
+        let mut stalled = 0;
         while sys.bus.dma_busy != 0 {
-            sys.step();
+            let owed = sys.bus.dma_busy;
+            let before = sys.cycles;
+            let info = sys.step();
+            let took = (sys.cycles - before) as u32;
+            if !info.halted && owed >= info.cycles && overclock == 100 {
+                assert_eq!(took, info.cycles * 2, "stalled step at {owed} owed");
+            }
+            stalled += 1;
         }
-        let waited = sys.cycles - start;
-        assert!(
-            (expected as u64..expected as u64 + 32).contains(&waited),
-            "finished after {waited} cycles at {overclock}%"
-        );
+        assert!(stalled > 1, "contention paid in {stalled} steps");
     }
 }
 
@@ -359,14 +366,13 @@ fn dma_timing_off_matches_instant_dma() {
 }
 
 #[test]
-fn disabling_dma_timing_completes_the_transfer_in_flight() {
+fn disabling_dma_timing_drops_the_outstanding_time() {
     let mut sys = fixture();
     sys.set_dma_timing(true);
     start_fixture_dma(&mut sys);
     assert_ne!(sys.bus.dma_busy, 0);
     sys.set_dma_timing(false);
     assert_eq!(sys.bus.dma_busy, 0);
-    assert_ne!(sys.bus.irq_requests & 1 << Irq::Dma as u8, 0);
 }
 
 #[test]
@@ -389,11 +395,27 @@ fn mid_dma_state_replays_identically() {
     assert_eq!(b.bus.dma_busy, a.bus.dma_busy);
     assert_lockstep(&mut a, &mut b, 200_000);
 
-    // Without DMA timing the saved transfer completes on load.
+    // Without DMA timing the outstanding time is dropped on load.
     let mut c = fixture();
     c.load_state(&state).unwrap();
     assert_eq!(c.bus.dma_busy, 0);
-    assert_ne!(c.bus.irq_requests & 1 << Irq::Dma as u8, 0);
+}
+
+#[test]
+fn version_3_state_in_a_transfer_raises_its_completion_interrupt() {
+    let mut a = fixture();
+    a.set_dma_timing(true);
+    start_fixture_dma(&mut a);
+    a.step();
+    assert_ne!(a.bus.dma_busy, 0);
+    let mut v3 = a.save_state();
+    v3[8..12].copy_from_slice(&3u32.to_le_bytes());
+    let v3 = reseal(v3);
+    let mut b = fixture();
+    b.set_dma_timing(true);
+    b.load_state(&v3).unwrap();
+    assert_eq!(b.bus.dma_busy, a.bus.dma_busy);
+    assert_ne!(b.bus.irq_requests & 1 << Irq::Dma as u8, 0);
 }
 
 #[test]
@@ -402,9 +424,9 @@ fn version_2_state_loads_with_no_dma_in_flight() {
     for _ in 0..12 {
         a.run_frame();
     }
-    let v3 = a.save_state();
-    let at = dma_busy_offset(&v3);
-    let mut v2 = [&v3[..at], &v3[at + 4..]].concat();
+    let current = a.save_state();
+    let at = dma_busy_offset(&current);
+    let mut v2 = [&current[..at], &current[at + 4..]].concat();
     v2[8..12].copy_from_slice(&2u32.to_le_bytes());
     let len = (v2.len() - HEADER_LEN - TRAILER_LEN) as u32;
     v2[12..16].copy_from_slice(&len.to_le_bytes());
@@ -412,7 +434,7 @@ fn version_2_state_loads_with_no_dma_in_flight() {
     assert_eq!(inspect(&v2).unwrap().version, 2);
     let mut b = fixture();
     b.load_state(&v2).unwrap();
-    assert!(b.save_state() == v3);
+    assert!(b.save_state() == current);
     assert_lockstep(&mut a, &mut b, 100_000);
 }
 

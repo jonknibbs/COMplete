@@ -346,11 +346,15 @@ values were (rechecked after later emulator changes; the built-in
 
 | Frame | Checkpoint | Original | Experimental |
 |---:|---|---|---|
-| 1900 | Title, before selecting a game | `0C9FDB37` | `50E6A50B` |
+| 1900 | Title, before selecting a game | `5BF180C7` | `0AC81627` |
 | 2500 | Puzzle selection | `12F47492` | `12F47492` |
 | 2620 | Puzzle 1 started | `2A8A6B3E` | `2A8A6B3E` |
 | 2680 | First move rendered | `DD747530` | `DD747530` |
-| 2920 | Three moves completed; puzzle 2 shown | `1CE530F3` | `1CE530F3` |
+| 2920 | Three moves completed; puzzle 2 shown | `A5E0328D` | `A5E0328D` |
+
+These use the default latched interrupts. With `--mame-irq` the title border
+animation and the last board differ: frame 1900 is `0C9FDB37` (original) and
+`50E6A50B` (experimental), and frame 2920 is `1CE530F3`.
 
 Matching screenshots and the tested solution are useful regressions, not a
 proof that the patch preserves every gameplay, timing, or sound behavior.

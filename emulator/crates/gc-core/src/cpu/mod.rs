@@ -104,6 +104,10 @@ pub struct Cpu {
     /// Register bank currently mirrored to bus 0x00-0x0F.
     pub(crate) mirror_base: Option<u8>,
     unknown_opcode: Option<u8>,
+    /// Hardware interrupt model: maskable requests stay latched in IR0/IR1
+    /// until accepted (which clears the bit) or cleared by software, instead
+    /// of being dropped while masked (MAME).
+    pub irq_latch: bool,
 }
 
 impl Default for Cpu {
@@ -126,6 +130,7 @@ impl Cpu {
             last_pc: RESET_PC,
             mirror_base: None,
             unknown_opcode: None,
+            irq_latch: true,
         }
     }
 
@@ -312,6 +317,9 @@ impl Cpu {
     /// MAME `process_interrupts`: edge-style, a masked request is dropped from
     /// IFLAGS (its IR bit stays set). Returns the last vector taken, if any.
     fn process_interrupts<B: Bus>(&mut self, bus: &mut B) -> Option<u16> {
+        if self.irq_latch {
+            return self.process_latched_interrupts(bus);
+        }
         if self.iflags == 0 {
             return None;
         }
@@ -370,6 +378,66 @@ impl Cpu {
             bus.write(regs::IR1, ir1);
         }
         taken
+    }
+
+    /// Hardware model: IR0/IR1 are the pending requests. A request enabled in
+    /// IE0/IE1 wakes HALT; it is accepted (clearing its IR bit) once the I flag
+    /// and the PS0 level allow it. At most one vector is taken per step.
+    fn process_latched_interrupts<B: Bus>(&mut self, bus: &mut B) -> Option<u16> {
+        // Non-maskable lines (0, 9, 10) still come from IFLAGS.
+        const NMI_MASK: u16 = 0x0601;
+        if self.iflags & NMI_MASK != 0 {
+            let line = (self.iflags & NMI_MASK).trailing_zeros() as u8;
+            self.iflags &= !(1 << line);
+            self.halted = false;
+            let vector = if line == Irq::Wdt as u8 {
+                0x101C
+            } else {
+                0x101E
+            };
+            self.take_interrupt(bus, vector);
+            return Some(vector);
+        }
+        self.iflags = 0;
+        let ir0 = bus.read(regs::IR0);
+        let ir1 = bus.read(regs::IR1);
+        let ready0 = ir0 & bus.read(regs::IE0) & 0xD9;
+        let ready1 = ir1 & bus.read(regs::IE1) & 0x54;
+        if ready0 == 0 && ready1 == 0 {
+            return None;
+        }
+        self.halted = false;
+        self.ps0 = bus.read(regs::PS0);
+        self.ps1 = bus.read(regs::PS1);
+        if self.ps1 & flags::I == 0 {
+            return None;
+        }
+        let level = self.ps0 & 0x07;
+        // (is IR0, request mask, max level, vector), in priority order.
+        const LINES: [(bool, u8, u8, u16); 8] = [
+            (true, 0x80, 8, 0x1000),
+            (true, 0x40, 8, 0x1002),
+            (true, 0x10, 7, 0x1006),
+            (true, 0x08, 6, 0x1008),
+            (true, 0x01, 5, 0x100E),
+            (false, 0x40, 4, 0x1012),
+            (false, 0x10, 3, 0x1016),
+            (false, 0x04, 2, 0x101A),
+        ];
+        for (is_ir0, req, max_level, vector) in LINES {
+            let ready = if is_ir0 { ready0 } else { ready1 };
+            if ready & req == 0 || level >= max_level {
+                continue;
+            }
+            if is_ir0 {
+                bus.write(regs::IR0, ir0 & !req);
+            } else {
+                bus.write(regs::IR1, ir1 & !req);
+            }
+            self.take_interrupt(bus, vector);
+            return Some(vector);
+        }
+        None
     }
 
     /// Executes one instruction (or one 4-cycle halt slice).

@@ -146,8 +146,10 @@ fn boot_speech_dac_pacing_uses_the_crystal_clock() {
     assert!(completed, "the first BIOS speech segment did not complete");
     let duration = (last.unwrap() - first.unwrap()) as f64 / CPU_HZ as f64;
     // Measured regression bounds, not a claim of hardware-perfect speech.
+    // Latched interrupts deliver every Timer1 sample request; dropping the
+    // ones that arrive while masked (MAME) stretched this to about 3.65s.
     assert!(
-        (3.5..3.8).contains(&duration),
+        (2.7..2.9).contains(&duration),
         "boot speech duration: {duration:.6}s"
     );
     assert!(
@@ -318,7 +320,7 @@ fn lights_out_no_flicker_hides_half_drawn_boards_only() {
     for crc in &patched_crcs {
         assert!(plain_crcs.contains(crc), "new image {crc:08X}");
     }
-    assert_eq!(crc32(&patched.framebuffer[..]), 0x1CE5_30F3);
+    assert_eq!(crc32(&patched.framebuffer[..]), 0xA5E0_328D);
     assert!(patched.save_state() == plain.save_state());
 }
 
@@ -378,7 +380,7 @@ fn batman_vblank_gate_locks_updates_to_vblank() {
     let Some(mut system) = batman_gameplay(true) else {
         return;
     };
-    assert_eq!(crc32(&system.framebuffer[..]), 0x6CC0_506C);
+    assert_eq!(crc32(&system.framebuffer[..]), 0xF5B4_7601);
 
     // With a 2x CPU, every vblank shows a new game update.
     system.set_overclock(200);
@@ -400,16 +402,17 @@ fn batman_timed_dma_matches_hardware_update_rate() {
     let Some(mut system) = batman_gameplay(false) else {
         return;
     };
-    // Instant DMA (as in MAME) runs about 39 updates per second; a hardware
-    // recording shows about 20, one every third vblank.
-    let instant = page_flips(&mut system, 300);
-    assert!(
-        (185..=200).contains(&instant),
-        "{instant} instant-DMA flips"
-    );
+    // Instant DMA (as in MAME) updates at almost every vblank; a hardware
+    // recording shows about 20 updates per second, one every third vblank.
+    // Both runs start from the same state: longer runs diverge into other
+    // game situations.
+    let start = system.save_state();
+    let instant = page_flips(&mut system, 150);
+    assert!((90..=105).contains(&instant), "{instant} instant-DMA flips");
+    system.load_state(&start).unwrap();
     system.set_dma_timing(true);
-    let timed = page_flips(&mut system, 300);
-    assert!((97..=103).contains(&timed), "{timed} timed-DMA flips");
+    let timed = page_flips(&mut system, 150);
+    assert!((47..=53).contains(&timed), "{timed} timed-DMA flips");
 }
 #[test]
 fn lights_out_fast_title_patch_matches_documented_image() {
@@ -422,6 +425,6 @@ fn lights_out_fast_title_patch_matches_documented_image() {
     assert_eq!(patched.file_crc, 0xA4F0_D774);
     let (plain, _) = run_lights_out(&bios, cart, 1900, 0..0);
     let (system, _) = run_lights_out(&bios, patched, 1900, 0..0);
-    assert_eq!(crc32(&plain.framebuffer[..]), 0x0C9F_DB37);
-    assert_eq!(crc32(&system.framebuffer[..]), 0x50E6_A50B);
+    assert_eq!(crc32(&plain.framebuffer[..]), 0x5BF1_80C7);
+    assert_eq!(crc32(&system.framebuffer[..]), 0x0AC8_1627);
 }

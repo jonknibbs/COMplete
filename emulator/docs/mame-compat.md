@@ -28,6 +28,14 @@ not a claim of cycle-perfect hardware emulation.
   These are emulator measurements, not hardware calibration. MAME also notes
   inaccurate TM1-based game countdowns; CPU/interrupt timing and software
   clocks still need independent hardware comparison.
+- Interrupt requests latch in `IR0`/`IR1` until accepted, as the SM8521
+  manual describes, rather than being dropped when they cannot be taken at
+  once as in MAME (`System::set_irq_latch`; CLI `--mame-irq` restores MAME).
+  MAME lost about 30% of Timer1 interrupts, which pace PCM sound and some game
+  clocks; with latching, the first boot speech segment takes about 2.8
+  seconds rather than 3.65, and Fighters MegaMix's round timer and Batman and
+  Robin come close to hardware recordings. See
+  [technical reference §6.2.1](technical-reference.md#621-interrupt-requests).
 
 ## Deliberate compatibility choices and limitations
 
@@ -41,8 +49,9 @@ not a claim of cycle-perfect hardware emulation.
   remains tentative.
 - DMA completes instantly, as in MAME, unless DMA timing is enabled
   (`System::set_dma_timing`, CLI `--dma-timing`). The desktop enables it by
-  default: the DMA interrupt is then delayed by an estimated 2 machine cycles
-  per pixel, fitted to a hardware recording of Batman and Robin. This
+  default: each transfer then charges an estimated 1.5 machine cycles per
+  pixel as bus contention that slows the running CPU, fitted to a hardware
+  recording of Batman and Robin. This
   deliberately departs from MAME timing; see
   [technical reference §6.2](technical-reference.md#62-dma).
 - Audio deliberately follows Sharp's SM8521 manual (pp. 41-44), rather than

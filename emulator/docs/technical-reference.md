@@ -65,8 +65,10 @@ slice:
 
 1. The CPU processes pending interrupt inputs and executes an instruction, or
    reports a four-cycle halted step.
-2. If the CPU is halted, the bus services a pending DMA operation.
-3. Timers and the clock timer advance by the step's reported CPU cycles.
+2. If the CPU is halted, the bus services a pending DMA operation. With DMA
+   timing, a running instruction is stretched by any outstanding DMA bus
+   time (§6.2).
+3. Timers and the clock timer advance by the step's (stretched) CPU cycles.
 4. The total machine-cycle count advances and accumulated peripheral
    interrupt requests are passed to the CPU.
 5. If the accumulated cycles reach a vblank deadline, the frame counter is
@@ -254,22 +256,62 @@ second; with instant DMA the emulator ran about 39 updates per second and
 walked twice as fast.
 
 `System::set_dma_timing(true)` (CLI `--dma-timing`; desktop **Speed** →
-**Real-hardware DMA timing**, on by default) models this. The pixels are still
-copied at once, but the completion interrupt is delayed by
-`DMA_CYCLES_PER_KILOPIXEL` (2000, i.e. 2 machine cycles per pixel) times the
-block size. The BIOS blit routine (kernel `34AE`) masks every interrupt except
-DMA and halts until that interrupt, so the CPU sleeps for the transfer time
-while timers, sound and vblank keep running. A CPU overclock divides the
-transfer time by the same factor. A new transfer started during a timed one
-completes the earlier one first. Disabling the setting completes a transfer in
-flight.
+**Real-hardware DMA timing**, on by default) models this as bus contention.
+The pixels are still copied and the completion interrupt raised at once, but
+each transfer adds `DMA_CYCLES_PER_KILOPIXEL` (1500, i.e. 1.5 machine cycles
+per pixel) times the block size to an outstanding DMA time. While that time is
+outstanding, every executed instruction takes up to twice its cycles, the
+extra half paying the time off; halted time pays it off without a stall.
+Timers, sound
+and vblank see the stretched cycles. A CPU overclock divides the transfer time
+by the same factor. The outstanding time is capped at one second of machine
+cycles. Disabling the setting drops it.
 
-The cost is an estimate. It is fitted to that one Batman scene, which runs
-19.7-20.3 updates per second for any value from about 1650 to 2400, and is
-taken from the middle of that range. There is no per-transfer overhead or
-dependence on source, palette or transparency. Other games are slowed too
-(Sonic Jam moves about 100-120 thousand pixels per game loop), but none has
-been checked against hardware yet.
+An earlier version delayed the completion interrupt by the transfer time
+instead. The BIOS blit routine (kernel `34AE`) masks every interrupt except
+DMA and halts until that interrupt, so with latched interrupts a full-screen
+blit (about 48,000 cycles, four Timer1 periods in Batman and Robin) held back
+Timer1 requests long enough for the next one to arrive while the first was
+still being handled. Batman's Timer1 handler (`20:57D0`) re-enables
+interrupts and is not re-entrant: the nested copy corrupted its software
+timer loop, an expired timer wrapped from 0 to `FFFF`, and gameplay froze
+for about 24 minutes. Bus contention keeps the per-blit cost but leaves the
+masked window as short as instant DMA.
+
+The cost is an estimate, fitted with latched interrupts (§6.2.1) to that
+one Batman scene: from the same gameplay state, the mean interval between
+updates was 2.92 vblanks at 1400 and 3.11 at 1600 with the delayed
+interrupt, so 1500 gives the recording's one update every third vblank.
+(With MAME's dropped interrupts the same rate needed 1650-2400.) Bus
+contention charges the same total time, and the ROM-backed test
+`batman_timed_dma_matches_hardware_update_rate` still sees about 50 updates
+in 150 vblanks. Real DMA may well be faster and the slowdown come from
+elsewhere (for example wait states); the model only redistributes a fitted
+cost. There is no per-transfer overhead or dependence on source, palette or
+transparency. Fighters MegaMix's round timer (about 59 frames per tick
+against about 55 on hardware) also fit with the delayed interrupt, but Lost
+World's text typing (about 6 frames per character against 8-10) and the
+boot sequence fit costs nearer 5 cycles per pixel; no simple per-pixel or
+per-transfer model fits all of them. Those scenes have not been re-measured
+with bus contention. See `docs/hardware-reference-videos.md`.
+
+#### 6.2.1 Interrupt requests
+
+The SM8521 latches peripheral interrupt requests in `IR0`/`IR1` (manual,
+interrupt section): a request stays pending until the CPU accepts it, and
+acceptance clears its bit; the BIOS Timer1 handler never clears `IR1` itself.
+MAME instead drops a request that cannot be taken at once (interrupts
+disabled, priority level too high, or the source masked), and its timer
+only raises one when it would be taken immediately. Games mask interrupts
+during every DMA blit and inside interrupt handlers, so MAME lost about 30%
+of Timer1 interrupts, which pace PCM sound and some game clocks (Fighters
+MegaMix's round timer, for example).
+
+By default the emulator latches as the hardware does
+(`System::set_irq_latch`): an enabled request in `IR0`/`IR1` wakes HALT; it
+is taken, clearing its bit, once the `I` flag and the `PS0` priority level
+allow, one vector per instruction, in vector priority order. Watchdog and
+non-maskable lines are unchanged. CLI `--mame-irq` restores MAME's behavior.
 
 ### 6.3 Controller and stylus
 
@@ -362,7 +404,7 @@ emulated.
 
 ## 7. Save-state format
 
-Save states use the `.gcs` extension and version 3 format. They represent the
+Save states use the `.gcs` extension and version 4 format. They represent the
 machine at an instruction boundary and are independent of host frontend state.
 
 The file envelope is little-endian:
@@ -370,7 +412,7 @@ The file envelope is little-endian:
 | Offset | Size | Contents |
 |---:|---:|---|
 | 0 | 8 | Magic `GCSTATE\x1A` |
-| 8 | 4 | Format version (`3`; `2` is still read) |
+| 8 | 4 | Format version (`4`; `2` and `3` are still read) |
 | 12 | 4 | Payload length |
 | 16 | variable | Machine identity and serialized snapshot |
 | End - 4 | 4 | CRC-32 of the entire preceding file |
@@ -378,8 +420,8 @@ The file envelope is little-endian:
 The payload records BIOS CRCs, each slot's cartridge file size and CRC, CPU
 registers and interrupt state, RAM, VRAM, extended RAM, MMU and selected-slot
 state, timers, clock timer, current controller/stylus input, audio generator
-phases/positions, LFSR state and partial PCM sample accumulator, the timed-DMA
-cycles remaining before the DMA interrupt, cycle/frame
+phases/positions, LFSR state and partial PCM sample accumulator, the
+outstanding timed-DMA bus time, cycle/frame
 counters, and the last completed framebuffer. ROM bytes are not embedded. A
 load requires the same BIOS CRCs and the same cartridge identity in each slot.
 The state reader validates version, length, checksum, machine-state ranges, and
@@ -391,16 +433,18 @@ configuration is retained and a pending write-watch hit is cleared. Frontend
 pause/run state and key bindings are also outside the core save state.
 Audio capture enablement, mute/volume, and host queues are not serialized.
 Loading clears queued samples. The CPU overclock and DMA timing setting are host
-settings, not serialized, and are kept by a load; a state saved mid-transfer
-loaded with DMA timing off completes the transfer immediately. Version 2 states
-(without the DMA field) load with no transfer in flight. Version 1 states are rejected, since their
+settings, not serialized, and are kept by a load; a state with outstanding DMA
+time loaded with DMA timing off drops that time. Version 2 states (without the
+DMA field) load with none. In version 3 the field delayed the DMA interrupt; a
+version 3 state with time left loads with the DMA interrupt requested and the
+time kept as bus contention. Version 1 states are rejected, since their
 missing audio phases would prevent deterministic playback restoration.
 Earlier version-2 states containing the former, twice-too-large timer
 prescalers are accepted with their periods and phases divided by two; fractional
 phase rounds down to a CPU cycle. This preserves approximate timer progress,
 but continued execution uses the corrected timer clock.
 
-The current maximum accepted state file size is 256 KiB; version 3 states are
+The current maximum accepted state file size is 256 KiB; version 4 states are
 approximately 58 KiB. Because the format has a version field, future
 incompatible changes should use a new version and preserve validation behavior.
 

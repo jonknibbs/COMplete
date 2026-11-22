@@ -19,11 +19,12 @@ pub const OVERCLOCK_STOCK: u32 = 100;
 pub const OVERCLOCK_MIN: u32 = 100;
 pub const OVERCLOCK_MAX: u32 = 400;
 /// Estimated DMA transfer time in machine cycles per 1000 pixels, used when
-/// DMA timing is enabled (2 cycles per pixel). An estimate: Batman and Robin's
-/// gameplay updates at the ~20 per second seen in a hardware recording for
-/// any value from about 1650 to 2400, and this is mid-range; see
+/// DMA timing is enabled (1.5 cycles per pixel). The time is charged as bus
+/// contention after the transfer, not as a delayed completion interrupt. An
+/// estimate fitted with latched interrupts: Batman and Robin's gameplay then
+/// updates about every third vblank, as in a hardware recording; see
 /// `docs/technical-reference.md`.
-pub const DMA_CYCLES_PER_KILOPIXEL: u32 = 2000;
+pub const DMA_CYCLES_PER_KILOPIXEL: u32 = 1500;
 pub const SCREEN_WIDTH: usize = 200;
 pub const SCREEN_HEIGHT: usize = 160;
 
@@ -201,17 +202,21 @@ impl System {
         self.dma_timing
     }
 
-    /// Makes each DMA transfer take an estimated hardware time
-    /// ([`DMA_CYCLES_PER_KILOPIXEL`]) before its completion interrupt, instead
-    /// of completing instantly as in MAME. The pixels are still copied at the
-    /// start; only the interrupt that wakes the halted CPU is delayed. The
-    /// overclock shortens transfers in proportion. Disabling it completes a
-    /// transfer in flight. The setting survives resets and save-state loads.
+    /// Gives each DMA transfer an estimated hardware cost
+    /// ([`DMA_CYCLES_PER_KILOPIXEL`]) instead of making it free as in MAME.
+    /// The transfer still completes and raises its interrupt at once, so the
+    /// halted CPU wakes without delay; the cost is then paid as bus
+    /// contention, slowing the CPU to half speed until it has been absorbed
+    /// (a halted CPU absorbs it without slowing). Keeping the wait out of the
+    /// interrupt-masked blit routine means latched timer requests are taken
+    /// promptly, as games such as Batman and Robin require. The overclock
+    /// shortens the cost in proportion. Disabling it drops any outstanding
+    /// cost. The setting survives resets and save-state loads.
     pub fn set_dma_timing(&mut self, enabled: bool) {
         self.dma_timing = enabled;
         self.update_dma_cost();
         if !enabled {
-            self.bus.finish_dma();
+            self.bus.dma_busy = 0;
         }
     }
 
@@ -221,6 +226,19 @@ impl System {
         } else {
             0
         };
+    }
+
+    /// Whether interrupt requests latch as on hardware (see [`Self::set_irq_latch`]).
+    pub fn irq_latch(&self) -> bool {
+        self.cpu.irq_latch
+    }
+
+    /// Latches maskable interrupt requests in IR0/IR1 until the CPU can
+    /// accept them, as the SM8521 does, instead of dropping requests that
+    /// arrive while interrupts are masked (MAME).
+    pub fn set_irq_latch(&mut self, enabled: bool) {
+        self.cpu.irq_latch = enabled;
+        self.bus.irq_latch = enabled;
     }
 
     /// Converts a step's CPU cycles into machine-clock cycles. Halted slices
@@ -281,6 +299,7 @@ impl System {
     pub fn power_on(&mut self) {
         self.bus.power_on();
         self.cpu = Cpu::new();
+        self.cpu.irq_latch = self.bus.irq_latch;
         self.cpu.reset(&mut self.bus);
         self.cycles = 0;
         self.frame = 0;
@@ -353,9 +372,9 @@ impl System {
         if info.halted {
             self.bus.handle_dma();
         }
-        let cycles = self.machine_cycles(&info);
+        let mut cycles = self.machine_cycles(&info);
+        cycles += self.bus.dma_contention(cycles, info.halted);
         self.bus.tick_timers(cycles);
-        self.bus.tick_dma(cycles);
         self.bus.audio.tick(cycles, &self.bus.ram);
         self.cycles += cycles as u64;
         self.flush_irqs();

@@ -5,7 +5,7 @@ the emulator's accuracy. The footage lets us compare emulator output with what
 the console actually displays, and gives a few timing anchors.
 
 - The videos live in `<repo>/reference/`, which git ignores. They are about
-  155 MB of third-party YouTube content and must not be committed.
+  150 MB of third-party YouTube content and must not be committed.
 - The tooling is [tools/refvideo/refvideo.py](../tools/refvideo/refvideo.py).
 - The keyframe definitions and calibrated LCD corners are in
   [tools/refvideo/manifest.json](../tools/refvideo/manifest.json). This file is
@@ -15,8 +15,9 @@ the console actually displays, and gives a few timing anchors.
 
 ## Video catalogue
 
-All seven clips are browser screen captures of Classic Game Room reviews on
-YouTube, not direct recordings. They are 1072×1032 and nominally
+All eight clips are browser screen captures of YouTube videos, not direct
+recordings: seven Classic Game Room reviews and one Yahweasel Longplays
+camera recording (`batmand_&_robin.mp4`). They are 1072×1032 and nominally
 29.3–29.9 fps, with a **variable frame rate**: frame gaps range from 16.7 to
 41.7 ms, and Robotron has one 441 ms gap. The clips contain YouTube and browser
 interface elements, camera cuts, zooms, hands and glare.
@@ -30,8 +31,9 @@ interface elements, camera cuts, zooms, hands and glare.
 | `the_lost_world_1.mp4` | Jungle, cliff and cave gameplay with the HUD | `lw1-*` |
 | `the_lost_world_2.mp4` | Title, HARDING/TEMBO select, Area 1 map, Humvee, stegosaurus card, Humvee chase | `lw2-*` |
 | `williams_arcade_robotron.mp4` | Robotron gameplay, PLAYER 1 WAVE 03, concentric-rectangle transition | `wac-*` |
+| `batmand_&_robin.mp4` | Batman and Robin, one continuous head-on shot: truck and sun-emblem street, two scrolls right to a chain-link gate; HUD readable | `bat-*` |
 
-The manifest has 28 keyframes. Each one records:
+The manifest has 32 keyframes. Each one records:
 
 - `t` (seconds), and `avg`, the number of frames averaged.
 - `quad`, the LCD corners in video pixels, in the order TL, TR, BR, BL.
@@ -41,6 +43,12 @@ The manifest has 28 keyframes. Each one records:
 - An optional `emulator.frames` hint: the BIOS frame that shows the same screen.
 
 `lw2-title` is filmed at a steep angle, so its corners are only approximate.
+
+The Batman clip hides the top of the glass under the YouTube header, so its
+quad was not taken from the glass edges. It was fitted, with square pixels, to
+the static HUD of an emulator gameplay frame: the lives `03` and the score
+digits land on LCD x 24–35 and 120–181 in both. The YouTube controls darken
+rows 145–160 from about 5 s, so every `bat-*` keyframe masks the bottom rows.
 
 ## Toolkit
 
@@ -351,6 +359,40 @@ and 8.5 Hz, while the emulator peaks at 8.5–8.9 Hz with a game loop of about
 - The Humvee caption alternation may be caused by the player pressing
   left/right, so it is unconfirmed.
 
+#### Batman and Robin scroll (`batmand_&_robin.mp4`, quad `bat-truck-a`)
+
+The clip has two scrolls right while Batman walks: 7.70–9.78 s and
+11.43–12.09 s. LCD ghosting smears the scene too much for phase correlation,
+which reports only about a third of the shift, so the sun emblem was tracked
+by template matching on the rectified frames instead. The emulator was
+measured from the documented frame-3700 gameplay state (see
+[batman-and-robin-design.md](batman-and-robin-design.md#reproduce-the-checks)),
+advanced with Right held 8 of every 10 frames and A tapped every 30 frames
+for 3,770 frames past the state, which reaches an unobstructed scroll. From
+there, Right was held for 240 frames and `activity --motion --roi 0 30 200 100`
+was run on the dump.
+
+| Measure | Real | Instant DMA | DMA timing (1.5 cycles/pixel) |
+|---|---|---|---|
+| Scroll speed (px/s) | **38.4** (80 px in 2.08 s; second scroll ~40) | 65.7 | **31.2** |
+| Scroll per update (px) | — | 1.90 | 1.89 |
+| Vblanks per update | ~2.9 (from 38.4 px/s at 1.89 px) | 1.75 | **3.68** (3 or 4) |
+| Speed relative to hardware | 1 | 1.71× | 0.81× |
+
+- Both emulator modes scroll the same 1.9 px per update, so the game advances
+  a fixed step per update, and the real update rate is about 20 per second.
+- DMA timing was fitted to about 3 vblanks per update with Batman standing in
+  the first scene. While scrolling, the same cost gives 3.68, so it is about
+  20% too slow there. Scrolling redraws more of the background per update, so
+  the blit load is heavier; a flat per-pixel cost over-charges it.
+- The real scene (truck and sun emblem, score 17,750) is later than the
+  scene the emulator measurement scrolls through, so their blit loads are
+  not identical. Scripted play dies before reaching the truck, so no keyframe
+  has an `emulator.frames` hint yet, and the first-scene frame scores 0.21
+  against `bat-truck-a` (a negative control).
+- `bat-gate-a` is taken mid-scroll and shows the LCD ghosting clearly: the
+  emblem trails by several pixels at about 40 px/s.
+
 #### Conclusions
 
 1. **Timer- and vblank-paced durations match.** These include boot as a whole,
@@ -396,13 +438,79 @@ and 8.5 Hz, while the emulator peaks at 8.5–8.9 Hz with a game loop of about
 - **RE2 intro.** A dithered arch-and-corridor scene leads into a dim
   "RESIDENT EVIL 2" title, which fades in on a dark background.
 
+### Follow-up: latched interrupts and DMA recalibration
+
+The biggest cause of the fast timing was interrupt handling, not instruction
+cycle counts. The datasheet confirms the 5.5296 MHz CPU clock, the timer
+prescalers and sampled instruction timings. Its `IR0`/`IR1` registers are
+request latches, and the BIOS Timer1 handler never clears `IR1`, so the
+hardware must hold a request until it is accepted and clear it then. The
+emulator, following MAME, dropped any request that could not be taken at
+once. Games mask everything but DMA during each blit (kernel `34AE`) and
+inside interrupt handlers, so about 30% of Timer1 interrupts were lost.
+Timer1 drives PCM streaming. Game clocks gated on sound, such as Fighters
+MegaMix's round timer (`$0259` waits for the ISR to clear `$015C`), ran
+ahead.
+
+Requests now latch by default (`--mame-irq` restores the old behaviour). The
+DMA cost was refitted with latching to 1.5 cycles per pixel: Batman and
+Robin's mean update interval from one gameplay state is 2.92 vblanks at 1.4
+and 3.11 at 1.6, against 3 on hardware. Measured from save states taken just
+before each scene, with the desktop defaults (latched interrupts and DMA
+timing):
+
+| Measure | Real | MAME interrupts | MAME + DMA timing* | Latched + DMA 1.5 |
+|---|---|---|---|---|
+| FMM round timer (frames/tick) | ~55 (46–62) | 33 | 104 | 59 |
+| Lost World typing (frames/char) | 8–10 | 4 | 5 | 6 |
+| Batman update interval (vblanks) | 3 | 1.5 | 3 | 3 |
+| Boot, first sphere to menu (frames) | 421 | 416 | 431 | 373 |
+| Robotron text hold (frames) | 28 | 13–14 | 13–14 | 12–15 |
+
+\* At 2.0 cycles per pixel (the old setting) for FMM and Batman, and at 1.5 for the
+other rows.
+
+FMM and Batman now match together, which no DMA cost did before. Problems
+remain:
+
+- Lost World typing and the RE2 drop steps want about 5 cycles per pixel
+  (8–9 frames per character and 10–11-frame steps at 5.0). That would make
+  Batman about 30% and FMM about 2× too slow. No per-pixel plus
+  per-transfer model fits all four: Lost World (about 1,080 pixels per
+  transfer, mostly overwrite mode `03`) and Batman (about 1,290, mostly
+  transparent `02` by count but `03` by pixels) have similar transfer
+  shapes. The remaining difference is likely elsewhere, for example
+  cartridge ROM or VRAM wait states on CPU accesses.
+- The boot sequence total is now 373 frames against 421. Phase by phase,
+  latching moves the merged-sphere hold (18 against 31.8) and logo hold
+  (100 against 108) toward hardware, but the starburst-to-TIGER and
+  TIGER-to-logo phases (88–103 against 110–120) get shorter.
+
+These figures were measured when DMA timing delayed the completion interrupt.
+That model froze Batman and Robin after long play: a full-screen blit held
+Timer1 requests back long enough that the next one nested inside the game's
+non-re-entrant Timer1 handler and corrupted a software timer (see
+[technical reference §6.2](technical-reference.md#62-dma)). DMA time is now
+charged as bus contention instead, with the same 1.5 cycles per pixel. The
+Batman rate still matches (about 50 updates in 150 vblanks); the other rows
+have not been re-measured.
+- The first boot speech segment is now about 2.8 s, rather than 3.65 s.
+  This has not been measured on hardware.
+- The Robotron text hold is unchanged and needs separate analysis.
+
+Interrupt entry cost was also tested as an explanation. Adding up to tens of
+cycles per accepted interrupt changed boot phases erratically and did not
+affect Lost World typing, so it was not adopted.
+
 ## Suggested follow-up
 
-1. Model memory and VRAM wait states, or check the SM85 cycle table on real
-   silicon. Then recalibrate the DMA cost so that the FMM timer gives about 55
-   frames per tick, the RE2 drop steps take about 10.6 frames and Lost World
-   types about 9 frames per character, all with one setting. See "Timing and
-   animation speed comparison".
+1. Done in part: interrupt requests now latch and the DMA cost is refitted
+   (see "Follow-up: latched interrupts and DMA recalibration"). FMM and
+   Batman match. Lost World typing, the RE2 drop steps and boot phases still
+   need a further model, such as memory and VRAM wait states, or a check of
+   the SM85 cycle table on real silicon. Batman's scroll, which runs about
+   20% slow with DMA timing (see "Batman and Robin scroll"), is a fifth data
+   point for any new DMA model.
 2. Find a longer real-hardware menu recording to confirm whether the menu icons
    animate. If they don't, fix the BIOS menu.
 3. Check the RE2 insert sequence, where the normal cart should reappear for

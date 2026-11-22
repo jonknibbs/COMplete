@@ -205,6 +205,11 @@ struct StateArgs {
     /// and Robin then run at their real-hardware speed.
     #[arg(long)]
     dma_timing: bool,
+    /// Drop interrupt requests that arrive while interrupts are masked, as
+    /// MAME does, instead of latching them until the CPU can take them as
+    /// the hardware does. Games then run faster than on hardware.
+    #[arg(long)]
+    mame_irq: bool,
 }
 
 /// Parses an overclock multiplier into a whole percentage of stock speed.
@@ -753,6 +758,10 @@ fn start_system_with_carts(
     if state.dma_timing {
         sys.set_dma_timing(true);
         eprintln!("DMA timing on");
+    }
+    if state.mame_irq {
+        sys.set_irq_latch(false);
+        eprintln!("MAME interrupt handling");
     }
     let enable = patches::resolve(&state.patches.enable)?;
     let disable = patches::resolve(&state.patches.disable)?;
