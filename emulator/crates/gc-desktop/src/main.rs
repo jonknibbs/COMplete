@@ -969,38 +969,59 @@ impl DesktopApp {
         self.next_frame_at = Instant::now();
     }
 
-    /// Inserts the command-line or remembered cartridge, or asks for one.
+    /// Inserts the command-line or remembered cartridges, or asks for one.
     fn begin_startup(&mut self) {
         self.startup_pending = false;
-        if let Some(path) = self.command_line_cart.take() {
-            match Cart::load(&path) {
-                Ok(cart) => {
-                    self.put_cart(0, cart, &path);
-                    self.boot();
-                    self.running = true;
-                    self.status = format!("Loaded {} from the command line", path.display());
+        let command_line = self.command_line_cart.take();
+        let mut carts = [None, None];
+        let remembered = [self.settings.cart.clone(), self.settings.cart2.clone()];
+        for (slot, remembered) in remembered.into_iter().enumerate() {
+            let loaded = if slot == 0
+                && let Some(path) = &command_line
+            {
+                Cart::load(path)
+                    .map(|cart| Some((cart, path.clone())))
+                    .map_err(|error| format!("Could not load {}: {error}", path.display()))
+            } else if self.settings.auto_load
+                && let Some(remembered) = remembered
+            {
+                remembered
+                    .load_verified()
+                    .map(|cart| Some((cart, remembered.path)))
+            } else {
+                Ok(None)
+            };
+            match loaded {
+                Ok(cart) => carts[slot] = cart,
+                Err(message) => {
+                    self.open_cart_prompt(Some(message));
+                    return;
                 }
-                Err(error) => self
-                    .open_cart_prompt(Some(format!("Could not load {}: {error}", path.display()))),
             }
+        }
+        if carts.iter().all(Option::is_none) {
+            self.open_cart_prompt(None);
             return;
         }
-        match self.settings.cart.clone() {
-            Some(remembered) if self.settings.auto_load => match remembered.load_verified() {
-                Ok(cart) => {
-                    let title = cart.title().to_owned();
-                    self.put_cart(0, cart, &remembered.path);
-                    self.boot();
-                    self.running = true;
-                    self.status = format!(
-                        "Loaded the last cartridge, {title} ({})",
-                        remembered.file_name()
-                    );
-                }
-                Err(message) => self.open_cart_prompt(Some(message)),
-            },
-            _ => self.open_cart_prompt(None),
+        let mut descriptions = Vec::new();
+        for (slot, cart) in carts.into_iter().enumerate() {
+            if let Some((cart, path)) = cart {
+                descriptions.push(format!(
+                    "{} ({}) in slot {}",
+                    cart.title(),
+                    path.display(),
+                    slot + 1
+                ));
+                self.put_cart(slot, cart, &path);
+            }
         }
+        self.boot();
+        self.running = true;
+        self.status = if let Some(path) = command_line {
+            format!("Loaded {} from the command line", path.display())
+        } else {
+            format!("Loaded the last cartridges: {}", descriptions.join("; "))
+        };
     }
 
     /// Holds the BIOS until the prompt is answered.
@@ -1021,8 +1042,8 @@ impl DesktopApp {
         }
     }
 
-    /// Loads a cartridge file into `slot` and power-cycles. Slot 1 cartridges
-    /// become the startup cartridge; both slots update the recent list.
+    /// Loads a cartridge file into `slot` and power-cycles. Both slots remember
+    /// their startup cartridge and update the recent list.
     fn insert_cart_file(&mut self, slot: usize, path: &Path) -> Result<(), String> {
         if self.system.is_none() {
             return Err("Load a BIOS before inserting a cartridge".to_owned());
@@ -1035,7 +1056,8 @@ impl DesktopApp {
         if slot == 0 {
             self.settings.remember_cart(remembered);
         } else {
-            self.settings.add_recent(remembered);
+            self.settings.add_recent(remembered.clone());
+            self.settings.cart2 = Some(remembered);
         }
         self.save_settings();
         self.boot();
@@ -1109,8 +1131,12 @@ impl DesktopApp {
             }
             PromptChoice::WithoutCart | PromptChoice::Cancel => {
                 let forget = matches!(choice, PromptChoice::WithoutCart);
-                if forget && self.settings.cart.take().is_some() {
-                    self.save_settings();
+                if forget {
+                    let cart = self.settings.cart.take();
+                    let cart2 = self.settings.cart2.take();
+                    if cart.is_some() || cart2.is_some() {
+                        self.save_settings();
+                    }
                 }
                 self.cart_prompt = None;
                 self.boot();
@@ -4490,6 +4516,103 @@ mod tests {
     }
 
     #[test]
+    fn startup_remembers_both_cartridge_slots() {
+        let directory = test_directory("startup-both-slots");
+        let (alpha, alpha_crc) = write_cart(&directory, "alpha.tgc", b"ALPHA    ", 0x11);
+        let (beta, beta_crc) = write_cart(&directory, "beta.tgc", b"BETA     ", 0x22);
+        let (other, other_crc) = write_cart(&directory, "other.tgc", b"OTHER    ", 0x33);
+        let settings_file = directory.join(settings::FILE_NAME);
+        let mut app = launch(&directory, None);
+        app.choose_startup_cart(&alpha);
+        app.insert_cart_file(1, &beta).unwrap();
+        let saved = DesktopSettings::load(&settings_file).unwrap();
+        assert_eq!(saved.cart, Some(RememberedCart::new(&alpha, alpha_crc)));
+        assert_eq!(saved.cart2, Some(RememberedCart::new(&beta, beta_crc)));
+        assert_eq!(saved.recent[0].crc, beta_crc);
+
+        app.eject_cart(1);
+        assert_eq!(slot_crc(&app, 1), None);
+        assert_eq!(DesktopSettings::load(&settings_file).unwrap(), saved);
+        let mut app = launch(&directory, None);
+        assert!(app.cart_prompt.is_none(), "{}", app.status);
+        assert!(app.running);
+        assert_eq!(slot_crc(&app, 0), Some(alpha_crc));
+        assert_eq!(slot_crc(&app, 1), Some(beta_crc));
+        assert_eq!(app.slot_files[1], Some((beta_crc, absolute(&beta))));
+        app.running = false;
+        let ctx = egui::Context::default();
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, "alpha.tgc").is_some());
+        assert!(visible_text_position(&output, "beta.tgc").is_some());
+
+        let app = launch(&directory, Some(other.clone()));
+        assert_eq!(slot_crc(&app, 0), Some(other_crc));
+        assert_eq!(slot_crc(&app, 1), Some(beta_crc));
+        assert_eq!(DesktopSettings::load(&settings_file).unwrap(), saved);
+
+        let mut disabled = saved.clone();
+        disabled.auto_load = false;
+        disabled.save(&settings_file).unwrap();
+        let mut app = launch(&directory, None);
+        assert_eq!(prompt_message(&app), None);
+        assert_eq!(slot_crc(&app, 0), None);
+        assert_eq!(slot_crc(&app, 1), None);
+        app.resolve_cart_prompt(PromptChoice::Cancel);
+        assert_eq!(DesktopSettings::load(&settings_file).unwrap(), disabled);
+        let app = launch(&directory, Some(other));
+        assert_eq!(slot_crc(&app, 0), Some(other_crc));
+        assert_eq!(slot_crc(&app, 1), None);
+
+        // A slot 2 cartridge can be remembered without a slot 1 cartridge.
+        let mut second_only = saved.clone();
+        second_only.cart = None;
+        second_only.save(&settings_file).unwrap();
+        let mut app = launch(&directory, None);
+        assert!(app.cart_prompt.is_none(), "{}", app.status);
+        assert!(app.running);
+        assert_eq!(slot_crc(&app, 0), None);
+        assert_eq!(slot_crc(&app, 1), Some(beta_crc));
+        app.settings.auto_launch = true;
+        app.boot();
+        assert!(
+            app.auto_launch.is_none(),
+            "auto-launch still requires slot 1"
+        );
+
+        saved.save(&settings_file).unwrap();
+        write_cart(&directory, "beta.tgc", b"BETA     ", 0x44);
+        let mut app = launch(&directory, None);
+        assert!(prompt_message(&app).unwrap().contains("has changed"));
+        assert!(!app.running);
+        assert_eq!(slot_crc(&app, 0), None);
+        assert_eq!(slot_crc(&app, 1), None);
+        app.resolve_cart_prompt(PromptChoice::Cancel);
+        assert!(app.running);
+        assert_eq!(DesktopSettings::load(&settings_file).unwrap(), saved);
+
+        fs::write(&beta, [0u8; 10]).unwrap();
+        let app = launch(&directory, None);
+        assert!(
+            prompt_message(&app)
+                .unwrap()
+                .contains("not a valid cartridge")
+        );
+        fs::remove_file(&beta).unwrap();
+        let mut app = launch(&directory, None);
+        assert!(prompt_message(&app).unwrap().contains("was not found"));
+        app.resolve_cart_prompt(PromptChoice::WithoutCart);
+        let forgotten = DesktopSettings::load(&settings_file).unwrap();
+        assert_eq!(forgotten.cart, None);
+        assert_eq!(forgotten.cart2, None);
+        assert_eq!(forgotten.recent, saved.recent);
+        assert!(app.running);
+        assert_eq!(slot_crc(&app, 0), None);
+        assert_eq!(slot_crc(&app, 1), None);
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn remembered_bios_paths_are_saved_and_reloaded() {
         let directory = test_directory("bios");
         fs::create_dir_all(&directory).unwrap();
@@ -4545,7 +4668,11 @@ mod tests {
         assert_eq!(visible_text_positions(&output, "Empty").len(), 1);
         assert_eq!(
             app.settings.cart, None,
-            "slot 2 is not the startup cartridge"
+            "slot 2 must not replace slot 1's startup cartridge"
+        );
+        assert_eq!(
+            app.settings.cart2.as_ref().map(|cart| cart.crc),
+            Some(beta_crc)
         );
         assert_eq!(app.settings.recent[0].crc, beta_crc);
 

@@ -311,19 +311,21 @@ load, assuming a settled speaker in the restored DAC mode.
 On first launch, once a BIOS is available, the app asks for a cartridge:
 **Choose cartridge…**, one of the recently used cartridges, or **Start without
 cartridge** (BIOS only). Cancelling the prompt also boots the BIOS without a
-cartridge. On later launches the last selected cartridge is inserted and the
-machine boots automatically. If that file is missing, unreadable, or its CRC32
+cartridge. On later launches the last selected cartridges are inserted into
+their respective slots and the machine boots automatically. If either file is
+missing, unreadable, or its CRC32
 no longer matches, the app explains why and shows the prompt instead.
 
 A cartridge given on the command line (`gc-desktop FILE` or
 `gc-desktop --cart FILE`) is inserted into slot 1 instead of the remembered
-one and does not replace it.
+one and does not replace it. The remembered slot 2 cartridge is still inserted
+when auto-load is enabled.
 
 The **Cartridge** menu inserts a file into slot 1 or slot 2, lists recent
 cartridges, ejects either slot, and has two settings:
 
-- **Auto-load last cartridge at startup** (on by default). When off, the
-  startup prompt is shown every time.
+- **Auto-load last cartridge at startup** (on by default) restores both slots.
+  When off, the startup prompt is shown every time.
 - **Auto-launch cartridge** (off by default). After a boot with slot 1 filled,
   the app selects the Cartridge icon once the BIOS menu is reached, retrying a
   few times until cartridge code runs, so the remembered game starts directly.
@@ -338,8 +340,9 @@ the machine. Patches are applied in memory only; the ROM file is never changed.
 
 Loading a cartridge into slot 1 through the menu, the prompt, or by dropping a
 file on the window makes it the remembered cartridge and adds it to the recent
-list. Slot 2 inserts only update the recent list. Ejecting keeps the remembered
-cartridge; **Start without cartridge** forgets it. Inserting or ejecting a
+list. Slot 2 inserts remember that slot's cartridge and update the recent list.
+Ejecting keeps the remembered cartridges; **Start without cartridge** forgets
+both slots. Inserting or ejecting a
 cartridge restarts the machine.
 
 The panel above the status bar always shows both slots: header title, file
@@ -400,7 +403,7 @@ is `~/Library/Application Support/Game.com Emulator/controls.txt`; on Linux
 it is `$XDG_CONFIG_HOME/gamecom-emulator/controls.txt`, or
 `~/.config/gamecom-emulator/controls.txt` if `XDG_CONFIG_HOME` is unset or
 not absolute.
-The BIOS paths, remembered cartridge (path and CRC32), recent cartridges, and
+The BIOS paths, remembered cartridges (path and CRC32 per slot), recent cartridges, and
 cartridge settings are stored in `desktop.txt` in the same directory. Both
 files are written to a temporary file first, so a failed write keeps the
 previous file.

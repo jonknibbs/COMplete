@@ -1,4 +1,4 @@
-//! Desktop startup settings: remembered BIOS paths, the startup cartridge and
+//! Desktop startup settings: remembered BIOS paths, the startup cartridges and
 //! the recently used cartridge list.
 
 use std::collections::BTreeMap;
@@ -69,6 +69,8 @@ pub(crate) struct DesktopSettings {
     pub bios: Option<(PathBuf, PathBuf)>,
     /// Cartridge inserted into slot 1 at startup.
     pub cart: Option<RememberedCart>,
+    /// Cartridge inserted into slot 2 at startup.
+    pub cart2: Option<RememberedCart>,
     /// Most recently used first.
     pub recent: Vec<RememberedCart>,
     pub auto_load: bool,
@@ -90,6 +92,7 @@ impl Default for DesktopSettings {
         Self {
             bios: None,
             cart: None,
+            cart2: None,
             recent: Vec::new(),
             auto_load: true,
             auto_launch: false,
@@ -206,6 +209,7 @@ impl DesktopSettings {
                 "bios_internal" => internal = Some(path(value)?),
                 "bios_external" => external = Some(path(value)?),
                 "cart" => settings.cart = Some(parse_cart(value, line_no)?),
+                "cart2" => settings.cart2 = Some(parse_cart(value, line_no)?),
                 "recent" => {
                     let cart = parse_cart(value, line_no)?;
                     if settings.recent.len() < MAX_RECENT
@@ -258,6 +262,9 @@ impl DesktopSettings {
         };
         if let Some(cart) = &self.cart {
             cart_line("cart", cart);
+        }
+        if let Some(cart) = &self.cart2 {
+            cart_line("cart2", cart);
         }
         for cart in &self.recent {
             cart_line("recent", cart);
@@ -392,6 +399,13 @@ mod tests {
                 .count(),
             1
         );
+        settings.cart2 = Some(RememberedCart::new(
+            &directory.join("second = game.tgc"),
+            0x1234_ABCD,
+        ));
+        settings.save(&path).unwrap();
+        assert_eq!(DesktopSettings::load(&path).unwrap(), settings);
+        settings.cart2 = None;
         settings.save(&path).unwrap();
         assert_eq!(DesktopSettings::load(&path).unwrap(), settings);
 
@@ -410,11 +424,14 @@ mod tests {
         );
         assert!(!DesktopSettings::parse("version=1\n").unwrap().bios_color);
         assert!(DesktopSettings::parse("version=1\n").unwrap().dma_timing);
+        assert_eq!(DesktopSettings::parse("version=1\n").unwrap().cart2, None);
         for (contents, error) in [
             ("auto_load=true\n", "missing settings version"),
             ("version=1\nauto_load=maybe\n", "true or false"),
             ("version=1\ncart=XYZ C:\\a.tgc\n", "invalid CRC32"),
             ("version=1\ncart=1234ABCD\n", "<CRC32> <path>"),
+            ("version=1\ncart2=XYZ C:\\b.tgc\n", "invalid CRC32"),
+            ("version=1\ncart2=1234ABCD\n", "<CRC32> <path>"),
             ("version=1\nbios_internal=a.bin\n", "both BIOS paths"),
             ("version=1\ncolour=green\n", "unknown setting"),
             ("version=1\npatch=lights-out/no-flicker\n", "<patch id>"),
