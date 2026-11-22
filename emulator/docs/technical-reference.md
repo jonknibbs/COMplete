@@ -224,19 +224,32 @@ are informational and do not drive cartridge boot execution.
 ### 6.1 Timers and clock timer
 
 Timer 0 and Timer 1 each have an enable bit, prescaler, and 8-bit upcounter
-limit. They advance using CPU-cycle counts from executed steps. On overflow,
-the counter resets and the timer interrupt is requested when its enable and
-priority conditions permit. Sharp's manual specifies the input prescalers as
-`fCK/2`, `/1024`, `/2048`, `/4096`, `/8192`, `/16384`, `/32768`, and `/65536`,
-where `fCK` is the main crystal clock, not the CPU clock. At crystal/2 CPU
-speed, these periods are `[1, 512, 1024, 2048, 4096, 8192, 16384, 32768]`
-CPU cycles. Applying the crystal divisors directly to CPU-cycle counts would
-make both timers twice as slow and lower the speech DAC update rate.
-See [Sharp's SM8521 manual, p. 31](https://datasheet.datasheetarchive.com/originals/library/Datasheet-021/DSA00369121.pdf).
+limit. On overflow, the counter resets and the timer interrupt is requested
+when its enable and priority conditions permit. Sharp's manual specifies the
+input prescalers as `fCK/2`, `/1024`, `/2048`, `/4096`, `/8192`, `/16384`,
+`/32768`, and `/65536`
+([SM8521 manual, p. 31](https://datasheet.datasheetarchive.com/originals/library/Datasheet-021/DSA00369121.pdf)).
 
-The clock timer is driven by CPU cycles and supports one-second or sixty-second
-periods based on its control bits. At each expiration it updates its counter
-and requests the clock interrupt.
+The emulator clocks both timers and the sound generators (§6.5) from a 5 MHz
+peripheral clock, separate from the 5.5296 MHz CPU clock. Selection 0 counts
+every peripheral cycle and selections 1-7 every 1024-65536 peripheral cycles
+(`TIMER_LIMIT`). Prescale progress is kept in exact integer units: a CPU
+cycle adds 3125 and a peripheral cycle is 3456 units.
+
+This clock is fitted to hardware recordings rather than taken from the
+manual. Batman and Robin's music (Timer1 selection 1) and its sound-generator
+pitches both ran about 2.2 times fast when the selection 1-7 periods and the
+SG step were taken as half the divisor in CPU cycles. With the full divisor
+they still ran a uniform 1.106 times fast, matching
+5.5296 MHz / 5 MHz = 1.106 (a 10 MHz clock divided by two). With the 5 MHz
+clock the music's note tick is 0.123 s, as in the recording, and the boot
+chord and melody partials are within about 1% of the recording's pitch. The
+BIOS speech DAC and Lights Out's title timer use selection 0, so they are
+only slowed by the 1.106 factor (boot speech now finishes at about 3.09 s).
+
+The clock timer is still driven by CPU cycles and supports one-second or
+sixty-second periods based on its control bits. At each expiration it updates
+its counter and requests the clock interrupt.
 
 ### 6.2 DMA
 
@@ -252,8 +265,11 @@ By default the whole transfer happens instantly, as in MAME. On real hardware
 it takes time, and graphics-heavy games run slower than the instant model.
 A hardware recording of Batman and Robin shows about 20 game updates per
 second (one every third vblank) and Batman walking about 36 pixels per
-second; with instant DMA the emulator ran about 39 updates per second and
-walked twice as fast.
+second. With the timers too fast (before the peripheral-clock fix) the
+emulator ran about 39 updates per second with instant DMA and walked twice as
+fast. Batman's game loop is in fact paced by a BIOS software timer counted
+down by its Timer1 handler, so with the corrected timer clock it is capped at
+about 21 updates per second whatever the DMA model.
 
 `System::set_dma_timing(true)` (CLI `--dma-timing`; desktop **Speed** →
 **Real-hardware DMA timing**, on by default) models this as bus contention.
@@ -278,25 +294,26 @@ timer loop, an expired timer wrapped from 0 to `FFFF`, and gameplay froze
 for about 24 minutes. Bus contention keeps the per-blit cost but leaves the
 masked window as short as instant DMA.
 
-The cost is an estimate, fitted with latched interrupts (§6.2.1) and bus
-contention to Batman and Robin's gameplay. The recording shows a scrolling
-scene with enemies at 2.82-2.94 vblanks per update. At 1000, the emulator's
-scenes with two or three enemies (107,000-118,000 pixels per update) run
-2.83-3.16 vblanks per update, and the lighter first scene (86,000 pixels)
-2.52. The ROM-backed test `batman_timed_dma_matches_hardware_update_rate`
-checks the first scene and a three-enemy scene. An earlier fit of 1500 used
-only the first scene, where it gives exactly 3, and ran the scenes with
-enemies 15-35% slow. (With MAME's dropped interrupts and a delayed interrupt
-the first scene needed 1650-2400.) Real DMA may well be faster and the
+The cost is an estimate. It was fitted with latched interrupts (§6.2.1), bus
+contention and the then too-fast timers to Batman and Robin's gameplay. The
+recording shows a scrolling scene with enemies at 2.82-2.94 vblanks per
+update; at 1000 the emulator's scenes with two or three enemies ran 2.83-3.16
+vblanks per update and the lighter first scene 2.52. An earlier fit of 1500
+used only the first scene. (With MAME's dropped interrupts and a delayed
+interrupt the first scene needed 1650-2400.) With the corrected timer clock
+Batman is Timer1-capped: the first scene gives 54 updates per 150 frames and
+a three-enemy scene 104 per 300 with instant DMA, and 54 and 101 with DMA
+timing. Batman therefore no longer constrains the cost, and it is now only
+weakly constrained. The ROM-backed test `batman_matches_hardware_update_rate`
+checks both scenes in both modes. Real DMA may well be faster and the
 slowdown come from elsewhere (for example wait states); the model only
 redistributes a fitted cost. There is no per-transfer overhead or dependence
-on source, palette or transparency. Fighters MegaMix's round timer (about 38
-frames per tick at 1000 and 44 at 1500, against about 55 on hardware) has
-many fast ticks that no DMA cost removes. Lost World's text typing (about 6
-frames per character against 8-10) and the boot sequence fit costs nearer 5
-cycles per pixel; no simple per-pixel or per-transfer model fits all of
-them. See `docs/hardware-reference-videos.md` and
-`docs/batman-and-robin-design.md`.
+on source, palette or transparency. Fighters MegaMix's round timer is now
+about 47 frames per tick with DMA timing and 49 with instant DMA, against
+about 55 on hardware (it was about 38 before the timer-clock fix). Lost
+World's text typing (about 6 frames per character against 8-10) and the boot
+sequence were measured before that fix and have not been re-measured. See
+`docs/hardware-reference-videos.md` and `docs/batman-and-robin-design.md`.
 
 #### 6.2.1 Interrupt requests
 
@@ -359,8 +376,9 @@ screenshot path writes the same frame as a binary PPM (P6) image.
 ### 6.5 Sound
 
 SG0/SG1 each play 32 signed 4-bit samples from their 16-byte waveform tables,
-low nibble first. Their 12-bit time constants use `(n - 1)` crystal ticks
-per step; n=0/1 is forbidden by the manual and produces silence here.
+low nibble first. Their 12-bit time constants use `(n - 1)` peripheral-clock
+cycles (5 MHz, §6.1) per step; n=0/1 is forbidden by the manual and produces
+silence here.
 The bottom five bits of SG0L/SG1L/SG2L specify attenuation in steps of 1/32.
 SGC bit 7 gates output; bits 0-2 enable the generators. SGDA supplies unsigned
 8-bit DAC data (128 is the PCM midpoint) only in exclusive direct-output mode
@@ -442,10 +460,11 @@ DMA field) load with none. In version 3 the field delayed the DMA interrupt; a
 version 3 state with time left loads with the DMA interrupt requested and the
 time kept as bus contention. Version 1 states are rejected, since their
 missing audio phases would prevent deterministic playback restoration.
-Earlier version-2 states containing the former, twice-too-large timer
-prescalers are accepted with their periods and phases divided by two; fractional
-phase rounds down to a CPU cycle. This preserves approximate timer progress,
-but continued execution uses the corrected timer clock.
+Timer prescale state is stored in the units of §6.1. States saved with
+earlier CPU-cycle prescaler periods (both the original twice-too-large ones
+and the later halved ones) are recognised by their period, and their phase is
+scaled proportionally to the new period. This preserves approximate timer
+progress, but continued execution uses the corrected timer clock.
 
 The current maximum accepted state file size is 256 KiB; version 4 states are
 approximately 58 KiB. Because the format has a version field, future

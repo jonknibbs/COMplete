@@ -23,16 +23,17 @@ optional, experimental `batman-and-robin/vblank-gate` patch.
   sampled gameplay page changes. The main cartridge path also polls input and
   checks timer state, but no particular wait has yet been proven to be a safe
   frame-rate patch.
-- A later profile with the current emulator found gameplay **CPU-bound, with
-  one game update per page flip** at about 38.8 updates per second. A 1.5×
-  overclock raises this to about 46 updates per second without speeding the
-  game up. Higher multipliers add nothing because the game has its own pacing
-  gate. See [Frame-limiter profile](#frame-limiter-profile).
+- A later profile, made while the emulator's timers ran about 2.2 times too
+  fast, found gameplay **CPU-bound, with one game update per page flip** at
+  about 38.8 updates per second, rising to about 46 with a 1.5× overclock.
+  See [Frame-limiter profile](#frame-limiter-profile). With the corrected
+  5 MHz timer clock the game's own pacing gate caps it at about 21 updates
+  per second at any speed, close to the 20 per second seen on hardware.
 - That gate is a BIOS software timer checked at `20:41F7` and counted down by
   the cartridge's Timer 1 handler every tenth interrupt. The experimental
   `batman-and-robin/vblank-gate` patch replaces it with a vblank poll. With a
-  CPU overclock of 1.75× or more the game then updates on every vblank
-  (59.7/s), but it plays about 1.5× as fast. See
+  CPU overclock of 1.5× (2.5× with DMA timing) the game then updates on every
+  vblank (59.7/s), but it plays about 3× as fast as hardware. See
   [Update gate and the 60 fps patch](#update-gate-and-the-60-fps-patch).
 - **Real hardware is about half as fast as instant DMA.** A recording of the
   physical console shows about 20 updates per second (2.8-2.9 vblanks per
@@ -264,9 +265,11 @@ This has the following consequences for higher refresh rates:
   did not flip. With Right held for 180 frames, the 1× and 3× screenshots show
   almost the same scroll position, so game speed does not race. The game
   therefore has its own pacing gate above about 46 updates per second; see
-  [Update gate](#update-gate-and-the-60-fps-patch). Below that gate the
-  per-loop analysis above holds. Overclocking at 1.5× gives about 18% more
-  frames at normal speed; higher multipliers add nothing.
+  [Update gate](#update-gate-and-the-60-fps-patch). (These figures predate
+  the timer-clock fix; the gate now sits at about 21 updates per second, below
+  the CPU-bound rate, so overclocking no longer adds frames.) Below that gate the
+  per-loop analysis above holds. Overclocking at 1.5× gave about 18% more
+  frames at normal speed; higher multipliers added nothing.
 - **Overclock plus pacing** at the service `54`/`55` flip can make every loop
   take exactly two vblanks, a steady 29.9 Hz at about 0.77 times the current
   speed. Alternatively, a mixed 1-2 vblank cadence can hold the current average
@@ -301,11 +304,14 @@ The gameplay routine `28:6017` returns at once unless `$C0` bit 4 is set,
 and the per-update counters (`0288`, `020F`, `02CC`, `02E1`, `02E3`) are only
 decremented after `4223`. The software-timer table at `0150` has eight
 three-byte slots (state, 16-bit count). The cartridge's Timer 1 handler at
-`20:57D0` (about 444 interrupts per second in gameplay) decrements every active
-count once per ten interrupts (`$B4` reloaded with `0A`) and frees or reposts
-expired slots. A one-unit timer therefore allows roughly 44-46 updates per
-second. At 1× each update costs about 1.5 vblanks, so the gate rarely matters.
-When overclocked, the gate is what stops the rate at about 46 per second.
+`20:57D0` decrements every active count once per ten interrupts (`$B4`
+reloaded with `0A`) and frees or reposts expired slots. With the timers
+running about 2.2 times too fast (about 444 interrupts per second in
+gameplay), a one-unit timer allowed roughly 44-46 updates per second, which
+only mattered when overclocked. With the corrected 5 MHz timer clock it
+allows about 21 per second; each update costs about 1.5 vblanks at 1× with
+instant DMA, so the gate now sets the rate in both DMA modes, matching the
+roughly 20 updates per second of the hardware recording.
 
 The game never enables the LCDC (vblank) interrupt. Its request bit IR0.0 is
 still latched at every vblank, as in MAME's model. This is what the patch
@@ -375,10 +381,17 @@ per-update counters all speed up together. Sound and the software timers at
 progressed through the level, lost lives, reached GAME OVER and returned to the
 title screen normally. The ROM-backed test
 `batman_vblank_gate_locks_updates_to_vblank` checks the image CRC, the
-frame-3700 gameplay framebuffer (`F5B47601`; `6CC0506C` before interrupts
-were latched) and the vblank lock at 2×, and at
-2.5× with DMA timing. With DMA timing the patched game at 2.5× plays about
-2.5-3× as fast as real hardware.
+frame-3700 gameplay framebuffer (`23213EE6`; `F5B47601` before the timer-clock
+fix and `6CC0506C` before interrupts were latched) and the vblank lock at
+1.5×, and at 2.5× with DMA timing.
+
+The measurements above were made while the timers ran about 2.2 times too
+fast. With the corrected 5 MHz timer clock the stock game is held by its
+gate at about 21 updates per second (54 flips in 150 vblanks in the first
+scene, with either DMA model), close to the hardware recording's 20. The
+patched game at 1× now runs about twice as fast as hardware with instant
+DMA and about 1.15× with DMA timing; it locks to every vblank at 1.5×
+(2.5× with DMA timing) and then plays about 3× as fast as hardware.
 
 Playing at the original speed and 60 fps would still need either interpolated
 frames, as described above, or rescaling every per-update velocity and timer
@@ -405,13 +418,17 @@ second in the first scroll and about 40 in the second. At 1.89 pixels per
 update these are 2.94 and 2.82 vblanks per update; see
 [hardware-reference-videos.md](hardware-reference-videos.md#batman-and-robin-scroll-batmand__robinmp4-quad-bat-truck-a).
 
-The difference is DMA time. The blit wrapper at kernel `34AE` saves the
+The difference was first attributed to DMA time. The blit wrapper at kernel `34AE` saves the
 interrupt enables, enables only the DMA interrupt, starts the transfer and
 halts until the DMA interrupt, so the CPU waits for every blit. The emulator,
 like MAME, completed each blit instantly. With `System::set_dma_timing` (CLI
 `--dma-timing`, desktop **Speed** → **Real-hardware DMA timing**) each
 transfer costs 1.0 machine cycle per pixel, charged as bus contention that
-slows the CPU after the blit.
+slows the CPU after the blit. Most of the difference turned out to be the
+timer clock, though: the emulator's timers ran about 2.2 times too fast, and
+the game's update gate is a Timer1 software timer (see
+[Update gate](#update-gate-and-the-60-fps-patch)). With the corrected clock
+the game runs at about 21 updates per second even with instant DMA.
 
 #### Fitting the DMA cost
 
@@ -438,16 +455,21 @@ At 1.0 cycle per pixel the scenes with enemies span 2.83-3.16 vblanks per
 update (about 19-21 updates per second), which brackets the recording's
 2.82-2.94, so 1.0 is used. The recorded truck scene itself (score about
 18,000) could not be reached with scripted play, so its exact load is unknown.
-The fit is still not a measured hardware figure. The ROM-backed test
-`batman_timed_dma_matches_hardware_update_rate` checks about 97 updates in
-150 vblanks with instant DMA and about 60 with DMA timing in the first scene,
-and about 170 and 96 in 300 vblanks in the three-enemy scene.
+The fit is still not a measured hardware figure, and it was made while the
+timers ran about 2.2 times too fast. With the corrected timer clock the game
+is capped by its Timer1 software timer: the ROM-backed test
+`batman_matches_hardware_update_rate` measures 54 updates in 150 vblanks
+in the first scene with either DMA model, and 104 (instant) or 101 (DMA
+timing) in 300 vblanks in the three-enemy scene, all close to the
+recording's 20 per second. Batman therefore no longer constrains the DMA
+cost.
 
-Fighters MegaMix's round timer, the other calibration point, barely moves
+Fighters MegaMix's round timer, the other calibration point, barely moved
 over this range: from its first round, the mean tick was 43.5 frames at 1.5
-cycles per pixel and 37.6 at 1.0, against about 55 on hardware. Many of its
-ticks take 21-22 frames at every cost, so it is limited by something other
-than DMA. See [hardware-reference-videos.md](hardware-reference-videos.md#follow-up-batman-dma-refit).
+cycles per pixel and 37.6 at 1.0, against about 55 on hardware, with many
+ticks of 21-22 frames. With the corrected timer clock it is about 47 frames
+per tick with DMA timing and 49 with instant DMA, with no fast ticks left.
+See [hardware-reference-videos.md](hardware-reference-videos.md#follow-up-batman-dma-refit).
 
 Earlier fits: with MAME's interrupt handling and a delayed DMA interrupt,
 the first scene snapped to one update every third vblank for any cost between

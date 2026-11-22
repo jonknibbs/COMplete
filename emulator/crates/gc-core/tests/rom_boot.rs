@@ -67,9 +67,9 @@ fn known_bios_reaches_the_main_menu() {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
     assert_eq!(system.frame, 1200);
-    // Crystal-clocked timers change menu animation phases and the BIOS time
-    // display compared with the former, twice-as-slow timer implementation.
-    assert_eq!(crc32(&system.framebuffer[..]), 0xEB1F_2E82);
+    // Timer-paced menu animation phases and the BIOS time display follow the
+    // fitted 5 MHz timer clock.
+    assert_eq!(crc32(&system.framebuffer[..]), 0x5301_BD4E);
 
     let mut restored = System::new(known_bios().unwrap());
     restored.load_state(&state).unwrap();
@@ -78,7 +78,7 @@ fn known_bios_reaches_the_main_menu() {
         assert_eq!(restored.run_frame(), StopReason::Done);
     }
     assert_eq!(restored.frame, 1200);
-    assert_eq!(crc32(&restored.framebuffer[..]), 0xEB1F_2E82);
+    assert_eq!(crc32(&restored.framebuffer[..]), 0x5301_BD4E);
     assert!(restored.save_state() == system.save_state());
     assert!(restored.bus.graphics_trace().unwrap().completed().is_some());
 }
@@ -119,7 +119,7 @@ fn graphics_tracing_preserves_known_bios_instruction_trace() {
 }
 
 #[test]
-fn boot_speech_dac_pacing_uses_the_crystal_clock() {
+fn boot_speech_dac_pacing_uses_the_peripheral_clock() {
     let Some(bios) = known_bios() else {
         return;
     };
@@ -145,15 +145,17 @@ fn boot_speech_dac_pacing_uses_the_crystal_clock() {
     }
     assert!(completed, "the first BIOS speech segment did not complete");
     let duration = (last.unwrap() - first.unwrap()) as f64 / CPU_HZ as f64;
-    // Measured regression bounds, not a claim of hardware-perfect speech.
-    // Latched interrupts deliver every Timer1 sample request; dropping the
-    // ones that arrive while masked (MAME) stretched this to about 3.65s.
+    // Measured regression bounds, not a claim of hardware-perfect speech;
+    // with the 5 MHz timer clock the boot chord's partials match a hardware
+    // recording within about 1%. Latched interrupts deliver every Timer1
+    // sample request; dropping the ones that arrive while masked (MAME)
+    // stretched this further.
     assert!(
-        (2.7..2.9).contains(&duration),
+        (3.0..3.2).contains(&duration),
         "boot speech duration: {duration:.6}s"
     );
     assert!(
-        samples as f64 / duration > 6000.0,
+        samples as f64 / duration > 5500.0,
         "boot DAC updates are too slow"
     );
 }
@@ -306,9 +308,9 @@ fn lights_out_no_flicker_hides_half_drawn_boards_only() {
     let patched_cart = cart.with_patches(&[patch]).unwrap();
     assert_eq!(patched_cart.file_crc, cart.file_crc, "display-only patch");
 
-    let window = 2600..2920;
-    let (plain, plain_crcs) = run_lights_out(&bios, cart, 2920, window.clone());
-    let (patched, patched_crcs) = run_lights_out(&bios, patched_cart, 2920, window);
+    let window = 2600..3000;
+    let (plain, plain_crcs) = run_lights_out(&bios, cart, 3000, window.clone());
+    let (patched, patched_crcs) = run_lights_out(&bios, patched_cart, 3000, window);
     assert!(
         transient_frames(&plain_crcs) >= 10,
         "the unpatched redraw should show half-drawn boards"
@@ -320,7 +322,7 @@ fn lights_out_no_flicker_hides_half_drawn_boards_only() {
     for crc in &patched_crcs {
         assert!(plain_crcs.contains(crc), "new image {crc:08X}");
     }
-    assert_eq!(crc32(&patched.framebuffer[..]), 0xA5E0_328D);
+    assert_eq!(crc32(&patched.framebuffer[..]), 0x0E8F_075F);
     assert!(patched.save_state() == plain.save_state());
 }
 
@@ -380,10 +382,10 @@ fn batman_vblank_gate_locks_updates_to_vblank() {
     let Some(mut system) = batman_gameplay(true) else {
         return;
     };
-    assert_eq!(crc32(&system.framebuffer[..]), 0xF5B4_7601);
+    assert_eq!(crc32(&system.framebuffer[..]), 0x2321_3EE6);
 
-    // With a 2x CPU, every vblank shows a new game update.
-    system.set_overclock(200);
+    // With a 1.5x CPU, every vblank shows a new game update.
+    system.set_overclock(150);
     let flipped = page_flips(&mut system, 120);
     assert!(flipped >= 119, "only {flipped} of 120 vblanks flipped");
 
@@ -398,21 +400,27 @@ fn batman_vblank_gate_locks_updates_to_vblank() {
 }
 
 #[test]
-fn batman_timed_dma_matches_hardware_update_rate() {
+fn batman_matches_hardware_update_rate() {
     let Some(mut system) = batman_gameplay(false) else {
         return;
     };
-    // Instant DMA (as in MAME) updates at almost every vblank; a hardware
-    // recording of a scrolling scene with an enemy shows about 20 updates per
-    // second, one every third vblank. Each pair of runs starts from the same
-    // state: longer runs diverge into other game situations.
+    // A hardware recording of a scrolling scene with an enemy shows about 20
+    // updates per second, one every third vblank. The game loop waits on a
+    // software timer counted down by Timer1, so with the fitted timer clock
+    // instant DMA (as in MAME) and timed DMA both match it; with the old
+    // half-length prescalers instant DMA updated almost every vblank. Each
+    // pair of runs starts from the same state: longer runs diverge into other
+    // game situations.
     let start = system.save_state();
     let instant = page_flips(&mut system, 150);
-    assert!((90..=105).contains(&instant), "{instant} instant-DMA flips");
+    assert!((50..=58).contains(&instant), "{instant} instant-DMA flips");
     system.load_state(&start).unwrap();
     system.set_dma_timing(true);
     let timed = page_flips(&mut system, 150);
-    assert!((55..=65).contains(&timed), "{timed} timed-DMA flips in the first scene");
+    assert!(
+        (50..=58).contains(&timed),
+        "{timed} timed-DMA flips in the first scene"
+    );
 
     // Walk right, jumping, to a heavier scene with three enemies by the
     // "Tiger" graffiti. Lives (`02C1`) are frozen so the scripted play cannot
@@ -429,11 +437,17 @@ fn batman_timed_dma_matches_hardware_update_rate() {
     system.set_dma_timing(false);
     let busy = system.save_state();
     let instant = page_flips(&mut system, 300);
-    assert!((160..=185).contains(&instant), "{instant} instant-DMA flips in the busy scene");
+    assert!(
+        (95..=112).contains(&instant),
+        "{instant} instant-DMA flips in the busy scene"
+    );
     system.load_state(&busy).unwrap();
     system.set_dma_timing(true);
     let timed = page_flips(&mut system, 300);
-    assert!((90..=102).contains(&timed), "{timed} timed-DMA flips in the busy scene");
+    assert!(
+        (95..=112).contains(&timed),
+        "{timed} timed-DMA flips in the busy scene"
+    );
 }
 #[test]
 fn batman_cheats_keep_health_and_lives() {
@@ -445,8 +459,9 @@ fn batman_cheats_keep_health_and_lives() {
     assert_eq!(system.bus.ram[LIVES], 3);
     let start = system.save_state();
 
-    // Standing still beside the first enemy drains health and loses a life.
-    for _ in 0..1000 {
+    // Standing still beside the first enemy drains health and loses a life
+    // (after about 1750 frames).
+    for _ in 0..2000 {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
     assert_eq!(system.bus.ram[LIVES], 2);
@@ -454,7 +469,7 @@ fn batman_cheats_keep_health_and_lives() {
     system.load_state(&start).unwrap();
     let cheats = gc_core::cheats::resolve(&["batman-and-robin/no-damage".to_owned()]).unwrap();
     system.set_cheats(cheats).unwrap();
-    for _ in 0..1500 {
+    for _ in 0..2500 {
         assert_eq!(system.run_frame(), StopReason::Done);
         assert_eq!(system.bus.ram[LIVES], 3);
     }
@@ -485,6 +500,6 @@ fn lights_out_fast_title_patch_matches_documented_image() {
     assert_eq!(patched.file_crc, 0xA4F0_D774);
     let (plain, _) = run_lights_out(&bios, cart, 1900, 0..0);
     let (system, _) = run_lights_out(&bios, patched, 1900, 0..0);
-    assert_eq!(crc32(&plain.framebuffer[..]), 0x5BF1_80C7);
-    assert_eq!(crc32(&system.framebuffer[..]), 0x0AC8_1627);
+    assert_eq!(crc32(&plain.framebuffer[..]), 0xBF89_E09E);
+    assert_eq!(crc32(&system.framebuffer[..]), 0xD686_8D79);
 }

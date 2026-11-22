@@ -16,9 +16,31 @@ pub const EXT_RAM_SIZE: usize = 0x2000;
 /// Cap on outstanding DMA transfer time: one second of machine cycles.
 pub(crate) const MAX_DMA_BUSY: u32 = 5_529_600;
 
-/// Timer prescaler periods in CPU cycles: Sharp's fCK divisors / 2.
-/// The 11.0592 MHz crystal advances twice per 5.5296 MHz CPU cycle.
-pub(crate) const TIMER_LIMIT: [u32; 8] = [1, 512, 1024, 2048, 4096, 8192, 16384, 32768];
+/// Clock of the timers and sound generators, fitted to hardware recordings:
+/// the BIOS boot chord, Batman and Robin's music tempo and its equal-tempered
+/// A440 note constants all run 1.106x slower than a 5.5296 MHz CPU clock
+/// implies, matching a 10 MHz source divided by two.
+pub(crate) const PERIPHERAL_HZ: u64 = 5_000_000;
+/// Timer progress units: a CPU cycle adds `TIMER_UNITS_PER_CPU_CYCLE`, and a
+/// peripheral cycle takes `TIMER_UNITS_PER_PERIPHERAL_CYCLE`.
+pub(crate) const TIMER_UNITS_PER_CPU_CYCLE: u32 = 3125;
+pub(crate) const TIMER_UNITS_PER_PERIPHERAL_CYCLE: u32 = 3456;
+const _: () = assert!(
+    crate::system::CPU_HZ * TIMER_UNITS_PER_CPU_CYCLE as u64
+        == PERIPHERAL_HZ * TIMER_UNITS_PER_PERIPHERAL_CYCLE as u64
+);
+
+/// Timer prescaler periods in peripheral cycles, fitted to hardware
+/// recordings rather than taken from the manual: selection 0 is one cycle
+/// (BIOS boot PCM pitch) and selections 1-7 are 1024-65536 (Batman and Robin's
+/// music tempo). Halving 1-7, as the manual's `fCK/1024`.. divisors with the
+/// 11.0592 MHz crystal suggest, plays Batman's music twice as fast as hardware.
+pub(crate) const TIMER_LIMIT: [u32; 8] = [1, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
+
+/// `Timer::prescale_max` for a prescaler selection, in timer progress units.
+pub(crate) const fn timer_period(select: u8) -> u32 {
+    TIMER_LIMIT[(select & 7) as usize] * TIMER_UNITS_PER_PERIPHERAL_CYCLE
+}
 
 /// Where a 8 KiB bank window at 0x2000-0x9FFF currently points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -322,7 +344,7 @@ impl GameComBus {
                 let i = (addr == regs::TM1C) as usize;
                 let t = &mut self.timers[i];
                 t.enabled = data & 0x80 != 0;
-                t.prescale_max = TIMER_LIMIT[(data & 7) as usize];
+                t.prescale_max = timer_period(data);
                 t.prescale_count = 0;
                 self.ram[(addr + 1) as usize] = 0;
             }
@@ -348,9 +370,10 @@ impl GameComBus {
                 continue;
             }
             let data_reg = if i == 0 { regs::TM0D } else { regs::TM1D } as usize;
-            self.timers[i].prescale_count += cycles;
-            while self.timers[i].prescale_count >= self.timers[i].prescale_max {
-                self.timers[i].prescale_count -= self.timers[i].prescale_max;
+            let mut count = self.timers[i].prescale_count as u64
+                + cycles as u64 * TIMER_UNITS_PER_CPU_CYCLE as u64;
+            while count >= self.timers[i].prescale_max as u64 {
+                count -= self.timers[i].prescale_max as u64;
                 self.ram[data_reg] = self.ram[data_reg].wrapping_add(1);
                 if self.ram[data_reg] >= self.timers[i].upcounter_max {
                     self.ram[data_reg] = 0;
@@ -371,6 +394,7 @@ impl GameComBus {
                     break;
                 }
             }
+            self.timers[i].prescale_count = count as u32;
         }
         if let Some(period) = self.clock_timer_period {
             self.clock_timer_count += cycles as u64;
@@ -697,7 +721,7 @@ mod tests {
     }
 
     #[test]
-    fn timer1_converts_crystal_prescaler_to_cpu_cycles() {
+    fn timer1_prescaler_1_counts_every_1024_peripheral_cycles() {
         let bios = Bios::from_bytes(&vec![0; INTERNAL_SIZE], &vec![0; KERNEL_SIZE]).unwrap();
         let mut bus = GameComBus::new(bios);
         bus.write(regs::TM1D, 1);
@@ -705,8 +729,9 @@ mod tests {
         bus.ram[regs::IE1 as usize] = 0x40;
         bus.ram[regs::PS1 as usize] = 1;
 
-        bus.tick_timers(511);
-        assert_eq!(bus.timers[1].prescale_max, 512);
+        // 1024 cycles at 5 MHz are 1132.46 CPU cycles.
+        bus.tick_timers(1132);
+        assert_eq!(bus.timers[1].prescale_max, 1024 * 3456);
         assert_eq!(bus.irq_requests, 0);
 
         bus.tick_timers(1);
@@ -746,22 +771,25 @@ mod tests {
     }
 
     #[test]
-    fn both_timers_follow_every_crystal_divisor() {
+    fn both_timers_follow_every_prescaler() {
         let bios = Bios::from_bytes(&vec![0; INTERNAL_SIZE], &vec![0; KERNEL_SIZE]).unwrap();
         let mut bus = GameComBus::new(bios);
-        let crystal_divisors = [2, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
-        for (selection, divisor) in crystal_divisors.into_iter().enumerate() {
+        let peripheral_cycles = [1, 1024, 2048, 4096, 8192, 16384, 32768, 65536];
+        for (selection, period) in peripheral_cycles.into_iter().enumerate() {
+            let units = period * TIMER_UNITS_PER_PERIPHERAL_CYCLE;
+            let cpu_cycles = units.div_ceil(TIMER_UNITS_PER_CPU_CYCLE);
             for control in [regs::TM0C, regs::TM1C] {
                 bus.write(control + 1, 2);
                 bus.write(control, 0x80 | selection as u8);
             }
-            bus.tick_timers(divisor / 2 - 1);
+            bus.tick_timers(cpu_cycles - 1);
             assert_eq!(bus.reg(regs::TM0D), 0);
             assert_eq!(bus.reg(regs::TM1D), 0);
             bus.tick_timers(1);
             assert_eq!(bus.reg(regs::TM0D), 1);
             assert_eq!(bus.reg(regs::TM1D), 1);
-            assert!(bus.timers.iter().all(|t| t.prescale_count == 0));
+            let remainder = cpu_cycles * TIMER_UNITS_PER_CPU_CYCLE - units;
+            assert!(bus.timers.iter().all(|t| t.prescale_count == remainder));
         }
     }
 }

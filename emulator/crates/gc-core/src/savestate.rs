@@ -576,16 +576,22 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         } else {
             crate::regs::TM1C
         };
-        let current_max = TIMER_LIMIT[(ram[control_reg as usize] & 7) as usize];
+        let limit = TIMER_LIMIT[(ram[control_reg as usize] & 7) as usize];
+        let current_max = limit * crate::memory::TIMER_UNITS_PER_PERIPHERAL_CYCLE;
         let valid = if t.prescale_max == 0 {
             !t.enabled && t.prescale_count == 0
         } else if t.prescale_max == current_max && t.prescale_count < current_max {
             true
-        } else if t.prescale_max == current_max * 2 && t.prescale_count < t.prescale_max {
-            // Earlier version-2 states treated crystal divisors as CPU cycles.
-            // Preserve fractional progress when converting to the corrected clock.
+        } else if [limit, limit * 2, limit / 2].contains(&t.prescale_max)
+            && t.prescale_count < t.prescale_max
+        {
+            // Earlier states counted whole CPU cycles: selection 0 once took
+            // two cycles, and selections 1-7 half their current periods.
+            // Preserve fractional progress when converting to the fitted
+            // peripheral clock.
+            t.prescale_count =
+                (t.prescale_count as u64 * current_max as u64 / t.prescale_max as u64) as u32;
             t.prescale_max = current_max;
-            t.prescale_count /= 2;
             true
         } else {
             false

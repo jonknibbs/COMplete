@@ -1,5 +1,6 @@
-//! SM8521 sound generation. Timing and signed wave data follow Sharp's manual,
-//! pp. 41-44. SG2's undocumented feedback circuit uses an experimental 15-bit
+//! SM8521 sound generation. Signed wave data follow Sharp's manual, pp. 41-44;
+//! tone step timing is fitted to hardware recordings. SG2's undocumented
+//! feedback circuit uses an experimental 15-bit
 //! maximal-length LFSR; it is not a verified hardware noise sequence.
 
 use std::collections::VecDeque;
@@ -9,7 +10,18 @@ use crate::system::CPU_HZ;
 
 pub const SAMPLE_RATE: u32 = 48_000;
 pub(crate) const MASTER_HZ: u64 = CPU_HZ * 2;
-pub(crate) const MAX_PHASE: u64 = 4094 * SAMPLE_RATE as u64;
+/// Phase units per CPU cycle; one output sample is `MASTER_HZ` units.
+const CPU_CYCLE_PHASE: u64 = 2 * SAMPLE_RATE as u64;
+/// Phase units per tone or noise step, which lasts n-1 cycles of the
+/// peripheral clock (see `memory::PERIPHERAL_HZ`). The manual's n-1 crystal
+/// ticks play Batman and Robin's music more than an octave above hardware;
+/// with this clock its note constants land on A440 equal temperament.
+/// Rounding to whole units is off by under 3 ppm.
+const fn step_phase(n: u16) -> u64 {
+    let units = n.saturating_sub(1) as u64 * CPU_CYCLE_PHASE * CPU_HZ;
+    (units + crate::memory::PERIPHERAL_HZ / 2) / crate::memory::PERIPHERAL_HZ
+}
+pub(crate) const MAX_PHASE: u64 = step_phase(4095);
 const QUEUE_LIMIT: usize = SAMPLE_RATE as usize / 10;
 /// SGDA changes of one code this soon after the previous change are anti-pop
 /// ramp steps. Measured ramps step every 24-255 CPU cycles; sample streams
@@ -159,7 +171,7 @@ impl Audio {
             let high = [regs::SG0TH, regs::SG1TH, regs::SG2TH][i] as usize;
             let n = ((ram[high] as u16 & 15) << 8) | ram[high + 1] as u16;
             // The manual forbids n=0 and n=1. Keep their output silent.
-            u64::from(n.saturating_sub(1)) * SAMPLE_RATE as u64
+            step_phase(n)
         });
         let enabled: [bool; 3] = std::array::from_fn(|i| {
             control & 0x80 != 0 && control & (1 << i) != 0 && periods[i] != 0
@@ -171,7 +183,7 @@ impl Audio {
         }
         let direct = control & 0x8f == 0x88;
         let dac = ram[regs::SGDA as usize];
-        let mut remaining = cycles as u64 * 2 * SAMPLE_RATE as u64;
+        let mut remaining = cycles as u64 * CPU_CYCLE_PHASE;
         while remaining > 0 {
             let mut span = remaining.min(MASTER_HZ - self.state.sample_phase);
             for i in 0..3 {
@@ -257,16 +269,20 @@ mod tests {
     }
 
     #[test]
-    fn wave_is_signed_low_nibble_first_and_uses_crystal_clock() {
+    fn wave_is_signed_low_nibble_first_and_steps_every_n_minus_1_peripheral_cycles() {
         let mut audio = Audio::default();
         let ram = wave_ram();
         audio.set_capture(true);
-        audio.tick(50, &ram);
-        assert_eq!(audio.state.position[0], 1);
+        // 100 cycles at 5 MHz are 110.592 CPU cycles.
+        audio.tick(110, &ram);
+        assert_eq!(audio.state.position[0], 0);
         assert!(audio.state.integral < 0);
-        audio.tick(50, &ram);
+        audio.tick(1, &ram);
+        assert_eq!(audio.state.position[0], 1);
+        audio.tick(110, &ram);
+        assert_eq!(audio.state.position[0], 1);
+        audio.tick(1, &ram);
         assert_eq!(audio.state.position[0], 2);
-        assert_eq!(audio.state.phase[0], 0);
     }
 
     #[test]
@@ -425,15 +441,20 @@ mod tests {
         let mut ram = [0; RAM_SIZE];
         ram[regs::SGC as usize] = 0x84;
         ram[regs::SG2L as usize] = 31;
-        ram[regs::SG2TL as usize] = 3;
+        ram[regs::SG2TL as usize] = 2;
         let mut audio = Audio::default();
-        for _ in 0..32766 {
+        let mut steps = 0;
+        let mut last = audio.state.noise;
+        // Steps last 1.1 CPU cycles, so each tick makes at most one.
+        while steps < 32767 {
             audio.tick(1, &ram);
             assert_ne!(audio.state.noise, 0);
-            assert_ne!(audio.state.noise, 0x7fff);
+            if audio.state.noise != last {
+                steps += 1;
+                last = audio.state.noise;
+                assert_eq!(audio.state.noise == 0x7fff, steps == 32767);
+            }
         }
-        audio.tick(1, &ram);
-        assert_eq!(audio.state.noise, 0x7fff);
     }
 
     #[test]

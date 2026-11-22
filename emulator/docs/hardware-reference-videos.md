@@ -289,7 +289,9 @@ so that screenshots and CRCs remain exact.
 Each scene below was reached with the input scripts in the capture workflow
 table and timed frame by frame on both sides. Real seconds are converted at
 59.73 frames per second. The last column repeats the emulator measurement with
-`gc-cli run --dma-timing`.
+`gc-cli run --dma-timing`. Most of these emulator figures predate the latched
+interrupts and the 5 MHz timer clock; see the follow-up sections below for
+current values.
 
 #### RE2 cartridge insert (`cart_select.mp4`, quad `cartsel-re2-intro`)
 
@@ -529,14 +531,56 @@ delayed-interrupt model.
 Lowering the cost makes Lost World typing and the RE2 drop steps, which
 already ran fast, slightly faster again. They have not been re-measured.
 
+### Follow-up: timer clock and music speed
+
+Batman and Robin's music played far too fast and too high. The audio track of
+`batmand_&_robin.mp4` was extracted with ffmpeg and compared with WAV output
+from `gc-cli run --audio` over the same title and gameplay music. Note tick
+was taken from the autocorrelation of the onset envelope, and pitch from
+matching spectral peaks of the melody and of the BIOS boot chord.
+
+| Model | Note tick | Pitch against hardware |
+|---|---:|---:|
+| Hardware recording | 0.123 s | 1 |
+| Timer selections 1-7 at half the divisor in CPU cycles, SG step `(n - 1) / 2` CPU cycles | 0.0556 s | about 2.2× high |
+| Full divisors and `(n - 1)` steps in CPU cycles | 0.111 s | about 1.11× high (boot chord 11% sharp) |
+| Full divisors and `(n - 1)` steps of a 5 MHz peripheral clock (current) | **0.123 s** | 0.4-1.1% sharp |
+
+The music is clocked by Timer1 selection 1 and the tones by SG0/SG1, so
+both errors had the same cause. The remaining uniform 1.106 ratio is exactly
+5.5296 MHz / 5 MHz, which is consistent with the timers and sound generators
+running from a 10 MHz clock divided by two rather than from the CPU clock.
+The emulator now uses that clock (see
+[technical reference §6.1](technical-reference.md#61-timers-and-clock-timer)).
+The remaining ~1% is within the video's speed tolerance.
+
+This also changes other timer-paced behaviour:
+
+- Batman and Robin's game loop is capped by a Timer1-driven software timer,
+  so it now runs about 21 updates per second with either DMA model (54 in 150
+  vblanks in the first scene; 104 with instant DMA and 101 with DMA timing in
+  300 vblanks in the three-enemy scene), against about 20 on hardware. The
+  DMA cost (still 1.0 cycle per pixel) is no longer constrained by Batman.
+- The FMM round timer, from a new round-1 state (Cartridge icon at frame
+  1200; A for 10 frames at 1600, 1900, ..., 3700; saved at 3750), ticks every
+  47.3 frames on average with DMA timing (45-52) and a median of 49 with
+  instant DMA (46-53), against about 55 (46-62) on hardware. The fast
+  21-22-frame ticks are gone.
+- The first boot speech segment takes about 3.09 s (it was about 2.8 s).
+  Lights Out's title animation flips about 10.2 times per second (20.3 with
+  `lights-out/fast-title`).
+- Lost World typing, the RE2 drop steps, the Robotron holds and the boot
+  phases have not been re-measured.
+
 ## Suggested follow-up
 
-1. Done in part: interrupt requests now latch and the DMA cost is refitted
-   to Batman's scenes with enemies (see "Follow-up: Batman DMA refit").
-   Batman's scroll now matches within about 7%. FMM ticks, Lost World typing,
-   the RE2 drop steps and boot phases still run fast and need a further model,
-   such as memory and VRAM wait states, or a check of the SM85 cycle table on
-   real silicon.
+1. Done in part: interrupt requests now latch, the timers and sound run from
+   a 5 MHz peripheral clock (see "Follow-up: timer clock and music speed"),
+   and the DMA cost is fitted to Batman's scenes with enemies. Batman's update
+   rate and music now match hardware. FMM ticks run about 12% fast. Lost World
+   typing, the RE2 drop steps and boot phases need re-measuring with the new
+   timer clock, and may still need a further model, such as memory and VRAM
+   wait states, or a check of the SM85 cycle table on real silicon.
 2. Find a longer real-hardware menu recording to confirm whether the menu icons
    animate. If they don't, fix the BIOS menu.
 3. Check the RE2 insert sequence, where the normal cart should reappear for

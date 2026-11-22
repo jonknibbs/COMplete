@@ -501,17 +501,20 @@ fn keeps_debugger_settings_and_clears_watch_hit() {
 }
 
 #[test]
-fn migrates_legacy_crystal_unit_timers() {
+fn migrates_legacy_timer_units() {
     let mut source = fixture();
     source.run_frame();
-    source.bus.timers[1].prescale_max = 1024;
-    source.bus.timers[1].prescale_count = 201;
-    let legacy_state = source.save_state();
+    assert_eq!(source.bus.timers[1].prescale_max, 1024 * 3456);
+    for (legacy_max, expected_count) in [(512, 201 * 2 * 3456), (1024, 201 * 3456)] {
+        source.bus.timers[1].prescale_max = legacy_max;
+        source.bus.timers[1].prescale_count = 201;
+        let legacy_state = source.save_state();
 
-    let mut restored = fixture();
-    restored.load_state(&legacy_state).unwrap();
-    assert_eq!(restored.bus.timers[1].prescale_max, 512);
-    assert_eq!(restored.bus.timers[1].prescale_count, 100);
+        let mut restored = fixture();
+        restored.load_state(&legacy_state).unwrap();
+        assert_eq!(restored.bus.timers[1].prescale_max, 1024 * 3456);
+        assert_eq!(restored.bus.timers[1].prescale_count, expected_count);
+    }
 }
 
 fn reseal(mut data: Vec<u8>) -> Vec<u8> {

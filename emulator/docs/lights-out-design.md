@@ -238,7 +238,7 @@ completed image on screen while `55D0` runs in bank `40` of this cartridge,
 then shows the finished board at the next vertical blank. It does not change
 ROM bytes, CPU state, timing or save states. The hold is capped at four frames.
 At most it delays an unrelated screen change by one frame. In the frame
-2600-2920 solve sequence the unpatched run shows more than ten half-drawn
+2600-3000 solve sequence the unpatched run shows more than ten half-drawn
 frames and the patched run shows none, while the final framebuffer and save
 state match the unpatched run (see the `lights_out_*` tests in
 [`rom_boot.rs`](../crates/gc-core/tests/rom_boot.rs)). A true ROM fix would
@@ -268,11 +268,12 @@ With no title input during frames 1850-2100, LCDC write traces produced:
 
 | ROM | Page flips | Mean gap | Approximate flips/sec |
 |---|---:|---:|---:|
-| Original | 23 | 1,014,244 modeled CPU cycles | 5.452 |
-| Experimental | 46 | 510,067 modeled CPU cycles | 10.841 |
+| Original | 40 | 544,314 modeled CPU cycles | 10.159 |
+| Experimental | 79 | 272,263 modeled CPU cycles | 20.31 |
 
-Consecutive flips were roughly 10-11 vblanks apart originally and 5-6
-vblanks apart with the patch. These are **page flips**, not necessarily
+Consecutive flips were roughly 6 vblanks apart originally and 3 vblanks
+apart with the patch (measured with the 5 MHz timer clock; earlier tables
+here predate later timer and interrupt changes). These are **page flips**, not necessarily
 unique displayed images. The experiment shortens a specific animation wait;
 it speeds the animation instead of preserving its duration while adding
 intermediate frames.
@@ -328,7 +329,7 @@ are specified in absolute emulated frame numbers; events after a run's
 `--frames` limit have no effect. This runs both images from cold boot:
 
 ```powershell
-foreach ($frames in 1900, 2500, 2620, 2680, 2920) {
+foreach ($frames in 1900, 2500, 2620, 2680, 2920, 3000) {
     foreach ($cart in $original, $patched) {
         Write-Host "`nFrames: $frames  ROM: $cart"
         & $cli --roms $romDir run --cart $cart --frames $frames `
@@ -346,15 +347,17 @@ values were (rechecked after later emulator changes; the built-in
 
 | Frame | Checkpoint | Original | Experimental |
 |---:|---|---|---|
-| 1900 | Title, before selecting a game | `5BF180C7` | `0AC81627` |
+| 1900 | Title, before selecting a game | `BF89E09E` | `D6868D79` |
 | 2500 | Puzzle selection | `12F47492` | `12F47492` |
 | 2620 | Puzzle 1 started | `2A8A6B3E` | `2A8A6B3E` |
 | 2680 | First move rendered | `DD747530` | `DD747530` |
-| 2920 | Three moves completed; puzzle 2 shown | `A5E0328D` | `A5E0328D` |
+| 2920 | Three moves completed; solve animation | `A41B2103` | `A41B2103` |
+| 3000 | Puzzle 2 shown | `0E8F075F` | `0E8F075F` |
 
 These use the default latched interrupts. With `--mame-irq` the title border
-animation and the last board differ: frame 1900 is `0C9FDB37` (original) and
-`50E6A50B` (experimental), and frame 2920 is `1CE530F3`.
+animation and the last boards differ: frame 1900 is `110C65DD` (original) and
+`D6868D79` (experimental), frame 2920 is `1CE530F3`, and frame 3000 is
+`42E5A423` (original) and `F94F2CF3` (experimental).
 
 Matching screenshots and the tested solution are useful regressions, not a
 proof that the patch preserves every gameplay, timing, or sound behavior.

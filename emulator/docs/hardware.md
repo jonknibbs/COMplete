@@ -43,12 +43,13 @@ This touch-grid mapping is still considered tentative.
 ## Peripherals
 
 The core models two programmable timers, the clock timer, interrupt requests,
-and halted-CPU DMA. Timer and clock-timer work advances in CPU-cycle units.
-Programmable timer divisors are specified in crystal ticks, not CPU cycles.
-At the default crystal/2 CPU clock, divisors 2 through 65536 correspond to
-prescaler periods of 1 through 32768 CPU cycles. Both timers use this conversion.
-Audio advances from the same machine-cycle source, using the 11.0592 MHz
-crystal. SG0 and SG1 each read 32 signed 4-bit waveform steps (low nibble
+and halted-CPU DMA. Timer and clock-timer work advances from CPU-cycle counts.
+The programmable timers and sound generators run from a 5 MHz peripheral
+clock (fitted to hardware music recordings; the CPU runs at 5.5296 MHz):
+selection 0 counts every peripheral cycle and selections 1-7 every 1024-65536
+peripheral cycles. Both timers use this conversion.
+Audio advances from the same machine-cycle source, converted to the
+peripheral clock. SG0 and SG1 each read 32 signed 4-bit waveform steps (low nibble
 first), with 12-bit timing constants and 5-bit attenuation. SGDA is an 8-bit
 direct DAC path, enabled only when all three generators are disabled.
 SG2 produces experimental pseudo-random rectangular noise: its clock and

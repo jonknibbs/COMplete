@@ -112,13 +112,14 @@ pub static PATCHES: &[Patch] = &[
         name: "60 fps update gate",
         description: "The main loop (20:41F7) allows one game update per expiry of \
             a BIOS software timer that the Timer 1 handler counts down every 10th \
-            interrupt, capping overclocked play at about 46 updates/s. This \
+            interrupt, capping play at about 21 updates/s even when overclocked \
+            (hardware recordings show about 20/s). This \
             replaces that check with a poll of the latched LCDC (vblank) request \
             bit IR0.0, allowing at most one update per vblank. With a CPU \
-            overclock of 1.75x or more (3x with DMA timing) it runs one \
+            overclock of 1.5x or more (2.5x with DMA timing) it runs one \
             update on every vblank (59.7/s). The game advances a fixed step \
-            per update, so it then plays faster than unpatched at 1x: about \
-            1.5x with instant DMA, or 3x with DMA timing (hardware speed). \
+            per update, so it then plays about 3x faster than hardware; at 1x \
+            it runs about 2x fast with instant DMA, or 1.15x with DMA timing. \
             Experimental; see docs/batman-and-robin-design.md.",
         cart_crc: 0xB336_E530,
         cart_size: 0x20_0000,

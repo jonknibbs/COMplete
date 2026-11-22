@@ -44,7 +44,7 @@ not intended to correct known boot or menu animation timing differences.
   [hardware.md](hardware.md) and
   [`system.rs`](../crates/gc-core/src/system.rs).
 - The known BIOS reaches the main menu at frame 1200 in the existing
-  ROM-backed test, with framebuffer CRC32 `EB1F2E82`. The test also restores
+  ROM-backed test, with framebuffer CRC32 `5301BD4E`. The test also restores
   a state saved at frame 600. See
   [`rom_boot.rs`](../crates/gc-core/tests/rom_boot.rs). Frame numbers and
   animation phases are capture checkpoints, **not** reliable runtime scene
