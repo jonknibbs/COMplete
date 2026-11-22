@@ -35,7 +35,7 @@ use crate::presentation::FrameOwner;
 use crate::system::{CPU_HZ, LaunchState, PENS, REFRESH_UHZ, SCREEN_HEIGHT, SCREEN_WIDTH, System};
 
 pub const MAGIC: [u8; 8] = *b"GCSTATE\x1A";
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 11;
 /// Oldest format version [`System::load_state`] still accepts. Version 2 lacks
 /// the outstanding DMA transfer time and loads with none. In version 3 that
 /// time delayed the DMA completion interrupt; such a state loads with the
@@ -45,10 +45,12 @@ pub const VERSION: u32 = 8;
 /// as of unknown ownership until the main menu appears or the machine resets.
 /// Version 7 adds the optional Sonic Jam fixed-point physics state and pacing
 /// phase. Version 8 records which vertical speed the physics last wrote so
-/// game-written launches take the arc back; version 7 states load with the
-/// vertical physics state cleared.
+/// game-written launches take the arc back; version 9 adds substep velocity
+/// remainders. Older states load those remainders as zero. Version 10 records
+/// machine-time substeps, animation pacing, and movement fractions. Version 11
+/// also preserves the current loop's native-rate logic tick.
 pub const MIN_VERSION: u32 = 2;
-/// Upper bound on accepted state files; a version 8 state is about 58 KiB.
+/// Upper bound on accepted state files; a version 11 state is about 58 KiB.
 pub const MAX_STATE_SIZE: u64 = 256 * 1024;
 /// Conventional file extension for state files.
 pub const EXTENSION: &str = "gcs";
@@ -192,6 +194,7 @@ struct Snapshot {
     launch: LaunchState,
     frame_owner: FrameOwner,
     sonic_physics: crate::sonic_physics::State,
+    sonic_timing: crate::sonic_physics::Timing,
     last_paced_frame: Option<u64>,
 }
 
@@ -369,14 +372,26 @@ impl System {
         let physics = self.sonic_physics;
         w.bool(physics.horizontal_initialized);
         w.i32(physics.horizontal_velocity);
+        w.i32(physics.horizontal_velocity_remainder);
         w.i32(physics.horizontal_position_fraction);
         w.u8(physics.horizontal_last_emitted);
         w.bool(physics.vertical_initialized);
         w.i32(physics.vertical_velocity);
+        w.i32(physics.vertical_velocity_remainder);
         w.i32(physics.vertical_position_fraction);
         w.u8(physics.vertical_last_emitted);
         w.bool(self.last_paced_frame.is_some());
         w.u64(self.last_paced_frame.unwrap_or(0));
+        let timing = self.sonic_timing;
+        w.bool(timing.last_update_cycles.is_some());
+        w.u64(timing.last_update_cycles.unwrap_or(0));
+        w.i32(timing.timestep);
+        w.u64(timing.timestep_remainder);
+        w.bool(timing.last_animation_frame.is_some());
+        w.u64(timing.last_animation_frame.unwrap_or(0));
+        w.i32(timing.horizontal_fraction);
+        w.i32(timing.vertical_fraction);
+        w.bool(timing.native_tick);
 
         let mut out = w.0;
         let payload_len = (out.len() - HEADER_LEN) as u32;
@@ -431,6 +446,7 @@ impl System {
         self.framebuffer = snap.framebuffer;
         self.display_hold = None;
         self.sonic_physics = snap.sonic_physics;
+        self.sonic_timing = snap.sonic_timing;
         self.last_paced_frame = snap.last_paced_frame;
         self.launch = snap.launch;
         self.frame_owner = snap.frame_owner;
@@ -748,10 +764,12 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         let mut physics = crate::sonic_physics::State {
             horizontal_initialized: r.bool("Sonic horizontal physics")?,
             horizontal_velocity: r.i32()?,
+            horizontal_velocity_remainder: if version >= 9 { r.i32()? } else { 0 },
             horizontal_position_fraction: r.i32()?,
             horizontal_last_emitted: r.u8()?,
             vertical_initialized: r.bool("Sonic vertical physics")?,
             vertical_velocity: r.i32()?,
+            vertical_velocity_remainder: if version >= 9 { r.i32()? } else { 0 },
             vertical_position_fraction: r.i32()?,
             vertical_last_emitted: if version >= 8 { r.u8()? } else { 0 },
         };
@@ -762,6 +780,8 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         }
         if !(0..256).contains(&physics.horizontal_position_fraction)
             || !(0..256).contains(&physics.vertical_position_fraction)
+            || !(0..256).contains(&physics.horizontal_velocity_remainder)
+            || !(0..256).contains(&physics.vertical_velocity_remainder)
             || physics.horizontal_velocity.unsigned_abs() > 31 * 256
             || !(-crate::sonic_physics::MAX_RISE_SPEED..=crate::sonic_physics::MAX_FALL_SPEED)
                 .contains(&physics.vertical_velocity)
@@ -769,10 +789,12 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
             || physics.vertical_last_emitted > 0x64
             || !physics.horizontal_initialized
                 && (physics.horizontal_velocity != 0
+                    || physics.horizontal_velocity_remainder != 0
                     || physics.horizontal_position_fraction != 0
                     || physics.horizontal_last_emitted != 0)
             || !physics.vertical_initialized
                 && (physics.vertical_velocity != 0
+                    || physics.vertical_velocity_remainder != 0
                     || physics.vertical_position_fraction != 0
                     || physics.vertical_last_emitted != 0)
         {
@@ -794,6 +816,42 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         (physics, last_paced_frame)
     } else {
         (crate::sonic_physics::State::default(), None)
+    };
+    let sonic_timing = if version >= 10 {
+        let has_update = r.bool("Sonic substep clock")?;
+        let last_update = r.u64()?;
+        let timestep = r.i32()?;
+        let timestep_remainder = r.u64()?;
+        let has_animation = r.bool("Sonic animation clock")?;
+        let last_animation = r.u64()?;
+        let horizontal_fraction = r.i32()?;
+        let vertical_fraction = r.i32()?;
+        if last_update > cycles
+            || !has_update && last_update != 0
+            || last_animation > frame
+            || !has_animation && last_animation != 0
+            || !(0..=crate::sonic_physics::MAX_TIMESTEP).contains(&timestep)
+            || timestep_remainder >= crate::sonic_physics::TIMESTEP_DENOMINATOR
+            || !(0..256).contains(&horizontal_fraction)
+            || !(0..256).contains(&vertical_fraction)
+        {
+            return Err(invalid("Sonic substep timing state is invalid"));
+        }
+        crate::sonic_physics::Timing {
+            last_update_cycles: has_update.then_some(last_update),
+            timestep,
+            timestep_remainder,
+            last_animation_frame: has_animation.then_some(last_animation),
+            horizontal_fraction,
+            vertical_fraction,
+            native_tick: if version >= 11 {
+                r.bool("Sonic native logic tick")?
+            } else {
+                true
+            },
+        }
+    } else {
+        crate::sonic_physics::Timing::default()
     };
     if r.pos != r.data.len() {
         return Err(invalid(format!(
@@ -824,6 +882,7 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         launch,
         frame_owner,
         sonic_physics,
+        sonic_timing,
         last_paced_frame,
     })
 }

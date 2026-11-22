@@ -229,7 +229,8 @@ struct StateArgs {
     #[arg(long = "cheat", value_name = "ID")]
     cheats: Vec<String>,
     /// Run the CPU faster than stock, keeping vblank, timers and sound at
-    /// real time: a multiplier from 1 to 4, e.g. `2`, `1.5x` or `250%`.
+    /// real time: a multiplier from 1 to 8, e.g. `2`, `1.5x` or `800%`.
+    /// The Sonic high-refresh patch temporarily overrides this to 8x.
     #[arg(long, value_name = "MULT", default_value = "1", value_parser = parse_overclock)]
     overclock: u32,
     /// Give DMA transfers an estimated hardware duration instead of
@@ -808,9 +809,6 @@ fn start_system_with_carts(
 ) -> AnyResult<(System, u64)> {
     let mut sys = System::new(load_bios(dir)?);
     sys.set_overclock(state.overclock);
-    if state.overclock != gc_core::system::OVERCLOCK_STOCK {
-        eprintln!("CPU overclock {}%", state.overclock);
-    }
     if state.dma_timing {
         sys.set_dma_timing(true);
         eprintln!("DMA timing on");
@@ -852,6 +850,14 @@ fn start_system_with_carts(
             )
             .into());
         }
+    }
+    if sys.patch_overclock().is_some() {
+        eprintln!(
+            "CPU overclock {}% (high-refresh patch override)",
+            sys.overclock()
+        );
+    } else if sys.overclock() != gc_core::system::OVERCLOCK_STOCK {
+        eprintln!("CPU overclock {}%", sys.overclock());
     }
     let cheats = gc_core::cheats::resolve(&state.cheats)?;
     for cheat in &cheats {
@@ -1557,7 +1563,11 @@ mod tests {
         assert_eq!(parse_overclock("2.25X").unwrap(), 225);
         assert_eq!(parse_overclock("250%").unwrap(), 250);
         assert_eq!(parse_overclock(" 4 ").unwrap(), 400);
-        for bad in ["0.5", "4.01", "5x", "fast", "", "NaN", "inf", "-2"] {
+        assert_eq!(parse_overclock("4.01").unwrap(), 401);
+        assert_eq!(parse_overclock("5x").unwrap(), 500);
+        assert_eq!(parse_overclock("8x").unwrap(), 800);
+        assert_eq!(parse_overclock("800%").unwrap(), 800);
+        for bad in ["0.5", "8.01", "9x", "fast", "", "NaN", "inf", "-2"] {
             assert!(parse_overclock(bad).is_err(), "{bad}");
         }
     }

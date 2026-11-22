@@ -275,6 +275,10 @@ impl Cpu {
         self.reg_ram[(self.ps0 & 0xF8) as usize + n as usize]
     }
 
+    pub(crate) fn set_r(&mut self, n: u8, value: u8) {
+        self.reg_ram[(self.ps0 & 0xF8) as usize + n as usize] = value;
+    }
+
     /// Asserts or clears an interrupt input line (MAME `execute_set_input`).
     pub fn set_irq<B: Bus>(&mut self, bus: &mut B, line: Irq, assert: bool) {
         let bit = 1u16 << line as u8;

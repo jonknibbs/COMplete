@@ -47,6 +47,7 @@ pub enum PresentationEffect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeEffect {
     SonicJamPhysics { vblanks_per_loop: u8 },
+    SonicJamHighRefresh,
 }
 
 /// A held frame is shown for at most this many vblanks, so that a routine
@@ -176,10 +177,11 @@ pub static PATCHES: &[Patch] = &[
         name: "Momentum-based physics (prototype)",
         description: "Experimental emulator-only prototype: applies fixed-point \
             ground and air movement hooks and paces gameplay to at least five \
-            vblanks per loop. It does not modify the ROM and will not work in \
-            other emulators or on flash carts. Constants use a provisional \
-            0.5 spatial scale; collision and level compatibility still need \
-            playtesting.",
+            vblanks per loop. The high-refresh movement patch uses the same \
+            hooks and overrides this pacing. It does not modify the ROM and \
+            will not work in other emulators or on flash carts. Constants use \
+            a provisional 0.5 spatial scale; collision and level compatibility \
+            still need playtesting.",
         cart_crc: 0x8B4A_63F9,
         cart_size: 0x20_0000,
         default_enabled: false,
@@ -190,6 +192,29 @@ pub static PATCHES: &[Patch] = &[
         runtime_effect: Some(RuntimeEffect::SonicJamPhysics {
             vblanks_per_loop: 5,
         }),
+    },
+    Patch {
+        id: "sonic-jam/high-refresh-movement",
+        game: "Sonic Jam",
+        name: "Higher-refresh movement (prototype)",
+        description: "Experimental emulator-only prototype: applies the \
+            physics patch's movement hooks with machine-time substeps, paces \
+            player and scene animations, and removes page-flip pacing. Logical speed \
+            stays separate from fractional movement. The physics patch need \
+            not be enabled separately. Original spring/knockback forces and \
+            the object dispatcher run at native cadence while drawing stays \
+            frequent. Full-game timing and level compatibility remain experimental. \
+            Automatically runs the CPU at 8x to target the display refresh rate; \
+            disabling the patch restores the configured speed. Vblank, timers \
+            and sound remain at real time. See docs/sonic-jam-performance-plan.md.",
+        cart_crc: 0x8B4A_63F9,
+        cart_size: 0x20_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[],
+        display_holds: &[],
+        presentation_effect: None,
+        runtime_effect: Some(RuntimeEffect::SonicJamHighRefresh),
     },
 ];
 

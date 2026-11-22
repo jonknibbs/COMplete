@@ -7,7 +7,9 @@ not recovered source code or a verified hardware specification. Addresses,
 bank numbers, and bytes are hexadecimal unless otherwise stated. No ROM
 modification is recommended here. For movement physics (speed, jump, and
 gravity variables and a plan for a physics patch), see
-[sonic-jam-physics-plan.md](sonic-jam-physics-plan.md). For optional
+[sonic-jam-physics-plan.md](sonic-jam-physics-plan.md). For the current
+high-refresh and isolated-renderer investigation, see
+[sonic-jam-performance-plan.md](sonic-jam-performance-plan.md). For optional
 display-only colours, see [sonic-jam-colour-plan.md](sonic-jam-colour-plan.md).
 
 ## Summary
@@ -36,9 +38,14 @@ display-only colours, see [sonic-jam-colour-plan.md](sonic-jam-colour-plan.md).
 - The Timer 1 interrupt, a PCM sample streamer, consumes about 12% of all
   cycles (~440 interrupts per loop). Suppressing it raised the flip rate by
   about 18%, far short of 60 Hz.
-- A faithful 60 Hz presentation needs the game's simulation kept at its native
-  rate while extra frames are synthesized, for example by re-running the
-  renderer with interpolated positions. See
+- An experimental, non-interpolated high-refresh movement patch now advances
+  Sonic's hooked movement in machine-time fixed-point substeps, keeps logical
+  velocity separate from displacement, and paces his animation. Opening-scene
+  controls and tested spring arcs now approach the physics reference in both
+  DMA modes. Scene animation clocks and the object dispatcher are paced at
+  native cadence independently of drawing.
+  It is not yet a verified full-game same-speed fix. See
+  [the renderer investigation](sonic-jam-performance-plan.md) and
   [Paths to 60 Hz](#paths-to-60-hz).
 
 ## Identity and evidence
@@ -243,23 +250,15 @@ applied per loop with fixed deltas and are not scaled by elapsed time.
 |---|---|---|---|
 | Remove a frame cap | No | — | No cap exists to remove. |
 | Silence PCM (Timer 1) | No: about 12 flips/s | Unchanged per loop | Small patch or emulator option; loses sampled audio. |
-| Emulator overclock only | Unlocked: about 66 flips/s at 5×, more beyond | About 6× too fast at 60 loops/s | Needs a clock decoupled from timers; easy to try, but changes the game. |
-| Overclock ≥7× plus one loop per vblank | Yes, steady | About 5.7× too fast | Needs pacing, for example holding the CPU at the service `57` call until vblank. Making speed correct would mean rescaling every per-loop velocity, acceleration, animation, and object timer: not a byte patch. |
-| Fixed pacing at five vblanks per loop | No: 11.95 Hz, steady | About 1.14× the holding-Right average | Modest overclock plus pacing; smoother cadence, no extra frames. |
-| Interpolate the DMA blit list between loops | Yes, synthesized | Native | Emulator-only. Matching blits is heuristic: compared with the previous loop, 26% paired uniquely, 61% were ambiguous (repeated tiles), and 13% had no match (animation changes). The dominant offset was `(0,0)`. Needs scroll-aware matching, and adds one loop of latency (about 85–100 ms). |
-| Simulate at native rate, re-render at 60 Hz with interpolated camera and objects | Yes, synthesized | Native | Best fidelity. Requires finding the object table, camera, and render entry points, and separating rendering (`24:601E` and the sprite passes) from logic. Rendering alone costs over one vblank per loop at 1×, so it also needs an overclock (about 2–3× by estimate) or a native reimplementation of the renderer. |
+| Emulator overclock only | Unlocked: 60+ flips/s at high multipliers | Too fast | Timers and display remain real-time, but game state advances once per loop. |
+| Fixed pacing at five vblanks per loop | No: 11.95 Hz, steady | About 1.14× the holding-Right average | Modest overclock plus pacing; steadier cadence, no additional motion samples. |
+| High-refresh machine-time movement substeps (prototype) | 60+ flips/s in opening samples; scene-dependent | Sonic's short ground/animation samples and spring arcs approach the physics reference in both DMA modes; full-game differences remain | Keeps velocity separate from displacement, paces player/scene animation clocks and object updates, and preserves native spring forces without interpolation. Full-game timing and level compatibility still need validation. |
+| Isolated renderer replay, no interpolation | Not by itself: repeats the same state | Native | Replaying draw passes separately does not create intermediate motion. The renderer work supports a future split, but is not itself a smoothness fix; see [sonic-jam-performance-plan.md](sonic-jam-performance-plan.md). |
 
-The recommended order is:
-
-1. Implement a CPU multiplier that leaves timers, audio, and vblank at real
-   time ([PLAN.md](../PLAN.md) item 15). This reproduces the experiments above
-   in the real frontends.
-2. Add an optional per-game pacing hook at the service `57` flip, so loops run
-   at a fixed number of vblanks. This gives steady timing at native game
-   speed (for example, five vblanks per loop).
-3. Map the object table and camera, and split `25:6000`'s logic calls from its
-   draw calls. Then present interpolated frames at 60 Hz while game logic
-   keeps its native rate.
+The current next step is to extend the substep experiment beyond Sonic's
+movement hooks. Validate timer, object, animation, collision, and transition
+behavior across longer runs and more scenes before treating it as speed
+preserving. Do not enable whole-game overclock by default.
 
 ## Reproduce the checks
 

@@ -16,9 +16,9 @@ pub const CPU_HZ: u64 = 5_529_600;
 pub const REFRESH_UHZ: u64 = 59_732_155;
 /// Stock CPU speed, as an overclock percentage.
 pub const OVERCLOCK_STOCK: u32 = 100;
-/// Lowest and highest supported CPU overclock percentages (1x to 4x).
+/// Lowest and highest supported CPU overclock percentages (1x to 8x).
 pub const OVERCLOCK_MIN: u32 = 100;
-pub const OVERCLOCK_MAX: u32 = 400;
+pub const OVERCLOCK_MAX: u32 = 800;
 /// Estimated DMA transfer time in machine cycles per 1000 pixels, used when
 /// DMA timing is enabled (1.0 cycle per pixel). The time is charged as bus
 /// contention after the transfer, not as a delayed completion interrupt. An
@@ -92,6 +92,8 @@ pub(crate) struct ActiveHold {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SonicPhysicsHook {
     Ground,
+    SpinDash,
+    Roll,
     PreserveGroundVelocity,
     CancelSlopeSlide,
     Jump,
@@ -99,17 +101,35 @@ enum SonicPhysicsHook {
     Gravity,
     LoopSpeedCheck,
     LoopRun,
+    BeginSubstep,
+    BeginNativeLoop,
+    AnimationTick,
+    SkipAnimation,
+    SkipClock(u16),
+    ContinuousHorizontal,
+    ContinuousVertical,
+    HorizontalMotion,
+    VerticalMotion,
 }
 
 impl SonicPhysicsHook {
     fn opcode(self) -> u8 {
         match self {
             Self::Ground | Self::Gravity | Self::CancelSlopeSlide => 0xF8,
+            Self::SkipAnimation => 0xF8,
+            Self::AnimationTick => 0x08,
+            Self::BeginNativeLoop => 0x86,
+            Self::BeginSubstep | Self::HorizontalMotion | Self::VerticalMotion => 0x49,
             Self::PreserveGroundVelocity
+            | Self::SpinDash
+            | Self::Roll
             | Self::Jump
             | Self::AirControl
             | Self::LoopSpeedCheck
-            | Self::LoopRun => 0xFF,
+            | Self::LoopRun
+            | Self::ContinuousHorizontal
+            | Self::ContinuousVertical
+            | Self::SkipClock(_) => 0xFF,
         }
     }
 }
@@ -136,9 +156,11 @@ pub struct System {
     runtime_effect: Option<RuntimeEffect>,
     runtime_cart_slot: Option<usize>,
     pub(crate) sonic_physics: crate::sonic_physics::State,
+    pub(crate) sonic_timing: crate::sonic_physics::Timing,
     pub(crate) last_paced_frame: Option<u64>,
     /// CPU speed in percent of stock; a host setting, not machine state.
     overclock: u32,
+    overclock_setting: u32,
     /// CPU cycles x 100 not yet converted into a whole machine cycle.
     pub(crate) overclock_remainder: u32,
     /// Whether DMA transfers take time; a host setting, not machine state.
@@ -184,8 +206,10 @@ impl System {
             runtime_effect: None,
             runtime_cart_slot: None,
             sonic_physics: crate::sonic_physics::State::default(),
+            sonic_timing: crate::sonic_physics::Timing::default(),
             last_paced_frame: None,
             overclock: OVERCLOCK_STOCK,
+            overclock_setting: OVERCLOCK_STOCK,
             overclock_remainder: 0,
             dma_timing: false,
             auto_power_off_disabled: false,
@@ -199,9 +223,23 @@ impl System {
         s
     }
 
-    /// CPU speed in percent of the stock 5.5296 MHz clock.
+    /// Effective CPU speed in percent of the stock 5.5296 MHz clock.
     pub fn overclock(&self) -> u32 {
         self.overclock
+    }
+
+    /// Temporary CPU speed required by an enabled patch on an inserted cartridge.
+    pub fn patch_overclock(&self) -> Option<u32> {
+        self.bus
+            .carts
+            .iter()
+            .flatten()
+            .any(|cart| {
+                cart.patches
+                    .iter()
+                    .any(|patch| patch.runtime_effect == Some(RuntimeEffect::SonicJamHighRefresh))
+            })
+            .then_some(800)
     }
 
     /// Replace enabled cheats, rejecting conflicting writes to the same byte.
@@ -255,9 +293,15 @@ impl System {
     /// and sound stay on the real machine clock, so only the time the game's
     /// code (and, with [`Self::set_dma_timing`], its DMA transfers) takes
     /// shrinks. The setting survives resets and save-state loads, and can be
-    /// changed at any instruction boundary.
+    /// changed at any instruction boundary. High-refresh Sonic temporarily
+    /// overrides it to 8x; removing that patch restores the requested setting.
     pub fn set_overclock(&mut self, percent: u32) {
-        let percent = percent.clamp(OVERCLOCK_MIN, OVERCLOCK_MAX);
+        self.overclock_setting = percent.clamp(OVERCLOCK_MIN, OVERCLOCK_MAX);
+        self.update_overclock();
+    }
+
+    fn update_overclock(&mut self) {
+        let percent = self.patch_overclock().unwrap_or(self.overclock_setting);
         if percent != self.overclock {
             self.overclock = percent;
             self.overclock_remainder = 0;
@@ -368,7 +412,13 @@ impl System {
             .find_map(|(slot, cart)| {
                 cart.patches
                     .iter()
-                    .find_map(|patch| patch.runtime_effect.map(|effect| (slot, effect)))
+                    .find(|patch| patch.runtime_effect == Some(RuntimeEffect::SonicJamHighRefresh))
+                    .or_else(|| {
+                        cart.patches
+                            .iter()
+                            .find(|patch| patch.runtime_effect.is_some())
+                    })
+                    .and_then(|patch| patch.runtime_effect.map(|effect| (slot, effect)))
             });
         if self.runtime_effect != runtime_patch.map(|(_, effect)| effect)
             || self.runtime_cart_slot != runtime_patch.map(|(slot, _)| slot)
@@ -376,8 +426,10 @@ impl System {
             self.runtime_effect = runtime_patch.map(|(_, effect)| effect);
             self.runtime_cart_slot = runtime_patch.map(|(slot, _)| slot);
             self.sonic_physics = crate::sonic_physics::State::default();
+            self.sonic_timing = crate::sonic_physics::Timing::default();
             self.last_paced_frame = None;
         }
+        self.update_overclock();
     }
 
     fn refresh_display_holds(&mut self, preserve_active: bool) {
@@ -422,6 +474,7 @@ impl System {
         self.frame = 0;
         self.overclock_remainder = 0;
         self.sonic_physics = crate::sonic_physics::State::default();
+        self.sonic_timing = crate::sonic_physics::Timing::default();
         self.last_paced_frame = None;
         self.framebuffer.fill(4);
         self.display_hold = None;
@@ -436,6 +489,7 @@ impl System {
         self.cpu.reset(&mut self.bus);
         self.display_hold = None;
         self.sonic_physics = crate::sonic_physics::State::default();
+        self.sonic_timing = crate::sonic_physics::Timing::default();
         self.last_paced_frame = None;
         // The presented frame keeps its owner until the BIOS draws.
         self.launch = LaunchState::Bios;
@@ -502,7 +556,8 @@ impl System {
             trace.in_cpu_step = true;
             trace.dmc_written = false;
         }
-        let launch_from = (self.launch != LaunchState::Launched).then_some((self.cpu.pc, self.cpu.sp));
+        let launch_from =
+            (self.launch != LaunchState::Launched).then_some((self.cpu.pc, self.cpu.sp));
         let pc = self.cpu.pc;
         if self.sonic_physics.vertical_initialized
             && !crate::sonic_physics::owns_vertical(&self.sonic_physics, &self.bus.ram)
@@ -510,34 +565,99 @@ impl System {
             crate::sonic_physics::release_vertical(&mut self.sonic_physics);
         }
         let runtime_hook = self.sonic_physics_hook(pc);
+        let physics_timestep = self.sonic_physics_timestep();
         let pace_wait = self.should_wait_for_sonic_flip(pc);
         let info = if pace_wait {
             self.cpu.step_waiting(&mut self.bus)
         } else if let Some(hook) = runtime_hook {
             let physics = &mut self.sonic_physics;
+            let timing = &mut self.sonic_timing;
+            let high_refresh = self.runtime_effect == Some(RuntimeEffect::SonicJamHighRefresh);
+            let cycles = self.cycles;
+            let frame = self.frame;
             self.cpu
                 .step_with_opcode(&mut self.bus, hook.opcode(), |cpu, bus| {
                     use crate::sonic_physics;
                     match hook {
                         SonicPhysicsHook::Ground => {
-                            sonic_physics::update_ground(physics, &mut bus.ram);
+                            if high_refresh {
+                                sonic_physics::update_ground_substep(
+                                    physics,
+                                    &mut bus.ram,
+                                    physics_timestep,
+                                );
+                            } else {
+                                sonic_physics::update_ground_scaled(
+                                    physics,
+                                    &mut bus.ram,
+                                    physics_timestep,
+                                );
+                            }
                         }
                         SonicPhysicsHook::PreserveGroundVelocity => {
                             cpu.pc = cpu.pc.wrapping_add(8);
+                        }
+                        SonicPhysicsHook::SpinDash => {
+                            // After the ROM copies the launch direction to
+                            // facing, preserve its sound setup and launch once.
+                            cpu.set_r(5, 0x81);
+                            cpu.pc = cpu.pc.wrapping_add(2);
+                            sonic_physics::start_spin_dash(physics, &mut bus.ram);
+                            timing.horizontal_fraction = 0;
+                        }
+                        SonicPhysicsHook::Roll => {
+                            sonic_physics::update_roll_scaled(
+                                physics,
+                                &mut bus.ram,
+                                physics_timestep,
+                                high_refresh,
+                            );
+                            cpu.pc = 0x6839;
                         }
                         SonicPhysicsHook::CancelSlopeSlide => {
                             sonic_physics::cancel_slope_slide(&mut bus.ram);
                         }
                         SonicPhysicsHook::Jump => {
                             cpu.pc = cpu.pc.wrapping_add(3);
-                            sonic_physics::start_jump(physics, &mut bus.ram);
+                            // The launch animation spans several substeps;
+                            // repeated launch calls must not restart the arc.
+                            if !high_refresh || !sonic_physics::owns_vertical(physics, &bus.ram) {
+                                sonic_physics::start_jump(physics, &mut bus.ram);
+                                if high_refresh {
+                                    timing.vertical_fraction = 0;
+                                }
+                            }
                         }
                         SonicPhysicsHook::AirControl => {
                             cpu.pc = cpu.pc.wrapping_add(3);
-                            sonic_physics::update_air(physics, &mut bus.ram);
+                            if high_refresh {
+                                sonic_physics::update_air_substep(
+                                    physics,
+                                    &mut bus.ram,
+                                    physics_timestep,
+                                );
+                            } else {
+                                sonic_physics::update_air_scaled(
+                                    physics,
+                                    &mut bus.ram,
+                                    physics_timestep,
+                                );
+                            }
                         }
                         SonicPhysicsHook::Gravity => {
-                            sonic_physics::update_vertical(physics, &mut bus.ram);
+                            if high_refresh {
+                                sonic_physics::update_vertical_substep(
+                                    physics,
+                                    &mut bus.ram,
+                                    physics_timestep,
+                                );
+                            } else {
+                                sonic_physics::update_vertical_scaled(
+                                    physics,
+                                    &mut bus.ram,
+                                    physics_timestep,
+                                );
+                            }
                         }
                         // `23:6986`: keep path mode (skip to `69BE`) or drop
                         // it (`6990: bclr $EC,#0`).
@@ -553,7 +673,58 @@ impl System {
                         // carry on at `6839` without touching `$E1` again.
                         SonicPhysicsHook::LoopRun => {
                             cpu.pc = 0x6839;
-                            sonic_physics::update_ground(physics, &mut bus.ram);
+                            if high_refresh {
+                                sonic_physics::update_ground_substep(
+                                    physics,
+                                    &mut bus.ram,
+                                    physics_timestep,
+                                );
+                            } else {
+                                sonic_physics::update_ground_scaled(
+                                    physics,
+                                    &mut bus.ram,
+                                    physics_timestep,
+                                );
+                            }
+                        }
+                        SonicPhysicsHook::BeginSubstep => {
+                            timing.begin_step(cycles);
+                            cpu.pc = cpu.pc.wrapping_add(1);
+                        }
+                        SonicPhysicsHook::BeginNativeLoop => {
+                            cpu.pc = cpu.pc.wrapping_add(1);
+                            timing.native_tick = timing.animation_due(frame);
+                            if timing.native_tick {
+                                timing.last_animation_frame = Some(frame);
+                            }
+                        }
+                        SonicPhysicsHook::AnimationTick => {
+                            cpu.pc = cpu.pc.wrapping_add(1);
+                        }
+                        SonicPhysicsHook::SkipAnimation => {}
+                        SonicPhysicsHook::SkipClock(resume) => {
+                            cpu.pc = resume;
+                        }
+                        SonicPhysicsHook::ContinuousHorizontal => {
+                            cpu.pc = 0x650B;
+                        }
+                        SonicPhysicsHook::ContinuousVertical => {
+                            cpu.pc = 0x6553;
+                        }
+                        SonicPhysicsHook::HorizontalMotion => {
+                            let velocity = sonic_physics::horizontal_velocity(
+                                physics,
+                                &bus.ram,
+                                cpu.r(1) as i8,
+                            );
+                            cpu.set_r(1, timing.horizontal_delta(velocity) as u8);
+                            cpu.pc = cpu.pc.wrapping_add(1);
+                        }
+                        SonicPhysicsHook::VerticalMotion => {
+                            let velocity =
+                                sonic_physics::vertical_velocity(physics, &bus.ram, cpu.r(1) as i8);
+                            cpu.set_r(1, timing.vertical_delta(velocity) as u8);
+                            cpu.pc = cpu.pc.wrapping_add(1);
                         }
                     }
                 })
@@ -634,9 +805,77 @@ impl System {
     fn sonic_physics_hook(&self, pc: u16) -> Option<SonicPhysicsHook> {
         if !matches!(
             self.runtime_effect,
-            Some(RuntimeEffect::SonicJamPhysics { .. })
+            Some(RuntimeEffect::SonicJamPhysics { .. } | RuntimeEffect::SonicJamHighRefresh)
         ) {
             return None;
+        }
+        let high_refresh = self.runtime_effect == Some(RuntimeEffect::SonicJamHighRefresh);
+        if high_refresh && !self.sonic_timing.native_tick {
+            if pc == 0x4DAA && self.sonic_bank_mapped(pc, 0x20) {
+                return Some(SonicPhysicsHook::SkipClock(0x4DB4));
+            }
+            if pc == 0x679D && self.sonic_bank_mapped(pc, 0x25) {
+                return Some(SonicPhysicsHook::SkipClock(0x67A4));
+            }
+            if pc == 0x6311 && self.sonic_bank_mapped(pc, 0x24) {
+                return Some(SonicPhysicsHook::SkipClock(0x6323));
+            }
+            // Logic-only object dispatcher. Its sprites are drawn separately
+            // by bank 24/25; extra renders must not advance enemy AI or frames.
+            if pc == 0x602E && self.sonic_bank_mapped(pc, 0x26) {
+                return Some(SonicPhysicsHook::SkipAnimation);
+            }
+            if self.sonic_bank_mapped(pc, 0x24) && matches!(pc, 0x6506 | 0x6B48 | 0x66C6) {
+                return Some(SonicPhysicsHook::SkipAnimation);
+            }
+            if self.sonic_bank_mapped(pc, 0x23) && matches!(pc, 0x6602 | 0x661C | 0x7FA4) {
+                return Some(SonicPhysicsHook::SkipAnimation);
+            }
+            if pc == 0x6E93 && self.sonic_bank_mapped(pc, 0x29) {
+                return Some(SonicPhysicsHook::SkipAnimation);
+            }
+            // Original arcs (springs/knockback) keep the ROM's forces, but
+            // apply them at native cadence rather than once per render.
+            if self.bus.ram[0xEC] & 0x08 != 0
+                && !crate::sonic_physics::owns_vertical(&self.sonic_physics, &self.bus.ram)
+                && matches!(pc, 0x676A | 0x6980)
+                && self.sonic_bank_mapped(pc, 0x29)
+            {
+                return Some(SonicPhysicsHook::SkipAnimation);
+            }
+        }
+        if self.runtime_effect == Some(RuntimeEffect::SonicJamHighRefresh)
+            && self.sonic_bank_mapped(pc, 0x23)
+        {
+            match pc {
+                0x6053 => return Some(SonicPhysicsHook::BeginNativeLoop),
+                0x60C8 => return Some(SonicPhysicsHook::BeginSubstep),
+                0x6028 => {
+                    return Some(if self.sonic_timing.native_tick {
+                        SonicPhysicsHook::AnimationTick
+                    } else {
+                        SonicPhysicsHook::SkipAnimation
+                    });
+                }
+                0x64FE
+                    if self.sonic_physics.horizontal_initialized
+                        && (self.sonic_ground_mode()
+                            || self.sonic_roll_mode()
+                            || self.bus.ram[0xEC] & 0x09 == 0x08
+                            || crate::sonic_physics::owns_vertical(
+                                &self.sonic_physics,
+                                &self.bus.ram,
+                            )) =>
+                {
+                    return Some(SonicPhysicsHook::ContinuousHorizontal);
+                }
+                0x653F if self.bus.ram[0xEC] & 0x09 == 0x08 => {
+                    return Some(SonicPhysicsHook::ContinuousVertical);
+                }
+                0x651A => return Some(SonicPhysicsHook::HorizontalMotion),
+                0x6562 => return Some(SonicPhysicsHook::VerticalMotion),
+                _ => {}
+            }
         }
         // Path type 1 (running loops inside trees) wants the original speed
         // scale (`$E1` > 0x13 of 0x1F); judge it against our top speed.
@@ -647,9 +886,10 @@ impl System {
             return None;
         }
 
-        let owns_vertical =
-            crate::sonic_physics::owns_vertical(&self.sonic_physics, &self.bus.ram);
+        let owns_vertical = crate::sonic_physics::owns_vertical(&self.sonic_physics, &self.bus.ram);
         match pc {
+            0x67F4 if self.sonic_roll_mode() => Some(SonicPhysicsHook::SpinDash),
+            0x6816 if self.sonic_roll_mode() => Some(SonicPhysicsHook::Roll),
             // Friction (6850) and decelerate-to-4 (6860) also run while
             // airborne; skip them for our own arcs so momentum carries.
             0x6850 | 0x6860
@@ -672,7 +912,7 @@ impl System {
             }
             // `add $E3, r0; ret`: replaced by `ret` when the slide hinders.
             0x6968
-                if self.sonic_ground_mode()
+                if (self.sonic_ground_mode() || self.sonic_roll_mode())
                     && crate::sonic_physics::slope_slide_hinders(&self.bus.ram) =>
             {
                 Some(SonicPhysicsHook::CancelSlopeSlide)
@@ -699,6 +939,17 @@ impl System {
         }
     }
 
+    fn sonic_physics_timestep(&self) -> i32 {
+        if matches!(
+            self.runtime_effect,
+            Some(RuntimeEffect::SonicJamHighRefresh)
+        ) {
+            self.sonic_timing.timestep
+        } else {
+            crate::sonic_physics::SCALE
+        }
+    }
+
     /// Grounded running states. The tree loop path (`$EC` bit 0 with
     /// `$023C` = 1, `29:6737`) is handled by `LoopRun` instead.
     fn sonic_ground_mode(&self) -> bool {
@@ -706,6 +957,10 @@ impl System {
         ram[0xEC] & 0x08 == 0
             && matches!(ram[0xDF], 0x00 | 0x01 | 0x1A)
             && !(ram[0xEC] & 0x01 != 0 && ram[0x023C] == 1)
+    }
+
+    fn sonic_roll_mode(&self) -> bool {
+        self.bus.ram[0xEC] & 0x09 == 0 && self.bus.ram[0xDF] == 0x0B
     }
 
     /// The BIOS probes the cartridge entry with calls (the stack grows) and
@@ -733,7 +988,8 @@ impl System {
     /// Records who drew the frame just rendered. The main menu means the
     /// BIOS is back in charge, whatever happened before.
     fn track_frame_owner(&mut self) {
-        if self.launch != LaunchState::Bios && crate::presentation::bios_menu_visible(&self.framebuffer)
+        if self.launch != LaunchState::Bios
+            && crate::presentation::bios_menu_visible(&self.framebuffer)
         {
             self.launch = LaunchState::Bios;
         }
@@ -935,6 +1191,87 @@ mod tests {
     use super::*;
     use crate::bios::{INTERNAL_SIZE, KERNEL_SIZE};
 
+    fn sonic_speed_cart() -> Cart {
+        let patch = crate::patches::find("sonic-jam/high-refresh-movement").unwrap();
+        let mut cart = Cart::from_bytes(&vec![0; patch.cart_size]).unwrap();
+        cart.original_crc = patch.cart_crc;
+        cart
+    }
+
+    #[test]
+    fn high_refresh_overclock_restores_configured_speed_and_dma_cost() {
+        let patch = crate::patches::find("sonic-jam/high-refresh-movement").unwrap();
+        let original = sonic_speed_cart();
+        for slot in 0..2 {
+            for speed in [OVERCLOCK_STOCK, 250, 800] {
+                let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
+                let mut system = System::new(bios);
+                system.set_dma_timing(true);
+                system.set_overclock(speed);
+                system.overclock_remainder = 1;
+                system.insert_cart(slot, original.clone().with_patches(&[patch]).unwrap());
+                assert_eq!(system.overclock(), 800);
+                assert_eq!(system.patch_overclock(), Some(800));
+                assert_eq!(
+                    system.bus.dma_cycles_per_kilopixel,
+                    DMA_CYCLES_PER_KILOPIXEL * OVERCLOCK_STOCK / 800
+                );
+                if speed != 800 {
+                    assert_eq!(system.overclock_remainder, 0);
+                }
+
+                let state = system.save_state();
+                system.power_on();
+                system.reset();
+                system.load_state(&state).unwrap();
+                assert_eq!(system.overclock(), 800);
+                system.insert_cart(slot, original.clone());
+                assert_eq!(system.overclock(), speed);
+                assert_eq!(system.patch_overclock(), None);
+                assert_eq!(
+                    system.bus.dma_cycles_per_kilopixel,
+                    DMA_CYCLES_PER_KILOPIXEL * OVERCLOCK_STOCK / speed
+                );
+
+                system.insert_cart(slot, original.clone().with_patches(&[patch]).unwrap());
+                system.set_overclock(150);
+                assert_eq!(system.overclock(), 800);
+                system.eject_cart(slot);
+                assert_eq!(system.overclock(), 150);
+            }
+        }
+    }
+
+    #[test]
+    fn high_refresh_overclock_keeps_machine_and_halted_time_unscaled() {
+        let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
+        let mut system = System::new(bios);
+        let patch = crate::patches::find("sonic-jam/high-refresh-movement").unwrap();
+        let physics = crate::patches::find("sonic-jam/physics").unwrap();
+        let original = sonic_speed_cart();
+        system.insert_cart(0, original.clone().with_patches(&[physics]).unwrap());
+        assert_eq!(system.overclock(), OVERCLOCK_STOCK);
+        system.insert_cart(1, original.with_patches(&[patch]).unwrap());
+        assert_eq!(system.overclock(), 800);
+
+        let mut info = StepInfo {
+            cycles: 800,
+            halted: false,
+            took_interrupt: None,
+            unknown_opcode: None,
+        };
+        assert_eq!(system.machine_cycles(&info), 100);
+        info.halted = true;
+        assert_eq!(system.machine_cycles(&info), 800);
+        for _ in 0..3 {
+            assert_eq!(system.run_frame(), StopReason::Done);
+            assert!(system.cycles >= vblank_cycle(system.frame));
+            assert!(system.cycles - vblank_cycle(system.frame) < 16);
+        }
+        system.eject_cart(1);
+        assert_eq!(system.overclock(), OVERCLOCK_STOCK);
+    }
+
     #[test]
     fn auto_power_off_override_only_targets_the_verified_kernel_counter_read() {
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
@@ -943,7 +1280,11 @@ mod tests {
         system.auto_power_off_disable_supported = true;
         system.set_auto_power_off_disabled(true);
 
-        for launch in [LaunchState::Bios, LaunchState::Launched, LaunchState::Unknown] {
+        for launch in [
+            LaunchState::Bios,
+            LaunchState::Launched,
+            LaunchState::Unknown,
+        ] {
             system.launch = launch;
             for window in 0..4 {
                 system.cpu.pc = 0x3234 + window as u16 * 0x2000;

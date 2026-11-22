@@ -8,8 +8,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const CODE: u16 = 0x1020;
 /// Launch state and owner bytes.
 const LAUNCH_LEN: usize = 2;
-/// Version 7 adds 19 bytes of physics state and 9 bytes of pacing phase.
-const FRAME_TAIL_LEN: usize = LAUNCH_LEN + 20 + 9;
+/// Version 11 adds the per-loop native tick to version 10's timing clocks.
+const TIMING_TAIL_LEN: usize = 39;
+const FRAME_TAIL_LEN: usize = LAUNCH_LEN + 20 + 9 + 8 + TIMING_TAIL_LEN;
 /// (vector, RAM counter incremented by its handler).
 const COUNTERS: [(u16, u16); 5] = [
     (0x1000, 0x80), // DMA
@@ -146,8 +147,7 @@ fn invalid_audio_state_is_rejected_without_mutation() {
     let mut sys = fixture();
     let before = sys.save_state();
     let mut invalid = before.clone();
-    let audio_start =
-        invalid.len() - TRAILER_LEN - FRAME_TAIL_LEN - FRAMEBUFFER_LEN - 16 - 4 - 44;
+    let audio_start = invalid.len() - TRAILER_LEN - FRAME_TAIL_LEN - FRAMEBUFFER_LEN - 16 - 4 - 44;
     invalid[audio_start..audio_start + 8].copy_from_slice(&u64::MAX.to_le_bytes());
     let invalid = reseal(invalid);
     assert!(matches!(
@@ -274,6 +274,7 @@ fn sonic_fixed_point_physics_round_trips_and_version_6_defaults_it() {
         vertical_position_fraction: 23,
         vertical_initialized: true,
         vertical_last_emitted: 0x1A,
+        ..Default::default()
     };
     source.last_paced_frame = Some(source.frame);
     let current = source.save_state();
@@ -284,7 +285,8 @@ fn sonic_fixed_point_physics_round_trips_and_version_6_defaults_it() {
     assert_eq!(restored.last_paced_frame, source.last_paced_frame);
     assert_eq!(restored.save_state(), current);
 
-    let mut version_6 = current[..current.len() - TRAILER_LEN - 20 - 9].to_vec();
+    let mut version_6 =
+        current[..current.len() - TRAILER_LEN - FRAME_TAIL_LEN + LAUNCH_LEN].to_vec();
     version_6[8..12].copy_from_slice(&6u32.to_le_bytes());
     let payload_len = (version_6.len() - HEADER_LEN) as u32;
     version_6[12..16].copy_from_slice(&payload_len.to_le_bytes());
@@ -314,11 +316,12 @@ fn version_7_sonic_state_drops_unbounded_vertical_physics() {
     let current = source.save_state();
 
     // Version 7 has no last-emitted byte; its fall speed was uncapped.
-    let tail = current.len() - TRAILER_LEN - 9;
-    let mut version_7 = current[..tail - 9].to_vec();
+    let version_8 = as_version_8(&current);
+    let tail = version_8.len() - TRAILER_LEN - 9;
+    let mut version_7 = version_8[..tail - 9].to_vec();
     version_7.extend_from_slice(&90_340i32.to_le_bytes());
     version_7.extend_from_slice(&0i32.to_le_bytes());
-    version_7.extend_from_slice(&current[tail..current.len() - TRAILER_LEN]);
+    version_7.extend_from_slice(&version_8[tail..version_8.len() - TRAILER_LEN]);
     version_7[8..12].copy_from_slice(&7u32.to_le_bytes());
     let payload_len = (version_7.len() - HEADER_LEN) as u32;
     version_7[12..16].copy_from_slice(&payload_len.to_le_bytes());
@@ -350,7 +353,7 @@ fn invalid_sonic_physics_accumulators_are_rejected_without_mutation() {
     };
     let before = system.save_state();
     let mut invalid_state = before.clone();
-    let horizontal_fraction = invalid_state.len() - TRAILER_LEN - FRAME_TAIL_LEN + LAUNCH_LEN + 7;
+    let horizontal_fraction = invalid_state.len() - TRAILER_LEN - FRAME_TAIL_LEN + LAUNCH_LEN + 11;
     invalid_state[horizontal_fraction..horizontal_fraction + 4]
         .copy_from_slice(&256i32.to_le_bytes());
     assert!(matches!(
@@ -703,6 +706,32 @@ fn reseal(mut data: Vec<u8>) -> Vec<u8> {
     data
 }
 
+fn as_version_8(state: &[u8]) -> Vec<u8> {
+    let state = as_version_9(state);
+    let tail = state.len() - TRAILER_LEN - (FRAME_TAIL_LEN - TIMING_TAIL_LEN);
+    let horizontal_remainder = tail + LAUNCH_LEN + 1 + 4;
+    let vertical_remainder = horizontal_remainder + 4 + 4 + 1 + 1 + 4;
+    let mut version_8 = [
+        &state[..horizontal_remainder],
+        &state[horizontal_remainder + 4..vertical_remainder],
+        &state[vertical_remainder + 4..],
+    ]
+    .concat();
+    version_8[8..12].copy_from_slice(&8u32.to_le_bytes());
+    let payload_len = (version_8.len() - HEADER_LEN - TRAILER_LEN) as u32;
+    version_8[12..16].copy_from_slice(&payload_len.to_le_bytes());
+    reseal(version_8)
+}
+
+fn as_version_9(state: &[u8]) -> Vec<u8> {
+    let mut version_9 = state[..state.len() - TRAILER_LEN - TIMING_TAIL_LEN].to_vec();
+    version_9[8..12].copy_from_slice(&9u32.to_le_bytes());
+    let payload_len = (version_9.len() - HEADER_LEN) as u32;
+    version_9[12..16].copy_from_slice(&payload_len.to_le_bytes());
+    version_9.extend_from_slice(&crc32(&version_9).to_le_bytes());
+    version_9
+}
+
 type Check = fn(&StateError) -> bool;
 
 #[test]
@@ -898,6 +927,114 @@ fn state_size_is_well_below_the_limit() {
     assert!(len < MAX_STATE_SIZE / 2, "{len}");
 }
 
+#[test]
+fn substep_remainders_round_trip_and_version_8_defaults_them() {
+    let mut source = fixture();
+    source.sonic_physics = crate::sonic_physics::State {
+        horizontal_initialized: true,
+        horizontal_velocity: 2 * crate::sonic_physics::SCALE,
+        horizontal_velocity_remainder: 123,
+        horizontal_position_fraction: 17,
+        horizontal_last_emitted: 2,
+        vertical_initialized: true,
+        vertical_velocity: -crate::sonic_physics::SCALE,
+        vertical_velocity_remainder: 87,
+        vertical_position_fraction: 31,
+        vertical_last_emitted: source.bus.ram[0xE4],
+    };
+    let current = source.save_state();
+    let mut restored = fixture();
+    restored.load_state(&current).unwrap();
+    assert_eq!(restored.sonic_physics, source.sonic_physics);
+
+    let version_8 = as_version_8(&current);
+    let mut restored = fixture();
+    restored.load_state(&version_8).unwrap();
+    assert_eq!(restored.sonic_physics.horizontal_velocity_remainder, 0);
+    assert_eq!(restored.sonic_physics.vertical_velocity_remainder, 0);
+    assert_eq!(
+        restored.sonic_physics.horizontal_velocity,
+        source.sonic_physics.horizontal_velocity
+    );
+    assert_eq!(
+        restored.sonic_physics.vertical_velocity,
+        source.sonic_physics.vertical_velocity
+    );
+}
+
+#[test]
+fn sonic_timing_round_trips_and_version_9_defaults_it() {
+    let mut source = fixture();
+    source.run_frame();
+    source.sonic_timing = crate::sonic_physics::Timing {
+        last_update_cycles: Some(source.cycles - 10),
+        timestep: 37,
+        timestep_remainder: 123456,
+        last_animation_frame: Some(source.frame),
+        horizontal_fraction: 123,
+        vertical_fraction: 87,
+        native_tick: false,
+    };
+    let current = source.save_state();
+    let mut restored = fixture();
+    restored.load_state(&current).unwrap();
+    assert_eq!(restored.sonic_timing, source.sonic_timing);
+    assert_eq!(restored.save_state(), current);
+    let mut version_10 = current[..current.len() - TRAILER_LEN - 1].to_vec();
+    version_10[8..12].copy_from_slice(&10u32.to_le_bytes());
+    let payload_len = (version_10.len() - HEADER_LEN) as u32;
+    version_10[12..16].copy_from_slice(&payload_len.to_le_bytes());
+    version_10.extend_from_slice(&[0; TRAILER_LEN]);
+    restored.load_state(&reseal(version_10)).unwrap();
+    assert!(restored.sonic_timing.native_tick);
+    assert_eq!(restored.sonic_timing.timestep, source.sonic_timing.timestep);
+    restored.load_state(&as_version_9(&current)).unwrap();
+    assert_eq!(
+        restored.sonic_timing,
+        crate::sonic_physics::Timing::default()
+    );
+}
+
+#[test]
+fn invalid_sonic_timing_is_rejected_without_mutation() {
+    let mut system = fixture();
+    system.run_frame();
+    let before = system.save_state();
+    let tail = before.len() - TRAILER_LEN - TIMING_TAIL_LEN;
+    let mut cases = Vec::new();
+    let mut bad_tick = before.clone();
+    bad_tick[tail + 38] = 2;
+    cases.push(bad_tick);
+    let mut future_update = before.clone();
+    future_update[tail] = 1;
+    future_update[tail + 1..tail + 9].copy_from_slice(&(system.cycles + 1).to_le_bytes());
+    cases.push(future_update);
+    let mut bad_timestep = before.clone();
+    bad_timestep[tail + 9..tail + 13]
+        .copy_from_slice(&(crate::sonic_physics::MAX_TIMESTEP + 1).to_le_bytes());
+    cases.push(bad_timestep);
+    let mut bad_remainder = before.clone();
+    bad_remainder[tail + 13..tail + 21]
+        .copy_from_slice(&crate::sonic_physics::TIMESTEP_DENOMINATOR.to_le_bytes());
+    cases.push(bad_remainder);
+    let mut future_animation = before.clone();
+    future_animation[tail + 21] = 1;
+    future_animation[tail + 22..tail + 30].copy_from_slice(&(system.frame + 1).to_le_bytes());
+    cases.push(future_animation);
+    for offset in [30, 34] {
+        let mut bad_fraction = before.clone();
+        bad_fraction[tail + offset..tail + offset + 4].copy_from_slice(&256i32.to_le_bytes());
+        cases.push(bad_fraction);
+    }
+    for invalid in cases {
+        assert!(matches!(
+            system.load_state(&reseal(invalid)),
+            Err(StateError::Invalid(_))
+        ));
+        assert_eq!(system.save_state(), before);
+    }
+}
+
 /// Steps until `frames` vblanks have passed, returning (non-halted CPU cycles,
 /// halted cycles).
 fn run_counting(sys: &mut System, frames: u64) -> (u64, u64) {
@@ -915,7 +1052,7 @@ fn run_counting(sys: &mut System, frames: u64) -> (u64, u64) {
 
 #[test]
 fn overclock_converts_cpu_cycles_exactly() {
-    for percent in [125, 200, 300, 400] {
+    for percent in [125, 200, 300, 400, 600, 800] {
         let mut sys = fixture();
         sys.set_overclock(percent);
         let (cpu, halted) = run_counting(&mut sys, 6);
@@ -965,6 +1102,33 @@ fn stock_overclock_is_bit_identical() {
     }
     assert_eq!(plain.cycles, toggled.cycles);
     assert!(plain.save_state() == toggled.save_state());
+}
+
+#[test]
+fn eightfold_overclock_keeps_peripherals_at_machine_speed() {
+    let mut stock = fixture();
+    let mut fast = fixture();
+    fast.set_overclock(800);
+    assert_eq!(fast.overclock(), 800);
+    stock.bus.audio.set_capture(true);
+    fast.bus.audio.set_capture(true);
+    let (stock_cpu, _) = run_counting(&mut stock, 8);
+    let (fast_cpu, _) = run_counting(&mut fast, 8);
+    assert!(fast_cpu > stock_cpu);
+    assert_eq!(stock.frame, fast.frame);
+    assert!(stock.cycles.abs_diff(fast.cycles) < 64);
+    for (_, counter) in COUNTERS.into_iter().filter(|&(_, c)| c != 0x80) {
+        let a = stock.bus.ram[counter as usize];
+        let b = fast.bus.ram[counter as usize];
+        assert!(
+            (a.wrapping_sub(b) as i8).abs() <= 1,
+            "counter {counter:02X}: {a} vs {b}"
+        );
+    }
+    let stock_samples = stock.bus.audio.drain_samples().count();
+    let fast_samples = fast.bus.audio.drain_samples().count();
+    assert!(stock_samples > 0);
+    assert!(stock_samples.abs_diff(fast_samples) <= 1);
 }
 
 #[test]

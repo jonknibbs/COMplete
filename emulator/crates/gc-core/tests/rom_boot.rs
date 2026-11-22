@@ -157,6 +157,124 @@ fn run_bios_tap(system: &mut System, taps: &[(u64, u32, u32)], until: u64) {
 }
 
 #[test]
+fn sonic_jam_spin_dash_hooks_launch_once_and_preserve_momentum() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let cart = Cart::load(&rom_dir().join("Sonic Jam (1998) (71-734).tgc")).unwrap();
+    for patch_ids in [
+        vec![],
+        vec!["sonic-jam/physics"],
+        vec!["sonic-jam/high-refresh-movement"],
+        vec!["sonic-jam/physics", "sonic-jam/high-refresh-movement"],
+    ] {
+        for dma in [false, true] {
+            for left in [false, true] {
+                let patches: Vec<_> = patch_ids
+                    .iter()
+                    .map(|id| gc_core::patches::find(id).unwrap())
+                    .collect();
+                let mut system = System::new(bios.clone());
+                system.insert_cart(0, cart.with_patches(&patches).unwrap());
+                system.set_dma_timing(dma);
+                system.cpu.write_byte(&mut system.bus, regs::SYS, 0x40);
+                system.cpu.write_word(&mut system.bus, regs::SPH, 0x03F4);
+                system.cpu.write_byte(&mut system.bus, regs::P3, 0x40);
+                system.cpu.write_byte(&mut system.bus, regs::MMU3, 0x29);
+                system.cpu.write_byte(&mut system.bus, regs::MMU4, 0x27);
+                system.bus.ram[0xDF] = 0x02;
+                // The original crouched direction-change path enters spin,
+                // then copies motion direction into facing before launching.
+                system.bus.ram[0xEC] = if left { 0x14 } else { 0 };
+                system.bus.ram[0xEA] = if left { 0x08 } else { 0x04 };
+                system.bus.ram[0xEB] = system.bus.ram[0xEA];
+                system.cpu.pc = 0x6CE9;
+                run_until_pc(&mut system, 0x6D3E);
+                system.cpu.pc = 0x676A;
+                run_until_pc(&mut system, 0x67F6);
+                assert_eq!(system.bus.ram[0xDF], 0x0B);
+                assert_eq!(system.cpu.r(5), 0x81, "spin sound setup changed");
+                let patched = !patch_ids.is_empty();
+                if patched {
+                    assert_eq!(system.bus.ram[0xE1] & 0x1F, 30);
+                    assert_eq!(system.bus.ram[0xE1] & 0x80 != 0, left);
+                }
+
+                let mut travel = 0;
+                let mut substep_travel: i32 = 0;
+                let high_refresh = patch_ids.contains(&"sonic-jam/high-refresh-movement");
+                system.bus.ram[0xEA] = 0;
+                for animation_step in 0..4 {
+                    system.bus.ram[0xE7] = animation_step;
+                    system.cpu.pc = 0x676A;
+                    run_until_pc(&mut system, 0x6847);
+                    let speed = system.bus.ram[0xE1] & 0x1F;
+                    if patched {
+                        assert!(
+                            (28..=30).contains(&speed),
+                            "{patch_ids:?}, dma={dma}, left={left}: spin lost momentum: {speed}"
+                        );
+                        assert_eq!(system.bus.ram[0xE1] & 0x80 != 0, left);
+                    } else {
+                        assert_eq!(speed, 3 - animation_step);
+                    }
+                    travel += u32::from(speed);
+                    if high_refresh {
+                        system.cpu.write_byte(&mut system.bus, regs::MMU3, 0x23);
+                        system.cpu.pc = 0x64FE;
+                        system.step();
+                        assert_eq!(system.cpu.pc, 0x650B, "roll was not substepped");
+                        system.cpu.pc = 0x651A;
+                        system.cpu.write_byte(
+                            &mut system.bus,
+                            1,
+                            if left { (-(speed as i8)) as u8 } else { speed },
+                        );
+                        system.step();
+                        substep_travel += i32::from(system.cpu.r(1) as i8);
+                        system.cpu.write_byte(&mut system.bus, regs::MMU3, 0x29);
+                    }
+                }
+                assert!(
+                    if patched { travel >= 115 } else { travel == 6 },
+                    "{patch_ids:?}: unexpected spin travel {travel}"
+                );
+                if high_refresh {
+                    assert!((22..=24).contains(&substep_travel.abs()));
+                    assert_eq!(substep_travel < 0, left);
+                }
+
+                if patched {
+                    let state = system.save_state();
+                    system.load_state(&state).unwrap();
+                    assert_eq!(system.save_state(), state);
+                    system.bus.ram[0xDF] = 0;
+                    system.cpu.pc = 0x6CE9;
+                    run_until_pc(&mut system, 0x6D3E);
+                    system.cpu.pc = 0x676A;
+                    run_until_pc(&mut system, 0x6847);
+                    assert!(
+                        system.bus.ram[0xE1] & 0x1F > 15,
+                        "leaving the spin animation discarded the boost"
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn run_until_pc(system: &mut System, target: u16) {
+    for _ in 0..1000 {
+        if system.cpu.pc == target {
+            return;
+        }
+        let info = system.step();
+        assert!(info.unknown_opcode.is_none(), "{info:?}");
+    }
+    panic!("did not reach {target:04X}; PC={:04X}", system.cpu.pc);
+}
+
+#[test]
 fn sonic_jam_physics_prototype_paces_and_updates_gameplay() {
     let Some(bios) = known_bios() else {
         return;
@@ -416,7 +534,8 @@ fn bios_colour_stops_at_cartridge_launch() {
 
     // A version 5 state has no launch tracking or Sonic physics tail:
     // its frames stay uncoloured unless they show the exact menu or logo.
-    let payload_end = game_state.len() - 4 - 31;
+    // Tail since v6: launch/owner (2), physics (37), substep timing (39).
+    let payload_end = game_state.len() - 4 - 78;
     let mut legacy = game_state[..payload_end].to_vec();
     legacy[8..12].copy_from_slice(&5u32.to_le_bytes());
     let payload_len = (payload_end - 16) as u32;

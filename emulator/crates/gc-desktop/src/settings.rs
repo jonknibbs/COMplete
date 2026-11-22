@@ -451,15 +451,31 @@ mod tests {
                 "version=1\npatch=lights-out/no-flicker yes\n",
                 "true or false",
             ),
-            ("version=1\noverclock=99\n", "percentage from 100 to 400"),
-            ("version=1\noverclock=401\n", "percentage from 100 to 400"),
-            ("version=1\noverclock=2x\n", "percentage from 100 to 400"),
+            ("version=1\noverclock=99\n", "percentage from 100 to 800"),
+            ("version=1\noverclock=801\n", "percentage from 100 to 800"),
+            ("version=1\noverclock=2x\n", "percentage from 100 to 800"),
             ("version=1\ndma_timing=on\n", "true or false"),
             ("version=1\nbios_color=on\n", "true or false"),
             ("version=1\ndisable_auto_power_off=on\n", "true or false"),
         ] {
             let result = DesktopSettings::parse(contents).unwrap_err();
             assert!(result.contains(error), "{contents:?}: {result}");
+        }
+    }
+
+    #[test]
+    fn extended_overclock_values_round_trip() {
+        for overclock in [100, 400, 401, 600, 800] {
+            let settings = DesktopSettings {
+                overclock,
+                ..Default::default()
+            };
+            assert_eq!(
+                DesktopSettings::parse(&settings.serialize())
+                    .unwrap()
+                    .overclock,
+                overclock
+            );
         }
     }
 

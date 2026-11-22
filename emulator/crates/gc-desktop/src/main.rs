@@ -1241,7 +1241,13 @@ impl DesktopApp {
         }
     }
 
-    /// Changes the CPU speed of the running machine and remembers it.
+    fn effective_overclock(&self) -> u32 {
+        self.system
+            .as_ref()
+            .map_or(self.settings.overclock, System::overclock)
+    }
+
+    /// Changes the configured CPU speed of the running machine and remembers it.
     fn set_overclock(&mut self, percent: u32) {
         let percent = percent.clamp(OVERCLOCK_MIN, OVERCLOCK_MAX);
         if let Some(system) = &mut self.system {
@@ -1251,7 +1257,7 @@ impl DesktopApp {
             self.settings.overclock = percent;
             self.save_settings();
         }
-        self.status = format!("CPU speed {}", overclock_label(percent));
+        self.status = format!("CPU speed {}", overclock_label(self.effective_overclock()));
     }
 
     /// Switches DMA timing on the running machine and remembers it.
@@ -2561,17 +2567,19 @@ impl DesktopApp {
                         }
                     }
                 });
+                let overclock = self.effective_overclock();
+                let patch_overclock = self.system.as_ref().and_then(System::patch_overclock);
                 let system_label = match (
                     self.audio_error.is_some(),
-                    self.settings.overclock != OVERCLOCK_STOCK,
+                    overclock != OVERCLOCK_STOCK,
                 ) {
                     (false, false) => "System".to_owned(),
                     (true, false) => "System (!)".to_owned(),
                     (false, true) => {
-                        format!("System ({})", overclock_label(self.settings.overclock))
+                        format!("System ({})", overclock_label(overclock))
                     }
                     (true, true) => {
-                        format!("System (!, {})", overclock_label(self.settings.overclock))
+                        format!("System (!, {})", overclock_label(overclock))
                     }
                 };
                 ui.menu_button(system_label, |ui| {
@@ -2640,15 +2648,23 @@ impl DesktopApp {
                         },
                     );
                     ui.menu_button(
-                        if self.settings.overclock == OVERCLOCK_STOCK {
+                        if overclock == OVERCLOCK_STOCK {
                             "Speed".to_owned()
                         } else {
-                            format!("Speed ({})", overclock_label(self.settings.overclock))
+                            format!("Speed ({})", overclock_label(overclock))
                         },
                         |ui| {
-                            let mut multiplier = self.settings.overclock as f32 / 100.0;
+                            if patch_overclock.is_some() {
+                                ui.label("High-refresh patch: CPU speed temporarily set to 8×.");
+                                ui.label(format!(
+                                    "Disable the patch to restore {}.",
+                                    overclock_label(self.settings.overclock)
+                                ));
+                            }
+                            let mut multiplier = overclock as f32 / 100.0;
                             if ui
-                                .add(
+                                .add_enabled(
+                                    patch_overclock.is_none(),
                                     egui::Slider::new(
                                         &mut multiplier,
                                         OVERCLOCK_MIN as f32 / 100.0..=OVERCLOCK_MAX as f32 / 100.0,
@@ -2668,7 +2684,8 @@ impl DesktopApp {
                             }
                             if ui
                                 .add_enabled(
-                                    self.settings.overclock != OVERCLOCK_STOCK,
+                                    patch_overclock.is_none()
+                                        && self.settings.overclock != OVERCLOCK_STOCK,
                                     egui::Button::new("Reset to stock speed (1×)"),
                                 )
                                 .clicked()
@@ -4409,6 +4426,51 @@ mod tests {
     }
 
     #[test]
+    fn high_refresh_patch_overrides_speed_without_persisting_it() {
+        let directory = test_directory("high-refresh-speed");
+        let path = directory.join("controls.txt");
+        let mut app = test_app(path.clone());
+        let patch = gc_core::patches::find("sonic-jam/high-refresh-movement").unwrap();
+        let mut cart = Cart::from_bytes(&vec![0; patch.cart_size]).unwrap();
+        cart.original_crc = patch.cart_crc;
+        app.system.as_mut().unwrap().insert_cart(0, cart);
+        app.set_overclock(250);
+
+        app.set_patch(patch, true);
+        assert_eq!(app.effective_overclock(), 800);
+        assert_eq!(app.settings.overclock, 250);
+        let saved = DesktopSettings::load(&path.with_file_name(settings::FILE_NAME)).unwrap();
+        assert_eq!(saved.overclock, 250);
+        assert!(saved.patch_enabled(patch));
+
+        let ctx = egui::Context::default();
+        let size = Vec2::new(800.0, 400.0);
+        let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+        assert!(visible_text_position(&output, "System (8×)").is_some());
+        click_text_at_size(&ctx, &mut app, &output, "System (8×)", size);
+        let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+        let output = hover_submenu_at_size(&ctx, &mut app, &output, "Speed (8×)", size);
+        assert!(
+            visible_text_position(
+                &output,
+                "High-refresh patch: CPU speed temporarily set to 8×."
+            )
+            .is_some()
+        );
+        assert!(visible_text_position(&output, "Disable the patch to restore 2.5×.").is_some());
+
+        app.install_bios(zero_bios(), None, "BIOS reloaded");
+        assert_eq!(app.effective_overclock(), 800);
+        app.set_patch(patch, false);
+        assert_eq!(app.effective_overclock(), 250);
+        app.set_patch(patch, true);
+        app.eject_cart(0);
+        assert_eq!(app.effective_overclock(), 250);
+
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn overclock_setting_applies_and_persists_across_bios_loads() {
         let directory = test_directory("overclock");
         let path = directory.join("controls.txt");
@@ -4428,6 +4490,18 @@ mod tests {
         assert_eq!(app.system.as_ref().unwrap().overclock(), 250);
         let reopened = test_app(path.clone());
         assert_eq!(reopened.system.as_ref().unwrap().overclock(), 250);
+
+        app.set_overclock(800);
+        assert_eq!(app.system.as_ref().unwrap().overclock(), 800);
+        assert_eq!(app.status, "CPU speed 8×");
+        assert_eq!(
+            DesktopSettings::load(&settings_path).unwrap().overclock,
+            800
+        );
+        app.install_bios(zero_bios(), None, "BIOS reloaded at 8×");
+        assert_eq!(app.system.as_ref().unwrap().overclock(), 800);
+        let reopened = test_app(path.clone());
+        assert_eq!(reopened.system.as_ref().unwrap().overclock(), 800);
 
         app.set_overclock(9999);
         assert_eq!(app.settings.overclock, OVERCLOCK_MAX);
@@ -4501,6 +4575,7 @@ mod tests {
         assert_eq!(overclock_label(150), "1.5×");
         assert_eq!(overclock_label(175), "1.75×");
         assert_eq!(overclock_label(400), "4×");
+        assert_eq!(overclock_label(800), "8×");
     }
 
     #[test]
@@ -5164,7 +5239,7 @@ mod tests {
         assert!(fps_rect.right() <= 800.0);
         for text in [
             "View",
-            "System (!, 4×)",
+            "System (!, 8×)",
             "Tools",
             "Cartridge",
             "States (slot 1)",

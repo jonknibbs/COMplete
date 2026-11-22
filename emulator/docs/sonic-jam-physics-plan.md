@@ -13,10 +13,29 @@ The emulator-only prototype is implemented as the experimental
 `sonic-jam/physics` runtime patch. It paces the game to at least five vblanks
 per loop and substitutes fixed-point ground, jump, air-control, and gravity
 updates at bank-scoped hook sites. Its state is included in save-state version
-8. The ROM-backed regression checks rightward ground movement, a jump,
-horizontal momentum after releasing Right, and landing back on the same floor.
+8 and later; versions 10/11 additionally persist high-refresh timing and the
+current loop's native-rate logic tick. When
+`sonic-jam/high-refresh-movement` is also enabled, the shared movement hooks
+use machine-time substeps, Sonic's animation is paced separately, and the
+five-vblank page-flip pacing is disabled. High-refresh alone uses those same
+physics hooks. The ROM-backed
+regressions check patch coexistence in both DMA modes, rightward ground
+movement, a jump, horizontal momentum after releasing Right, spring launches,
+scene animation cadence, and landing back on the same floor.
+See [the high-refresh investigation](sonic-jam-performance-plan.md) for the
+test conditions and remaining limitations.
 
 How the hooks behave:
+- **Spin dash.** The grounded spin action (`$DF` `0B`) launches once at
+  `29:67F4`, after the game sets its facing direction. Launch speed is
+  30 px/loop (twice the 15 px/loop running cap), retaining a faster
+  existing launch in that direction. Its animation's 3-to-0 speed table is
+  bypassed at `29:6816`; rolling uses half the running friction and a quarter
+  of running reversal deceleration, without accelerating or reversing in
+  response to input. After the spin animation, normal ground momentum takes
+  over without clamping the boost to running speed. Both physics-only and
+  high-refresh use this model; high-refresh scales friction and displacement
+  by elapsed machine time.
 - **Ground.** Every grounded call to friction (`6850`) or acceleration
   (`6871`) runs one input-driven update from `$EA`:
   - With no direction held, friction applies.
@@ -37,7 +56,9 @@ How the hooks behave:
   keeps his speed up the tree. Released, he coasts as in the original.
 - **Vertical.** The physics owns the vertical speed only for arcs it started.
   When the game writes `$E4` itself (springs, damage knockback), the physics
-  lets go and the original code runs.
+  lets go and the original code runs. High-refresh executes the original
+  airborne forces at native cadence and substeps their displacement, so
+  accelerated rendering does not consume a spring launch in a few vblanks.
 - **Jump.** Launch speed is 19 px/loop. A full hold peaks at 74 px, a little
   above the original's 72, so Sonic clears 64 px ledges. Releasing early caps
   the rise (a tap gives about 31 px). The game runs the launch (`29:68A0`)

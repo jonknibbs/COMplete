@@ -63,9 +63,27 @@ colours the whole gameplay screen when the puzzle board is verified and
 complete; other scenes and partial redraws retain the LCD palette.
 `cheats [CART]` lists the built-in RAM-freeze cheats; `--cheat ID`
 (repeatable) enables one for the run. Cheats are not stored in save states.
+Enable Sonic Jam's experimental `sonic-jam/high-refresh-movement` patch with
+`--patch sonic-jam/high-refresh-movement`. While the patched cartridge is
+inserted, CPU speed is automatically overridden to 8× in both the desktop
+and CLI. Disabling the patch, replacing the cartridge with an unpatched one,
+or ejecting it restores the configured speed (1× by default); the override
+does not overwrite the saved speed preference. Vblank, timers and sound remain
+at real time. It uses elapsed machine time
+for Sonic's movement substeps and paces player/scene animation clocks and the
+object dispatcher at native cadence. Springs retain their original launch
+forces and gravity, with substepped displacement rather than accelerated arcs.
+Drawing remains frequent. It remains
+a prototype rather than a verified full-game same-speed enhancement.
+It uses the physics patch's movement model whether or not that
+patch is also enabled; with both enabled, high-refresh replaces the physics
+patch's page-flip pacing. Both modes give the spin dash a 30 px/loop momentum
+boost (twice normal running speed), with gentler rolling friction instead
+of the original animation's short nudge. See
+[docs/sonic-jam-performance-plan.md](docs/sonic-jam-performance-plan.md).
 
 `run` and `trace` accept `--overclock MULT` (`2`, `1.5x`, or `250%`, from 1×
-to 4×). It speeds up only the CPU; vblank, timers, and sound stay at real
+to 8×). It speeds up only the CPU; vblank, timers, and sound stay at real
 time. Every command that starts a machine also accepts `--dma-timing`, which
 gives DMA transfers an estimated hardware duration (1.0 machine cycle per
 pixel) instead of completing them instantly as MAME does. Graphics-heavy games
@@ -264,7 +282,7 @@ states and do not alter emulated timing, memory, or the framebuffer.
 
 ### Speed
 
-The **System → Speed** menu has a CPU overclock slider from 1× to 4× in
+The **System → Speed** menu has a CPU overclock slider from 1× to 8× in
 0.25× steps, plus a reset to stock. Only the CPU runs faster; vblank, timers,
 and sound stay at real time, so CPU-bound games can draw more frames without
 speeding up their music. Some games may still run faster if they time themselves
@@ -449,8 +467,9 @@ it or press Escape to return to the game.
   [docs/lights-out-design.md](docs/lights-out-design.md).
 - The Batman and Robin cartridge analysis is in
   [docs/batman-and-robin-design.md](docs/batman-and-robin-design.md).
-- The Sonic Jam performance analysis and 60 Hz options are in
-  [docs/sonic-jam-design.md](docs/sonic-jam-design.md).
+- The Sonic Jam performance analysis is in
+  [docs/sonic-jam-design.md](docs/sonic-jam-design.md); the isolated-renderer
+  experiment is in [docs/sonic-jam-performance-plan.md](docs/sonic-jam-performance-plan.md).
 - The Williams Arcade Classics analysis and 60 Hz plan are in
   [docs/williams-arcade-classics-design.md](docs/williams-arcade-classics-design.md).
 - The cartridge survey with fingerprints and repeatable boot-probe observations
