@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const CODE: u16 = 0x1020;
+/// Bytes after the framebuffer in a version 6 state: launch state and owner.
+const LAUNCH_LEN: usize = 2;
 /// (vector, RAM counter incremented by its handler).
 const COUNTERS: [(u16, u16); 5] = [
     (0x1000, 0x80), // DMA
@@ -142,7 +144,8 @@ fn invalid_audio_state_is_rejected_without_mutation() {
     let mut sys = fixture();
     let before = sys.save_state();
     let mut invalid = before.clone();
-    let audio_start = invalid.len() - TRAILER_LEN - FRAMEBUFFER_LEN - 16 - 4 - 44;
+    let audio_start =
+        invalid.len() - TRAILER_LEN - LAUNCH_LEN - FRAMEBUFFER_LEN - 16 - 4 - 44;
     invalid[audio_start..audio_start + 8].copy_from_slice(&u64::MAX.to_le_bytes());
     let invalid = reseal(invalid);
     assert!(matches!(
@@ -165,7 +168,7 @@ fn assert_lockstep(a: &mut System, b: &mut System, steps: usize) {
         );
     }
     assert!(
-        a.save_state() == b.save_state(),
+        without_launch(&a.save_state()) == without_launch(&b.save_state()),
         "final machine state differs"
     );
     assert_eq!(a.framebuffer, b.framebuffer);
@@ -296,20 +299,32 @@ fn halted_state_with_pending_dma_interrupt_replays_identically() {
     assert_lockstep(&mut a, &mut b, 200_000);
 }
 
-/// Byte offset of the interrupt nesting depth in a version 5 state.
+/// Byte offset of the interrupt nesting depth in a version 6 state.
 fn irq_depth_offset(state: &[u8]) -> usize {
-    state.len() - TRAILER_LEN - FRAMEBUFFER_LEN - 16 - 1
+    state.len() - TRAILER_LEN - LAUNCH_LEN - FRAMEBUFFER_LEN - 16 - 1
 }
 
-/// Byte offset of the outstanding DMA transfer time in a version 5 state.
+/// Byte offset of the outstanding DMA transfer time in a version 6 state.
 fn dma_busy_offset(state: &[u8]) -> usize {
     irq_depth_offset(state) - 4
 }
 
-/// Re-labels a current state as `version`, dropping the interrupt nesting depth.
+/// A state without its launch tracking and CRC, for comparing a current
+/// state with one restored from an older version.
+fn without_launch(state: &[u8]) -> &[u8] {
+    &state[..state.len() - TRAILER_LEN - LAUNCH_LEN]
+}
+
+/// Re-labels a current state as `version`, dropping the interrupt nesting
+/// depth and the launch tracking.
 fn as_version_4_or_3(state: &[u8], version: u32) -> Vec<u8> {
     let at = irq_depth_offset(state);
-    let mut old = [&state[..at], &state[at + 1..]].concat();
+    let mut old = [
+        &state[..at],
+        without_launch(state)[at + 1..].as_ref(),
+        &state[state.len() - TRAILER_LEN..],
+    ]
+    .concat();
     old[8..12].copy_from_slice(&version.to_le_bytes());
     let len = (old.len() - HEADER_LEN - TRAILER_LEN) as u32;
     old[12..16].copy_from_slice(&len.to_le_bytes());
@@ -483,7 +498,12 @@ fn version_2_state_loads_with_no_dma_in_flight() {
     }
     let current = a.save_state();
     let at = dma_busy_offset(&current);
-    let mut v2 = [&current[..at], &current[at + 5..]].concat();
+    let mut v2 = [
+        &current[..at],
+        without_launch(&current)[at + 5..].as_ref(),
+        &current[current.len() - TRAILER_LEN..],
+    ]
+    .concat();
     v2[8..12].copy_from_slice(&2u32.to_le_bytes());
     let len = (v2.len() - HEADER_LEN - TRAILER_LEN) as u32;
     v2[12..16].copy_from_slice(&len.to_le_bytes());
@@ -491,7 +511,8 @@ fn version_2_state_loads_with_no_dma_in_flight() {
     assert_eq!(inspect(&v2).unwrap().version, 2);
     let mut b = fixture();
     b.load_state(&v2).unwrap();
-    assert!(b.save_state() == current);
+    assert_eq!(b.frame_owner(), crate::presentation::FrameOwner::Unknown);
+    assert!(without_launch(&b.save_state()) == without_launch(&current));
     assert_lockstep(&mut a, &mut b, 100_000);
 }
 
@@ -628,11 +649,19 @@ fn rejects_bad_files_without_touching_the_machine() {
         matches!(e, StateError::Invalid(_))
     }));
     let mut pen = good.clone();
-    let fb = pen.len() - TRAILER_LEN - 1;
+    let fb = pen.len() - TRAILER_LEN - LAUNCH_LEN - 1;
     pen[fb] = 9;
     cases.push(("pen", reseal(pen), |e| matches!(e, StateError::Invalid(_))));
+    for at in 0..LAUNCH_LEN {
+        let mut launch = good.clone();
+        let offset = launch.len() - TRAILER_LEN - LAUNCH_LEN + at;
+        launch[offset] = 3;
+        cases.push(("launch tracking", reseal(launch), |e| {
+            matches!(e, StateError::Invalid(_))
+        }));
+    }
     let mut frame = good.clone();
-    let frame_at = good.len() - TRAILER_LEN - FRAMEBUFFER_LEN - 8;
+    let frame_at = good.len() - TRAILER_LEN - LAUNCH_LEN - FRAMEBUFFER_LEN - 8;
     frame[frame_at..frame_at + 8].copy_from_slice(&u64::MAX.to_le_bytes());
     cases.push(("frame", reseal(frame), |e| {
         matches!(e, StateError::Invalid(_))

@@ -6,6 +6,7 @@
 
 pub mod audio;
 pub mod bios;
+mod bios_color;
 pub mod cart;
 pub mod cheats;
 pub mod cpu;
@@ -13,6 +14,7 @@ pub mod crc32;
 pub mod graphics;
 pub mod memory;
 pub mod patches;
+pub mod presentation;
 pub mod regs;
 pub mod savestate;
 pub mod system;

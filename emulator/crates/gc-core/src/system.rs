@@ -7,6 +7,7 @@ use crate::cpu::{Cpu, Irq, StepInfo};
 use crate::graphics::GraphicsTrace;
 use crate::memory::{Bank, BankSource, GameComBus};
 use crate::patches::MAX_HELD_FRAMES;
+use crate::presentation::FrameOwner;
 use crate::regs;
 
 /// 11.0592 MHz crystal / 2.
@@ -109,6 +110,24 @@ pub struct System {
     pub(crate) overclock_remainder: u32,
     /// Whether DMA transfers take time; a host setting, not machine state.
     dma_timing: bool,
+    /// Whether the BIOS has handed control to a cartridge since reset. Display
+    /// only: it decides which frames BIOS colour may touch.
+    pub(crate) launch: LaunchState,
+    /// Producer of [`Self::framebuffer`].
+    pub(crate) frame_owner: FrameOwner,
+    /// Cartridge-owned frames presented since the launch (saturating).
+    pub(crate) frames_since_launch: u32,
+    /// The last BIOS-owned frame, for the launch carry-over.
+    last_bios_frame: Box<[u8; SCREEN_WIDTH * SCREEN_HEIGHT]>,
+}
+
+/// Progress of the BIOS cartridge launch, used only for presentation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LaunchState {
+    /// Restored from a state that predates launch tracking.
+    Unknown,
+    Bios,
+    Launched,
 }
 
 impl System {
@@ -127,6 +146,10 @@ impl System {
             overclock: OVERCLOCK_STOCK,
             overclock_remainder: 0,
             dma_timing: false,
+            launch: LaunchState::Bios,
+            frame_owner: FrameOwner::Bios,
+            frames_since_launch: 0,
+            last_bios_frame: Box::new([4; SCREEN_WIDTH * SCREEN_HEIGHT]),
         };
         s.power_on();
         s
@@ -254,22 +277,27 @@ impl System {
     }
 
     /// Inserts a cartridge, replacing any in the slot. Its patches' display
-    /// holds take effect immediately; replacing a cartridge with a copy that
-    /// only differs in display-hold patches is safe while running.
+    /// holds take effect immediately; replacing the same ROM while changing
+    /// presentation patches preserves an active hold when its points do not
+    /// change.
     pub fn insert_cart(&mut self, slot: usize, cart: Cart) {
+        let same_image = self.bus.carts[slot].as_ref().is_some_and(|current| {
+            current.file_size == cart.file_size
+                && current.file_crc == cart.file_crc
+                && current.original_crc == cart.original_crc
+        });
         self.bus.carts[slot] = Some(cart);
-        self.refresh_display_holds();
+        self.refresh_display_holds(same_image);
     }
 
     pub fn eject_cart(&mut self, slot: usize) -> Option<Cart> {
         let cart = self.bus.carts[slot].take();
-        self.refresh_display_holds();
+        self.refresh_display_holds(false);
         cart
     }
 
-    fn refresh_display_holds(&mut self) {
-        self.display_hold = None;
-        self.display_holds = self
+    fn refresh_display_holds(&mut self, preserve_active: bool) {
+        let display_holds = self
             .bus
             .carts
             .iter()
@@ -289,6 +317,10 @@ impl System {
                     })
             })
             .collect();
+        if !preserve_active || self.display_holds != display_holds {
+            self.display_hold = None;
+        }
+        self.display_holds = display_holds;
     }
 
     /// Whether a patch is currently holding the last completed frame on screen.
@@ -307,6 +339,8 @@ impl System {
         self.overclock_remainder = 0;
         self.framebuffer.fill(4);
         self.display_hold = None;
+        self.launch = LaunchState::Bios;
+        self.frame_owner = FrameOwner::Bios;
         self.clear_graphics_trace(false);
     }
 
@@ -315,6 +349,8 @@ impl System {
         self.bus.machine_reset();
         self.cpu.reset(&mut self.bus);
         self.display_hold = None;
+        // The presented frame keeps its owner until the BIOS draws.
+        self.launch = LaunchState::Bios;
         self.clear_graphics_trace(true);
     }
 
@@ -358,7 +394,11 @@ impl System {
             trace.in_cpu_step = true;
             trace.dmc_written = false;
         }
+        let launch_from = (self.launch != LaunchState::Launched).then_some((self.cpu.pc, self.cpu.sp));
         let info = self.cpu.step(&mut self.bus);
+        if let Some((pc, sp)) = launch_from {
+            self.track_cart_launch(pc, sp, &info);
+        }
         if TRACE {
             let trace = self
                 .bus
@@ -391,6 +431,49 @@ impl System {
             self.vblank();
         }
         info
+    }
+
+    /// The BIOS probes the cartridge entry with calls (the stack grows) and
+    /// launches it with a jump: the first kernel-to-cartridge transfer that
+    /// leaves the stack pointer unchanged.
+    fn track_cart_launch(&mut self, pc: u16, sp: u16, info: &StepInfo) {
+        if !info.halted
+            && self.cpu.sp == sp
+            && !self.in_cart_window(pc)
+            && self.in_cart_window(self.cpu.pc)
+        {
+            self.launch = LaunchState::Launched;
+            self.frames_since_launch = 0;
+        }
+    }
+
+    fn in_cart_window(&self, pc: u16) -> bool {
+        (0x2000..0xA000).contains(&pc)
+            && matches!(
+                self.bus.banks[usize::from((pc - 0x2000) >> 13)].source,
+                BankSource::Cart(_)
+            )
+    }
+
+    /// Records who drew the frame just rendered. The main menu means the
+    /// BIOS is back in charge, whatever happened before.
+    fn track_frame_owner(&mut self) {
+        if self.launch != LaunchState::Bios && crate::presentation::bios_menu_visible(&self.framebuffer)
+        {
+            self.launch = LaunchState::Bios;
+        }
+        self.frame_owner = match self.launch {
+            LaunchState::Unknown => FrameOwner::Unknown,
+            LaunchState::Bios => FrameOwner::Bios,
+            LaunchState::Launched => FrameOwner::Cartridge,
+        };
+        match self.frame_owner {
+            FrameOwner::Bios => self.last_bios_frame.copy_from_slice(&self.framebuffer[..]),
+            FrameOwner::Cartridge => {
+                self.frames_since_launch = self.frames_since_launch.saturating_add(1);
+            }
+            FrameOwner::Unknown => {}
+        }
     }
 
     fn track_display_hold(&mut self) {
@@ -440,6 +523,7 @@ impl System {
             .is_some_and(|hold| self.frame - hold.since_frame <= MAX_HELD_FRAMES);
         if !held {
             self.render();
+            self.track_frame_owner();
         }
         if let Some(trace) = &mut self.bus.graphics_trace {
             trace.finish_frame(self.frame);
@@ -505,12 +589,69 @@ impl System {
 
     /// The last frame as packed RGBA8.
     pub fn framebuffer_rgba(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(SCREEN_WIDTH * SCREEN_HEIGHT * 4);
-        for &pen in self.framebuffer.iter() {
-            let [r, g, b] = PENS[pen as usize];
-            out.extend_from_slice(&[r, g, b, 0xFF]);
+        self.framebuffer_rgba_with_bios_color(false)
+    }
+
+    /// The last frame as RGBA8, applying enabled cartridge effects and
+    /// optionally applying BIOS colour to every BIOS-owned frame.
+    pub fn framebuffer_rgba_with_bios_color(&self, enabled: bool) -> Vec<u8> {
+        let bios = self.bus.bios.info();
+        let mut rgba = crate::presentation::framebuffer_rgba_with_owner(
+            &self.framebuffer,
+            bios,
+            self.frame_owner,
+            enabled,
+            self.lights_out_color_enabled(),
+        );
+        if enabled
+            && self.frame_owner == FrameOwner::Cartridge
+            && self.frames_since_launch <= crate::presentation::LAUNCH_CARRY_FRAMES
+        {
+            crate::presentation::carry_launch_columns(
+                &mut rgba,
+                &self.framebuffer,
+                &self.last_bios_frame,
+                bios,
+            );
         }
-        out
+        rgba
+    }
+
+    /// Whether this system uses one of the BIOS pairs supported by BIOS colour.
+    pub fn bios_color_supported(&self) -> bool {
+        crate::presentation::bios_color_supported(self.bus.bios.info())
+    }
+
+    /// Which code drew the presented frame.
+    pub fn frame_owner(&self) -> FrameOwner {
+        self.frame_owner
+    }
+
+    /// The BIOS scene currently presented, if any.
+    pub fn bios_color_scene(&self) -> Option<crate::presentation::BiosColorScene> {
+        crate::presentation::bios_color_scene_for_owner(
+            &self.framebuffer,
+            self.bus.bios.info(),
+            self.frame_owner,
+        )
+    }
+
+    /// The verified Lights Out screen currently presented, if its patch is enabled.
+    pub fn lights_out_color_scene(&self) -> Option<crate::presentation::LightsOutScene> {
+        self.lights_out_color_enabled()
+            .then(|| {
+                crate::presentation::lights_out_color_scene(&self.framebuffer, self.bus.bios.info())
+            })
+            .flatten()
+    }
+
+    fn lights_out_color_enabled(&self) -> bool {
+        self.bus.carts.iter().flatten().any(|cart| {
+            cart.patches.iter().any(|patch| {
+                patch.presentation_effect
+                    == Some(crate::patches::PresentationEffect::LightsOutColor)
+            })
+        })
     }
 }
 
@@ -538,6 +679,55 @@ mod tests {
             offset: 0,
         };
         (system, cheat)
+    }
+
+    #[test]
+    fn lights_out_presentation_patch_is_scoped_to_inserted_carts() {
+        let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
+        let mut system = System::new(bios);
+        let patch = crate::patches::find("lights-out/colour").unwrap();
+
+        assert!(!system.lights_out_color_enabled());
+        for slot in 0..2 {
+            let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
+            cart.original_crc = patch.cart_crc;
+            cart.patches.push(patch);
+            system.insert_cart(slot, cart);
+            assert!(system.lights_out_color_enabled());
+            assert!(system.eject_cart(slot).is_some());
+            assert!(!system.lights_out_color_enabled());
+        }
+    }
+
+    #[test]
+    fn presentation_patch_toggle_preserves_an_active_unchanged_display_hold() {
+        let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
+        let mut system = System::new(bios);
+        let no_flicker = crate::patches::find("lights-out/no-flicker").unwrap();
+        let color = crate::patches::find("lights-out/colour").unwrap();
+
+        let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
+        cart.original_crc = no_flicker.cart_crc;
+        cart.patches.push(no_flicker);
+        system.insert_cart(0, cart.clone());
+        system.display_hold = Some(ActiveHold {
+            sp: 0x100,
+            since_frame: 10,
+        });
+
+        cart.patches.push(color);
+        system.insert_cart(0, cart);
+        assert_eq!(
+            system.display_hold,
+            Some(ActiveHold {
+                sp: 0x100,
+                since_frame: 10,
+            })
+        );
+
+        let replacement = Cart::from_bytes(&[1; 0x8000]).unwrap();
+        system.insert_cart(0, replacement);
+        assert_eq!(system.display_hold, None);
     }
 
     #[test]

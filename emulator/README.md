@@ -45,6 +45,8 @@ cargo run -p gc-cli -- dump --region vram --offset 0 --count 8192 --out vram.bin
 cargo run -p gc-cli -- dump --region cpu --offset 2A40 --count 64 --frames 1200
 cargo run -p gc-cli -- patches
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 2000 --patch lights-out/no-flicker
+cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 3000 --patch lights-out/colour --tap 1200:30:40:60 --tap 1900:100:103:60 --tap 2501:180:151:20 --tap 2621:18:18:25 --tap 2696:68:18:25 --tap 2771:118:18:25 --screenshot lights-out.ppm
+cargo run -p gc-cli -- run --frames 1200 --bios-color --screenshot bios-menu.ppm
 cargo run -p gc-cli -- cheats
 cargo run -p gc-cli -- run --cart "..\Roms\Batman and Robin (1997) (71-709).tgc" --load-state batman.gcs --frames 3000 --cheat batman-and-robin/no-damage
 ```
@@ -54,8 +56,11 @@ available for a cartridge. Every command that starts a machine accepts
 `--patch ID` (repeatable) and `--no-patch ID` (for patches that are on by
 default). Patches are applied in memory only; the ROM file is never changed.
 A patch is refused if the cartridge CRC or the expected bytes do not match.
-Display-only patches, such as `lights-out/no-flicker`, leave the cartridge
-CRC unchanged. ROM-edit patches change it, so their save states are separate.
+Display-only patches, such as `lights-out/no-flicker` and
+`lights-out/colour`, leave the cartridge CRC unchanged. ROM-edit patches
+change it, so their save states are separate. Lights Out colour is opt-in and
+colours the whole gameplay screen when the puzzle board is verified and
+complete; other scenes and partial redraws retain the LCD palette.
 `cheats [CART]` lists the built-in RAM-freeze cheats; `--cheat ID`
 (repeatable) enables one for the run. Cheats are not stored in save states.
 
@@ -73,7 +78,15 @@ Save states store none of these settings.
 
 `run` supports scripted controller input (`--press FRAME:BUTTON[:FRAMES]`),
 stylus input (`--tap FRAME:X:Y[:FRAMES]`, screen pixels), breakpoints, and PPM
-screenshots. `run --dump-frames FILE [--dump-from N]` appends every frame's
+screenshots. `run --bios-color` optionally colours every screen the BIOS
+draws (boot intro, main menu, built-in applications and dialogs, cartridge
+loading and the two-cartridge chooser) when both BIOS CRCs match the
+supported pair. Frames drawn after the BIOS launches a cartridge are never
+BIOS-coloured; an unsupported BIOS is reported on stderr. The desktop has the
+independent, remembered **View** → **BIOS colour** setting, off by default. It
+affects presentation only and does not change emulation; the setting is not
+saved in states. See [docs/bios-colour-plan.md](docs/bios-colour-plan.md).
+`run --dump-frames FILE [--dump-from N]` appends every frame's
 raw 200×160 pen buffer (32,000 bytes per frame) after frame N, for frame-exact
 timing comparisons with `tools/refvideo`. Both `run` and `trace` accept `--load-state FILE` and
 `--save-state FILE`; the BIOS and cartridge images (including their slots)
@@ -283,10 +296,11 @@ is an approximation because the manual does not specify feedback taps or reset
 behavior. Audio is not yet validated against hardware recordings. The existing
 CPU/timer timing limitations can affect speech pitch and pacing.
 
-Save-state format is now version 5 and includes audio phases, noise state,
-the partial PCM sample, any outstanding timed-DMA bus time and the interrupt
-nesting depth. Version 2 to 4
-states still load. Version 1 states are rejected explicitly because they
+Save-state format is now version 6 and includes audio phases, noise state,
+the partial PCM sample, any outstanding timed-DMA bus time, the interrupt
+nesting depth and whether the BIOS or the cartridge owns the display (used by
+BIOS colour). Version 2 to 5
+states still load; states before version 6 load with an unknown display owner. Version 1 states are rejected explicitly because they
 cannot restore audio continuity. Host playback queues, mute, and volume are not
 saved; loading a state clears queued output.
 The host-only speaker filter and click-suppression offset restart on a state
@@ -318,8 +332,9 @@ cartridges, ejects either slot, and has two settings:
 cartridges, with a description on hover. The choices are saved in
 `desktop.txt` and reapplied whenever that game is loaded. Display-only patches
 (for example **Hide board redraw flicker** for Lights Out) take effect
-immediately. Patches that edit ROM bytes power-cycle the machine. Patches are
-applied in memory only; the ROM file is never changed.
+immediately. This includes the opt-in **Colour the puzzle screen** patch
+for verified Lights Out gameplay. Patches that edit ROM bytes power-cycle
+the machine. Patches are applied in memory only; the ROM file is never changed.
 
 Loading a cartridge into slot 1 through the menu, the prompt, or by dropping a
 file on the window makes it the remembered cartridge and adds it to the recent

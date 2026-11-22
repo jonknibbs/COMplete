@@ -1,7 +1,7 @@
 //! Optional, per-game patches. They are never applied unless explicitly enabled.
 //!
 //! A patch is bound to one cartridge image by file size and CRC-32 and may
-//! contain two kinds of change:
+//! contain three kinds of change:
 //!
 //! - [`RomEdit`]s replace bytes in the in-memory copy of the cartridge. Every
 //!   edit lists the bytes it expects, and the patch is refused if they differ.
@@ -10,6 +10,7 @@
 //! - [`DisplayHold`]s are presentation-only: while the game is inside a given
 //!   routine, the emulator keeps showing the last completed frame instead of
 //!   a half-drawn one. Emulated machine state is unaffected.
+//! - [`PresentationEffect`]s change only the host-side colour conversion.
 //!
 //! The ROM file on disk is never modified, and ROM bytes are never distributed
 //! here: only offsets, expected bytes and replacements.
@@ -36,6 +37,11 @@ pub struct DisplayHold {
     pub entry: u16,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PresentationEffect {
+    LightsOutColor,
+}
+
 /// A held frame is shown for at most this many vblanks, so that a routine
 /// that never returns cannot freeze the display.
 pub const MAX_HELD_FRAMES: u64 = 4;
@@ -54,6 +60,7 @@ pub struct Patch {
     pub experimental: bool,
     pub rom_edits: &'static [RomEdit],
     pub display_holds: &'static [DisplayHold],
+    pub presentation_effect: Option<PresentationEffect>,
 }
 
 impl Patch {
@@ -87,6 +94,22 @@ pub static PATCHES: &[Patch] = &[
             mmu: 0x40,
             entry: 0x55D0,
         }],
+        presentation_effect: None,
+    },
+    Patch {
+        id: "lights-out/colour",
+        game: "Lights Out",
+        name: "Colour the puzzle screen",
+        description: "Colours verified gameplay screens with red and grey \
+            buttons, a grey surround and gold control accents. Ambiguous \
+            scenes and incomplete redraws retain the LCD palette. Display-only.",
+        cart_crc: 0x496E_FA62,
+        cart_size: 0x8000,
+        default_enabled: false,
+        experimental: false,
+        rom_edits: &[],
+        display_holds: &[],
+        presentation_effect: Some(PresentationEffect::LightsOutColor),
     },
     Patch {
         id: "lights-out/fast-title",
@@ -105,6 +128,7 @@ pub static PATCHES: &[Patch] = &[
             patched: &[0x78, 0x00, 0x01],
         }],
         display_holds: &[],
+        presentation_effect: None,
     },
     Patch {
         id: "batman-and-robin/vblank-gate",
@@ -132,6 +156,7 @@ pub static PATCHES: &[Patch] = &[
             patched: &[0x88, 0x12, 0x03, 0x98, 0x42, 0x96, 0xA0, 0x12, 0xD8, 0x1C],
         }],
         display_holds: &[],
+        presentation_effect: None,
     },
 ];
 
@@ -316,7 +341,11 @@ mod tests {
                 patch.id
             );
             assert!(crate::cart::VALID_SIZES.contains(&patch.cart_size));
-            assert!(!patch.rom_edits.is_empty() || !patch.display_holds.is_empty());
+            assert!(
+                !patch.rom_edits.is_empty()
+                    || !patch.display_holds.is_empty()
+                    || patch.presentation_effect.is_some()
+            );
             for edit in patch.rom_edits {
                 assert_eq!(edit.original.len(), edit.patched.len(), "{}", patch.id);
                 assert!(edit.offset + edit.original.len() <= patch.cart_size);
@@ -344,6 +373,7 @@ mod tests {
             experimental: false,
             rom_edits: edits,
             display_holds: &[],
+            presentation_effect: None,
         })
     }
 

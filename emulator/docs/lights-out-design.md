@@ -245,6 +245,20 @@ state match the unpatched run (see the `lights_out_*` tests in
 draw to the hidden page and flip, which needs free ROM space and knowledge of
 the BIOS page-target selection that have not been established.
 
+The opt-in `lights-out/colour` presentation patch colours every screen the
+known Lights Out cartridge draws on the supported BIOS: the copyright notice,
+title, setup editor, puzzle-number keypad, exit dialog and gameplay, including
+HELP-pressed and half-drawn frames. The board buttons start at `(6, 7)` and the
+title marquee at `(1, 6)`. Both repeat every 25 pixels, and their 23-by-23
+artwork has chamfered corners. The patch identifies screens from the presented
+pixels: the panel "PUZZLE" label and separator, dialog frames, the title button
+grid and an exact copyright-screen CRC. It never reads puzzle RAM, and it
+classifies each button on its own, so a covered or cleared button uses a
+neutral colour. Unidentified screens keep the LCD palette. The patch can be
+combined with `lights-out/no-flicker`. See
+[lights-out-colour-plan.md](lights-out-colour-plan.md) for the screen audit and
+the detection rules.
+
 Enable it with `gc-cli run --patch lights-out/no-flicker ...` or the desktop
 menu **Cartridge > Patches**. The title-animation experiment below is also
 built in as `lights-out/fast-title`; the manual copy procedure remains for

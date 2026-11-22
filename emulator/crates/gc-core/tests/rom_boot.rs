@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use gc_core::bios::BiosError;
 use gc_core::crc32::crc32;
+use gc_core::presentation::{LightsOutOverlay, LightsOutScene};
 use gc_core::{Bios, StopReason, System};
 use gc_core::{regs, system::CPU_HZ};
 
@@ -52,21 +53,58 @@ fn known_bios() -> Option<Bios> {
     Some(bios)
 }
 
+fn rgba_pixel(pixels: &[u8], x: usize, y: usize) -> [u8; 4] {
+    let start = (y * gc_core::SCREEN_WIDTH + x) * 4;
+    pixels[start..start + 4].try_into().unwrap()
+}
+
 #[test]
 fn known_bios_reaches_the_main_menu() {
     let Some(bios) = known_bios() else {
         return;
     };
     let mut system = System::new(bios);
-    for _ in 0..600 {
+    for _ in 0..300 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    assert_eq!(
+        system.bios_color_scene(),
+        Some(gc_core::presentation::BiosColorScene::StartupLogo)
+    );
+    let logo_state = system.save_state();
+    let logo_rgba = system.framebuffer_rgba_with_bios_color(true);
+    assert_eq!(rgba_pixel(&logo_rgba, 50, 60), [94, 174, 210, 255]);
+    assert_ne!(logo_rgba, system.framebuffer_rgba());
+    assert_eq!(system.save_state(), logo_state);
+    for _ in 300..450 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    // The white flash between the logo and the menu takes the default theme.
+    assert_eq!(system.frame_owner(), gc_core::presentation::FrameOwner::Bios);
+    assert_eq!(
+        system.bios_color_scene(),
+        Some(gc_core::presentation::BiosColorScene::BiosUi)
+    );
+    let flash_rgba = system.framebuffer_rgba_with_bios_color(true);
+    assert_eq!(rgba_pixel(&flash_rgba, 100, 80), [0xEE, 0xF0, 0xEA, 255]);
+    assert_ne!(flash_rgba, system.framebuffer_rgba());
+    for _ in 450..600 {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
     // Save mid-boot, then check that a restored copy reaches the same menu.
     let state = system.save_state();
-    for _ in 0..600 {
+    for _ in 600..1200 {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
     assert_eq!(system.frame, 1200);
+    assert_eq!(
+        system.bios_color_scene(),
+        Some(gc_core::presentation::BiosColorScene::MainMenu)
+    );
+    let menu_rgba = system.framebuffer_rgba_with_bios_color(true);
+    assert_eq!(rgba_pixel(&menu_rgba, 90, 35), [99, 168, 160, 255]);
+    assert_eq!(rgba_pixel(&menu_rgba, 160, 30), [68, 40, 20, 255]);
+    assert_ne!(menu_rgba, system.framebuffer_rgba());
     // Timer-paced menu animation phases and the BIOS time display follow the
     // fitted 5 MHz timer clock.
     assert_eq!(crc32(&system.framebuffer[..]), 0x5301_BD4E);
@@ -78,9 +116,161 @@ fn known_bios_reaches_the_main_menu() {
         assert_eq!(restored.run_frame(), StopReason::Done);
     }
     assert_eq!(restored.frame, 1200);
+    assert_eq!(
+        restored.bios_color_scene(),
+        Some(gc_core::presentation::BiosColorScene::MainMenu)
+    );
     assert_eq!(crc32(&restored.framebuffer[..]), 0x5301_BD4E);
     assert!(restored.save_state() == system.save_state());
     assert!(restored.bus.graphics_trace().unwrap().completed().is_some());
+}
+
+/// Holds each `(start, x, y)` tap for 30 frames while running until `until`.
+fn run_bios_tap(system: &mut System, taps: &[(u64, u32, u32)], until: u64) {
+    while system.frame < until {
+        let f = system.frame;
+        system.bus.input.stylus = None;
+        if let Some(&(_, x, y)) = taps.iter().find(|&&(start, _, _)| (start..start + 30).contains(&f)) {
+            system.bus.input.set_stylus_pixel(x, y);
+        }
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+}
+
+#[test]
+fn bios_colour_covers_the_intro_and_every_application() {
+    use gc_core::presentation::BiosColorScene as Scene;
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let mut system = System::new(bios.clone());
+    while system.frame < 460 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+        assert_eq!(system.frame_owner(), gc_core::presentation::FrameOwner::Bios);
+        let scene = system.bios_color_scene();
+        assert!(scene.is_some(), "intro frame {} is uncoloured", system.frame);
+        if [60, 150, 200].contains(&system.frame) {
+            assert_eq!(scene, Some(Scene::Intro), "frame {}", system.frame);
+            assert_ne!(
+                system.framebuffer_rgba_with_bios_color(true),
+                system.framebuffer_rgba()
+            );
+        }
+    }
+
+    for (icon, scene, exit) in [
+        ((100, 40), Scene::PhoneBook, Some((15, 152))),
+        ((165, 40), Scene::Calendar, None),
+        ((30, 120), Scene::Calculator, Some((158, 71))),
+        ((100, 120), Scene::HighScore, Some((15, 8))),
+        ((165, 120), Scene::Solitaire, None),
+    ] {
+        let mut system = System::new(bios.clone());
+        run_bios_tap(&mut system, &[(600, icon.0, icon.1)], 800);
+        assert_eq!(system.bios_color_scene(), Some(scene));
+        let rgba = system.framebuffer_rgba_with_bios_color(true);
+        assert_ne!(rgba, system.framebuffer_rgba(), "{scene:?}");
+        if let Some((x, y)) = exit {
+            run_bios_tap(&mut system, &[(820, x, y)], 900);
+            assert_eq!(system.bios_color_scene(), Some(scene));
+            let rgba = system.framebuffer_rgba_with_bios_color(true);
+            assert_eq!(
+                rgba_pixel(&rgba, 100, 60),
+                [0xEE, 0xF0, 0xEA, 255],
+                "{scene:?} Exit dialog takes the default theme"
+            );
+        }
+    }
+
+    let mut solitaire = System::new(bios);
+    run_bios_tap(&mut solitaire, &[(600, 165, 120), (720, 25, 50), (800, 25, 50)], 870);
+    assert_eq!(solitaire.bios_color_scene(), Some(Scene::Solitaire));
+    let rgba = solitaire.framebuffer_rgba_with_bios_color(true);
+    assert_eq!(rgba_pixel(&rgba, 2, 150), [0x2E, 0x7D, 0x4A, 255], "felt");
+}
+
+#[test]
+fn bios_colour_stops_at_cartridge_launch() {
+    use gc_core::presentation::{BiosColorScene as Scene, FrameOwner};
+    let Some((bios, cart)) = lights_out() else {
+        return;
+    };
+    let mut system = System::new(bios.clone());
+    system.insert_cart(0, cart.clone());
+    let mut launch = None;
+    let mut loading_state = None;
+    while system.frame < 1000 {
+        let f = system.frame;
+        if (600..660).contains(&f) {
+            system.bus.input.set_stylus_pixel(30, 40);
+        } else {
+            system.bus.input.stylus = None;
+        }
+        assert_eq!(system.run_frame(), StopReason::Done);
+        let colored = system.framebuffer_rgba_with_bios_color(true);
+        match (system.frame_owner(), launch) {
+            (FrameOwner::Bios, None) => {
+                assert!(system.bios_color_scene().is_some(), "frame {}", system.frame);
+                if system.frame == 760 {
+                    assert_eq!(system.bios_color_scene(), Some(Scene::BiosUi));
+                    assert_ne!(colored, system.framebuffer_rgba(), "loading animation");
+                    loading_state = Some(system.save_state());
+                }
+            }
+            (FrameOwner::Cartridge, None) => {
+                assert!((900..=910).contains(&system.frame), "launch at {}", system.frame);
+                launch = Some(system.frame);
+            }
+            (FrameOwner::Cartridge, Some(start)) => {
+                assert_eq!(system.bios_color_scene(), None);
+                if system.frame == start + 3 {
+                    assert_ne!(colored, system.framebuffer_rgba(), "launch wipe carry-over");
+                }
+                if system.frame > start + 70 {
+                    assert_eq!(colored, system.framebuffer_rgba(), "frame {}", system.frame);
+                }
+            }
+            (owner, _) => panic!("frame {} owned by {owner:?}", system.frame),
+        }
+    }
+
+    let game_state = system.save_state();
+    let mut restored = System::new(bios.clone());
+    restored.insert_cart(0, cart.clone());
+    restored.load_state(&loading_state.unwrap()).unwrap();
+    assert_eq!(restored.frame_owner(), FrameOwner::Bios);
+    assert_eq!(restored.bios_color_scene(), Some(Scene::BiosUi));
+    restored.load_state(&game_state).unwrap();
+    assert_eq!(restored.frame_owner(), FrameOwner::Cartridge);
+    assert_eq!(
+        restored.framebuffer_rgba_with_bios_color(true),
+        restored.framebuffer_rgba()
+    );
+    assert_eq!(restored.save_state(), game_state);
+
+    // A version 5 state has no launch tracking: its frames stay uncoloured
+    // unless they show the exact menu or logo.
+    let payload_end = game_state.len() - 4 - 2;
+    let mut legacy = game_state[..payload_end].to_vec();
+    legacy[8..12].copy_from_slice(&5u32.to_le_bytes());
+    let payload_len = (payload_end - 16) as u32;
+    legacy[12..16].copy_from_slice(&payload_len.to_le_bytes());
+    let crc = crc32(&legacy);
+    legacy.extend_from_slice(&crc.to_le_bytes());
+    restored.load_state(&legacy).unwrap();
+    assert_eq!(restored.frame_owner(), FrameOwner::Unknown);
+    assert_eq!(
+        restored.framebuffer_rgba_with_bios_color(true),
+        restored.framebuffer_rgba()
+    );
+
+    // A reset hands the screen back to the BIOS.
+    system.reset();
+    for _ in 0..30 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    assert_eq!(system.frame_owner(), FrameOwner::Bios);
+    assert!(system.bios_color_scene().is_some());
 }
 
 #[test]
@@ -251,6 +441,9 @@ const LIGHTS_OUT_TAPS: [(u64, u32, u32, u64); 6] = [
     (2696, 68, 18, 25),
     (2771, 118, 18, 25),
 ];
+type LightsOutFramebuffer =
+    Box<[u8; gc_core::system::SCREEN_WIDTH * gc_core::system::SCREEN_HEIGHT]>;
+type LightsOutSnapshot = (u64, LightsOutFramebuffer);
 
 fn lights_out() -> Option<(Bios, gc_core::Cart)> {
     let bios = known_bios()?;
@@ -291,6 +484,33 @@ fn run_lights_out(
     (system, crcs)
 }
 
+fn run_lights_out_with_snapshots(
+    bios: &Bios,
+    cart: gc_core::Cart,
+    frames: u64,
+    capture_frames: &[u64],
+) -> (System, Vec<LightsOutSnapshot>) {
+    let mut system = System::new(bios.clone());
+    system.insert_cart(0, cart);
+    let mut snapshots = Vec::new();
+    while system.frame < frames {
+        let frame = system.frame;
+        system.bus.input.stylus = None;
+        if let Some(&(_, x, y, _)) = LIGHTS_OUT_TAPS
+            .iter()
+            .rev()
+            .find(|&&(start, _, _, length)| frame >= start && frame - start < length)
+        {
+            system.bus.input.set_stylus_pixel(x, y);
+        }
+        assert_eq!(system.run_frame(), StopReason::Done);
+        if capture_frames.contains(&system.frame) {
+            snapshots.push((system.frame, system.framebuffer.clone()));
+        }
+    }
+    (system, snapshots)
+}
+
 /// Frames whose image changed both from the previous frame and to the next
 /// one: the half-drawn board shown while the game redraws in place.
 fn transient_frames(crcs: &[u32]) -> usize {
@@ -305,7 +525,8 @@ fn lights_out_no_flicker_hides_half_drawn_boards_only() {
         return;
     };
     let patch = gc_core::patches::find("lights-out/no-flicker").unwrap();
-    let patched_cart = cart.with_patches(&[patch]).unwrap();
+    let color_patch = gc_core::patches::find("lights-out/colour").unwrap();
+    let patched_cart = cart.with_patches(&[patch, color_patch]).unwrap();
     assert_eq!(patched_cart.file_crc, cart.file_crc, "display-only patch");
 
     let window = 2600..3000;
@@ -324,6 +545,201 @@ fn lights_out_no_flicker_hides_half_drawn_boards_only() {
     }
     assert_eq!(crc32(&patched.framebuffer[..]), 0x0E8F_075F);
     assert!(patched.save_state() == plain.save_state());
+    assert!(patched.lights_out_color_scene().is_some());
+    assert_ne!(
+        patched.framebuffer_rgba_with_bios_color(false),
+        plain.framebuffer_rgba_with_bios_color(false)
+    );
+}
+
+#[test]
+fn lights_out_colour_patch_colours_every_verified_cart_screen() {
+    let Some((bios, cart)) = lights_out() else {
+        return;
+    };
+    let patch = gc_core::patches::find("lights-out/colour").unwrap();
+    let colored_cart = cart.with_patches(&[patch]).unwrap();
+    assert_eq!(colored_cart.file_crc, cart.file_crc, "display-only patch");
+
+    let checkpoints = [1600, 1880, 2501, 2620, 2680, 2776, 2793, 2920, 3000];
+    let (plain, plain_frames) =
+        run_lights_out_with_snapshots(&bios, cart.clone(), 3000, &checkpoints);
+    let (mut colored, colored_frames) =
+        run_lights_out_with_snapshots(&bios, colored_cart.clone(), 3000, &checkpoints);
+
+    assert_eq!(colored.save_state(), plain.save_state());
+    assert_eq!(colored.framebuffer, plain.framebuffer);
+    assert_eq!(
+        plain_frames
+            .iter()
+            .map(|(frame, _)| *frame)
+            .collect::<Vec<_>>(),
+        colored_frames
+            .iter()
+            .map(|(frame, _)| *frame)
+            .collect::<Vec<_>>()
+    );
+
+    for ((frame, original), (colored_frame, _)) in plain_frames.iter().zip(&colored_frames) {
+        assert_eq!(frame, colored_frame);
+        let original_rgba = gc_core::presentation::framebuffer_rgba_with_effects(
+            original,
+            bios.info(),
+            false,
+            false,
+        );
+        let colored_rgba = gc_core::presentation::framebuffer_rgba_with_effects(
+            original,
+            bios.info(),
+            false,
+            true,
+        );
+        let colored_with_bios_setting =
+            gc_core::presentation::framebuffer_rgba_with_effects(original, bios.info(), true, true);
+        let scene = gc_core::presentation::lights_out_color_scene(original, bios.info());
+
+        assert_ne!(
+            colored_rgba, original_rgba,
+            "frame {frame} should be coloured"
+        );
+        assert_eq!(colored_rgba, colored_with_bios_setting, "frame {frame}");
+        match frame {
+            1600 => assert_eq!(scene, Some(LightsOutScene::Copyright)),
+            1880 => {
+                let Some(LightsOutScene::Title { cells, exit_dialog }) = scene else {
+                    panic!("title expected, got {scene:?}");
+                };
+                assert!(!exit_dialog);
+                assert!(cells.iter().flatten().count() >= 12);
+            }
+            2501 | 2776 | 2793 => {
+                // Setup and half-drawn redraws: every classified cell agrees
+                // with its centre pen; cleared cells stay unknown.
+                let Some(LightsOutScene::Board { cells, overlay }) = scene else {
+                    panic!("board expected in frame {frame}, got {scene:?}");
+                };
+                assert_eq!(overlay, LightsOutOverlay::None);
+                if *frame == 2501 {
+                    assert!(cells.iter().all(Option::is_some), "setup board is complete");
+                }
+                for (cell, state) in cells.iter().enumerate() {
+                    let x = 6 + cell % 6 * 25 + 10;
+                    let y = 7 + cell / 6 * 25 + 10;
+                    if let Some(lit) = state {
+                        assert_eq!(
+                            original[y * gc_core::SCREEN_WIDTH + x] == 4,
+                            *lit,
+                            "cell {cell} of frame {frame}"
+                        );
+                    }
+                }
+            }
+            2620 | 2680 | 3000 => {
+                let Some(LightsOutScene::Board { cells, overlay }) = scene else {
+                    panic!("complete gameplay board should match in frame {frame}");
+                };
+                assert_eq!(overlay, LightsOutOverlay::None);
+                let cells = cells.map(|cell| cell.expect("complete board"));
+                let lit_cell = cells.iter().position(|&lit| lit).unwrap();
+                let unlit_cell = cells.iter().position(|&lit| !lit).unwrap();
+                let lit_x = 17 + lit_cell % 6 * 25;
+                let lit_y = 18 + lit_cell / 6 * 25;
+                let unlit_x = 17 + unlit_cell % 6 * 25;
+                let unlit_y = 18 + unlit_cell / 6 * 25;
+                assert_eq!(
+                    rgba_pixel(&colored_rgba, lit_x, lit_y),
+                    [255, 138, 150, 255]
+                );
+                assert_eq!(
+                    rgba_pixel(&colored_rgba, unlit_x, unlit_y),
+                    [34, 34, 44, 255]
+                );
+                assert_eq!(
+                    rgba_pixel(&colored_rgba, 170, 75),
+                    [255, 224, 138, 255],
+                    "the HELP button has a gold accent"
+                );
+                assert_eq!(
+                    rgba_pixel(&colored_rgba, 5, 80),
+                    [164, 166, 166, 255],
+                    "the surround is neutral grey"
+                );
+
+                let lit_palette = [
+                    [25, 12, 17, 255],
+                    [106, 22, 32, 255],
+                    [216, 0, 38, 255],
+                    [255, 23, 68, 255],
+                    [255, 138, 150, 255],
+                ];
+                let unlit_palette = [
+                    [34, 34, 44, 255],
+                    [52, 52, 66, 255],
+                    [112, 112, 126, 255],
+                    [153, 153, 165, 255],
+                    [208, 208, 212, 255],
+                ];
+                for row in 0..6 {
+                    for column in 0..6 {
+                        let x0 = 6 + column * 25;
+                        let y0 = 7 + row * 25;
+                        let center_pen = original[(y0 + 10) * gc_core::SCREEN_WIDTH + x0 + 10];
+                        assert!(
+                            center_pen == 0 || center_pen == 4,
+                            "unexpected centre pen at {column}, {row} in frame {frame}"
+                        );
+                        let lit = center_pen == 4;
+                        assert_eq!(cells[row * 6 + column], lit, "cell {column}, {row}");
+                        let palette = if lit { lit_palette } else { unlit_palette };
+                        for dy in 0..23 {
+                            let inset = match dy {
+                                0 | 22 => 3,
+                                1 | 21 => 2,
+                                2 | 20 => 1,
+                                _ => 0,
+                            };
+                            for dx in inset..23 - inset {
+                                let pen = original[(y0 + dy) * gc_core::SCREEN_WIDTH + x0 + dx];
+                                assert_eq!(
+                                    rgba_pixel(&colored_rgba, x0 + dx, y0 + dy),
+                                    palette[usize::from(pen)],
+                                    "button pixel {dx}, {dy} in cell {column}, {row} of frame {frame}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let enabled_rgba = colored.framebuffer_rgba_with_bios_color(false);
+    let saved_state = colored.save_state();
+    let mut restored = System::new(bios.clone());
+    restored.insert_cart(0, colored_cart.clone());
+    restored.load_state(&saved_state).unwrap();
+    assert_eq!(
+        restored.framebuffer_rgba_with_bios_color(false),
+        enabled_rgba
+    );
+    assert_eq!(restored.save_state(), saved_state);
+
+    colored.insert_cart(0, cart.with_patches(&[]).unwrap());
+    assert_eq!(
+        colored.framebuffer_rgba_with_bios_color(false),
+        plain.framebuffer_rgba_with_bios_color(false)
+    );
+    colored.eject_cart(0);
+    assert_eq!(
+        colored.framebuffer_rgba_with_bios_color(false),
+        plain.framebuffer_rgba_with_bios_color(false)
+    );
+    colored.insert_cart(0, colored_cart);
+    assert_eq!(
+        colored.framebuffer_rgba_with_bios_color(false),
+        enabled_rgba
+    );
 }
 
 const BATMAN: &str = "Batman and Robin (1997) (71-709).tgc";

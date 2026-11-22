@@ -148,7 +148,10 @@ mod tests {
         assert_eq!(merged[..builtin.len()], builtin[..]);
         let reused = format!("{}|1234ABCD|8000|E123|09|Clash", builtin[0].id);
         assert!(parse_with_builtin(&reused).is_err());
-        assert_eq!(resolve(&[builtin[0].id.clone()]).unwrap(), vec![builtin[0].clone()]);
+        assert_eq!(
+            resolve(&[builtin[0].id.clone()]).unwrap(),
+            vec![builtin[0].clone()]
+        );
         assert!(resolve(&["missing".to_owned()]).is_err());
     }
 }

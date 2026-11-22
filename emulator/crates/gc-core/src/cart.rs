@@ -282,6 +282,7 @@ mod tests {
                 patched: &[0x01],
             }],
             display_holds: &[],
+            presentation_effect: None,
         }));
 
         let patched = cart.with_patches(&[patch]).unwrap();

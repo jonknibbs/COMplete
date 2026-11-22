@@ -11,7 +11,7 @@ use clap::{Parser, Subcommand};
 use gc_core::cpu::{decode, format_instr};
 use gc_core::crc32::crc32;
 use gc_core::regs;
-use gc_core::system::{PENS, SCREEN_HEIGHT, SCREEN_WIDTH};
+use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Bios, Cart, StopReason, System, patches, savestate};
 
 #[derive(Parser)]
@@ -60,6 +60,9 @@ enum Cmd {
         /// Write the final frame as a binary PPM image.
         #[arg(long)]
         screenshot: Option<PathBuf>,
+        /// Apply verified colours to recognised scenes in a known BIOS.
+        #[arg(long)]
+        bios_color: bool,
         /// Append every frame's raw pen indices (200x160 bytes, 0-4, row-major) to FILE,
         /// for frame-accurate timing analysis.
         #[arg(long, value_name = "FILE")]
@@ -804,9 +807,13 @@ fn start_system_with_carts(
     }
     let cheats = gc_core::cheats::resolve(&state.cheats)?;
     for cheat in &cheats {
-        if !sys.bus.carts.iter().flatten().any(|cart| {
-            cart.original_crc == cheat.cart_crc && cart.file_size == cheat.cart_size
-        }) {
+        if !sys
+            .bus
+            .carts
+            .iter()
+            .flatten()
+            .any(|cart| cart.original_crc == cheat.cart_crc && cart.file_size == cheat.cart_size)
+        {
             return Err(format!(
                 "cheat '{}' is for CRC32 {:08X}, which is not inserted",
                 cheat.id, cheat.cart_crc
@@ -1026,6 +1033,7 @@ fn run(cli: Cli) -> AnyResult<()> {
             cart,
             frames,
             screenshot,
+            bios_color,
             dump_frames,
             dump_from,
             audio,
@@ -1035,6 +1043,13 @@ fn run(cli: Cli) -> AnyResult<()> {
             state,
         } => {
             let (mut sys, start) = start_system(&cli.roms, &cart, &state)?;
+            if bios_color && !sys.bios_color_supported() {
+                eprintln!(
+                    "BIOS colour unavailable for internal/external BIOS CRC32 {:08X}/{:08X}; using the LCD palette",
+                    sys.bus.bios.info().internal_crc,
+                    sys.bus.bios.info().kernel_crc
+                );
+            }
             let mut frame_dump = dump_frames
                 .as_ref()
                 .map(|path| File::create(path).map(BufWriter::new))
@@ -1094,7 +1109,7 @@ fn run(cli: Cli) -> AnyResult<()> {
                 println!("wrote frames {}", dump_frames.as_ref().unwrap().display());
             }
             if let Some(path) = screenshot {
-                write_ppm(&path, &sys)?;
+                write_ppm(&path, &sys, bios_color)?;
                 println!("wrote {}", path.display());
             }
             finish_state(&sys, &state)?;
@@ -1380,11 +1395,16 @@ fn write_trace_line(w: &mut dyn Write, sys: &System, cycles: u64, halted: bool) 
     )
 }
 
-fn write_ppm(path: &Path, sys: &System) -> io::Result<()> {
+fn write_ppm(path: &Path, sys: &System, bios_color: bool) -> io::Result<()> {
     let mut f = BufWriter::new(File::create(path)?);
     write!(f, "P6\n{SCREEN_WIDTH} {SCREEN_HEIGHT}\n255\n")?;
-    for &pen in sys.framebuffer.iter() {
-        f.write_all(&PENS[pen as usize])?;
+    let rgba = sys.framebuffer_rgba_with_bios_color(bios_color);
+    let (pixels, remainder) = rgba.as_chunks::<4>();
+    if !remainder.is_empty() {
+        return Err(io::Error::other("RGBA framebuffer has an incomplete pixel"));
+    }
+    for pixel in pixels {
+        f.write_all(&pixel[..3])?;
     }
     f.flush()
 }

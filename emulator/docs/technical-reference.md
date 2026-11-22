@@ -438,7 +438,7 @@ The file envelope is little-endian:
 | Offset | Size | Contents |
 |---:|---:|---|
 | 0 | 8 | Magic `GCSTATE\x1A` |
-| 8 | 4 | Format version (`5`; `2` to `4` are still read) |
+| 8 | 4 | Format version (`6`; `2` to `5` are still read) |
 | 12 | 4 | Payload length |
 | 16 | variable | Machine identity and serialized snapshot |
 | End - 4 | 4 | CRC-32 of the entire preceding file |
@@ -448,7 +448,9 @@ registers and interrupt state, RAM, VRAM, extended RAM, MMU and selected-slot
 state, timers, clock timer, current controller/stylus input, audio generator
 phases/positions, LFSR state and partial PCM sample accumulator, the
 outstanding timed-DMA bus time, the interrupt nesting depth, cycle/frame
-counters, and the last completed framebuffer. ROM bytes are not embedded. A
+counters, the last completed framebuffer, and (from version 6) two bytes of
+launch tracking: whether the BIOS has launched the cartridge and which of
+them owns the presented frame. ROM bytes are not embedded. A
 load requires the same BIOS CRCs and the same cartridge identity in each slot.
 The state reader validates version, length, checksum, machine-state ranges, and
 frame/cycle consistency before modifying the running system.
@@ -464,7 +466,9 @@ time loaded with DMA timing off drops that time. Version 2 states (without the
 DMA field) load with none. In version 3 the field delayed the DMA interrupt; a
 version 3 state with time left loads with the DMA interrupt requested and the
 time kept as bus contention. States before version 5 have no interrupt
-nesting depth and load at main level. Version 1 states are rejected, since their
+nesting depth and load at main level. States before version 6 load with an
+unknown display owner, so BIOS colour falls back to its menu and logo
+signatures until the next reset or main-menu visit. Version 1 states are rejected, since their
 missing audio phases would prevent deterministic playback restoration.
 Timer prescale state is stored in the units of §6.1. States saved with
 earlier CPU-cycle prescaler periods (both the original twice-too-large ones
@@ -472,7 +476,7 @@ and the later halved ones) are recognised by their period, and their phase is
 scaled proportionally to the new period. This preserves approximate timer
 progress, but continued execution uses the corrected timer clock.
 
-The current maximum accepted state file size is 256 KiB; version 5 states are
+The current maximum accepted state file size is 256 KiB; version 6 states are
 approximately 58 KiB. Because the format has a version field, future
 incompatible changes should use a new version and preserve validation behavior.
 

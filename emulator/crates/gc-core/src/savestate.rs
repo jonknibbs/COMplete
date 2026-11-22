@@ -29,17 +29,20 @@ use crate::memory::{
     Bank, BankSource, EXT_RAM_SIZE, GRID_COLUMNS, GRID_ROWS, InputState, RAM_SIZE, TIMER_LIMIT,
     Timer, VRAM_SIZE,
 };
-use crate::system::{CPU_HZ, PENS, REFRESH_UHZ, SCREEN_HEIGHT, SCREEN_WIDTH, System};
+use crate::presentation::FrameOwner;
+use crate::system::{CPU_HZ, LaunchState, PENS, REFRESH_UHZ, SCREEN_HEIGHT, SCREEN_WIDTH, System};
 
 pub const MAGIC: [u8; 8] = *b"GCSTATE\x1A";
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 /// Oldest format version [`System::load_state`] still accepts. Version 2 lacks
 /// the outstanding DMA transfer time and loads with none. In version 3 that
 /// time delayed the DMA completion interrupt; such a state loads with the
 /// interrupt raised and the time left as bus contention. Versions before 5
-/// lack the interrupt nesting depth and load at main level.
+/// lack the interrupt nesting depth and load at main level. Versions before 6
+/// lack the cartridge launch tracking used by BIOS colour; their frames count
+/// as of unknown ownership until the main menu appears or the machine resets.
 pub const MIN_VERSION: u32 = 2;
-/// Upper bound on accepted state files; a version 5 state is about 58 KiB.
+/// Upper bound on accepted state files; a version 6 state is about 58 KiB.
 pub const MAX_STATE_SIZE: u64 = 256 * 1024;
 /// Conventional file extension for state files.
 pub const EXTENSION: &str = "gcs";
@@ -180,6 +183,8 @@ struct Snapshot {
     cycles: u64,
     frame: u64,
     framebuffer: Box<[u8; FRAMEBUFFER_LEN]>,
+    launch: LaunchState,
+    frame_owner: FrameOwner,
 }
 
 struct Writer(Vec<u8>);
@@ -345,6 +350,8 @@ impl System {
         w.u64(self.cycles);
         w.u64(self.frame);
         w.bytes(&self.framebuffer[..]);
+        w.u8(launch_code(self.launch));
+        w.u8(owner_code(self.frame_owner));
 
         let mut out = w.0;
         let payload_len = (out.len() - HEADER_LEN) as u32;
@@ -398,6 +405,10 @@ impl System {
         self.overclock_remainder = 0;
         self.framebuffer = snap.framebuffer;
         self.display_hold = None;
+        self.launch = snap.launch;
+        self.frame_owner = snap.frame_owner;
+        // The launch carry-over is not resumed.
+        self.frames_since_launch = u32::MAX;
         self.clear_graphics_trace(true);
         Ok(())
     }
@@ -689,6 +700,23 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
     if framebuffer.iter().any(|&p| p as usize >= PENS.len()) {
         return Err(invalid("framebuffer contains an unknown pen"));
     }
+    let (launch, frame_owner) = if version >= 6 {
+        let launch = match r.u8()? {
+            0 => LaunchState::Bios,
+            1 => LaunchState::Launched,
+            2 => LaunchState::Unknown,
+            v => return Err(invalid(format!("cartridge launch state {v} is invalid"))),
+        };
+        let owner = match r.u8()? {
+            0 => FrameOwner::Bios,
+            1 => FrameOwner::Cartridge,
+            2 => FrameOwner::Unknown,
+            v => return Err(invalid(format!("frame owner {v} is invalid"))),
+        };
+        (launch, owner)
+    } else {
+        (LaunchState::Unknown, FrameOwner::Unknown)
+    };
     if r.pos != r.data.len() {
         return Err(invalid(format!(
             "{} unexpected bytes after the framebuffer",
@@ -715,7 +743,25 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         cycles,
         frame,
         framebuffer,
+        launch,
+        frame_owner,
     })
+}
+
+fn launch_code(launch: LaunchState) -> u8 {
+    match launch {
+        LaunchState::Bios => 0,
+        LaunchState::Launched => 1,
+        LaunchState::Unknown => 2,
+    }
+}
+
+fn owner_code(owner: FrameOwner) -> u8 {
+    match owner {
+        FrameOwner::Bios => 0,
+        FrameOwner::Cartridge => 1,
+        FrameOwner::Unknown => 2,
+    }
 }
 
 /// Reads a state file, refusing anything larger than [`MAX_STATE_SIZE`].

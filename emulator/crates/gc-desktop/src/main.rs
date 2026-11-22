@@ -2415,6 +2415,30 @@ impl DesktopApp {
                 {
                     self.save_settings();
                 }
+                if ui
+                    .checkbox(&mut self.settings.bios_color, "BIOS colour")
+                    .on_hover_text(
+                        "Colour verified startup-logo and main-menu scenes for the known BIOS. \
+                         Other screens keep the original LCD palette.",
+                    )
+                    .changed()
+                {
+                    self.save_settings();
+                }
+                if self.settings.bios_color {
+                    if self
+                        .system
+                        .as_ref()
+                        .is_some_and(|system| !system.bios_color_supported())
+                    {
+                        ui.colored_label(
+                            egui::Color32::YELLOW,
+                            "BIOS colour requires the known internal and external BIOS ROMs.",
+                        );
+                    } else {
+                        ui.label("Only positively identified BIOS logo/menu images are coloured.");
+                    }
+                }
             });
             ui.horizontal_wrapped(|ui| {
                 if ui
@@ -3042,7 +3066,7 @@ impl DesktopApp {
                 if let Some(system) = &self.system {
                     let image = ColorImage::from_rgba_unmultiplied(
                         [SCREEN_WIDTH, SCREEN_HEIGHT],
-                        &system.framebuffer_rgba(),
+                        &system.framebuffer_rgba_with_bios_color(self.settings.bios_color),
                     );
                     let texture = self.screen.get_or_insert_with(|| {
                         ui.ctx().load_texture(

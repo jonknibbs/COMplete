@@ -7,7 +7,8 @@ not recovered source code or a verified hardware specification. Addresses,
 bank numbers, and bytes are hexadecimal unless otherwise stated. No ROM
 modification is recommended here. For movement physics (speed, jump, and
 gravity variables and a plan for a physics patch), see
-[sonic-jam-physics-plan.md](sonic-jam-physics-plan.md).
+[sonic-jam-physics-plan.md](sonic-jam-physics-plan.md). For optional
+display-only colours, see [sonic-jam-colour-plan.md](sonic-jam-colour-plan.md).
 
 ## Summary
 
