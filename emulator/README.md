@@ -392,7 +392,15 @@ Bindings use single logical keys, not modifier keys or combinations.
 The **States** menu selects one of nine per-game slots. F6 saves to the
 selected slot and F9 loads it; **Save state as…** and **Load state…** provide
 file dialogs. Slot files are stored under a `states` directory alongside the
-keyboard settings, grouped by cartridge title and CRC. States require the same
+keyboard settings, grouped by cartridge title and CRC (and both cartridge slots
+when two are inserted). Patched ROMs have separate slots.
+Desktop saves also write a screenshot sidecar (`slot1.gcs.png`, for example),
+including the save date/time. The **States** menu displays the selected slot's
+screenshot and local date/time with its UTC offset. Screenshots use the current
+display colours, without debugger overlays. Keep the sidecar with its state when
+moving files; older or CLI-created states still load normally and show the file
+date with no screenshot. Screenshot write failures are reported separately from
+successful machine-state saves. States require the same
 BIOS images and cartridge layout when loaded. Loading restores the emulated
 framebuffer and machine state while keeping the current pause/run and debugger
 settings.

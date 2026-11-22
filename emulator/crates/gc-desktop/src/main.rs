@@ -3,6 +3,7 @@ mod controls;
 mod graphics_viewer;
 mod memory_heatmap;
 mod settings;
+mod state_preview;
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -483,6 +484,8 @@ struct DesktopApp {
     controls_notice: String,
     states_dir: Result<PathBuf, String>,
     state_slot: u8,
+    state_preview: Option<(PathBuf, Result<Option<state_preview::Preview>, String>)>,
+    state_preview_texture: Option<TextureHandle>,
     settings: DesktopSettings,
     settings_path: Result<PathBuf, String>,
     settings_error: Option<String>,
@@ -750,6 +753,8 @@ impl DesktopApp {
             controls_notice: String::new(),
             states_dir,
             state_slot: 1,
+            state_preview: None,
+            state_preview_texture: None,
             settings,
             settings_path,
             settings_error,
@@ -845,10 +850,83 @@ impl DesktopApp {
             self.status = "Load a BIOS before using save states".to_owned();
             return;
         };
-        self.status = match savestate::write_file(path, &system.save_state()) {
-            Ok(()) => format!("Saved {label} at frame {}", system.frame),
+        let state = system.save_state();
+        let screenshot = state_preview::encode(
+            &system.framebuffer_rgba_with_bios_color(self.settings.bios_color),
+            &state,
+        );
+        self.state_preview = None;
+        self.status = match savestate::write_file(path, &state) {
+            Ok(()) => {
+                let image_path = path.with_extension("gcs.png");
+                let result = screenshot
+                    .map_err(std::io::Error::other)
+                    .and_then(|data| savestate::write_file(&image_path, &data));
+                match result {
+                    Ok(()) => format!("Saved {label} at frame {}", system.frame),
+                    Err(error) => {
+                        let cleanup = match std::fs::remove_file(&image_path) {
+                            Ok(()) => String::new(),
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                                String::new()
+                            }
+                            Err(error) => format!("; could not remove old screenshot: {error}"),
+                        };
+                        format!(
+                            "Saved {label}, but could not save screenshot to {}: {error}{cleanup}",
+                            image_path.display()
+                        )
+                    }
+                }
+            }
             Err(error) => format!("Could not save {label} to {}: {error}", path.display()),
         };
+    }
+
+    fn show_state_preview(&mut self, ui: &mut egui::Ui) {
+        let path = match self.slot_path() {
+            Ok(path) => path,
+            Err(error) => {
+                ui.label(error);
+                return;
+            }
+        };
+        if self
+            .state_preview
+            .as_ref()
+            .is_none_or(|(cached, _)| cached != &path)
+        {
+            let preview = state_preview::read(&path);
+            self.state_preview_texture = preview
+                .as_ref()
+                .ok()
+                .and_then(|preview| preview.as_ref())
+                .and_then(|preview| preview.image.clone())
+                .map(|image| {
+                    ui.ctx()
+                        .load_texture("state-preview", image, TextureOptions::NEAREST)
+                });
+            self.state_preview = Some((path, preview));
+        }
+        match &self.state_preview.as_ref().unwrap().1 {
+            Ok(Some(preview)) => {
+                ui.label(format!("Saved: {}", preview.saved_at));
+                if let Some(texture) = &self.state_preview_texture {
+                    ui.image((
+                        texture.id(),
+                        Vec2::new(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32),
+                    ));
+                } else {
+                    ui.label("No screenshot available");
+                }
+            }
+            Ok(None) => {
+                ui.label("Empty slot for this game");
+            }
+            Err(error) => {
+                ui.colored_label(egui::Color32::LIGHT_RED, error);
+            }
+        }
     }
 
     fn load_state_from(&mut self, path: &std::path::Path, label: &str) {
@@ -2751,10 +2829,14 @@ impl DesktopApp {
                     self.next_frame_at = Instant::now();
                     self.status = "Selecting Cartridge on the BIOS menu".to_owned();
                 }
+                let mut states_open = false;
                 ui.menu_button(format!("States (slot {})", self.state_slot), |ui| {
+                    states_open = true;
                     for slot in 1..=STATE_SLOTS {
                         ui.radio_value(&mut self.state_slot, slot, format!("Slot {slot}"));
                     }
+                    ui.separator();
+                    self.show_state_preview(ui);
                     ui.separator();
                     if ui.button("Save to slot (F6)").clicked() {
                         self.quick_save();
@@ -2774,6 +2856,10 @@ impl DesktopApp {
                         self.load_state_dialog();
                     }
                 });
+                if !states_open {
+                    self.state_preview = None;
+                    self.state_preview_texture = None;
+                }
                 ui.add(
                     egui::Label::new(
                         egui::RichText::new(format!(
@@ -4954,6 +5040,115 @@ mod tests {
         assert!(app.status.contains("Could not load"), "{}", app.status);
         assert_eq!(app.system.as_ref().unwrap().frame, 3);
 
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn state_preview_saves_exact_screen_and_timestamp_and_refreshes_slots() {
+        let directory = test_directory("state-preview");
+        let mut app = test_app(directory.join("controls.txt"));
+        app.system.as_mut().unwrap().framebuffer[0] = 3;
+        let expected = ColorImage::from_rgba_unmultiplied(
+            [SCREEN_WIDTH, SCREEN_HEIGHT],
+            &app.system
+                .as_ref()
+                .unwrap()
+                .framebuffer_rgba_with_bios_color(app.settings.bios_color),
+        );
+        let before = chrono::Local::now().timestamp();
+        app.quick_save();
+        let path = app.slot_path().unwrap();
+        let preview = state_preview::read(&path).unwrap().unwrap();
+        assert_eq!(preview.image.as_ref().unwrap(), &expected);
+        let date =
+            chrono::DateTime::parse_from_str(&preview.saved_at, "%Y-%m-%d %H:%M:%S %:z").unwrap();
+        assert!(date.timestamp() >= before);
+        assert!(date.timestamp() <= chrono::Local::now().timestamp());
+
+        let ctx = egui::Context::default();
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        let _ = click_text(&ctx, &mut app, &output, "States (slot 1)");
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, &format!("Saved: {}", preview.saved_at)).is_some());
+        let texture = app.state_preview_texture.as_ref().unwrap().id();
+        assert!(
+            output.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Rect(rect)
+                    if rect.brush.as_ref().is_some_and(|brush| brush.fill_texture_id == texture)
+                        && shape.clip_rect.contains_rect(rect.rect))
+            }),
+            "saved screenshot should be drawn in the menu"
+        );
+        let slot2 = output
+            .shapes
+            .iter()
+            .filter_map(|shape| text_rect(&shape.shape, "Slot 2").map(|rect| rect.center()))
+            .max_by(|a, b| a.x.total_cmp(&b.x))
+            .unwrap();
+        let _ = click_at(&ctx, &mut app, slot2);
+        let mut output = ui_frame(&ctx, &mut app, vec![]);
+        assert_eq!(app.state_slot, 2);
+        if app.state_preview.is_none() {
+            let _ = click_text(&ctx, &mut app, &output, "States (slot 2)");
+            output = ui_frame(&ctx, &mut app, vec![]);
+        }
+        assert!(visible_text_position(&output, "Empty slot for this game").is_some());
+        assert!(app.state_preview_texture.is_none());
+
+        app.state_slot = 1;
+        app.system.as_mut().unwrap().framebuffer[0] = 0;
+        app.quick_save();
+        assert!(app.state_preview.is_none());
+        let updated = state_preview::read(&path).unwrap().unwrap();
+        assert_ne!(updated.image, preview.image);
+        fs::remove_dir_all(&directory).unwrap();
+    }
+
+    #[test]
+    fn state_preview_handles_legacy_replaced_and_corrupt_sidecars() {
+        let directory = test_directory("legacy-state-preview");
+        let mut app = test_app(directory.join("controls.txt"));
+        assert!(
+            state_preview::read(&app.slot_path().unwrap())
+                .unwrap()
+                .is_none()
+        );
+        app.quick_save();
+        let path = app.slot_path().unwrap();
+        let screenshot = path.with_extension("gcs.png");
+
+        app.system.as_mut().unwrap().run_frame();
+        savestate::write_file(&path, &app.system.as_ref().unwrap().save_state()).unwrap();
+        assert!(state_preview::read(&path).unwrap().unwrap().image.is_none());
+        fs::remove_file(&screenshot).unwrap();
+        let legacy = state_preview::read(&path).unwrap().unwrap();
+        assert!(legacy.image.is_none());
+        assert!(!legacy.saved_at.is_empty());
+        app.quick_load();
+        assert!(app.status.contains("Loaded slot 1"), "{}", app.status);
+
+        fs::write(&screenshot, b"not a PNG").unwrap();
+        assert!(
+            state_preview::read(&path)
+                .unwrap_err()
+                .contains("Could not read")
+        );
+        app.quick_load();
+        assert!(app.status.contains("Loaded slot 1"), "{}", app.status);
+
+        fs::remove_file(&screenshot).unwrap();
+        fs::create_dir(&screenshot).unwrap();
+        app.quick_save();
+        assert!(
+            app.status
+                .contains("Saved slot 1, but could not save screenshot"),
+            "{}",
+            app.status
+        );
+        assert_eq!(
+            savestate::read_file(&path).unwrap(),
+            app.system.as_ref().unwrap().save_state()
+        );
         fs::remove_dir_all(&directory).unwrap();
     }
 
