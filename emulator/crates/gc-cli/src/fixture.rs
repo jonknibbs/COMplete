@@ -1,0 +1,131 @@
+//! Save-state fixtures: named boot scripts in `tests/fixtures/*.toml` whose
+//! end state is generated on first use and cached in `target/fixtures/`.
+//!
+//! States are never committed (they are RAM/VRAM dumps of copyrighted games).
+//! The cache key covers the fixture chain's text and the running gc-cli binary,
+//! so any rebuild regenerates them and a stale state cannot hide a regression.
+
+use std::fs;
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+use gc_core::StopReason;
+use gc_core::crc32::crc32;
+use gc_core::savestate;
+use toml_edit::DocumentMut;
+
+use super::check::{Setup, parse_setup, reject_unknown, uint, workspace_root};
+use super::{AnyResult, apply_input, start_system};
+
+const KEYS: &[&str] = &[
+    "description",
+    "fixture",
+    "cart",
+    "load_state",
+    "frames",
+    "press",
+    "tap",
+    "patches",
+    "no_patches",
+    "cheats",
+    "overclock",
+    "dma_timing",
+    "mame_irq",
+];
+const MAX_CHAIN: usize = 8;
+
+fn file(name: &str) -> PathBuf {
+    workspace_root().join(format!("tests/fixtures/{name}.toml"))
+}
+
+fn exe_crc() -> u32 {
+    static CRC: OnceLock<u32> = OnceLock::new();
+    *CRC.get_or_init(|| {
+        std::env::current_exe()
+            .and_then(fs::read)
+            .map_or(0, |b| crc32(&b))
+    })
+}
+
+fn read(name: &str) -> AnyResult<(String, DocumentMut)> {
+    let path = file(name);
+    let text = fs::read_to_string(&path)
+        .map_err(|e| format!("fixture `{name}` (tests/fixtures/{name}.toml): {e}"))?;
+    let doc: DocumentMut = text.parse().map_err(|e| format!("fixture `{name}`: {e}"))?;
+    reject_unknown(doc.as_table(), KEYS, &format!("fixture `{name}`"))?;
+    Ok((text, doc))
+}
+
+/// Cache key over the fixture and every fixture it builds on.
+fn chain_key(name: &str) -> AnyResult<u32> {
+    let mut all = format!("{:08X}", exe_crc());
+    let mut seen: Vec<String> = Vec::new();
+    let mut next = Some(name.to_owned());
+    while let Some(n) = next {
+        if seen.contains(&n) || seen.len() == MAX_CHAIN {
+            return Err(format!(
+                "fixture chain from `{name}` is cyclic or deeper than {MAX_CHAIN}"
+            )
+            .into());
+        }
+        let (text, doc) = read(&n)?;
+        all.push_str(&text);
+        next = doc
+            .get("fixture")
+            .and_then(|i| i.as_str())
+            .map(str::to_owned);
+        seen.push(n);
+    }
+    Ok(crc32(all.as_bytes()))
+}
+
+/// Resolves fixture `name` to the cart and start options that restore its
+/// cached end state, building the state first if needed.
+pub fn prepare(roms: &Option<PathBuf>, name: &str) -> AnyResult<Setup> {
+    let key = chain_key(name)?;
+    let (_, doc) = read(name)?;
+    let top = doc.as_table();
+    let frames = uint(top, "frames")?
+        .filter(|&f| f > 0)
+        .ok_or_else(|| format!("fixture `{name}` needs `frames` >= 1"))?;
+    let mut setup = parse_setup(roms, top, &workspace_root().join("tests/fixtures"))?;
+
+    let dir = workspace_root().join("target/fixtures");
+    let cache = dir.join(format!("{name}-{key:08X}.gcs"));
+    if !cache.exists() {
+        let (mut sys, start) = start_system(roms, &setup.cart, &setup.state)?;
+        while sys.frame - start < frames {
+            apply_input(&mut sys, start, &setup.press, &setup.tap);
+            let reason = sys.run_frame();
+            if reason != StopReason::Done {
+                return Err(format!(
+                    "fixture `{name}` stopped at frame {}: {reason:?}",
+                    sys.frame - start
+                )
+                .into());
+            }
+        }
+        fs::create_dir_all(&dir)?;
+        // Drop states cached for older builds or edits of this fixture.
+        for old in fs::read_dir(&dir)?.filter_map(|e| e.ok().map(|e| e.path())) {
+            let stem = old.file_stem().unwrap_or_default().to_string_lossy();
+            if stem.rsplit_once('-').is_some_and(|(n, _)| n == name) {
+                let _ = fs::remove_file(&old);
+            }
+        }
+        savestate::write_file(&cache, &sys.save_state())
+            .map_err(|e| format!("{}: {e}", cache.display()))?;
+        note!("built fixture {name} ({frames} frames)");
+    }
+
+    // Restoring needs the machine configuration (cart, patches, cheats...) of
+    // the chain's root; the parents' progress is already baked into our state.
+    let mut base = match setup.state.fixture.take() {
+        Some(parent) => prepare(roms, &parent)?,
+        None => setup,
+    };
+    base.state.load_state = Some(cache);
+    base.press.clear();
+    base.tap.clear();
+    Ok(base)
+}

@@ -14,19 +14,20 @@ use gc_core::regs;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Bios, Cart, StopReason, System, patches, png, savestate};
 
-mod check;
-mod smoke;
-
 /// Suppresses informational startup messages (patches, cheats, state loads).
 static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 macro_rules! note {
     ($($arg:tt)*) => {
-        if !QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+        if !$crate::QUIET.load(std::sync::atomic::Ordering::Relaxed) {
             eprintln!($($arg)*);
         }
     };
 }
+
+mod check;
+mod fixture;
+mod smoke;
 
 #[derive(Parser)]
 #[command(version, about = "Tiger Game.com emulator tools")]
@@ -308,6 +309,29 @@ struct StateArgs {
     /// the hardware does. Games then run faster than on hardware.
     #[arg(long)]
     mame_irq: bool,
+    /// Start from a fixture's end state (tests/fixtures/NAME.toml), built and
+    /// cached on first use. The fixture supplies the cart, patches and options.
+    #[arg(long, value_name = "NAME", conflicts_with = "load_state")]
+    fixture: Option<String>,
+}
+
+impl StateArgs {
+    /// Power-on defaults: no state, patches, cheats or overclock.
+    fn plain() -> Self {
+        StateArgs {
+            load_state: None,
+            save_state: None,
+            patches: PatchArgs {
+                enable: Vec::new(),
+                disable: Vec::new(),
+            },
+            cheats: Vec::new(),
+            overclock: gc_core::system::OVERCLOCK_STOCK,
+            dma_timing: false,
+            mame_irq: false,
+            fixture: None,
+        }
+    }
 }
 
 /// Parses an overclock multiplier into a whole percentage of stock speed.
@@ -876,6 +900,22 @@ fn start_system_with_carts(
     carts: [Option<PathBuf>; 2],
     state: &StateArgs,
 ) -> AnyResult<(System, u64)> {
+    if let Some(name) = &state.fixture {
+        if carts.iter().any(Option::is_some)
+            || !state.patches.enable.is_empty()
+            || !state.patches.disable.is_empty()
+            || !state.cheats.is_empty()
+        {
+            return Err(format!(
+                "--fixture {name} supplies the cart, patches and cheats; drop the other options"
+            )
+            .into());
+        }
+        let setup = fixture::prepare(dir, name)?;
+        let mut fixed = setup.state;
+        fixed.save_state = state.save_state.clone();
+        return start_system_with_carts(dir, [setup.cart, None], &fixed);
+    }
     let mut sys = System::new(load_bios(dir)?);
     sys.set_overclock(state.overclock);
     if state.dma_timing {
@@ -957,7 +997,7 @@ fn start_system_with_carts(
             .map_err(|e| format!("{}: {e}", path.display()))?;
         note!(
             "loaded state {} (frame {}, pc {:04X})",
-            path.display(),
+            path.file_name().unwrap_or_default().to_string_lossy(),
             sys.frame,
             sys.cpu.pc
         );

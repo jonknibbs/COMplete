@@ -182,6 +182,15 @@ to change). Hashes pin exact pixels, so `--bless` is the step that declares the
 current output correct: look at the image before blessing a changed hash.
 Unknown keys in a scenario are reported as errors rather than ignored.
 
+**Fixtures.** A fixture (`tests/fixtures/<name>.toml`) is a named boot script
+whose end state is built on first use and cached in `target/fixtures/`, so
+scenarios and runs can start at, say, Sonic Jam level 1 instead of power-on:
+`fixture = "sonic-jam-level1"` in a scenario, or `--fixture sonic-jam-level1`
+on `run`, `trace`, `dump` and the other commands that take `--load-state`.
+States are never committed, and the cache key includes the gc-cli binary, so
+every rebuild regenerates them from the script. Details are in the
+[scenario README](tests/scenarios/README.md#fixtures).
+
 **All carts at once.** `smoke` boots every distinct cartridge in the ROM folder
 in parallel (about 15 s for the full set) with a default script: tap the
 cartridge icon at frame 1200, then press A every 300 frames from 2100. Each cart

@@ -18,6 +18,9 @@ cargo build --release -q -p gc-cli
   `smoke --bless` only once the change is confirmed intended.
 - To test a game behaviour, add or extend a scenario in `emulator/tests/scenarios/*.toml`
   (format in its README.md). Do NOT write throwaway `examples/*_tmp.rs` programs.
+- To start deep in a game, use a fixture (`tests/fixtures/<name>.toml`, a boot script whose state is
+  cached): `fixture = "<name>"` in a scenario, or `gc-cli run --fixture <name> ...`. Add a fixture
+  rather than repeating long boot input. Existing: `sonic-jam-level1`.
 - A failing check writes `target/check/<scenario>_<frame>.png`; view that PNG only on failure.
 - To see what happens over a run, use one contact sheet instead of many screenshots or dumps:
   `gc-cli run --cart "../Roms/<cart>.tgc" --frames N --sheet out.png --every K [--press ..] [--tap ..]`.

@@ -1,0 +1,9 @@
+description = "From level 1 start, hold Right; must match the same frame of a power-on run."
+fixture = "sonic-jam-level1"
+press = ["400:right:300"]
+
+[[check]]
+frame = 700   # = frame 3400 of sonic-jam-level1 (power-on run)
+hash = "61168A80"
+not_blank = true
+moving = 10

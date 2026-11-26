@@ -14,12 +14,13 @@ use gc_core::{StopReason, png};
 use toml_edit::{DocumentMut, Item, Table};
 
 use super::{
-    AnyResult, PatchArgs, QUIET, StateArgs, apply_input, parse_overclock, parse_press, parse_tap,
-    rom_dir, start_system,
+    AnyResult, PatchArgs, Press, QUIET, StateArgs, Tap, apply_input, parse_overclock, parse_press,
+    parse_tap, rom_dir, start_system,
 };
 
 const TOP_KEYS: &[&str] = &[
     "description",
+    "fixture",
     "cart",
     "load_state",
     "frames",
@@ -33,6 +34,17 @@ const TOP_KEYS: &[&str] = &[
     "mame_irq",
     "check",
 ];
+/// Keys that configure the machine itself; a fixture supplies these.
+const MACHINE_KEYS: &[&str] = &[
+    "cart",
+    "load_state",
+    "patches",
+    "no_patches",
+    "cheats",
+    "overclock",
+    "dma_timing",
+    "mame_irq",
+];
 const CHECK_KEYS: &[&str] = &["frame", "hash", "ram", "not_blank", "moving"];
 
 /// Shows `path` relative to the workspace root when it lies inside it.
@@ -45,7 +57,7 @@ fn short(path: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn workspace_root() -> PathBuf {
+pub(crate) fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
@@ -156,7 +168,7 @@ fn flag(t: &Table, key: &str) -> AnyResult<bool> {
     }
 }
 
-fn uint(t: &Table, key: &str) -> AnyResult<Option<u64>> {
+pub(crate) fn uint(t: &Table, key: &str) -> AnyResult<Option<u64>> {
     match t.get(key) {
         None => Ok(None),
         Some(i) => match i.as_integer() {
@@ -166,7 +178,7 @@ fn uint(t: &Table, key: &str) -> AnyResult<Option<u64>> {
     }
 }
 
-fn reject_unknown(t: &Table, allowed: &[&str], what: &str) -> AnyResult<()> {
+pub(crate) fn reject_unknown(t: &Table, allowed: &[&str], what: &str) -> AnyResult<()> {
     for (k, _) in t.iter() {
         if !allowed.contains(&k) {
             return Err(
@@ -209,6 +221,70 @@ fn parse_check(t: &Table) -> AnyResult<Check> {
     })
 }
 
+/// How a scenario or fixture starts: machine configuration plus scripted input.
+pub(crate) struct Setup {
+    pub cart: Option<PathBuf>,
+    pub state: StateArgs,
+    pub press: Vec<Press>,
+    pub tap: Vec<Tap>,
+}
+
+pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> AnyResult<Setup> {
+    let press = strings(top, "press")?
+        .iter()
+        .map(|s| parse_press(s))
+        .collect::<Result<Vec<_>, _>>()?;
+    let tap = strings(top, "tap")?
+        .iter()
+        .map(|s| parse_tap(s))
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(item) = top.get("fixture") {
+        let name = item.as_str().ok_or("`fixture` must be a string")?;
+        if let Some(k) = MACHINE_KEYS.iter().find(|k| top.contains_key(k)) {
+            return Err(format!("`{k}` comes from fixture `{name}`; remove one of them").into());
+        }
+        let mut state = StateArgs::plain();
+        state.fixture = Some(name.to_owned());
+        return Ok(Setup {
+            cart: None,
+            state,
+            press,
+            tap,
+        });
+    }
+    let cart = top
+        .get("cart")
+        .map(|i| {
+            i.as_str()
+                .map(|c| rom_dir(roms).map(|d| d.join(c)))
+                .ok_or("`cart` must be a string")
+        })
+        .transpose()?
+        .transpose()?;
+    let state = StateArgs {
+        load_state: top
+            .get("load_state")
+            .and_then(Item::as_str)
+            .map(|s| base.join(s)),
+        save_state: None,
+        patches: PatchArgs {
+            enable: strings(top, "patches")?,
+            disable: strings(top, "no_patches")?,
+        },
+        cheats: strings(top, "cheats")?,
+        overclock: parse_overclock(top.get("overclock").and_then(Item::as_str).unwrap_or("1"))?,
+        dma_timing: flag(top, "dma_timing")?,
+        mame_irq: flag(top, "mame_irq")?,
+        fixture: None,
+    };
+    Ok(Setup {
+        cart,
+        state,
+        press,
+        tap,
+    })
+}
+
 fn run_one(
     roms: &Option<PathBuf>,
     path: &Path,
@@ -240,38 +316,12 @@ fn run_one(
         return Err(format!("check at frame {last_check} is beyond frames = {frames}").into());
     }
 
-    let cart = top
-        .get("cart")
-        .map(|i| {
-            i.as_str()
-                .map(|c| rom_dir(roms).map(|d| d.join(c)))
-                .ok_or("`cart` must be a string")
-        })
-        .transpose()?
-        .transpose()?;
-    let state = StateArgs {
-        load_state: top
-            .get("load_state")
-            .and_then(Item::as_str)
-            .map(|s| base.join(s)),
-        save_state: None,
-        patches: PatchArgs {
-            enable: strings(top, "patches")?,
-            disable: strings(top, "no_patches")?,
-        },
-        cheats: strings(top, "cheats")?,
-        overclock: parse_overclock(top.get("overclock").and_then(Item::as_str).unwrap_or("1"))?,
-        dma_timing: flag(top, "dma_timing")?,
-        mame_irq: flag(top, "mame_irq")?,
-    };
-    let press = strings(top, "press")?
-        .iter()
-        .map(|s| parse_press(s))
-        .collect::<Result<Vec<_>, _>>()?;
-    let tap = strings(top, "tap")?
-        .iter()
-        .map(|s| parse_tap(s))
-        .collect::<Result<Vec<_>, _>>()?;
+    let Setup {
+        cart,
+        state,
+        press,
+        tap,
+    } = parse_setup(roms, top, base)?;
 
     let (mut sys, start) = start_system(roms, &cart, &state)?;
     let mut last_crc = crc32(&sys.framebuffer[..]);

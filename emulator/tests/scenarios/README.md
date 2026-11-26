@@ -14,6 +14,7 @@ A failing checkpoint writes `target/check/<scenario>_<frame>.png`.
 
 ```toml
 description = "What this covers."
+fixture = "sonic-jam-level1"           # start from tests/fixtures/<name>.toml (see below)
 cart = "Sonic Jam (1998) (71-734).tgc"  # in the ROM dir; omit for BIOS only
 load_state = "states/x.gcs"            # relative to this file (optional)
 frames = 3400                          # default: the last check's frame
@@ -33,6 +34,22 @@ ram = ["E1=05"]       # CPU address = byte, hex
 not_blank = true      # screen is not a single pen
 moving = 10           # screen changed within the last 10 frames
 ```
+
+## Fixtures
+
+A fixture is a named boot script in `tests/fixtures/<name>.toml`: the same
+setup keys as a scenario (`cart`, `press`, `tap`, `patches`, ..., or another
+`fixture` to build on) plus a required `frames`, and no checks. A scenario with
+`fixture = "<name>"` starts from the fixture's end state, so its frame numbers
+and input count from there; the machine keys (`cart`, `load_state`, `patches`,
+`no_patches`, `cheats`, `overclock`, `dma_timing`, `mame_irq`) then come from
+the fixture and may not be repeated.
+
+The state is built on first use and cached in `target/fixtures/`. It is never
+committed (it is a dump of copyrighted game memory). The cache key covers the
+fixture chain's text and the gc-cli binary, so any rebuild regenerates it and a
+stale state cannot hide a boot regression. `gc-cli run --fixture <name>` (and
+every other command taking `--load-state`) starts from the same state.
 
 Hashes pin exact pixels, so blessing is the step that says "this output is
 correct": look at the PNG (`gc-cli run ... --screenshot x.png` or `--sheet`)

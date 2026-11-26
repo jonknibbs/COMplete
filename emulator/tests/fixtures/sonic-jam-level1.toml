@@ -1,0 +1,5 @@
+description = "Sonic Jam: Sonic 3 level 1, standing at the start (frame 2700 from power-on)."
+cart = "Sonic Jam (1998) (71-734).tgc"
+frames = 2700
+tap = ["1200:30:40:60"]
+press = ["2150:a:10", "2450:a:10", "2650:a:10"]

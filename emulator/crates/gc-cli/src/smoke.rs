@@ -15,8 +15,7 @@ use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Cart, StopReason, png};
 
 use super::{
-    AnyResult, PatchArgs, Press, QUIET, StateArgs, Tap, apply_input, button_from_name, rom_dir,
-    start_system,
+    AnyResult, Press, QUIET, StateArgs, Tap, apply_input, button_from_name, rom_dir, start_system,
 };
 
 /// A cart whose screen has not changed for this many frames is STATIC.
@@ -107,18 +106,7 @@ fn run_cart(roms: &Option<PathBuf>, name: &str, path: &Path, o: &Options) -> Row
         hash: 0,
         rgba: vec![0; SCREEN_WIDTH * SCREEN_HEIGHT * 4],
     };
-    let state = StateArgs {
-        load_state: None,
-        save_state: None,
-        patches: PatchArgs {
-            enable: Vec::new(),
-            disable: Vec::new(),
-        },
-        cheats: Vec::new(),
-        overclock: 100,
-        dma_timing: false,
-        mame_irq: false,
-    };
+    let state = StateArgs::plain();
     let (mut sys, start) = match start_system(roms, &Some(path.to_owned()), &state) {
         Ok(s) => s,
         Err(e) => return fail(format!("ERR {e}")),
