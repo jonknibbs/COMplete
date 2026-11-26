@@ -13,6 +13,9 @@ cargo build --release -q -p gc-cli
 ./target/release/gc-cli.exe check --bless         # record new hashes (only after viewing the PNG)
 ```
 
+- After CPU, timing, memory or video changes, run `gc-cli smoke` (all carts, ~15 s): it prints
+  only carts that changed vs `tests/smoke-baseline.tsv`. Investigate with `smoke --sheet x.png`;
+  `smoke --bless` only once the change is confirmed intended.
 - To test a game behaviour, add or extend a scenario in `emulator/tests/scenarios/*.toml`
   (format in its README.md). Do NOT write throwaway `examples/*_tmp.rs` programs.
 - A failing check writes `target/check/<scenario>_<frame>.png`; view that PNG only on failure.

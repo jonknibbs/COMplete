@@ -1,0 +1,288 @@
+//! `gc-cli smoke`: boots every cartridge headlessly and reports one row each.
+//!
+//! With a baseline file (written by `--bless`), only carts whose row changed
+//! are printed, so a no-regression run costs a single summary line.
+
+use std::collections::{BTreeMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Instant;
+
+use gc_core::crc32::crc32;
+use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
+use gc_core::{Cart, StopReason, png};
+
+use super::{
+    AnyResult, PatchArgs, Press, QUIET, StateArgs, Tap, apply_input, button_from_name, rom_dir,
+    start_system,
+};
+
+/// A cart whose screen has not changed for this many frames is STATIC.
+const STATIC_FRAMES: u64 = 600;
+
+pub struct Options {
+    pub frames: u64,
+    pub press: Vec<Press>,
+    pub tap: Vec<Tap>,
+    pub bless: bool,
+    pub all: bool,
+    pub sheet: Option<PathBuf>,
+    pub cols: usize,
+    pub jobs: Option<usize>,
+}
+
+struct Row {
+    name: String,
+    status: String,
+    distinct: usize,
+    last_change: u64,
+    hash: u32,
+    rgba: Vec<u8>,
+}
+
+impl Row {
+    /// The fields compared against the baseline.
+    fn key(&self) -> String {
+        format!("{}\t{}\t{:08X}", self.status, self.distinct, self.hash)
+    }
+}
+
+fn baseline_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/smoke-baseline.tsv")
+}
+
+/// Every distinct cartridge in the ROM dir (BIOS images and duplicate dumps skipped).
+fn carts(dir: &Path) -> AnyResult<Vec<(String, PathBuf)>> {
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir)?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("tgc") || e.eq_ignore_ascii_case("bin"))
+        })
+        .collect();
+    paths.sort();
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for p in paths {
+        let Ok(cart) = Cart::load(&p) else { continue };
+        if cart.header.is_none() || !seen.insert(cart.file_crc) {
+            continue;
+        }
+        let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+        let name = stem.split(" (").next().unwrap_or(&stem).trim().to_owned();
+        out.push((name, p));
+    }
+    Ok(out)
+}
+
+/// Default script: tap the cartridge icon, then press A every 300 frames to
+/// get past title screens into gameplay.
+pub fn default_input(frames: u64) -> (Vec<Press>, Vec<Tap>) {
+    let a = button_from_name("a").unwrap();
+    let press = (2100..frames)
+        .step_by(300)
+        .map(|frame| Press {
+            frame,
+            buttons: a,
+            frames: 10,
+        })
+        .collect();
+    let tap = vec![Tap {
+        frame: 1200,
+        x: 30,
+        y: 40,
+        frames: 60,
+    }];
+    (press, tap)
+}
+
+fn run_cart(roms: &Option<PathBuf>, name: &str, path: &Path, o: &Options) -> Row {
+    let fail = |status: String| Row {
+        name: name.to_owned(),
+        status,
+        distinct: 0,
+        last_change: 0,
+        hash: 0,
+        rgba: vec![0; SCREEN_WIDTH * SCREEN_HEIGHT * 4],
+    };
+    let state = StateArgs {
+        load_state: None,
+        save_state: None,
+        patches: PatchArgs {
+            enable: Vec::new(),
+            disable: Vec::new(),
+        },
+        cheats: Vec::new(),
+        overclock: 100,
+        dma_timing: false,
+        mame_irq: false,
+    };
+    let (mut sys, start) = match start_system(roms, &Some(path.to_owned()), &state) {
+        Ok(s) => s,
+        Err(e) => return fail(format!("ERR {e}")),
+    };
+    let mut seen = HashSet::new();
+    let mut last = crc32(&sys.framebuffer[..]);
+    let mut last_change = 0;
+    let mut status = None;
+    while sys.frame - start < o.frames {
+        apply_input(&mut sys, start, &o.press, &o.tap);
+        let reason = sys.run_frame();
+        let f = sys.frame - start;
+        let c = crc32(&sys.framebuffer[..]);
+        seen.insert(c);
+        if c != last {
+            last = c;
+            last_change = f;
+        }
+        if reason != StopReason::Done {
+            status = Some(format!("STOP@{f} {reason:?}"));
+            break;
+        }
+    }
+    let f = sys.frame - start;
+    let fb = &sys.framebuffer[..];
+    let status = status.unwrap_or_else(|| {
+        if fb.iter().all(|&p| p == fb[0]) {
+            "BLANK".into()
+        } else if f - last_change >= STATIC_FRAMES {
+            "STATIC".into()
+        } else {
+            "OK".into()
+        }
+    });
+    Row {
+        name: name.to_owned(),
+        status,
+        distinct: seen.len(),
+        last_change,
+        hash: last,
+        rgba: sys.framebuffer_rgba(),
+    }
+}
+
+pub fn run(roms: &Option<PathBuf>, o: Options) -> AnyResult<()> {
+    QUIET.store(true, Ordering::Relaxed);
+    let t = Instant::now();
+    let list = carts(rom_dir(roms)?)?;
+    if list.is_empty() {
+        return Err("no cartridges found".into());
+    }
+    let jobs = o
+        .jobs
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()))
+        .clamp(1, list.len());
+    let next = AtomicUsize::new(0);
+    let rows: Mutex<Vec<Option<Row>>> = Mutex::new((0..list.len()).map(|_| None).collect());
+    std::thread::scope(|s| {
+        for _ in 0..jobs {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((name, path)) = list.get(i) else {
+                        break;
+                    };
+                    let row = run_cart(roms, name, path, &o);
+                    rows.lock().unwrap()[i] = Some(row);
+                }
+            });
+        }
+    });
+    let rows: Vec<Row> = rows.into_inner()?.into_iter().flatten().collect();
+
+    // First line of the baseline records the run settings it is valid for.
+    let settings = format!(
+        "# frames={} input={:08X}",
+        o.frames,
+        crc32(format!("{:?}{:?}", o.press, o.tap).as_bytes())
+    );
+    let text = fs::read_to_string(baseline_path()).unwrap_or_default();
+    let baseline: BTreeMap<String, String> = text
+        .lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(n, rest)| (n.to_owned(), rest.to_owned()))
+        .collect();
+    let same_settings = text.lines().next() == Some(settings.as_str());
+    if !baseline.is_empty() && !same_settings && !o.bless {
+        println!("baseline was recorded with other --frames/input; not comparing");
+    }
+    let compare = !baseline.is_empty() && same_settings && !o.bless;
+
+    let mut changed = 0;
+    let mut printed_header = false;
+    for r in &rows {
+        let was = baseline.get(&r.name);
+        let differs = compare && was != Some(&r.key());
+        changed += usize::from(differs);
+        if o.all || !compare || differs {
+            if !printed_header {
+                println!(
+                    "{:<14} {:>8} {:>6} {:>8}  cart",
+                    "status", "distinct", "last", "hash"
+                );
+                printed_header = true;
+            }
+            let note = match (differs, was) {
+                (true, Some(w)) => format!("  (was {})", w.replace('\t', " ")),
+                (true, None) => "  (new)".into(),
+                _ => String::new(),
+            };
+            println!(
+                "{:<14} {:>8} {:>6} {:08X}  {}{note}",
+                r.status, r.distinct, r.last_change, r.hash, r.name
+            );
+        }
+    }
+
+    if let Some(path) = &o.sheet {
+        let tiles: Vec<&[u8]> = rows.iter().map(|r| &r.rgba[..]).collect();
+        let (w, h, rgba) =
+            png::contact_sheet(SCREEN_WIDTH, SCREEN_HEIGHT, o.cols, &tiles, [255, 0, 255]);
+        fs::write(path, png::encode_rgba(w, h, &rgba))?;
+        println!(
+            "wrote {} ({w}x{h}, {} cols, cart order as listed)",
+            path.display(),
+            o.cols
+        );
+    }
+
+    let counts = rows
+        .iter()
+        .fold(BTreeMap::<&str, usize>::new(), |mut m, r| {
+            *m.entry(r.status.split(['@', ' ']).next().unwrap_or(""))
+                .or_default() += 1;
+            m
+        });
+    let counts: Vec<String> = counts.iter().map(|(k, v)| format!("{v} {k}")).collect();
+    let elapsed = t.elapsed().as_secs_f32();
+    if o.bless {
+        let text: String = std::iter::once(format!("{settings}\n"))
+            .chain(rows.iter().map(|r| format!("{}\t{}\n", r.name, r.key())))
+            .collect();
+        fs::write(baseline_path(), text)?;
+        println!(
+            "{} carts ({}) in {elapsed:.1}s; baseline written",
+            rows.len(),
+            counts.join(", ")
+        );
+    } else if compare {
+        println!(
+            "{} carts ({}), {changed} changed vs baseline, in {elapsed:.1}s",
+            rows.len(),
+            counts.join(", ")
+        );
+        if changed > 0 {
+            let s = if changed == 1 { "" } else { "s" };
+            return Err(format!("{changed} cart{s} differ from the smoke baseline").into());
+        }
+    } else {
+        println!(
+            "{} carts ({}) in {elapsed:.1}s; no baseline (use --bless)",
+            rows.len(),
+            counts.join(", ")
+        );
+    }
+    Ok(())
+}

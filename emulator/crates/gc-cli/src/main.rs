@@ -15,6 +15,7 @@ use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Bios, Cart, StopReason, System, patches, png, savestate};
 
 mod check;
+mod smoke;
 
 /// Suppresses informational startup messages (patches, cheats, state loads).
 static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -126,6 +127,35 @@ enum Cmd {
         /// Where failure screenshots are written.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
+    },
+    /// Boot every cartridge in the ROM dir and report one row each. With a
+    /// baseline (tests/smoke-baseline.tsv) only changed carts are printed.
+    Smoke {
+        /// Frames to run each cart.
+        #[arg(long, default_value_t = 4000)]
+        frames: u64,
+        /// Scripted input, as for `run`. Default when no --press/--tap: tap the
+        /// cartridge icon at frame 1200, then press A every 300 frames from 2100.
+        #[arg(long, value_parser = parse_press)]
+        press: Vec<Press>,
+        /// Scripted stylus taps, as for `run`.
+        #[arg(long, value_parser = parse_tap)]
+        tap: Vec<Tap>,
+        /// Write the results as the new baseline.
+        #[arg(long)]
+        bless: bool,
+        /// Print every cart, not only those that changed.
+        #[arg(long)]
+        all: bool,
+        /// Write a PNG contact sheet of every cart's final frame.
+        #[arg(long, value_name = "FILE")]
+        sheet: Option<PathBuf>,
+        /// Columns in the --sheet grid.
+        #[arg(long, default_value_t = 5)]
+        cols: usize,
+        /// Carts to run in parallel (default: CPU count).
+        #[arg(long)]
+        jobs: Option<usize>,
     },
     /// Profile sound-register writes and channel use while running a cartridge.
     AudioProfile {
@@ -971,6 +1001,35 @@ fn run(cli: Cli) -> AnyResult<()> {
             bless,
             out,
         } => check::run(&cli.roms, &scenarios, bless, out)?,
+        Cmd::Smoke {
+            frames,
+            press,
+            tap,
+            bless,
+            all,
+            sheet,
+            cols,
+            jobs,
+        } => {
+            let (press, tap) = if press.is_empty() && tap.is_empty() {
+                smoke::default_input(frames)
+            } else {
+                (press, tap)
+            };
+            smoke::run(
+                &cli.roms,
+                smoke::Options {
+                    frames,
+                    press,
+                    tap,
+                    bless,
+                    all,
+                    sheet,
+                    cols,
+                    jobs,
+                },
+            )?
+        }
         Cmd::Bios => {
             let info = load_bios(&cli.roms)?.info();
             let tag = |ok: bool| if ok { "known good" } else { "UNKNOWN" };
