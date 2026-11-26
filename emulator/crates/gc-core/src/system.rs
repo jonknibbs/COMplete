@@ -82,6 +82,123 @@ struct HoldPoint {
     entry: u16,
 }
 
+/// Largest per-tick enemy step (px) that is smoothed; bigger jumps are
+/// spawns, respawns or mismatched objects and are drawn where they are.
+const MAX_ENEMY_STEP: i32 = 16;
+
+/// Sonic's death arc (`23:7EBD`) under the high-refresh patch. The game
+/// steps it once per loop: rising, `$E4 -= 6; $E9 -= $E4` until `$E9` <= 0x14;
+/// falling from 0, `$E4 += 0x0A; $E9 += $E4` until `$E9` >= 0xBA, drawing and
+/// flipping after each step. Whole steps here happen at the native pace and
+/// produce the same values; renders in between draw `$E9` part of the way to
+/// the next step.
+#[derive(Debug, Clone, Copy, Default)]
+struct SonicDeath {
+    active: bool,
+    rising: bool,
+    /// The game's `$E4`/`$E9` after the last whole step.
+    speed: u8,
+    position: u8,
+    /// Machine cycles accumulated towards the next whole step.
+    progress: u64,
+    last_cycle: u64,
+    /// The last whole step ended the phase; draw it, then leave the loop.
+    exit_pending: bool,
+    /// Where to slide from before the first whole step (the rise's apex
+    /// for the fall, which the game restarts from `$E9` = 0).
+    display_from: Option<u8>,
+}
+
+impl SonicDeath {
+    fn start(rising: bool, speed: u8, position: u8, now: u64, period: u64) -> Self {
+        // The game takes its first step straight away.
+        Self {
+            active: true,
+            rising,
+            speed,
+            position,
+            progress: period,
+            last_cycle: now,
+            exit_pending: false,
+            display_from: None,
+        }
+    }
+
+    /// The next whole step, or the wrapped values with which the game's
+    /// carry test leaves the loop.
+    fn next(&self) -> Result<(u8, u8), (u8, u8)> {
+        let (speed, (position, carry)) = if self.rising {
+            let speed = self.speed.wrapping_sub(6);
+            (speed, self.position.overflowing_sub(speed))
+        } else {
+            let speed = self.speed.wrapping_add(0x0A);
+            (speed, self.position.overflowing_add(speed))
+        };
+        if carry {
+            Err((speed, position))
+        } else {
+            Ok((speed, position))
+        }
+    }
+
+    fn phase_done(&self) -> bool {
+        if self.rising {
+            self.position <= 0x14
+        } else {
+            self.position >= 0xBA
+        }
+    }
+
+    /// Advances by machine time. `Ok` gives the `$E9` to draw; `Err` the
+    /// game's carry exit, with the values it leaves in `$E4`/`$E9`.
+    fn advance(&mut self, now: u64, period: u64) -> Result<u8, (u8, u8)> {
+        self.progress += now.saturating_sub(self.last_cycle);
+        self.last_cycle = now;
+        while self.progress >= period && !self.exit_pending {
+            let (speed, position) = self.next()?;
+            self.speed = speed;
+            self.position = position;
+            self.progress -= period;
+            self.exit_pending = self.phase_done();
+            self.display_from = None;
+        }
+        if self.exit_pending {
+            return Ok(self.position);
+        }
+        Ok(match self.next() {
+            Ok((_, next)) => {
+                let from = i64::from(self.display_from.unwrap_or(self.position));
+                let to = i64::from(next);
+                let progress = self.progress.min(period) as i64;
+                (from + (to - from) * progress / period as i64) as u8
+            }
+            Err(_) => self.position,
+        })
+    }
+}
+
+/// A run of Sonic Jam's object dispatcher under the high-refresh patch.
+#[derive(Debug, Clone)]
+struct SonicDispatch {
+    entry_sp: u16,
+    start_frame: u64,
+    start_cycle: u64,
+    /// Extra render: RAM writes are undone on return.
+    draw_only: bool,
+    /// World positions of the objects that blitted, in drawing order.
+    objects: Vec<(u16, u16)>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct SonicEnemyMotion {
+    /// World positions drawn by the last native dispatcher run, in order.
+    drawn: Vec<(u16, u16)>,
+    /// Machine cycle at which that run started.
+    tick_cycle: Option<u64>,
+    /// Cycles between the last two native runs.
+    period: Option<u64>,
+}
+
 /// A display hold in progress: the routine was entered with this stack pointer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ActiveHold {
@@ -93,6 +210,12 @@ pub(crate) struct ActiveHold {
 enum SonicPhysicsHook {
     Ground,
     SpinDash,
+    BoostSpinDashLaunch,
+    /// Death sequence (`23:7EBD`): start of the rise (`true`) or fall.
+    DeathStart(bool),
+    /// Death sequence step and loop check for the rise (`true`) or fall.
+    DeathStep(bool),
+    DeathCheck(bool),
     Roll,
     PreserveGroundVelocity,
     CancelSlopeSlide,
@@ -118,6 +241,7 @@ impl SonicPhysicsHook {
             Self::Ground | Self::Gravity | Self::CancelSlopeSlide => 0xF8,
             Self::SkipAnimation => 0xF8,
             Self::AnimationTick => 0x08,
+            Self::BoostSpinDashLaunch => 0xBA,
             Self::BeginNativeLoop => 0x86,
             Self::BeginSubstep | Self::HorizontalMotion | Self::VerticalMotion => 0x49,
             Self::PreserveGroundVelocity
@@ -129,6 +253,9 @@ impl SonicPhysicsHook {
             | Self::LoopRun
             | Self::ContinuousHorizontal
             | Self::ContinuousVertical
+            | Self::DeathStart(_)
+            | Self::DeathStep(_)
+            | Self::DeathCheck(_)
             | Self::SkipClock(_) => 0xFF,
         }
     }
@@ -157,10 +284,13 @@ pub struct System {
     runtime_cart_slot: Option<usize>,
     pub(crate) sonic_physics: crate::sonic_physics::State,
     pub(crate) sonic_timing: crate::sonic_physics::Timing,
-    /// High-refresh extra render inside the object dispatcher: its entry
-    /// stack pointer and start frame. Its RAM writes are undone on return so
-    /// only its drawing remains (see [`Self::begin_sonic_draw_only`]).
-    sonic_draw_only: Option<(u16, u64)>,
+    /// High-refresh run of the object dispatcher in progress (see
+    /// [`Self::begin_sonic_dispatch`]). Host-only, not machine state.
+    sonic_dispatch: Option<SonicDispatch>,
+    /// Enemy world positions drawn on the last native tick.
+    sonic_enemy_motion: SonicEnemyMotion,
+    /// Substepped death arc in progress; host-only, not machine state.
+    sonic_death: SonicDeath,
     pub(crate) last_paced_frame: Option<u64>,
     /// CPU speed in percent of stock; a host setting, not machine state.
     overclock: u32,
@@ -211,7 +341,9 @@ impl System {
             runtime_cart_slot: None,
             sonic_physics: crate::sonic_physics::State::default(),
             sonic_timing: crate::sonic_physics::Timing::default(),
-            sonic_draw_only: None,
+            sonic_dispatch: None,
+            sonic_enemy_motion: SonicEnemyMotion::default(),
+            sonic_death: SonicDeath::default(),
             last_paced_frame: None,
             overclock: OVERCLOCK_STOCK,
             overclock_setting: OVERCLOCK_STOCK,
@@ -572,7 +704,7 @@ impl System {
         {
             crate::sonic_physics::release_vertical(&mut self.sonic_physics);
         }
-        self.begin_sonic_draw_only(pc);
+        self.begin_sonic_dispatch(pc);
         self.bus.undo_paused = self.cpu.irq_depth != 0;
         let runtime_hook = self.sonic_physics_hook(pc);
         let physics_timestep = self.sonic_physics_timestep();
@@ -582,6 +714,9 @@ impl System {
         } else if let Some(hook) = runtime_hook {
             let physics = &mut self.sonic_physics;
             let timing = &mut self.sonic_timing;
+            let death = &mut self.sonic_death;
+            let death_period = vblank_cycle(crate::sonic_physics::NATIVE_STEP_FRAMES)
+                - vblank_cycle(0);
             let high_refresh = self.runtime_effect == Some(RuntimeEffect::SonicJamHighRefresh);
             let cycles = self.cycles;
             let frame = self.frame;
@@ -606,6 +741,13 @@ impl System {
                         }
                         SonicPhysicsHook::PreserveGroundVelocity => {
                             cpu.pc = cpu.pc.wrapping_add(8);
+                        }
+                        // `29:6831: mov $E1, r2` stores the launch table speed;
+                        // raise it, then let the store run.
+                        SonicPhysicsHook::BoostSpinDashLaunch => {
+                            let r2 = cpu.r(2);
+                            cpu.set_r(2, sonic_physics::boost_spin_dash_launch(r2));
+                            cpu.pc = cpu.pc.wrapping_add(1);
                         }
                         SonicPhysicsHook::SpinDash => {
                             // After the ROM copies the launch direction to
@@ -736,6 +878,72 @@ impl System {
                             cpu.set_r(1, timing.vertical_delta(velocity) as u8);
                             cpu.pc = cpu.pc.wrapping_add(1);
                         }
+                        // `7EDA: mov $E4, #$24` / `7EF3: clr $E9; clr $E4`.
+                        SonicPhysicsHook::DeathStart(rising) => {
+                            let (speed, position) =
+                                if rising { (0x24, bus.ram[0xE9]) } else { (0, 0) };
+                            bus.ram[0xE4] = speed;
+                            bus.ram[0xE9] = position;
+                            let after_rise = (!rising
+                                && death.active
+                                && death.rising
+                                && death.exit_pending)
+                                .then(|| {
+                                    (
+                                        death.progress + cycles.saturating_sub(death.last_cycle),
+                                        death.position,
+                                    )
+                                });
+                            *death = SonicDeath::start(rising, speed, position, cycles, death_period);
+                            // The game shows the apex for a whole step before
+                            // the first fall step.
+                            if let Some((progress, apex)) = after_rise {
+                                death.progress = progress;
+                                death.display_from = Some(apex);
+                            }
+                            cpu.pc = if rising { 0x7EDD } else { 0x7EF7 };
+                        }
+                        // `7EDD`/`7EF7`: one step and its carry test.
+                        SonicPhysicsHook::DeathStep(rising) => {
+                            if !death.active || death.rising != rising {
+                                *death = SonicDeath::start(
+                                    rising,
+                                    bus.ram[0xE4],
+                                    bus.ram[0xE9],
+                                    cycles,
+                                    death_period,
+                                );
+                            }
+                            match death.advance(cycles, death_period) {
+                                Ok(position) => {
+                                    bus.ram[0xE4] = death.speed;
+                                    bus.ram[0xE9] = position;
+                                    cpu.pc = if rising { 0x7EE5 } else { 0x7EFF };
+                                }
+                                Err((speed, position)) => {
+                                    bus.ram[0xE4] = speed;
+                                    bus.ram[0xE9] = position;
+                                    death.active = rising;
+                                    cpu.pc = if rising { 0x7EF3 } else { 0x7F0D };
+                                }
+                            }
+                        }
+                        // `7EEE`/`7F08`: loop while the phase is not over.
+                        SonicPhysicsHook::DeathCheck(rising) => {
+                            let done = if death.active && death.rising == rising {
+                                death.exit_pending
+                            } else if rising {
+                                bus.ram[0xE9] <= 0x14
+                            } else {
+                                bus.ram[0xE9] >= 0xBA
+                            };
+                            if done {
+                                death.active = rising;
+                                cpu.pc = if rising { 0x7EF3 } else { 0x7F0D };
+                            } else {
+                                cpu.pc = if rising { 0x7EDD } else { 0x7EF7 };
+                            }
+                        }
                     }
                 })
         } else {
@@ -750,11 +958,20 @@ impl System {
         {
             self.last_paced_frame = Some(self.frame);
         }
-        if let Some((entry_sp, start_frame)) = self.sonic_draw_only {
-            if self.cpu.irq_depth == 0 && self.cpu.sp > entry_sp {
-                self.sonic_draw_only = None;
-                self.bus.undo_writes();
-            } else if self.frame > start_frame + 2 {
+        if let Some(dispatch) = &self.sonic_dispatch {
+            if self.cpu.irq_depth == 0 && self.cpu.sp > dispatch.entry_sp {
+                let dispatch = self.sonic_dispatch.take().expect("dispatch in progress");
+                if dispatch.draw_only {
+                    self.bus.undo_writes();
+                } else {
+                    let motion = &mut self.sonic_enemy_motion;
+                    motion.drawn = dispatch.objects;
+                    motion.period = motion
+                        .tick_cycle
+                        .map(|last| dispatch.start_cycle.saturating_sub(last));
+                    motion.tick_cycle = Some(dispatch.start_cycle);
+                }
+            } else if self.frame > dispatch.start_frame + 2 {
                 // Never returned (scene change or stack reset): keep its effects.
                 self.cancel_sonic_draw_only();
             }
@@ -774,6 +991,9 @@ impl System {
             }
         }
         if info.halted {
+            if self.sonic_dispatch.is_some() && self.bus.ram[regs::DMC as usize] & 0x80 != 0 {
+                self.track_sonic_enemy_blit();
+            }
             self.bus.handle_dma();
         }
         let mut cycles = self.machine_cycles(&info);
@@ -811,8 +1031,18 @@ impl System {
     }
 
     fn should_wait_for_sonic_flip(&self, pc: u16) -> bool {
-        let Some(RuntimeEffect::SonicJamPhysics { vblanks_per_loop }) = self.runtime_effect else {
-            return false;
+        let vblanks_per_loop = match self.runtime_effect {
+            Some(RuntimeEffect::SonicJamPhysics { vblanks_per_loop }) => vblanks_per_loop,
+            // The rest of the death sequence (`23:7EBD`, `$DF` 0D) has its own
+            // flip loops outside the substepped movement; at the high-refresh
+            // CPU speed they would play several times too fast. The arc
+            // itself is substepped (see [`SonicDeath`]) and renders freely.
+            Some(RuntimeEffect::SonicJamHighRefresh)
+                if self.bus.ram[0xDF] == 0x0D && !self.sonic_death.active =>
+            {
+                crate::sonic_physics::NATIVE_STEP_FRAMES as u8
+            }
+            _ => return false,
         };
         if pc != 0x55BD || !self.sonic_bank_mapped(pc, 0x20) {
             return false;
@@ -826,28 +1056,90 @@ impl System {
     /// renders it still runs, so enemies stay on screen, but its RAM writes
     /// are undone when it returns: AI, collisions and animation advance only
     /// on native ticks, exactly as if the call had been skipped.
-    fn begin_sonic_draw_only(&mut self, pc: u16) {
-        if self.sonic_draw_only.is_none()
+    ///
+    /// Enemies still only move in whole steps on native ticks, and the
+    /// dispatcher draws each one before moving it: a native tick shows the
+    /// old position and extra renders the new one. Native runs record each
+    /// drawn object's world position (`$F4`/`$F6` while it blits); extra
+    /// renders slide its sprites from there to the new position over the
+    /// tick, ending exactly where the next native tick draws it. This is
+    /// presentation only: game state is untouched.
+    fn begin_sonic_dispatch(&mut self, pc: u16) {
+        if self.sonic_dispatch.is_none()
             && self.runtime_effect == Some(RuntimeEffect::SonicJamHighRefresh)
-            && !self.sonic_timing.native_tick
             && !self.cpu.halted
             && pc == 0x602E
             && self.sonic_bank_mapped(pc, 0x26)
         {
-            self.sonic_draw_only = Some((self.cpu.sp, self.frame));
-            self.bus.undo_log = Some(Vec::new());
+            let draw_only = !self.sonic_timing.native_tick;
+            self.sonic_dispatch = Some(SonicDispatch {
+                entry_sp: self.cpu.sp,
+                start_frame: self.frame,
+                start_cycle: self.cycles,
+                draw_only,
+                objects: Vec::new(),
+            });
+            if draw_only {
+                self.bus.undo_log = Some(Vec::new());
+            }
+        }
+    }
+
+    /// A dispatcher blit is about to run: note whose it is and, on an extra
+    /// render, draw it part of the way back to where the last tick drew it.
+    fn track_sonic_enemy_blit(&mut self) {
+        let ram = &self.bus.ram;
+        let position = (
+            u16::from_be_bytes([ram[0xF4], ram[0xF5]]),
+            u16::from_be_bytes([ram[0xF6], ram[0xF7]]),
+        );
+        let Some(dispatch) = &mut self.sonic_dispatch else {
+            return;
+        };
+        if dispatch.objects.last() != Some(&position) {
+            dispatch.objects.push(position);
+        }
+        if !dispatch.draw_only {
+            return;
+        }
+        let index = dispatch.objects.len() - 1;
+        let motion = &self.sonic_enemy_motion;
+        let (Some(&drawn), Some(tick_cycle), Some(period)) =
+            (motion.drawn.get(index), motion.tick_cycle, motion.period)
+        else {
+            return;
+        };
+        if period == 0 || period > vblank_cycle(10) - vblank_cycle(0) {
+            return;
+        }
+        // Offset from the new position back to the one drawn on the tick.
+        let back_x = i32::from(drawn.0.wrapping_sub(position.0) as i16);
+        let back_y = i32::from(drawn.1.wrapping_sub(position.1) as i16);
+        if back_x.abs() > MAX_ENEMY_STEP || back_y.abs() > MAX_ENEMY_STEP {
+            return;
+        }
+        let remaining =
+            1.0 - self.cycles.saturating_sub(tick_cycle).min(period) as f64 / period as f64;
+        let shift = |back: i32| (f64::from(back) * remaining).round() as i32;
+        // Blit X runs down the screen (world Y), blit Y across it (world X).
+        let (shift_x, shift_y) = (shift(back_y), shift(back_x));
+        if (shift_x, shift_y) != (0, 0) {
+            self.bus.dma_shift = Some((shift_x, shift_y));
         }
     }
 
     /// Whether a high-refresh extra render is inside the object dispatcher,
     /// whose RAM writes will be undone on return. Diagnostic only.
     pub fn sonic_draw_only_active(&self) -> bool {
-        self.sonic_draw_only.is_some()
+        self.sonic_dispatch.as_ref().is_some_and(|d| d.draw_only)
     }
 
     pub(crate) fn cancel_sonic_draw_only(&mut self) {
-        self.sonic_draw_only = None;
+        self.sonic_dispatch = None;
+        self.sonic_enemy_motion = SonicEnemyMotion::default();
+        self.sonic_death = SonicDeath::default();
         self.bus.undo_log = None;
+        self.bus.dma_shift = None;
     }
 
     fn sonic_physics_hook(&self, pc: u16) -> Option<SonicPhysicsHook> {
@@ -890,8 +1182,12 @@ impl System {
                 return Some(SonicPhysicsHook::SkipAnimation);
             }
             // Original arcs (springs/knockback) keep the ROM's forces, but
-            // apply them at native cadence rather than once per render.
+            // apply them at native cadence rather than once per render. The
+            // jump launch (`$DF` 07) is not one: `23:616B` sets airborne before
+            // our `68A0` hook takes the arc, and skipping that path lets the
+            // floor snap (`23:7290`) cancel the jump into the ROM's own arc.
             if self.bus.ram[0xEC] & 0x08 != 0
+                && self.bus.ram[0xDF] != 0x07
                 && !crate::sonic_physics::owns_vertical(&self.sonic_physics, &self.bus.ram)
                 && matches!(pc, 0x676A | 0x6980)
                 && self.sonic_bank_mapped(pc, 0x29)
@@ -903,6 +1199,12 @@ impl System {
             && self.sonic_bank_mapped(pc, 0x23)
         {
             match pc {
+                0x7EDA => return Some(SonicPhysicsHook::DeathStart(true)),
+                0x7EF3 => return Some(SonicPhysicsHook::DeathStart(false)),
+                0x7EDD => return Some(SonicPhysicsHook::DeathStep(true)),
+                0x7EF7 => return Some(SonicPhysicsHook::DeathStep(false)),
+                0x7EEE => return Some(SonicPhysicsHook::DeathCheck(true)),
+                0x7F08 => return Some(SonicPhysicsHook::DeathCheck(false)),
                 0x6053 => return Some(SonicPhysicsHook::BeginNativeLoop),
                 0x60C8 => return Some(SonicPhysicsHook::BeginSubstep),
                 0x6028 => {
@@ -956,6 +1258,14 @@ impl System {
                 Some(SonicPhysicsHook::Ground)
             }
             0x6831 if self.sonic_ground_mode() => Some(SonicPhysicsHook::PreserveGroundVelocity),
+            // The game's own spin dash release (`$DF` 09, table speed with
+            // bit 5 set) under high refresh: launch a little faster.
+            0x6831
+                if self.runtime_effect == Some(RuntimeEffect::SonicJamHighRefresh)
+                    && self.bus.ram[0xDF] == 0x09 =>
+            {
+                Some(SonicPhysicsHook::BoostSpinDashLaunch)
+            }
             // Tree loop path (`$EC` bit 0, `$023C` = 1), reached from `6737`
             // with a direction held; released, the game coasts without friction.
             0x6740

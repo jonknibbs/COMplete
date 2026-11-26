@@ -713,7 +713,8 @@ mod tests {
     }
 
     /// The object dispatcher (`26:602E`) draws enemies as well as moving
-    /// them. Extra renders must still draw them, or they flicker.
+    /// them. Extra renders must still draw them, or they flicker, and must
+    /// place moving enemies between native steps, or they judder.
     #[test]
     fn high_refresh_draws_enemies_on_extra_renders() {
         let Some((bios, original)) = sonic_rom_fixture() else {
@@ -727,6 +728,7 @@ mod tests {
             .unwrap()
             .save_state();
         let mut drawing_calls = Vec::new();
+        let mut world_positions = Vec::new();
         for (cart, speed) in [(&reference, 200), (&fast, 800)] {
             let mut system = System::new(bios.clone());
             system.set_dma_timing(true);
@@ -737,6 +739,7 @@ mod tests {
             let start = system.frame;
             let mut dispatcher: Option<(u16, usize)> = None;
             let mut calls = 0;
+            let mut positions = std::collections::HashSet::new();
             // Run right, hopping, into the first enemy (on screen ~1.5-3 s in).
             while system.frame < start + 200 {
                 let rel = system.frame - start;
@@ -755,7 +758,19 @@ mod tests {
                 assert!(system.step().unknown_opcode.is_none());
                 let after = system.bus.graphics_trace().unwrap().current().blits.len();
                 if let Some((sp, blits)) = &mut dispatcher {
-                    *blits += if system.frame == frame { after - before } else { after };
+                    let first = if system.frame == frame { before } else { 0 };
+                    *blits += after - first;
+                    // Sprite position in world space (blit Y is screen X).
+                    let ram = &system.bus.ram;
+                    let camera_x = i32::from(u16::from_be_bytes([ram[0xF8], ram[0xF9]]));
+                    let camera_y = i32::from(u16::from_be_bytes([ram[0xFA], ram[0xFB]]));
+                    for blit in &system.bus.graphics_trace().unwrap().current().blits[first..after]
+                    {
+                        positions.insert((
+                            i32::from(blit.destination_y) + camera_x,
+                            i32::from(blit.destination_x) + camera_y,
+                        ));
+                    }
                     if system.cpu.sp > *sp {
                         calls += usize::from(*blits > 0);
                         dispatcher = None;
@@ -763,13 +778,189 @@ mod tests {
                 }
             }
             drawing_calls.push(calls);
+            world_positions.push(positions.len());
         }
-        println!("dispatcher passes that drew: {drawing_calls:?}");
+        println!(
+            "dispatcher passes that drew: {drawing_calls:?}, distinct enemy world positions: {world_positions:?}"
+        );
         assert!(drawing_calls[0] > 0, "no enemy reached");
         assert!(
             drawing_calls[1] >= drawing_calls[0] * 3,
             "enemies are not drawn on extra renders: {drawing_calls:?}"
         );
+        assert!(
+            world_positions[1] >= world_positions[0] * 2,
+            "enemies only move on native ticks: {world_positions:?}"
+        );
+    }
+
+    /// The game's own spin dash (Down+A, `$DF` 09) launches a little faster
+    /// under high refresh, and the death arc (`$DF` 0D, its own step/flip
+    /// loop) keeps the native pace and length but moves on every vblank.
+    #[test]
+    fn high_refresh_spin_dash_boost_and_death_pace() {
+        let Some((bios, original)) = sonic_rom_fixture() else {
+            return;
+        };
+        let physics = gc_core::patches::find("sonic-jam/physics").unwrap();
+        let refresh = gc_core::patches::find("sonic-jam/high-refresh-movement").unwrap();
+        let reference = original.clone().with_patches(&[physics]).unwrap();
+        let fast = original.clone().with_patches(&[physics, refresh]).unwrap();
+        for dma in [false, true] {
+            let snapshot = boot(bios.clone(), original.clone(), scene_options(dma))
+                .unwrap()
+                .save_state();
+            let mut launches = Vec::new();
+            let mut death_steps = Vec::new();
+            let mut death_moves = Vec::new();
+            let mut death_lengths = Vec::new();
+            for (cart, speed) in [(&reference, 200), (&fast, 800)] {
+                let run = |script: &dyn Fn(u64) -> u16, vblanks: u64| {
+                    let mut system = System::new(bios.clone());
+                    system.set_dma_timing(dma);
+                    system.insert_cart(0, cart.clone());
+                    system.load_state(&snapshot).unwrap();
+                    system.set_overclock(speed);
+                    let mut samples = Vec::new();
+                    for vblank in 0..vblanks {
+                        system.bus.input.buttons = script(vblank);
+                        assert_eq!(system.run_frame(), StopReason::Done);
+                        let ram = &system.bus.ram;
+                        samples.push((ram[0xDF], ram[0xE1], ram[0xE4], ram[0xE9]));
+                    }
+                    samples
+                };
+                // Crouch, charge with A, release.
+                let spin = run(
+                    &|v| match v {
+                        0..10 => button::DOWN,
+                        10..13 => button::DOWN | button::A,
+                        13..30 => button::DOWN,
+                        _ => 0,
+                    },
+                    40,
+                );
+                launches.push(
+                    spin.iter()
+                        .find(|(df, ..)| *df == 0x09)
+                        .map(|&(_, e1, ..)| e1 & 0x1F)
+                        .expect("spin dash did not launch"),
+                );
+                // Run into the first enemy without rings. Only the timed-DMA
+                // opening meets it in a way that kills Sonic.
+                if !dma {
+                    continue;
+                }
+                let death = run(&|_| button::RIGHT, 200);
+                let start = death
+                    .iter()
+                    .position(|(df, ..)| *df == 0x0D)
+                    .expect("Sonic did not die");
+                let window = &death[start..(start + 50).min(death.len())];
+                death_steps.push(window.windows(2).filter(|w| w[0].2 != w[1].2).count());
+                death_moves.push(window.windows(2).filter(|w| w[0].3 != w[1].3).count());
+                // The fall ends at `$E9` >= 0xBA.
+                death_lengths.push(
+                    window
+                        .iter()
+                        .position(|sample| sample.2 != 0 && sample.3 >= 0xBA)
+                        .expect("death arc did not finish"),
+                );
+            }
+            println!(
+                "timed DMA={dma}: spin launch speed {launches:?}, death arc steps {death_steps:?}, moves {death_moves:?}, length {death_lengths:?} vblanks"
+            );
+            assert_eq!(launches[0], 20);
+            assert_eq!(launches[1], 24);
+            if dma {
+                assert!(
+                    death_steps[0] > 0 && death_steps[1] <= death_steps[0] + 1,
+                    "death sequence runs fast: {death_steps:?}"
+                );
+                assert!(
+                    death_lengths[1].abs_diff(death_lengths[0]) <= 2,
+                    "death arc length changed: {death_lengths:?}"
+                );
+                assert!(
+                    death_moves[1] >= death_moves[0] * 3,
+                    "death arc is not smooth: {death_moves:?}"
+                );
+            }
+        }
+    }
+
+    /// A jump pressed on an extra render (between native ticks) must still
+    /// be taken over by the movement model; otherwise the floor snap cancels
+    /// it, the ROM's own arc runs, and a slow run loses its speed.
+    #[test]
+    fn high_refresh_slow_jump_keeps_momentum_at_any_phase() {
+        let Some((bios, original)) = sonic_rom_fixture() else {
+            return;
+        };
+        let physics = gc_core::patches::find("sonic-jam/physics").unwrap();
+        let refresh = gc_core::patches::find("sonic-jam/high-refresh-movement").unwrap();
+        let reference = original.clone().with_patches(&[physics]).unwrap();
+        let fast = original.clone().with_patches(&[physics, refresh]).unwrap();
+        for dma in [false, true] {
+            let snapshot = boot(bios.clone(), original.clone(), scene_options(dma))
+                .unwrap()
+                .save_state();
+            // Six consecutive press times cover every phase of the five-vblank
+            // native tick.
+            for jump_at in 12..18u64 {
+                let mut results = Vec::new();
+                for (cart, speed) in [(&reference, 200), (&fast, 800)] {
+                    let mut system = System::new(bios.clone());
+                    system.set_dma_timing(dma);
+                    system.insert_cart(0, cart.clone());
+                    system.load_state(&snapshot).unwrap();
+                    system.set_overclock(speed);
+                    let mut airborne = false;
+                    let mut slowest_in_air = i32::MAX;
+                    let mut landed_at = None;
+                    let mut after_landing = None;
+                    for vblank in 0..150u64 {
+                        // Stand still, walk briefly so Sonic is slow, jump,
+                        // and keep holding Right.
+                        system.bus.input.buttons = if vblank < 4 {
+                            0
+                        } else if (jump_at..jump_at + 10).contains(&vblank) {
+                            button::RIGHT | button::A
+                        } else {
+                            button::RIGHT
+                        };
+                        assert_eq!(system.run_frame(), StopReason::Done);
+                        let ram = &system.bus.ram;
+                        let speed = i32::from(ram[0xE1] & 0x1F);
+                        if ram[0xEC] & 0x08 != 0 {
+                            airborne = true;
+                            if ram[0xDF] == 0x08 {
+                                slowest_in_air = slowest_in_air.min(speed);
+                            }
+                        } else if airborne {
+                            let landed = *landed_at.get_or_insert(vblank);
+                            if vblank == landed + 10 {
+                                after_landing = Some(speed);
+                                break;
+                            }
+                        }
+                    }
+                    results.push((slowest_in_air, after_landing.expect("jump did not land")));
+                }
+                println!(
+                    "timed DMA={dma}, jump at {jump_at}: (slowest in air, speed after landing) {results:?}"
+                );
+                let ((_, reference_after), (fast_slowest, fast_after)) = (results[0], results[1]);
+                assert!(
+                    fast_slowest > 0,
+                    "air speed dropped to 0 (timed DMA={dma}, jump at {jump_at}): {results:?}"
+                );
+                assert!(
+                    fast_after + 1 >= reference_after,
+                    "slow jump lost momentum (timed DMA={dma}, jump at {jump_at}): {results:?}"
+                );
+            }
+        }
     }
 
     /// Landing with the d-pad released must not apply the ROM's per-loop

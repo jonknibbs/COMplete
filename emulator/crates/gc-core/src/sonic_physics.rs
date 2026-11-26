@@ -250,6 +250,16 @@ pub(crate) fn loop_speed_reached(ram: &[u8; RAM_SIZE]) -> bool {
     speed * GAME_MAX > GAME_THRESHOLD * MAX_SPEED
 }
 
+/// Extra launch speed for the game's own spin dash under high refresh, in
+/// percent (its table launches at 20 of the 31 speed units).
+const SPIN_DASH_LAUNCH_BOOST: u32 = 120;
+
+/// Raises the speed bits (0-4) of a `$E1` launch value, keeping its flags.
+pub(crate) fn boost_spin_dash_launch(value: u8) -> u8 {
+    let speed = u32::from(value & 0x1F) * SPIN_DASH_LAUNCH_BOOST / 100;
+    (value & 0xE0) | speed.min(0x1F) as u8
+}
+
 pub(crate) fn start_jump(state: &mut State, ram: &mut [u8; RAM_SIZE]) {
     sync_horizontal(state, ram);
     state.vertical_velocity = -JUMP_SPEED;
@@ -617,6 +627,14 @@ mod tests {
         assert_eq!(ram[E5], 0x01);
         ram[EA] = 0;
         assert!(!slope_slide_hinders(&ram));
+    }
+
+    #[test]
+    fn spin_dash_launch_boost_keeps_flags_and_caps_speed() {
+        assert_eq!(boost_spin_dash_launch(0x34), 0x38);
+        assert_eq!(boost_spin_dash_launch(0xB4), 0xB8);
+        assert_eq!(boost_spin_dash_launch(0x3E), 0x3F);
+        assert_eq!(boost_spin_dash_launch(0x20), 0x20);
     }
 
     #[test]

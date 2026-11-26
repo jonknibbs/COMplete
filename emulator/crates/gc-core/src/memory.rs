@@ -173,6 +173,9 @@ pub struct GameComBus {
     /// `undo_paused` (interrupt handlers).
     pub(crate) undo_log: Option<Vec<(u16, u8)>>,
     pub(crate) undo_paused: bool,
+    /// One-shot destination offset `(x, y)` in pixels for the next VRAM
+    /// blit, clipped to the page; set by [`crate::System`] for presentation.
+    pub(crate) dma_shift: Option<(i32, i32)>,
 }
 
 impl GameComBus {
@@ -206,6 +209,7 @@ impl GameComBus {
             irq_latch: true,
             undo_log: None,
             undo_paused: false,
+            dma_shift: None,
         }
     }
 
@@ -494,6 +498,52 @@ impl GameComBus {
             _ => {}
         }
 
+        // Presentation offset (high-refresh enemy motion): move the
+        // destination and clip what leaves the page by trimming the source.
+        let mut skip = false;
+        let (block_width, block_height, source_x, source_y, dest_x, dest_y) =
+            match self.dma_shift.take() {
+                Some((shift_x, shift_y)) if matches!(dst, Mem::Vram(_)) => {
+                    let (limit_x, limit_y) = (dest_width * 4, dest_mask / dest_width);
+                    let (mut x, mut y) = (dest_x as i32 + shift_x, dest_y + shift_y);
+                    let (mut w, mut h) = (block_width as i32 + 1, block_height as i32 + 1);
+                    let (mut sx, mut sy) = (source_x as i32, source_y);
+                    if x < 0 {
+                        w += x;
+                        sx -= x * adjust_x;
+                        x = 0;
+                    }
+                    if y < 0 {
+                        h += y;
+                        sy += if decrement_y { y } else { -y };
+                        y = 0;
+                    }
+                    w = w.min(limit_x - x);
+                    h = h.min(limit_y - y);
+                    skip = w <= 0 || h <= 0 || !(0..256).contains(&sx) || !(0..256).contains(&sy);
+                    if skip {
+                        (
+                            block_width,
+                            block_height,
+                            source_x,
+                            source_y,
+                            dest_x,
+                            dest_y,
+                        )
+                    } else {
+                        (w as u16 - 1, h as u16 - 1, sx as u8, sy, x as u8, y)
+                    }
+                }
+                _ => (
+                    block_width,
+                    block_height,
+                    source_x,
+                    source_y,
+                    dest_x,
+                    dest_y,
+                ),
+            };
+
         let read = |bus: &Self, m: Mem, a: usize| -> u8 {
             match m {
                 Mem::Vram(base) => bus.vram.get(base + a).copied().unwrap_or(0),
@@ -549,7 +599,7 @@ impl GameComBus {
             None
         };
 
-        for row in 0..=block_height {
+        for row in 0..if skip { 0 } else { block_height + 1 } {
             for column in 0..=block_width {
                 // MAME uses u16 addresses masked to the bank size.
                 let src_addr = (source_current as u16 as i32 & source_mask) as usize;

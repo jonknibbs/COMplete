@@ -151,7 +151,25 @@ and airborne states, allowing genuine intermediate positions without interpolati
 For ROM-owned arcs (springs/knockback), `29:676A` and `29:6980` retain the original
 forces but run only on native ticks. This avoids consuming the spring impulse
 at the accelerated render rate, without applying the physics jump-release cap
-to a spring. The native tick is latched at `23:6053` for the whole loop, so crossing
+to a spring. The jump launch (`$DF` 07) is excluded from that gate: `23:616B` marks
+Sonic airborne before the `29:68A0` jump hook takes the arc, so skipping the path on
+an extra render let the floor snap (`23:7260`-`7292`) cancel the jump into the ROM's
+own arc, whose air code zeroed a slow run's speed.
+
+The game's own spin dash (Down+A, released as `$DF` 09, then rolling in `$DF`
+0A) is not part of the shared movement model: its launch speed comes from the
+motion table store at `29:6831`. Under high refresh that store is boosted by
+20% (speed 20 to 24, flags kept), so the dash travels about a fifth further.
+The death sequence (`23:7EBD`, `$DF` 0D) is a self-contained step/draw/flip
+loop through `20:55BD`. Its arc rises with `$E4 -= 6; $E9 -= $E4` until `$E9` <=
+0x14, then falls from 0 with `$E4 += 0x0A; $E9 += $E4` until `$E9` >= 0xBA. Under
+high refresh the step, carry test, and loop checks (`7EDA`/`7EDD`/`7EEE` and
+`7EF3`/`7EF7`/`7F08`) are hooked: whole steps happen every five vblanks of
+machine time with the game's exact values, and renders in between draw `$E9`
+part of the way to the next step. The fall's first step slides from the
+rise's apex, since the game restarts `$E9` at 0, and the apex keeps its full
+step, so the arc has the original length. The rest of the sequence keeps the
+physics patch's five-vblank flip pacing, so it does not run several times faster. The native tick is latched at `23:6053` for the whole loop, so crossing
 a vblank during rendering does not change which logic is due.
 
 The object dispatcher (`26:602E`) both advances and draws enemies: its
@@ -161,7 +179,22 @@ outside interrupt handlers (on-chip `0x80`-`0x3FF` and extended RAM) is undone
 when it returns. Enemy AI, collisions, and animation therefore advance only on
 native ticks, as if the call had been skipped, while its VRAM output remains.
 An earlier version skipped the call outright, which made enemies flicker
-because they were drawn on only one render in five or more. Extra renders skip the
+because they were drawn on only one render in five or more.
+
+Enemies still move in whole native steps (for example 4 or 8 px), and the
+dispatcher draws each object before moving it, so a native tick shows the old
+position and later renders the new one. To make that motion continuous, each
+native run records the world position (`$F4`/`$F6`, the current object's X/Y
+while it blits) of every object it draws, in drawing order. On extra renders
+the emulator offsets that object's DMA destinations from the new position back
+towards the recorded one, by the fraction of the native period still to go,
+clipping at the page edges. Blit Y is world X minus camera `$F8`; blit X is
+world Y minus camera `$FA`. The slide ends exactly where the next native tick
+draws the object, so the shown position matches the unpatched game at each
+tick. Steps over 16 px (spawns, respawns, or objects whose drawing order
+changed) are drawn unshifted. This is presentation only: no game RAM changes.
+
+Extra renders skip the
 animation updates for ring rotation (`24:6506`), spring/scenery phase (`24:6B48`),
 pickup sparkles (`24:66C6`), shared phases (`23:6602`, `23:661C`), and power-up/
 damage timers (`29:6E93`, `23:7FA4`). Mixed draw/update paths skip only the clock
