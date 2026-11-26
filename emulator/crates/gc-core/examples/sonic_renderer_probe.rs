@@ -676,9 +676,14 @@ mod tests {
                 let mut flips = 0;
                 let mut page = system.bus.ram[0x94];
                 while system.frame < until {
+                    // Draw-only dispatcher runs write enemy state and
+                    // then undo it; count only writes that persist.
+                    let draw_only = system.sonic_draw_only_active();
                     let info = system.step();
                     assert!(info.unknown_opcode.is_none());
-                    if let Some(hit) = system.bus.watch_hit.take() {
+                    if let Some(hit) = system.bus.watch_hit.take()
+                        && !draw_only
+                    {
                         let index = clocks.iter().position(|&a| a == hit.addr).unwrap();
                         writes[index] += 1;
                     }
@@ -703,6 +708,120 @@ mod tests {
             assert!(
                 runs[1].1 > runs[0].1 * 2,
                 "rendering was paced instead of logic"
+            );
+        }
+    }
+
+    /// The object dispatcher (`26:602E`) draws enemies as well as moving
+    /// them. Extra renders must still draw them, or they flicker.
+    #[test]
+    fn high_refresh_draws_enemies_on_extra_renders() {
+        let Some((bios, original)) = sonic_rom_fixture() else {
+            return;
+        };
+        let physics = gc_core::patches::find("sonic-jam/physics").unwrap();
+        let refresh = gc_core::patches::find("sonic-jam/high-refresh-movement").unwrap();
+        let reference = original.clone().with_patches(&[physics]).unwrap();
+        let fast = original.clone().with_patches(&[physics, refresh]).unwrap();
+        let snapshot = boot(bios.clone(), original.clone(), scene_options(true))
+            .unwrap()
+            .save_state();
+        let mut drawing_calls = Vec::new();
+        for (cart, speed) in [(&reference, 200), (&fast, 800)] {
+            let mut system = System::new(bios.clone());
+            system.set_dma_timing(true);
+            system.insert_cart(0, cart.clone());
+            system.load_state(&snapshot).unwrap();
+            system.set_overclock(speed);
+            system.set_graphics_tracing(true);
+            let start = system.frame;
+            let mut dispatcher: Option<(u16, usize)> = None;
+            let mut calls = 0;
+            // Run right, hopping, into the first enemy (on screen ~1.5-3 s in).
+            while system.frame < start + 200 {
+                let rel = system.frame - start;
+                system.bus.input.buttons =
+                    button::RIGHT | if rel % 120 < 10 { button::A } else { 0 };
+                let pc = system.cpu.pc;
+                if dispatcher.is_none()
+                    && !system.cpu.halted
+                    && pc == 0x602E
+                    && mapped(&system, pc, 0x26)
+                {
+                    dispatcher = Some((system.cpu.sp, 0));
+                }
+                let frame = system.frame;
+                let before = system.bus.graphics_trace().unwrap().current().blits.len();
+                assert!(system.step().unknown_opcode.is_none());
+                let after = system.bus.graphics_trace().unwrap().current().blits.len();
+                if let Some((sp, blits)) = &mut dispatcher {
+                    *blits += if system.frame == frame { after - before } else { after };
+                    if system.cpu.sp > *sp {
+                        calls += usize::from(*blits > 0);
+                        dispatcher = None;
+                    }
+                }
+            }
+            drawing_calls.push(calls);
+        }
+        println!("dispatcher passes that drew: {drawing_calls:?}");
+        assert!(drawing_calls[0] > 0, "no enemy reached");
+        assert!(
+            drawing_calls[1] >= drawing_calls[0] * 3,
+            "enemies are not drawn on extra renders: {drawing_calls:?}"
+        );
+    }
+
+    /// Landing with the d-pad released must not apply the ROM's per-loop
+    /// friction once per render.
+    #[test]
+    fn high_refresh_landing_keeps_released_momentum() {
+        let Some((bios, original)) = sonic_rom_fixture() else {
+            return;
+        };
+        let physics = gc_core::patches::find("sonic-jam/physics").unwrap();
+        let refresh = gc_core::patches::find("sonic-jam/high-refresh-movement").unwrap();
+        let reference = original.clone().with_patches(&[physics]).unwrap();
+        let fast = original.clone().with_patches(&[physics, refresh]).unwrap();
+        for dma in [false, true] {
+            let snapshot = boot(bios.clone(), original.clone(), scene_options(dma))
+                .unwrap()
+                .save_state();
+            let mut losses = Vec::new();
+            for (cart, speed) in [(&reference, 200), (&fast, 800)] {
+                let mut system = System::new(bios.clone());
+                system.set_dma_timing(dma);
+                system.insert_cart(0, cart.clone());
+                system.load_state(&snapshot).unwrap();
+                system.set_overclock(speed);
+                let mut airborne_speed = None;
+                let mut landed_at = None;
+                let mut loss = None;
+                for vblank in 0..200u64 {
+                    system.bus.input.buttons = match vblank {
+                        0..60 => button::RIGHT,
+                        60..70 => button::RIGHT | button::A,
+                        _ => 0,
+                    };
+                    assert_eq!(system.run_frame(), StopReason::Done);
+                    let ram = &system.bus.ram;
+                    let speed = i32::from(ram[0xE1] & 0x1F);
+                    if ram[0xEC] & 0x08 != 0 {
+                        airborne_speed = Some(speed);
+                    } else if let Some(before) = airborne_speed {
+                        let landed = *landed_at.get_or_insert(vblank);
+                        if vblank == landed + 10 {
+                            loss = Some(before - speed);
+                            break;
+                        }
+                    }
+                }
+                losses.push(loss.expect("jump did not land"));
+            }
+            println!("timed DMA={dma}: speed lost 10 vblanks after landing {losses:?}");
+            assert!(
+                losses[1] <= losses[0] + 1,
+                "landing bled momentum (timed DMA={dma}): {losses:?}"
             );
         }
     }

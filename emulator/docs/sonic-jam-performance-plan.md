@@ -154,12 +154,24 @@ at the accelerated render rate, without applying the physics jump-release cap
 to a spring. The native tick is latched at `23:6053` for the whole loop, so crossing
 a vblank during rendering does not change which logic is due.
 
-Extra renders skip the logic-only object dispatcher (`26:602E`) and the
+The object dispatcher (`26:602E`) both advances and draws enemies: its
+per-object handlers (`6A70`, `749E`) issue the sprite blits. Extra renders
+still run it, so enemies are drawn every render, but every RAM write it makes
+outside interrupt handlers (on-chip `0x80`-`0x3FF` and extended RAM) is undone
+when it returns. Enemy AI, collisions, and animation therefore advance only on
+native ticks, as if the call had been skipped, while its VRAM output remains.
+An earlier version skipped the call outright, which made enemies flicker
+because they were drawn on only one render in five or more. Extra renders skip the
 animation updates for ring rotation (`24:6506`), spring/scenery phase (`24:6B48`),
 pickup sparkles (`24:66C6`), shared phases (`23:6602`, `23:661C`), and power-up/
 damage timers (`29:6E93`, `23:7FA4`). Mixed draw/update paths skip only the clock
 advance: scrolling scenery (`20:4DAA`), background phase (`25:679D`), and scattered
 ring lifetime (`24:6311`). Their drawing and collectible checks still run.
+The ROM's per-loop friction (`29:6850`, speed -1) and airborne
+decelerate-to-4 (`29:6860`) run only on native ticks where the shared movement
+model does not replace them, notably the `$DF` 20 landing state. Previously
+they ran once per render there, so landing with the d-pad released lost
+most of Sonic's speed.
 Gaps longer than ten vblanks contribute at most two physics steps to avoid
 a large displacement after stalls or scene transitions.
 

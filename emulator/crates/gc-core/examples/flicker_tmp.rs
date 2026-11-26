@@ -11,16 +11,20 @@ fn main() {
     let out = PathBuf::from(&args[5]);
     let dir = PathBuf::from(std::env::var("GC_ROM_DIR").unwrap());
     let bios = Bios::find_in_dir(&dir).unwrap();
-    let mut sonic = Cart::from_bytes(std::fs::read(dir.join("Sonic Jam (USA).tgc")).unwrap()).unwrap();
+    let mut sonic =
+        Cart::from_bytes(&std::fs::read(dir.join("Sonic Jam (USA).tgc")).unwrap()).unwrap();
     let ids: &[&str] = if patched {
         &["sonic-jam/physics", "sonic-jam/high-refresh-movement"]
     } else {
         &["sonic-jam/physics"]
     };
-    let patches: Vec<_> = ids.iter().map(|id| gc_core::patches::find(id).unwrap()).collect();
+    let patches: Vec<_> = ids
+        .iter()
+        .map(|id| gc_core::patches::find(id).unwrap())
+        .collect();
     sonic = sonic.with_patches(&patches).unwrap();
     let quiz = Cart::from_bytes(
-        std::fs::read(dir.join("Quiz Wiz - Cyber Trivia (1997) (71-524).tgc")).unwrap(),
+        &std::fs::read(dir.join("Quiz Wiz - Cyber Trivia (1997) (71-524).tgc")).unwrap(),
     )
     .unwrap();
     let mut system = System::new(bios);

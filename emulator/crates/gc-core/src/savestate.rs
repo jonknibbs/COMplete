@@ -447,6 +447,7 @@ impl System {
         self.display_hold = None;
         self.sonic_physics = snap.sonic_physics;
         self.sonic_timing = snap.sonic_timing;
+        self.cancel_sonic_draw_only();
         self.last_paced_frame = snap.last_paced_frame;
         self.launch = snap.launch;
         self.frame_owner = snap.frame_owner;

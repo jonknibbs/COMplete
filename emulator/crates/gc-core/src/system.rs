@@ -157,6 +157,10 @@ pub struct System {
     runtime_cart_slot: Option<usize>,
     pub(crate) sonic_physics: crate::sonic_physics::State,
     pub(crate) sonic_timing: crate::sonic_physics::Timing,
+    /// High-refresh extra render inside the object dispatcher: its entry
+    /// stack pointer and start frame. Its RAM writes are undone on return so
+    /// only its drawing remains (see [`Self::begin_sonic_draw_only`]).
+    sonic_draw_only: Option<(u16, u64)>,
     pub(crate) last_paced_frame: Option<u64>,
     /// CPU speed in percent of stock; a host setting, not machine state.
     overclock: u32,
@@ -207,6 +211,7 @@ impl System {
             runtime_cart_slot: None,
             sonic_physics: crate::sonic_physics::State::default(),
             sonic_timing: crate::sonic_physics::Timing::default(),
+            sonic_draw_only: None,
             last_paced_frame: None,
             overclock: OVERCLOCK_STOCK,
             overclock_setting: OVERCLOCK_STOCK,
@@ -427,6 +432,7 @@ impl System {
             self.runtime_cart_slot = runtime_patch.map(|(slot, _)| slot);
             self.sonic_physics = crate::sonic_physics::State::default();
             self.sonic_timing = crate::sonic_physics::Timing::default();
+            self.cancel_sonic_draw_only();
             self.last_paced_frame = None;
         }
         self.update_overclock();
@@ -475,6 +481,7 @@ impl System {
         self.overclock_remainder = 0;
         self.sonic_physics = crate::sonic_physics::State::default();
         self.sonic_timing = crate::sonic_physics::Timing::default();
+        self.cancel_sonic_draw_only();
         self.last_paced_frame = None;
         self.framebuffer.fill(4);
         self.display_hold = None;
@@ -490,6 +497,7 @@ impl System {
         self.display_hold = None;
         self.sonic_physics = crate::sonic_physics::State::default();
         self.sonic_timing = crate::sonic_physics::Timing::default();
+        self.cancel_sonic_draw_only();
         self.last_paced_frame = None;
         // The presented frame keeps its owner until the BIOS draws.
         self.launch = LaunchState::Bios;
@@ -564,6 +572,8 @@ impl System {
         {
             crate::sonic_physics::release_vertical(&mut self.sonic_physics);
         }
+        self.begin_sonic_draw_only(pc);
+        self.bus.undo_paused = self.cpu.irq_depth != 0;
         let runtime_hook = self.sonic_physics_hook(pc);
         let physics_timestep = self.sonic_physics_timestep();
         let pace_wait = self.should_wait_for_sonic_flip(pc);
@@ -740,6 +750,15 @@ impl System {
         {
             self.last_paced_frame = Some(self.frame);
         }
+        if let Some((entry_sp, start_frame)) = self.sonic_draw_only {
+            if self.cpu.irq_depth == 0 && self.cpu.sp > entry_sp {
+                self.sonic_draw_only = None;
+                self.bus.undo_writes();
+            } else if self.frame > start_frame + 2 {
+                // Never returned (scene change or stack reset): keep its effects.
+                self.cancel_sonic_draw_only();
+            }
+        }
         if let Some((pc, sp)) = launch_from {
             self.track_cart_launch(pc, sp, &info);
         }
@@ -802,6 +821,35 @@ impl System {
             .is_some_and(|last| self.frame.saturating_sub(last) < u64::from(vblanks_per_loop))
     }
 
+    /// The object dispatcher (`26:602E`) both advances enemies and draws
+    /// them (per-object handlers `6A70`/`749E` blit). On high-refresh extra
+    /// renders it still runs, so enemies stay on screen, but its RAM writes
+    /// are undone when it returns: AI, collisions and animation advance only
+    /// on native ticks, exactly as if the call had been skipped.
+    fn begin_sonic_draw_only(&mut self, pc: u16) {
+        if self.sonic_draw_only.is_none()
+            && self.runtime_effect == Some(RuntimeEffect::SonicJamHighRefresh)
+            && !self.sonic_timing.native_tick
+            && !self.cpu.halted
+            && pc == 0x602E
+            && self.sonic_bank_mapped(pc, 0x26)
+        {
+            self.sonic_draw_only = Some((self.cpu.sp, self.frame));
+            self.bus.undo_log = Some(Vec::new());
+        }
+    }
+
+    /// Whether a high-refresh extra render is inside the object dispatcher,
+    /// whose RAM writes will be undone on return. Diagnostic only.
+    pub fn sonic_draw_only_active(&self) -> bool {
+        self.sonic_draw_only.is_some()
+    }
+
+    pub(crate) fn cancel_sonic_draw_only(&mut self) {
+        self.sonic_draw_only = None;
+        self.bus.undo_log = None;
+    }
+
     fn sonic_physics_hook(&self, pc: u16) -> Option<SonicPhysicsHook> {
         if !matches!(
             self.runtime_effect,
@@ -820,9 +868,16 @@ impl System {
             if pc == 0x6311 && self.sonic_bank_mapped(pc, 0x24) {
                 return Some(SonicPhysicsHook::SkipClock(0x6323));
             }
-            // Logic-only object dispatcher. Its sprites are drawn separately
-            // by bank 24/25; extra renders must not advance enemy AI or frames.
-            if pc == 0x602E && self.sonic_bank_mapped(pc, 0x26) {
+            // ROM friction (`6850`, speed - 1) and the airborne decelerate-to-4
+            // (`6860`) are per-loop steps. Where our movement model does not
+            // replace them (e.g. the `$DF` 20 landing), run them only on
+            // native ticks, or extra renders bleed momentum on landing.
+            if matches!(pc, 0x6850 | 0x6860)
+                && self.sonic_bank_mapped(pc, 0x29)
+                && !self.sonic_ground_mode()
+                && !(self.bus.ram[0xEC] & 0x08 != 0
+                    && crate::sonic_physics::owns_vertical(&self.sonic_physics, &self.bus.ram))
+            {
                 return Some(SonicPhysicsHook::SkipAnimation);
             }
             if self.sonic_bank_mapped(pc, 0x24) && matches!(pc, 0x6506 | 0x6B48 | 0x66C6) {

@@ -167,6 +167,12 @@ pub struct GameComBus {
     /// Timer matches always set their IR bit (hardware latching) instead of
     /// only when the interrupt would be taken (MAME). Set by [`crate::System`].
     pub(crate) irq_latch: bool,
+    /// Prior values of general RAM (on-chip `0x80`-`0x3FF` and extended RAM)
+    /// written while set, so [`crate::System`] can undo a routine's state
+    /// changes while keeping what it drew. Writes are skipped while
+    /// `undo_paused` (interrupt handlers).
+    pub(crate) undo_log: Option<Vec<(u16, u8)>>,
+    pub(crate) undo_paused: bool,
 }
 
 impl GameComBus {
@@ -198,6 +204,8 @@ impl GameComBus {
             dma_busy: 0,
             dma_cycles_per_kilopixel: 0,
             irq_latch: true,
+            undo_log: None,
+            undo_paused: false,
         }
     }
 
@@ -679,7 +687,12 @@ impl Bus for GameComBus {
         match addr {
             0x0014..=0x0017 => self.pio_write(addr, val),
             0x0020..=0x007F => self.internal_write(addr, val),
-            0x0000..=0x03FF => self.ram[addr as usize] = val,
+            0x0000..=0x03FF => {
+                if addr >= 0x80 {
+                    self.record_undo(addr, self.ram[addr as usize]);
+                }
+                self.ram[addr as usize] = val;
+            }
             0xA000..=0xDFFF => {
                 let offset = (addr - 0xA000) as usize;
                 self.vram[offset] = val;
@@ -689,8 +702,36 @@ impl Bus for GameComBus {
                     trace.current_mut().mark_cpu_write(offset);
                 }
             }
-            0xE000..=0xFFFF => self.ext_ram[(addr - 0xE000) as usize] = val,
+            0xE000..=0xFFFF => {
+                self.record_undo(addr, self.ext_ram[(addr - 0xE000) as usize]);
+                self.ext_ram[(addr - 0xE000) as usize] = val;
+            }
             _ => {}
+        }
+    }
+}
+
+impl GameComBus {
+    #[inline]
+    fn record_undo(&mut self, addr: u16, old: u8) {
+        if !self.undo_paused
+            && let Some(log) = &mut self.undo_log
+        {
+            log.push((addr, old));
+        }
+    }
+
+    /// Restores every recorded byte (newest first, so the oldest value wins).
+    pub(crate) fn undo_writes(&mut self) {
+        let Some(log) = self.undo_log.take() else {
+            return;
+        };
+        for &(addr, old) in log.iter().rev() {
+            match addr {
+                0x0080..=0x03FF => self.ram[addr as usize] = old,
+                0xE000..=0xFFFF => self.ext_ram[(addr - 0xE000) as usize] = old,
+                _ => {}
+            }
         }
     }
 }
