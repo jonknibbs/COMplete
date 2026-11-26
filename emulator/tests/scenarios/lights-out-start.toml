@@ -1,0 +1,13 @@
+description = "Lights Out: tap the cartridge icon and reach the game."
+cart = "Lights Out (1997) (71-735).tgc"
+tap = ["1200:30:40:60"]
+
+[[check]]
+frame = 1200  # BIOS menu
+not_blank = true
+hash = "5301BD4E"
+
+[[check]]
+frame = 1800
+not_blank = true
+hash = "2DB1924B"

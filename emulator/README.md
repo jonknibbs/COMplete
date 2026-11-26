@@ -35,6 +35,7 @@ cargo run -p gc-cli -- scan
 cargo run -p gc-cli -- info "..\Roms\Lights Out (1997) (71-735).tgc"
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1200
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1800 --tap 1200:30:40:60 --screenshot lights-out.ppm
+cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1200 --sheet boot.png --every 150
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1800 --tap 1200:30:40:60 --audio lights-out.wav
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 600 --save-state lights-out.gcs
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --load-state lights-out.gcs --frames 600 --save-state lights-out-next.gcs
@@ -95,8 +96,10 @@ does, which loses timer interrupts and runs some games too fast.
 Save states store none of these settings.
 
 `run` supports scripted controller input (`--press FRAME:BUTTON[:FRAMES]`),
-stylus input (`--tap FRAME:X:Y[:FRAMES]`, screen pixels), breakpoints, and PPM
-screenshots. `run --bios-color` optionally colours every screen the BIOS
+stylus input (`--tap FRAME:X:Y[:FRAMES]`, screen pixels), breakpoints, and
+screenshots (PNG when the file ends in `.png`, otherwise PPM). `--sheet FILE.png`
+tiles frames sampled every `--every N` frames (default `--frames / 16`, plus the
+final frame, at most 64) into one native-resolution PNG, `--cols` wide. `run --bios-color` optionally colours every screen the BIOS
 draws (boot intro, main menu, built-in applications and dialogs, cartridge
 loading and the two-cartridge chooser) when both BIOS CRCs match the
 supported pair. Frames drawn after the BIOS launches a cartridge are never
@@ -140,6 +143,58 @@ scripted `--press` and `--tap` inputs can reach gameplay and sound scenes. Write
 timestamps have CPU-instruction granularity; ROM offsets use the bank mapping
 at the write instruction. The command reports statistics only and does not
 extract or save audio data.
+
+### Headless testing
+
+Games can be tested without the desktop app, with compact output that is cheap
+to read for both people and AI assistants. Without `--roms` or `GC_ROM_DIR`, the
+CLI uses the repository's `Roms` folder. Build once and call the binary directly:
+
+```powershell
+cargo build --release -q -p gc-cli
+.	argetelease\gc-cli.exe check                    # every scenario
+.	argetelease\gc-cli.exe check sonic-jam-level1   # one scenario
+.	argetelease\gc-cli.exe check --bless            # record current hashes
+```
+
+**Scenarios.** Each file in [tests/scenarios](tests/scenarios/README.md) is one
+scripted run: a cartridge (or none, for the BIOS), optional save state, patches,
+cheats, scripted `press`/`tap` input, and `[[check]]` checkpoints at chosen
+frames. A checkpoint can assert:
+
+| key         | passes when                                                    |
+|-------------|----------------------------------------------------------------|
+| `hash`      | the CRC32 of the pen framebuffer matches (written by `--bless`) |
+| `ram`       | CPU-addressed bytes hold the given values, e.g. `["E1=05"]`     |
+| `not_blank` | the screen is not a single pen                                  |
+| `moving`    | the screen changed within the last N frames (catches freezes)   |
+
+A run also fails if the CPU stops early (unknown opcode, watch, breakpoint).
+`check` prints one line per scenario and sets exit code 1 on any failure:
+
+```
+PASS sonic-jam-level1  3400f 3 checks 3.8s
+FAIL bios-boot  @300 hash 46C1DC53 != 46C1DC50 -> target/check/bios-boot_300.png
+```
+
+Each failing checkpoint saves a PNG of that frame to `target/check/` (`--out DIR`
+to change). Hashes pin exact pixels, so `--bless` is the step that declares the
+current output correct: look at the image before blessing a changed hash.
+Unknown keys in a scenario are reported as errors rather than ignored.
+
+**Seeing a run.** `run --sheet FILE.png --every N` tiles frames sampled every N
+frames (default `--frames / 16`, plus the final frame, up to 64) into one
+native-resolution PNG and prints which frames it holds, row-major. It is the
+quickest way to find the frame numbers for new checkpoints or input scripts:
+
+```powershell
+.	argetelease\gc-cli.exe run --cart "..\Roms\Sonic Jam (1998) (71-734).tgc" --frames 3400 `
+  --tap 1200:30:40:60 --press 2150:a:10 --press 2450:a:10 --press 2650:a:10 `
+  --press 3100:right:300 --sheet sonic.png --every 300
+```
+
+`--screenshot` also writes PNG when the file name ends in `.png`. Both writers
+need no extra dependencies (`gc_core::png`).
 
 ## Desktop app
 

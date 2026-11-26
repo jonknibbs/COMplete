@@ -1,0 +1,11 @@
+description = "No cartridge: BIOS intro, Tiger logo, main menu."
+
+[[check]]
+frame = 300   # Tiger logo
+not_blank = true
+hash = "46C1DC53"
+
+[[check]]
+frame = 900   # main menu
+not_blank = true
+hash = "5301BD4E"

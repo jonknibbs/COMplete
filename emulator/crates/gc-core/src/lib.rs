@@ -14,6 +14,7 @@ pub mod crc32;
 pub mod graphics;
 pub mod memory;
 pub mod patches;
+pub mod png;
 pub mod presentation;
 pub mod regs;
 pub mod savestate;

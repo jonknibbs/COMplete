@@ -12,12 +12,26 @@ use gc_core::cpu::{decode, format_instr};
 use gc_core::crc32::crc32;
 use gc_core::regs;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
-use gc_core::{Bios, Cart, StopReason, System, patches, savestate};
+use gc_core::{Bios, Cart, StopReason, System, patches, png, savestate};
+
+mod check;
+
+/// Suppresses informational startup messages (patches, cheats, state loads).
+static QUIET: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+macro_rules! note {
+    ($($arg:tt)*) => {
+        if !QUIET.load(std::sync::atomic::Ordering::Relaxed) {
+            eprintln!($($arg)*);
+        }
+    };
+}
 
 #[derive(Parser)]
 #[command(version, about = "Tiger Game.com emulator tools")]
 struct Cli {
-    /// Directory containing the BIOS (and usually carts). Defaults to $GC_ROM_DIR.
+    /// Directory containing the BIOS (and usually carts). Defaults to $GC_ROM_DIR,
+    /// then to the repository's `Roms` folder when it exists.
     #[arg(long, global = true, env = "GC_ROM_DIR")]
     roms: Option<PathBuf>,
     #[command(subcommand)]
@@ -57,9 +71,19 @@ enum Cmd {
         /// Number of frames to run, counted from the start (power-on or --load-state).
         #[arg(long, default_value_t = 60)]
         frames: u64,
-        /// Write the final frame as a binary PPM image.
-        #[arg(long)]
+        /// Write the final frame as an image: PNG if FILE ends in `.png`, else binary PPM.
+        #[arg(long, value_name = "FILE")]
         screenshot: Option<PathBuf>,
+        /// Write a PNG contact sheet of frames sampled every --every frames
+        /// (plus the final frame), tiled row-major at native resolution.
+        #[arg(long, value_name = "FILE")]
+        sheet: Option<PathBuf>,
+        /// Sampling interval for --sheet. Defaults to --frames / 16.
+        #[arg(long, value_name = "N", requires = "sheet")]
+        every: Option<u64>,
+        /// Columns in the --sheet grid.
+        #[arg(long, default_value_t = 4, requires = "sheet")]
+        cols: usize,
         /// Apply verified colours to recognised scenes in a known BIOS.
         #[arg(long)]
         bios_color: bool,
@@ -91,6 +115,17 @@ enum Cmd {
         tap: Vec<Tap>,
         #[command(flatten)]
         state: StateArgs,
+    },
+    /// Run scenario files (tests/scenarios/*.toml) and report one line each.
+    Check {
+        /// Scenario names or .toml paths. Defaults to every scenario.
+        scenarios: Vec<String>,
+        /// Record the current framebuffer hash into every checkpoint.
+        #[arg(long)]
+        bless: bool,
+        /// Where failure screenshots are written.
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
     },
     /// Profile sound-register writes and channel use while running a cartridge.
     AudioProfile {
@@ -772,7 +807,11 @@ fn print_register(profile: &AudioProfile, addr: u16) {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    let mut cli = Cli::parse();
+    if cli.roms.is_none() {
+        let default = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Roms");
+        cli.roms = default.is_dir().then_some(default);
+    }
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -811,11 +850,11 @@ fn start_system_with_carts(
     sys.set_overclock(state.overclock);
     if state.dma_timing {
         sys.set_dma_timing(true);
-        eprintln!("DMA timing on");
+        note!("DMA timing on");
     }
     if state.mame_irq {
         sys.set_irq_latch(false);
-        eprintln!("MAME interrupt handling");
+        note!("MAME interrupt handling");
     }
     let enable = patches::resolve(&state.patches.enable)?;
     let disable = patches::resolve(&state.patches.disable)?;
@@ -835,7 +874,7 @@ fn start_system_with_carts(
                     .with_patches(&chosen)
                     .map_err(|e| format!("{}: {e}", path.display()))?;
                 for p in &chosen {
-                    eprintln!("patch {} enabled on {}", p.id, path.display());
+                    note!("patch {} enabled on {}", p.id, path.display());
                 }
             }
             used.extend(cart.available_patches().map(|p| p.id));
@@ -852,12 +891,12 @@ fn start_system_with_carts(
         }
     }
     if sys.patch_overclock().is_some() {
-        eprintln!(
+        note!(
             "CPU overclock {}% (high-refresh patch override)",
             sys.overclock()
         );
     } else if sys.overclock() != gc_core::system::OVERCLOCK_STOCK {
-        eprintln!("CPU overclock {}%", sys.overclock());
+        note!("CPU overclock {}%", sys.overclock());
     }
     let cheats = gc_core::cheats::resolve(&state.cheats)?;
     for cheat in &cheats {
@@ -874,9 +913,11 @@ fn start_system_with_carts(
             )
             .into());
         }
-        eprintln!(
+        note!(
             "cheat {} enabled (freeze {:04X} at {:02X})",
-            cheat.id, cheat.address, cheat.value
+            cheat.id,
+            cheat.address,
+            cheat.value
         );
     }
     sys.set_cheats(cheats)?;
@@ -884,7 +925,7 @@ fn start_system_with_carts(
         let data = savestate::read_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
         sys.load_state(&data)
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        eprintln!(
+        note!(
             "loaded state {} (frame {}, pc {:04X})",
             path.display(),
             sys.frame,
@@ -925,6 +966,11 @@ fn finish_state(sys: &System, state: &StateArgs) -> AnyResult<()> {
 
 fn run(cli: Cli) -> AnyResult<()> {
     match cli.cmd {
+        Cmd::Check {
+            scenarios,
+            bless,
+            out,
+        } => check::run(&cli.roms, &scenarios, bless, out)?,
         Cmd::Bios => {
             let info = load_bios(&cli.roms)?.info();
             let tag = |ok: bool| if ok { "known good" } else { "UNKNOWN" };
@@ -1089,6 +1135,9 @@ fn run(cli: Cli) -> AnyResult<()> {
             cart,
             frames,
             screenshot,
+            sheet,
+            every,
+            cols,
             bios_color,
             dump_frames,
             dump_from,
@@ -1098,6 +1147,9 @@ fn run(cli: Cli) -> AnyResult<()> {
             tap,
             state,
         } => {
+            const MAX_SHEET_TILES: usize = 64;
+            let every = every.unwrap_or(frames / 16).max(1);
+            let mut sheet_tiles: Vec<(u64, Vec<u8>)> = Vec::new();
             let (mut sys, start) = start_system(&cli.roms, &cart, &state)?;
             if bios_color && !sys.bios_color_supported() {
                 eprintln!(
@@ -1135,6 +1187,10 @@ fn run(cli: Cli) -> AnyResult<()> {
                 {
                     writer.write_all(&sys.framebuffer[..])?;
                 }
+                let n = sys.frame - start;
+                if sheet.is_some() && n % every == 0 && sheet_tiles.len() < MAX_SHEET_TILES {
+                    sheet_tiles.push((n, sys.framebuffer_rgba_with_bios_color(bios_color)));
+                }
                 if let Some(writer) = &mut recording {
                     let dropped = sys.bus.audio.take_dropped_samples();
                     if dropped != 0 {
@@ -1165,8 +1221,33 @@ fn run(cli: Cli) -> AnyResult<()> {
                 println!("wrote frames {}", dump_frames.as_ref().unwrap().display());
             }
             if let Some(path) = screenshot {
-                write_ppm(&path, &sys, bios_color)?;
+                if is_png(&path) {
+                    let rgba = sys.framebuffer_rgba_with_bios_color(bios_color);
+                    std::fs::write(&path, png::encode_rgba(SCREEN_WIDTH, SCREEN_HEIGHT, &rgba))?;
+                } else {
+                    write_ppm(&path, &sys, bios_color)?;
+                }
                 println!("wrote {}", path.display());
+            }
+            if let Some(path) = sheet {
+                let n = sys.frame - start;
+                if sheet_tiles.last().is_none_or(|(f, _)| *f != n) {
+                    if sheet_tiles.len() == MAX_SHEET_TILES {
+                        sheet_tiles.pop();
+                    }
+                    sheet_tiles.push((n, sys.framebuffer_rgba_with_bios_color(bios_color)));
+                }
+                let tiles: Vec<&[u8]> = sheet_tiles.iter().map(|(_, t)| &t[..]).collect();
+                let (w, h, rgba) =
+                    png::contact_sheet(SCREEN_WIDTH, SCREEN_HEIGHT, cols, &tiles, [255, 0, 255]);
+                std::fs::write(&path, png::encode_rgba(w, h, &rgba))?;
+                let list: Vec<String> = sheet_tiles.iter().map(|(f, _)| f.to_string()).collect();
+                println!(
+                    "wrote {} ({w}x{h}, {} cols) frames {}",
+                    path.display(),
+                    cols.clamp(1, tiles.len()),
+                    list.join(",")
+                );
             }
             finish_state(&sys, &state)?;
         }
@@ -1380,8 +1461,7 @@ fn run(cli: Cli) -> AnyResult<()> {
                 return Err("--frames must be greater than zero".into());
             }
             let addresses = parse_ram_addresses(&addresses)?;
-            let (mut sys, start) =
-                start_system_with_carts(&cli.roms, [Some(cart), cart2], &state)?;
+            let (mut sys, start) = start_system_with_carts(&cli.roms, [Some(cart), cart2], &state)?;
             let mut writer = BufWriter::new(File::create(&out)?);
             write_ram_trace_header(&mut writer, &addresses)?;
             let mut old_page = sys.bus.reg(regs::LCDC) & 0x40;
@@ -1512,6 +1592,11 @@ fn write_trace_line(w: &mut dyn Write, sys: &System, cycles: u64, halted: bool) 
         cpu.flags_string(),
         cpu.sp,
     )
+}
+
+fn is_png(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("png"))
 }
 
 fn write_ppm(path: &Path, sys: &System, bios_color: bool) -> io::Result<()> {

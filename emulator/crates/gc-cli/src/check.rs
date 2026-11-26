@@ -1,0 +1,355 @@
+//! `gc-cli check`: runs scenario files and prints one line per scenario.
+//!
+//! A scenario is a TOML file describing how to boot, what input to script and
+//! what must hold at chosen frames. See `tests/scenarios/README.md`.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::Instant;
+
+use gc_core::crc32::crc32;
+use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
+use gc_core::{StopReason, png};
+use toml_edit::{DocumentMut, Item, Table};
+
+use super::{
+    AnyResult, PatchArgs, QUIET, StateArgs, apply_input, parse_overclock, parse_press, parse_tap,
+    rom_dir, start_system,
+};
+
+const TOP_KEYS: &[&str] = &[
+    "description",
+    "cart",
+    "load_state",
+    "frames",
+    "press",
+    "tap",
+    "patches",
+    "no_patches",
+    "cheats",
+    "overclock",
+    "dma_timing",
+    "mame_irq",
+    "check",
+];
+const CHECK_KEYS: &[&str] = &["frame", "hash", "ram", "not_blank", "moving"];
+
+/// Shows `path` relative to the workspace root when it lies inside it.
+fn short(path: &Path) -> String {
+    let root = workspace_root();
+    path.strip_prefix(&root)
+        .unwrap_or(path)
+        .display()
+        .to_string()
+        .replace('\\', "/")
+}
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+pub fn run(
+    roms: &Option<PathBuf>,
+    names: &[String],
+    bless: bool,
+    out: Option<PathBuf>,
+) -> AnyResult<()> {
+    QUIET.store(true, Ordering::Relaxed);
+    let dir = workspace_root().join("tests/scenarios");
+    let out = out.unwrap_or_else(|| workspace_root().join("target/check"));
+    let files: Vec<PathBuf> = if names.is_empty() {
+        let mut v: Vec<PathBuf> = fs::read_dir(&dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+            .collect();
+        v.sort();
+        v
+    } else {
+        names
+            .iter()
+            .map(|n| {
+                if n.ends_with(".toml") {
+                    PathBuf::from(n)
+                } else {
+                    dir.join(format!("{n}.toml"))
+                }
+            })
+            .collect()
+    };
+    if files.is_empty() {
+        return Err(format!("no scenarios in {}", dir.display()).into());
+    }
+
+    let mut failed = 0;
+    for path in &files {
+        let name = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let t = Instant::now();
+        match run_one(roms, path, &name, bless, &out) {
+            Ok(r) if r.failures.is_empty() => println!(
+                "PASS {name}  {}f {} checks {:.1}s{}",
+                r.frames,
+                r.checks,
+                t.elapsed().as_secs_f32(),
+                if r.blessed { " (blessed)" } else { "" }
+            ),
+            Ok(r) => {
+                failed += 1;
+                println!("FAIL {name}  {}", r.failures.join("; "));
+            }
+            Err(e) => {
+                failed += 1;
+                println!("ERR  {name}  {e}");
+            }
+        }
+    }
+    if failed > 0 {
+        return Err(format!("{failed} of {} scenarios failed", files.len()).into());
+    }
+    if files.len() > 1 {
+        println!("all {} passed", files.len());
+    }
+    Ok(())
+}
+
+struct Check {
+    frame: u64,
+    hash: Option<u32>,
+    ram: Vec<(u16, u8)>,
+    not_blank: bool,
+    moving: Option<u64>,
+}
+
+struct Report {
+    frames: u64,
+    checks: usize,
+    failures: Vec<String>,
+    blessed: bool,
+}
+
+fn strings(t: &Table, key: &str) -> AnyResult<Vec<String>> {
+    let Some(item) = t.get(key) else {
+        return Ok(Vec::new());
+    };
+    let arr = item
+        .as_array()
+        .ok_or_else(|| format!("`{key}` must be an array of strings"))?;
+    arr.iter()
+        .map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("`{key}` must be an array of strings").into())
+        })
+        .collect()
+}
+
+fn flag(t: &Table, key: &str) -> AnyResult<bool> {
+    match t.get(key) {
+        None => Ok(false),
+        Some(i) => i
+            .as_bool()
+            .ok_or_else(|| format!("`{key}` must be true or false").into()),
+    }
+}
+
+fn uint(t: &Table, key: &str) -> AnyResult<Option<u64>> {
+    match t.get(key) {
+        None => Ok(None),
+        Some(i) => match i.as_integer() {
+            Some(n) if n >= 0 => Ok(Some(n as u64)),
+            _ => Err(format!("`{key}` must be a non-negative integer").into()),
+        },
+    }
+}
+
+fn reject_unknown(t: &Table, allowed: &[&str], what: &str) -> AnyResult<()> {
+    for (k, _) in t.iter() {
+        if !allowed.contains(&k) {
+            return Err(
+                format!("unknown {what} key `{k}` (allowed: {})", allowed.join(", ")).into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn parse_ram(s: &str) -> AnyResult<(u16, u8)> {
+    let err = || format!("ram entry `{s}` must be ADDR=VALUE in hex, e.g. E1=05");
+    let (a, v) = s.split_once('=').ok_or_else(err)?;
+    let a = u16::from_str_radix(a.trim(), 16).map_err(|_| err())?;
+    let v = u8::from_str_radix(v.trim(), 16).map_err(|_| err())?;
+    Ok((a, v))
+}
+
+fn parse_check(t: &Table) -> AnyResult<Check> {
+    reject_unknown(t, CHECK_KEYS, "[[check]]")?;
+    let frame = uint(t, "frame")?
+        .filter(|&f| f > 0)
+        .ok_or("[[check]] needs `frame` >= 1")?;
+    let hash = match t.get("hash") {
+        None => None,
+        Some(i) => {
+            let s = i.as_str().ok_or("`hash` must be a hex string")?;
+            Some(u32::from_str_radix(s, 16).map_err(|_| format!("bad hash `{s}`"))?)
+        }
+    };
+    Ok(Check {
+        frame,
+        hash,
+        ram: strings(t, "ram")?
+            .iter()
+            .map(|s| parse_ram(s))
+            .collect::<AnyResult<_>>()?,
+        not_blank: flag(t, "not_blank")?,
+        moving: uint(t, "moving")?,
+    })
+}
+
+fn run_one(
+    roms: &Option<PathBuf>,
+    path: &Path,
+    name: &str,
+    bless: bool,
+    out: &Path,
+) -> AnyResult<Report> {
+    let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", short(path)))?;
+    let mut doc: DocumentMut = text.parse()?;
+    let top = doc.as_table();
+    reject_unknown(top, TOP_KEYS, "top-level")?;
+    let base = path.parent().unwrap_or(Path::new("."));
+
+    let checks: Vec<Check> = match top.get("check") {
+        None => Vec::new(),
+        Some(item) => item
+            .as_array_of_tables()
+            .ok_or("`check` must be [[check]] tables")?
+            .iter()
+            .map(parse_check)
+            .collect::<AnyResult<_>>()?,
+    };
+    let last_check = checks.iter().map(|c| c.frame).max().unwrap_or(0);
+    let frames = uint(top, "frames")?.unwrap_or(last_check);
+    if frames == 0 {
+        return Err("set `frames` or add a [[check]]".into());
+    }
+    if last_check > frames {
+        return Err(format!("check at frame {last_check} is beyond frames = {frames}").into());
+    }
+
+    let cart = top
+        .get("cart")
+        .map(|i| {
+            i.as_str()
+                .map(|c| rom_dir(roms).map(|d| d.join(c)))
+                .ok_or("`cart` must be a string")
+        })
+        .transpose()?
+        .transpose()?;
+    let state = StateArgs {
+        load_state: top
+            .get("load_state")
+            .and_then(Item::as_str)
+            .map(|s| base.join(s)),
+        save_state: None,
+        patches: PatchArgs {
+            enable: strings(top, "patches")?,
+            disable: strings(top, "no_patches")?,
+        },
+        cheats: strings(top, "cheats")?,
+        overclock: parse_overclock(top.get("overclock").and_then(Item::as_str).unwrap_or("1"))?,
+        dma_timing: flag(top, "dma_timing")?,
+        mame_irq: flag(top, "mame_irq")?,
+    };
+    let press = strings(top, "press")?
+        .iter()
+        .map(|s| parse_press(s))
+        .collect::<Result<Vec<_>, _>>()?;
+    let tap = strings(top, "tap")?
+        .iter()
+        .map(|s| parse_tap(s))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let (mut sys, start) = start_system(roms, &cart, &state)?;
+    let mut last_crc = crc32(&sys.framebuffer[..]);
+    let mut last_change = 0u64;
+    let mut hashes: Vec<Option<u32>> = vec![None; checks.len()];
+    let mut failures = Vec::new();
+    while sys.frame - start < frames {
+        apply_input(&mut sys, start, &press, &tap);
+        let reason = sys.run_frame();
+        let f = sys.frame - start;
+        let fb = &sys.framebuffer[..];
+        let c = crc32(fb);
+        if c != last_crc {
+            last_crc = c;
+            last_change = f;
+        }
+        if reason != StopReason::Done {
+            failures.push(format!("@{f} stopped: {reason:?}"));
+            break;
+        }
+        for (i, ck) in checks.iter().enumerate().filter(|(_, ck)| ck.frame == f) {
+            hashes[i] = Some(c);
+            let mut errs = Vec::new();
+            if let Some(h) = ck.hash
+                && h != c
+                && !bless
+            {
+                errs.push(format!("hash {c:08X} != {h:08X}"));
+            }
+            for &(a, v) in &ck.ram {
+                let got = sys.cpu.peek_byte(&sys.bus, a);
+                if got != v {
+                    errs.push(format!("[{a:04X}]={got:02X} want {v:02X}"));
+                }
+            }
+            if ck.not_blank && fb.iter().all(|&p| p == fb[0]) {
+                errs.push("blank screen".into());
+            }
+            if let Some(n) = ck.moving
+                && f - last_change >= n
+            {
+                errs.push(format!("screen static for {} frames", f - last_change));
+            }
+            if !errs.is_empty() {
+                fs::create_dir_all(out)?;
+                let shot = out.join(format!("{name}_{f}.png"));
+                let rgba = sys.framebuffer_rgba();
+                fs::write(&shot, png::encode_rgba(SCREEN_WIDTH, SCREEN_HEIGHT, &rgba))?;
+                failures.push(format!("@{f} {} -> {}", errs.join(", "), short(&shot)));
+            }
+        }
+    }
+    for (ck, h) in checks.iter().zip(&hashes) {
+        if h.is_none() && failures.is_empty() {
+            failures.push(format!("@{} not reached", ck.frame));
+        }
+    }
+
+    let mut blessed = false;
+    if bless && let Some(tables) = doc.get_mut("check").and_then(Item::as_array_of_tables_mut) {
+        for (t, h) in tables.iter_mut().zip(&hashes) {
+            if let Some(h) = h {
+                let new = format!("{h:08X}");
+                if t.get("hash").and_then(Item::as_str) != Some(new.as_str()) {
+                    t["hash"] = toml_edit::value(new);
+                    blessed = true;
+                }
+            }
+        }
+        if blessed {
+            fs::write(path, doc.to_string())?;
+        }
+    }
+
+    Ok(Report {
+        frames,
+        checks: checks.len(),
+        failures,
+        blessed,
+    })
+}

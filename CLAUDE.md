@@ -1,0 +1,24 @@
+# Game.com Recomp
+
+Rust emulator workspace in `emulator/`; ROMs and BIOS in `Roms/` (used by default, no `--roms` needed).
+
+## Testing games (keep it token-cheap)
+
+Build once, then call the binary directly (from `emulator/`):
+
+```
+cargo build --release -q -p gc-cli
+./target/release/gc-cli.exe check                 # all scenarios, one line each
+./target/release/gc-cli.exe check <name>          # one scenario
+./target/release/gc-cli.exe check --bless         # record new hashes (only after viewing the PNG)
+```
+
+- To test a game behaviour, add or extend a scenario in `emulator/tests/scenarios/*.toml`
+  (format in its README.md). Do NOT write throwaway `examples/*_tmp.rs` programs.
+- A failing check writes `target/check/<scenario>_<frame>.png`; view that PNG only on failure.
+- To see what happens over a run, use one contact sheet instead of many screenshots or dumps:
+  `gc-cli run --cart "../Roms/<cart>.tgc" --frames N --sheet out.png --every K [--press ..] [--tap ..]`.
+  Images are cheap (a 200x160 frame is ~43 tokens); never upscale them.
+- Prefer `--screenshot x.png`, `dump`, `ram-trace` with tight ranges over full `trace` output;
+  when a trace is needed, write it with `-o` and grep it rather than printing it.
+- Pipe cargo output through `tail`/`grep` and build with `-q`.
