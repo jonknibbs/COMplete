@@ -8,6 +8,7 @@ use std::process::ExitCode;
 use std::{collections::BTreeMap, mem};
 
 use clap::{Parser, Subcommand};
+use gc_core::colour_pack::{self, ColourPack, Origin};
 use gc_core::cpu::{decode, format_instr};
 use gc_core::crc32::crc32;
 use gc_core::regs;
@@ -70,6 +71,9 @@ enum Cmd {
     Run {
         #[arg(long)]
         cart: Option<PathBuf>,
+        /// Cartridge for slot 2, e.g. to load a state saved with two carts.
+        #[arg(long)]
+        cart2: Option<PathBuf>,
         /// Number of frames to run, counted from the start (power-on or --load-state).
         #[arg(long, default_value_t = 60)]
         frames: u64,
@@ -89,6 +93,22 @@ enum Cmd {
         /// Apply verified colours to recognised scenes in a known BIOS.
         #[arg(long)]
         bios_color: bool,
+        /// Colour cartridge frames with this colour pack (.gcpack).
+        #[arg(long, value_name = "FILE")]
+        colour_pack: Option<PathBuf>,
+        /// Write the final frame's colour provenance as a false-colour PNG
+        /// (unknown origin grey) and print its most common origins.
+        #[arg(long, value_name = "FILE")]
+        tags: Option<PathBuf>,
+        /// Append every blit from ROM or extended RAM to FILE as tab-separated
+        /// lines (frame, source, file offset, first pixel, width, height,
+        /// transparent, destination x/y, reversed x/y), for colour-pack tools.
+        #[arg(long, value_name = "FILE")]
+        blit_log: Option<PathBuf>,
+        /// Print where the final frame's pixel X,Y was drawn from (repeatable),
+        /// with its offset in the 16 KiB bank's 256x256 artwork sheet.
+        #[arg(long, value_name = "X,Y", value_parser = parse_point)]
+        origin_at: Vec<(usize, usize)>,
         /// Append every frame's raw pen indices (200x160 bytes, 0-4, row-major) to FILE,
         /// for frame-accurate timing analysis.
         #[arg(long, value_name = "FILE")]
@@ -1034,6 +1054,128 @@ fn finish_state(sys: &System, state: &StateArgs) -> AnyResult<()> {
     Ok(())
 }
 
+fn parse_point(text: &str) -> Result<(usize, usize), String> {
+    let (x, y) = text.split_once(',').ok_or("expected X,Y")?;
+    let x: usize = x.trim().parse().map_err(|_| "bad X")?;
+    let y: usize = y.trim().parse().map_err(|_| "bad Y")?;
+    if x >= SCREEN_WIDTH || y >= SCREEN_HEIGHT {
+        return Err(format!(
+            "point must be within {SCREEN_WIDTH}x{SCREEN_HEIGHT}"
+        ));
+    }
+    Ok((x, y))
+}
+
+/// Prints the origin of screen pixels, for writing colour-pack specs.
+fn print_origins(sys: &System, points: &[(usize, usize)]) {
+    let (Some(tags), false) = (sys.screen_tags(), points.is_empty()) else {
+        return;
+    };
+    let probe = sys.colour_probe();
+    for &(x, y) in points {
+        let i = y * SCREEN_WIDTH + x;
+        let what = match probe.origin(tags[i], &sys.bus.carts) {
+            Origin::Pixel {
+                source,
+                offset,
+                pixel,
+            } => {
+                let sheet_x = (offset % 64) * 4 + usize::from(pixel);
+                let sheet_y = (offset % 0x4000) / 64;
+                format!(
+                    "{source:?} artwork {offset:06X}.{pixel}: bank {:02X} sheet ({sheet_x}, {sheet_y}), ramp {:?}",
+                    offset / 0x4000,
+                    probe.tag_ramp(tags[i], &sys.bus.carts)
+                )
+                .to_lowercase()
+            }
+            Origin::Writer { source, offset } => {
+                format!("{source:?} writer {offset:06X}").to_lowercase()
+            }
+            other => format!("{other:?}").to_lowercase(),
+        };
+        println!("origin ({x}, {y}) shade {}: {what}", sys.framebuffer[i]);
+    }
+}
+
+/// Appends the last completed frame's blits from ROM and extended RAM.
+fn write_blits(sys: &System, frame: u64, log: &mut impl Write) -> AnyResult<()> {
+    use gc_core::graphics::DmaRegion;
+    let Some(done) = sys.bus.graphics_trace().and_then(|t| t.completed()) else {
+        return Ok(());
+    };
+    for blit in &done.blits {
+        let address = blit.source.address();
+        let (source, offset) = match blit.source.region {
+            DmaRegion::CartridgeRom(slot) => {
+                let Some(offset) = sys.bus.carts[slot]
+                    .as_ref()
+                    .and_then(|cart| cart.file_offset(address))
+                else {
+                    continue;
+                };
+                ("cart", offset)
+            }
+            DmaRegion::KernelRom => ("kernel", address),
+            DmaRegion::ExtendedRam => ("ext", address),
+            DmaRegion::Vram => continue,
+        };
+        writeln!(
+            log,
+            "{frame}	{source}	{offset:06X}	{}	{}	{}	{}	{}	{}	{}	{}",
+            blit.source_x & 3,
+            blit.width,
+            blit.height,
+            u8::from(blit.transparent_zero),
+            blit.destination_x,
+            blit.destination_y,
+            u8::from(blit.reverse_source_x),
+            u8::from(blit.reverse_source_y),
+        )?;
+    }
+    Ok(())
+}
+
+/// Writes the provenance PNG and prints coverage and the commonest origins.
+fn write_tags(sys: &System, path: &Path) -> AnyResult<()> {
+    let tags = sys.screen_tags().ok_or("colour tracking is off")?;
+    std::fs::write(
+        path,
+        png::encode_rgba(SCREEN_WIDTH, SCREEN_HEIGHT, &colour_pack::tags_rgba(tags)),
+    )?;
+    println!("wrote {}", path.display());
+    let probe = sys.colour_probe();
+    let coverage = probe.coverage(tags, &sys.bus.carts);
+    let total = tags.len() as f64 / 100.0;
+    println!(
+        "colour coverage: {:.1}% coloured, {:.1}% known origin but uncoloured, {:.1}% unknown",
+        coverage.coloured as f64 / total,
+        coverage.uncoloured as f64 / total,
+        coverage.unknown as f64 / total
+    );
+    let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for &tag in tags {
+        let label = match probe.origin(tag, &sys.bus.carts) {
+            Origin::Unknown => "unknown".to_owned(),
+            Origin::OtherCart => "other cartridge".to_owned(),
+            // Group source pixels by their 64-byte artwork row.
+            Origin::Pixel { source, offset, .. } => {
+                format!("{source:?} artwork row {:06X}", offset & !63).to_lowercase()
+            }
+            Origin::Writer { source, offset } => {
+                format!("{source:?} writer {offset:06X}").to_lowercase()
+            }
+        };
+        *counts.entry(label).or_default() += 1;
+    }
+    let mut counts: Vec<_> = counts.into_iter().collect();
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    for (label, n) in counts.iter().take(12) {
+        println!("  {n:>6}  {label}");
+    }
+    Ok(())
+}
+
 fn run(cli: Cli) -> AnyResult<()> {
     match cli.cmd {
         Cmd::Check {
@@ -1232,12 +1374,17 @@ fn run(cli: Cli) -> AnyResult<()> {
         }
         Cmd::Run {
             cart,
+            cart2,
             frames,
             screenshot,
             sheet,
             every,
             cols,
             bios_color,
+            colour_pack,
+            tags,
+            blit_log,
+            origin_at,
             dump_frames,
             dump_from,
             audio,
@@ -1249,7 +1396,39 @@ fn run(cli: Cli) -> AnyResult<()> {
             const MAX_SHEET_TILES: usize = 64;
             let every = every.unwrap_or(frames / 16).max(1);
             let mut sheet_tiles: Vec<(u64, Vec<u8>)> = Vec::new();
-            let (mut sys, start) = start_system(&cli.roms, &cart, &state)?;
+            let (mut sys, start) = start_system_with_carts(&cli.roms, [cart, cart2], &state)?;
+            let mut blit_log = blit_log
+                .as_ref()
+                .map(|path| {
+                    File::create(path)
+                        .map(BufWriter::new)
+                        .map_err(|e| format!("{}: {e}", path.display()))
+                })
+                .transpose()?;
+            if let Some(log) = &mut blit_log {
+                sys.set_graphics_tracing(true);
+                writeln!(
+                    log,
+                    "frame	source	offset	pixel	width	height	transparent	dest_x	dest_y	reverse_x	reverse_y"
+                )?;
+            }
+            if tags.is_some() || !origin_at.is_empty() {
+                sys.set_colour_tracking(true);
+            }
+            if let Some(path) = &colour_pack {
+                let text = std::fs::read_to_string(path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                let pack =
+                    ColourPack::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+                if !sys.bus.carts.iter().flatten().any(|c| pack.matches_cart(c)) {
+                    eprintln!(
+                        "colour pack {} is for cartridge CRC32 {:08X}; no inserted cartridge matches",
+                        path.display(),
+                        pack.cart_crc
+                    );
+                }
+                sys.set_colour_pack(Some(pack));
+            }
             if bios_color && !sys.bios_color_supported() {
                 eprintln!(
                     "BIOS colour unavailable for internal/external BIOS CRC32 {:08X}/{:08X}; using the LCD palette",
@@ -1281,6 +1460,9 @@ fn run(cli: Cli) -> AnyResult<()> {
             while sys.frame - start < frames {
                 apply_input(&mut sys, start, &press, &tap);
                 reason = sys.run_frame();
+                if let Some(log) = &mut blit_log {
+                    write_blits(&sys, sys.frame - start, log)?;
+                }
                 if let Some(writer) = &mut frame_dump
                     && sys.frame - start > dump_from
                 {
@@ -1328,6 +1510,10 @@ fn run(cli: Cli) -> AnyResult<()> {
                 }
                 println!("wrote {}", path.display());
             }
+            if let Some(path) = tags {
+                write_tags(&sys, &path)?;
+            }
+            print_origins(&sys, &origin_at);
             if let Some(path) = sheet {
                 let n = sys.frame - start;
                 if sheet_tiles.last().is_none_or(|(f, _)| *f != n) {

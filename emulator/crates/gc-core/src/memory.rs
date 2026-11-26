@@ -8,6 +8,7 @@ use crate::bios::Bios;
 use crate::cart::Cart;
 use crate::cpu::{Bus, Irq};
 use crate::graphics::{DmaBlit, DmaRegion, DmaSurface, GraphicsTrace};
+use crate::provenance::{Provenance, TagSource};
 use crate::regs;
 
 pub const RAM_SIZE: usize = 0x400;
@@ -158,6 +159,8 @@ pub struct GameComBus {
     pub log_all_writes: bool,
     pub write_hits: Vec<WatchHit>,
     pub(crate) graphics_trace: Option<GraphicsTrace>,
+    /// Host-only colour provenance; allocated only while tracking.
+    pub(crate) provenance: Option<Box<Provenance>>,
     /// Machine cycles of estimated DMA transfer time that the CPU has not yet
     /// lost to bus contention (see [`Self::dma_contention`]); 0 when none.
     pub(crate) dma_busy: u32,
@@ -204,6 +207,7 @@ impl GameComBus {
             log_all_writes: false,
             write_hits: Vec::new(),
             graphics_trace: None,
+            provenance: None,
             dma_busy: 0,
             dma_cycles_per_kilopixel: 0,
             irq_latch: true,
@@ -421,14 +425,20 @@ impl GameComBus {
 
     /// MAME `gamecom_handle_dma`. Only called while the CPU is halted.
     pub fn handle_dma(&mut self) {
-        if self.graphics_trace.is_some() {
-            self.handle_dma_impl::<true>();
-        } else {
-            self.handle_dma_impl::<false>();
+        match (self.graphics_trace.is_some(), self.provenance.is_some()) {
+            (false, false) => self.handle_dma_impl::<false, false>(),
+            (true, false) => self.handle_dma_impl::<true, false>(),
+            (false, true) => self.handle_dma_impl::<false, true>(),
+            (true, true) => self.handle_dma_impl::<true, true>(),
         }
     }
 
-    fn handle_dma_impl<const TRACE: bool>(&mut self) {
+    /// Colour provenance, while tracking is enabled.
+    pub fn provenance(&self) -> Option<&Provenance> {
+        self.provenance.as_deref()
+    }
+
+    fn handle_dma_impl<const TRACE: bool, const TAGS: bool>(&mut self) {
         let r = |a: u16| self.ram[a as usize];
         let dmc = r(regs::DMC);
         if dmc & 0x80 == 0 {
@@ -616,6 +626,36 @@ impl GameComBus {
                     };
                     if let Some(b) = slot {
                         *b = (*b & !(3 << dst_adj)) | (color << dst_adj);
+                        if TAGS {
+                            let prov = self.provenance.as_deref_mut().expect("tracking enabled");
+                            let src_pixel = usize::from((6 - src_adj) / 2);
+                            let tag = match src {
+                                Mem::Kernel(base) => crate::provenance::pixel_tag(
+                                    TagSource::Kernel,
+                                    base + src_addr,
+                                    src_pixel,
+                                ),
+                                Mem::Cart(slot, base) => crate::provenance::pixel_tag(
+                                    TagSource::Cart(slot),
+                                    base + src_addr,
+                                    src_pixel,
+                                ),
+                                Mem::Vram(base) => prov.vram_tag(base + src_addr, src_pixel),
+                                Mem::Ext => {
+                                    prov.ext.get(src_addr * 4 + src_pixel).copied().unwrap_or(0)
+                                }
+                            };
+                            let dst_pixel = usize::from((6 - dst_adj) / 2);
+                            let plane = match dst {
+                                Mem::Vram(base) => {
+                                    prov.vram.get_mut((base + dst_addr) * 4 + dst_pixel)
+                                }
+                                _ => prov.ext.get_mut(dst_addr * 4 + dst_pixel),
+                            };
+                            if let Some(t) = plane {
+                                *t = tag;
+                            }
+                        }
                         if TRACE {
                             let blit = captured.as_mut().expect("DMA capture exists");
                             if let Some(pixels) = &mut blit.pixels {
@@ -751,10 +791,16 @@ impl Bus for GameComBus {
                 {
                     trace.current_mut().mark_cpu_write(offset);
                 }
+                if let Some(prov) = &mut self.provenance {
+                    prov.mark_cpu_vram(offset);
+                }
             }
             0xE000..=0xFFFF => {
                 self.record_undo(addr, self.ext_ram[(addr - 0xE000) as usize]);
                 self.ext_ram[(addr - 0xE000) as usize] = val;
+                if let Some(prov) = &mut self.provenance {
+                    prov.mark_cpu_ext((addr - 0xE000) as usize);
+                }
             }
             _ => {}
         }

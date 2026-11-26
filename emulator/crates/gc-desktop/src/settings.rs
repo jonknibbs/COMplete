@@ -86,6 +86,19 @@ pub(crate) struct DesktopSettings {
     /// Whether DMA transfers take their estimated hardware time (see
     /// `System::set_dma_timing`), so games run at real-hardware speed.
     pub dma_timing: bool,
+    /// Global switch for colour packs (View -> Colour Packs).
+    pub colour_packs: bool,
+    /// Per-cartridge (original CRC32) deviations from the default pack
+    /// `colour-packs/<CRC>.gcpack`. Unknown CRCs are kept.
+    pub colour_pack_choices: BTreeMap<u32, PackChoice>,
+}
+
+/// How a cartridge's colour pack differs from the default: turned off,
+/// kept somewhere other than `colour-packs/<CRC>.gcpack`, or both.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct PackChoice {
+    pub off: bool,
+    pub path: Option<PathBuf>,
 }
 
 impl Default for DesktopSettings {
@@ -103,6 +116,8 @@ impl Default for DesktopSettings {
             patches: BTreeMap::new(),
             overclock: OVERCLOCK_STOCK,
             dma_timing: true,
+            colour_packs: true,
+            colour_pack_choices: BTreeMap::new(),
         }
     }
 }
@@ -122,6 +137,54 @@ impl DesktopSettings {
             self.patches.insert(patch.id.to_owned(), enabled);
         }
     }
+    /// Directory of the default per-cartridge colour packs.
+    pub(crate) fn colour_pack_dir(settings_path: &Path) -> PathBuf {
+        settings_path
+            .parent()
+            .unwrap_or(Path::new("."))
+            .join("colour-packs")
+    }
+
+    /// Default pack file of a cartridge.
+    pub(crate) fn default_colour_pack(settings_path: &Path, crc: u32) -> PathBuf {
+        Self::colour_pack_dir(settings_path).join(format!("{crc:08X}.gcpack"))
+    }
+
+    /// The pack file a cartridge loads and saves, whether or not packs are on.
+    pub(crate) fn colour_pack_file(&self, settings_path: &Path, crc: u32) -> PathBuf {
+        self.colour_pack_choices
+            .get(&crc)
+            .and_then(|choice| choice.path.clone())
+            .unwrap_or_else(|| Self::default_colour_pack(settings_path, crc))
+    }
+
+    pub(crate) fn colour_pack_enabled(&self, crc: u32) -> bool {
+        !self.colour_pack_choices.get(&crc).is_some_and(|c| c.off)
+    }
+
+    fn update_choice(&mut self, crc: u32, change: impl FnOnce(&mut PackChoice)) {
+        let mut choice = self.colour_pack_choices.remove(&crc).unwrap_or_default();
+        change(&mut choice);
+        if choice != PackChoice::default() {
+            self.colour_pack_choices.insert(crc, choice);
+        }
+    }
+
+    /// Turns a cartridge's pack on or off; its location is kept either way.
+    pub(crate) fn set_colour_pack_enabled(&mut self, crc: u32, enabled: bool) {
+        self.update_choice(crc, |choice| choice.off = !enabled);
+    }
+
+    /// Records where a cartridge's pack lives; the default path is implied.
+    pub(crate) fn set_colour_pack_path(&mut self, settings_path: &Path, crc: u32, path: &Path) {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        let default = Self::default_colour_pack(settings_path, crc);
+        let default = std::path::absolute(&default).unwrap_or(default);
+        self.update_choice(crc, |choice| {
+            choice.path = (path != default).then_some(path)
+        });
+    }
+
     /// Makes `cart` the startup cartridge and the most recent entry.
     pub(crate) fn remember_cart(&mut self, cart: RememberedCart) {
         self.add_recent(cart.clone());
@@ -189,6 +252,34 @@ impl DesktopSettings {
                 "bios_color" => settings.bios_color = flag(value)?,
                 "disable_auto_power_off" => settings.disable_auto_power_off = flag(value)?,
                 "dma_timing" => settings.dma_timing = flag(value)?,
+                "colour_packs" => settings.colour_packs = flag(value)?,
+                "colour_pack" => {
+                    let (crc, choice) = value
+                        .trim()
+                        .split_once(' ')
+                        .ok_or_else(|| format!("line {line_no} must be '<CRC32> off|<path>'"))?;
+                    let crc = u32::from_str_radix(crc, 16)
+                        .ok()
+                        .filter(|_| crc.len() == 8)
+                        .ok_or_else(|| format!("line {line_no} has an invalid CRC32 '{crc}'"))?;
+                    let choice = match choice.trim() {
+                        "off" => PackChoice {
+                            off: true,
+                            path: None,
+                        },
+                        other => match other.strip_prefix("off ") {
+                            Some(path) => PackChoice {
+                                off: true,
+                                path: Some(path_value(path.trim(), line_no)?),
+                            },
+                            None => PackChoice {
+                                off: false,
+                                path: Some(path_value(other, line_no)?),
+                            },
+                        },
+                    };
+                    settings.colour_pack_choices.insert(crc, choice);
+                }
                 "patch" => {
                     let (id, on) = value
                         .trim()
@@ -248,6 +339,19 @@ impl DesktopSettings {
             out.push_str("disable_auto_power_off=true\n");
         }
         out.push_str(&format!("dma_timing={}\n", self.dma_timing));
+        if !self.colour_packs {
+            out.push_str("colour_packs=false\n");
+        }
+        for (crc, choice) in &self.colour_pack_choices {
+            let path = choice.path.as_deref().and_then(storable);
+            let value = match (choice.off, path) {
+                (true, None) => "off".to_owned(),
+                (true, Some(path)) => format!("off {path}"),
+                (false, Some(path)) => path.to_owned(),
+                (false, None) => continue,
+            };
+            out.push_str(&format!("colour_pack={crc:08X} {value}\n"));
+        }
         if self.overclock != OVERCLOCK_STOCK {
             out.push_str(&format!("overclock={}\n", self.overclock));
         }
@@ -276,6 +380,14 @@ impl DesktopSettings {
             cart_line("recent", cart);
         }
         out
+    }
+}
+
+fn path_value(value: &str, line_no: usize) -> Result<PathBuf, String> {
+    if value.is_empty() {
+        Err(format!("line {line_no} has an empty path"))
+    } else {
+        Ok(PathBuf::from(value))
     }
 }
 
@@ -419,6 +531,63 @@ mod tests {
         settings.cart = None;
         settings.save(&path).unwrap();
         assert_eq!(DesktopSettings::load(&path).unwrap(), settings);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn colour_pack_choices_store_only_deviations_and_round_trip() {
+        let directory = test_directory("colour-packs");
+        let path = directory.join(FILE_NAME);
+        let mut settings = DesktopSettings::default();
+        assert!(!settings.serialize().contains("colour_pack"));
+        let default = DesktopSettings::default_colour_pack(&path, 0x8B4A_63F9);
+        assert_eq!(settings.colour_pack_file(&path, 0x8B4A_63F9), default);
+
+        // The default location is implied; another path is remembered.
+        settings.set_colour_pack_path(&path, 0x8B4A_63F9, &default);
+        assert!(settings.colour_pack_choices.is_empty());
+        let custom = directory.join("my packs").join("sonic.gcpack");
+        settings.set_colour_pack_path(&path, 0x8B4A_63F9, &custom);
+        settings.set_colour_pack_enabled(0x0000_1234, false);
+        assert!(!settings.colour_pack_enabled(0x0000_1234));
+        // Turning a pack off keeps where it lives.
+        settings.set_colour_pack_path(&path, 0x0000_1234, &custom);
+        settings.set_colour_pack_enabled(0x0000_1234, false);
+        assert_eq!(settings.colour_pack_file(&path, 0x0000_1234), custom);
+        settings.set_colour_pack_enabled(0x8B4A_63F9, true);
+        assert_eq!(settings.colour_pack_file(&path, 0x8B4A_63F9), custom);
+        settings.colour_packs = false;
+
+        settings.save(&path).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("colour_packs=false\n"), "{text}");
+        assert!(text.contains("colour_pack=00001234 off "), "{text}");
+        assert!(text.contains("colour_pack=8B4A63F9 "), "{text}");
+        assert_eq!(DesktopSettings::load(&path).unwrap(), settings);
+
+        settings.set_colour_pack_enabled(0x0000_1234, true);
+        assert!(settings.colour_pack_enabled(0x0000_1234));
+        assert_eq!(
+            settings.colour_pack_choices[&0x0000_1234],
+            PackChoice {
+                off: false,
+                path: Some(std::path::absolute(&custom).unwrap()),
+            }
+        );
+        settings.set_colour_pack_path(
+            &path,
+            0x0000_1234,
+            &default.with_file_name("00001234.gcpack"),
+        );
+        assert!(!settings.colour_pack_choices.contains_key(&0x0000_1234));
+        for (contents, error) in [
+            ("version=1\ncolour_pack=1234\n", "<CRC32> off|<path>"),
+            ("version=1\ncolour_pack=12 off\n", "invalid CRC32"),
+            ("version=1\ncolour_packs=maybe\n", "true or false"),
+        ] {
+            let message = DesktopSettings::parse(contents).unwrap_err();
+            assert!(message.contains(error), "{message:?} lacks {error:?}");
+        }
         fs::remove_dir_all(directory).unwrap();
     }
 

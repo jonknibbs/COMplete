@@ -454,6 +454,7 @@ impl System {
         // The launch carry-over is not resumed.
         self.frames_since_launch = u32::MAX;
         self.clear_graphics_trace(true);
+        self.clear_provenance();
         Ok(())
     }
 }

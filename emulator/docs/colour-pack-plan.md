@@ -11,6 +11,26 @@ presentation time.
 This is presentation-only. It must not change emulated bytes, cycles, save
 states or input behaviour, and it stays off unless a pack is enabled.
 
+**Status (2026-11-26):** the first slice and a first Colourizer window are
+implemented:
+
+- **Core:** [`provenance.rs`](../crates/gc-core/src/provenance.rs) holds the
+  tags; [`colour_pack.rs`](../crates/gc-core/src/colour_pack.rs) handles the
+  format, lookup and coverage.
+- **CLI:** `run --colour-pack` and `run --tags`.
+- **Desktop:** **Tools → Colourize...** in
+  [`colourizer.rs`](../crates/gc-desktop/src/colourizer.rs); **View → Colour
+  packs**; per-cartridge settings.
+
+Measured tracking cost is about 4% on Sonic Jam gameplay, and output is
+byte-identical with tracking on or off. Where the build differs from the design
+below, see [As built](#as-built). Not built yet:
+
+- the graphics-survey report;
+- painting in the ROM browser;
+- the **Colourize this...** button in the graphics viewer;
+- the "rebuilding" status message.
+
 ## Why a different approach
 
 The existing colour work ([BIOS](bios-colour-plan.md),
@@ -90,8 +110,17 @@ when a pack is enabled (same monomorphised pattern as `TRACE`):
   staged in RAM or copied between pages keep their identity.
 - **Transparency:** a transparent source pixel leaves the destination tag
   alone; an opaque zero (overwrite mode) replaces it.
-- **CPU writes to VRAM or extended RAM:** set the four pixels of the written
-  byte to unknown, even if the value is unchanged.
+- **CPU writes to VRAM or extended RAM:** tag the four pixels of the written
+  byte with a **writer tag**: the absolute ROM offset of the writing
+  instruction, resolved through the MMU bank mapped at that PC, with the
+  same convention as `audio-profile`. Do this even if the value is unchanged.
+  Each draw routine (font renderer, HUD digits, line or fill code) has its own
+  writer address, so a pack can colour CPU-drawn text and HUD elements by
+  routine without the CPU-copy extension. A write from internal RAM code, or
+  one whose PC cannot be resolved, uses unknown.
+- **Tag encoding:** the top bits hold the kind (unknown, cartridge source pixel,
+  kernel source pixel, cartridge writer, kernel writer) and the rest hold the
+  offset. Source tags also store the pixel within the byte; writer tags do not.
 - **Blit palette:** not part of the tag. Shade comes from the final pen (see
   section 2), so palette remaps, flashes and fades still show.
 - **Presentation snapshot:** `render` copies the selected page's tags into a
@@ -145,6 +174,9 @@ region cart 01C340 20 32 40
   graphics viewer's browser, so regions line up with what the user painted.
 - `source` is `cart` (absolute offset in the cartridge image, independent of
   slot) or `kernel`.
+- `writer <source> <byte offset> <ramp>` colours every pixel whose writer tag
+  is that instruction. Example: `writer cart 004321 3` colours everything the
+  routine at cart offset `0x4321` draws with ramp 3.
 - On load, regions are compiled into a sparse lookup from source pixel to ramp,
   for example a sorted list of byte ranges with dense per-pixel arrays.
   Overlapping regions: later lines win, and the loader warns.
@@ -159,6 +191,29 @@ region cart 01C340 20 32 40
 **Location:** `colour-packs/<CRC>.gcpack` next to the desktop settings file,
 found automatically by cartridge CRC, plus explicit **Open…/Save As…**. The CLI
 accepts `--colour-pack <file>` and `--no-colour-pack`.
+
+**Saved settings and reuse.** The pack file holds the colours. The desktop
+settings file remembers how packs are used, through new lines handled by the
+existing parser in
+[`settings.rs`](../crates/gc-desktop/src/settings.rs):
+
+```text
+colour_packs=true
+colour_pack 8B4A63F9 off
+colour_pack 1C2D3E4F D:\packs\williams-alt.gcpack
+```
+
+- `colour_packs` is the global switch (**View → Colour Packs**), default on.
+- `colour_pack <CRC> off|<path>` is written only when a cartridge differs from
+  the default: a pack turned off for that cartridge, or a pack loaded from
+  somewhere other than `colour-packs/<CRC>.gcpack`. This follows the existing
+  `patch <id> true|false` lines, which store only deviations from defaults.
+  Unknown CRCs are kept, so moving between builds loses nothing.
+- When a cartridge is inserted, at startup, from the recent list or by
+  hot-swap, the app looks up its CRC, loads the remembered or default pack,
+  and applies it with no further action. A pack that fails to load shows a
+  status-bar message, and the cartridge runs in LCD colours. The setting is
+  kept, so fixing the file fixes the next launch.
 
 ### 4. Presentation integration
 
@@ -177,14 +232,53 @@ accepts `--colour-pack <file>` and `--no-colour-pack`.
   power-cycling. A paused frame re-presents immediately, because tags are
   already captured.
 
-### 5. Editor (desktop, graphics viewer)
+### 5. Colourizer window (desktop)
 
-Add a **Colour** mode to the graphics viewer:
+Colouring happens in its own window, **Tools → Colourize...**. It is a
+separate OS window opened with `show_viewport_immediate`, like
+**Tools → Memory...** and **Tools → Graphics...** in
+[`main.rs`](../crates/gc-desktop/src/main.rs), so it can sit on a second
+monitor next to the running game. It is enabled whenever a cartridge is
+inserted, and its open/closed state and size are remembered.
+
+Layout:
+
+```text
++-------------------------------------------------------------------+
+| Sonic Jam (8B4A63F9)   Pack: colour-packs/8B4A63F9.gcpack  [*]    |
+| [x] Colourize this cartridge   [Save] [Revert] [Open...] [Save As]|
++----------------------+--------------------------------------------+
+| Ramps                |  Source artwork (ROM browser)              |
+|  1 sonic-blue  ##### |  offset 01C340  width 32  stride 20        |
+|  2 skin        ##### |  +--------------------------------------+  |
+|  3 hud-gold    ##### |  |  painted 2bpp artwork, zoomable       |  |
+|  [+ New] [Edit]      |  +--------------------------------------+  |
++----------------------+  Tools: Pick  Pencil  Rect  Fill  Erase    |
+| Writer rules         |  Fill by value: 0 1 2 3                     |
+|  cart 004321 -> 3    +--------------------------------------------+
+|                      |  Coverage: 72% coloured, 9% missed, 19% ?  |
++----------------------+--------------------------------------------+
+```
+
+- **Colourize this cartridge** turns the pack on or off for this CRC and
+  writes the `colour_pack` setting immediately. The game keeps running while
+  the window is open; pausing is optional.
+- The ROM browser, zoom and packing controls are shared with the graphics
+  viewer ([`graphics_viewer.rs`](../crates/gc-desktop/src/graphics_viewer.rs)).
+  Factor them into a reusable widget rather than copying them. The graphics
+  viewer stays read-only and gains a **Colourize this...** button on a
+  selected blit, which opens this window at that source.
+- If no pack exists, the first edit creates one in memory. **Save** writes it
+  to `colour-packs/<CRC>.gcpack`, so it is picked up automatically next time.
+
+The window provides:
 
 - **Pick from screen:** click a pixel on the main display, a VRAM page or a
   blit. The viewer reads its tag, jumps the browser to that ROM address and
   proposes a region from the blit that drew it (source address, stride, width,
-  height). Unknown pixels report why: CPU-written, never written, or rebuilding.
+  height). For a CPU-written pixel, it shows the writer address and offers
+  "colour everything this routine draws" as a `writer` rule. Unknown pixels
+  report why: never written, unresolved writer, or rebuilding.
 - **Paint:** pencil, rectangle and contiguous flood fill on the browser image,
   plus "fill by source value", which assigns a ramp to every pixel of a given
   2bpp value in the selection. That makes it quick to say "the outline is dark
@@ -196,8 +290,11 @@ Add a **Colour** mode to the graphics viewer:
 - **Coverage overlay:** tint presented pixels as coloured, tagged but
   uncoloured (missed artwork), or unknown (CPU-drawn or rebuilding). This
   shows what is still left to colour.
-- **Save, Save As, Revert**, with a dirty marker and a prompt on close or cart
-  change. Write atomically with the existing `write_atomic`.
+- **Save, Save As, Revert**, with a dirty marker (`[*]`) and a prompt on close,
+  cartridge change or app exit. Write atomically with the existing
+  `write_atomic`. Unsaved edits are also written every 30 seconds to a
+  `colour-packs/<CRC>.gcpack.draft` recovery file, which is offered on next
+  open and deleted on save or revert.
 - Export the presented colour frame and the painted source region as PNG for
   review.
 
@@ -219,7 +316,8 @@ Add a **Colour** mode to the graphics viewer:
   - Tag propagation for ROM, kernel, extended RAM and VRAM sources.
   - Reversed X/Y, bank wrap, transparent versus opaque zero, and partial
     clipping.
-  - CPU write invalidation, both VRAM pages and page flips.
+  - CPU writer tags (resolved and unresolved PCs), both VRAM pages and page
+    flips.
   - Held frames keep their tags.
   - Clearing on reset, load and eject.
   - Emulated state, cycle counts and save-state bytes are identical with and
@@ -230,11 +328,19 @@ Add a **Colour** mode to the graphics viewer:
   - CRC and size mismatch rejection.
   - Overlap warnings.
   - Ramp index limits.
+- **Desktop settings tests:**
+  - `colour_packs` and `colour_pack` lines round-trip.
+  - Defaults are not written.
+  - Unknown CRCs are kept.
+  - Malformed lines report their line number.
+  - A UI test, in the style of the existing `click_menu_item` tests, opens
+    **Tools → Colourize...**, toggles the cartridge, saves, reinserts the
+    cartridge and checks that the pack is applied again.
 - **Presentation tests:**
   - With no pack, output is byte-identical to today's.
   - BIOS and Lights Out precedence still holds.
-  - A synthetic pack colours a known blit and leaves CPU-written pixels in LCD
-    colours.
+  - A synthetic pack colours a known blit, colours CPU pixels that match a
+    `writer` rule, and leaves other CPU-written pixels in LCD colours.
 - **Pilot:** make a pack for one DMA-heavy game chosen from the survey; Sonic
   Jam is the obvious one. Using the coverage overlay, record the coloured,
   uncoloured-tagged and unknown share for the captures listed in its colour
@@ -243,6 +349,80 @@ Add a **Colour** mode to the graphics viewer:
 - **Performance:** measure frame time with the pack on and off in a release
   build on the heaviest blitting game.
 
+## As built
+
+These points differ from the design above.
+
+- **Editor:** the Colourizer paints on an enlarged copy of the presented screen
+  rather than in a ROM browser. Each painted screen pixel assigns the ramp to
+  the source pixel its tag names, or, with **Paint CPU-drawn pixels**, to its
+  writer routine. The colour then follows that artwork everywhere it is drawn.
+- **Editor tools:**
+  - Brush (sizes 1-9), flood Fill, Erase and Pick.
+  - Shade filters choose which LCD pens a stroke may touch. By default the
+    lightest pen is excluded, so filling a sprite leaves the sky alone.
+  - Undo and redo work per stroke.
+  - **Show uncoloured** overlays known-but-uncoloured pixels (magenta) and
+    unknown pixels (grey).
+- **Offsets:** pack offsets are positions in the cartridge *file*, with mirrors
+  folded (`Cart::file_offset`), so a pack does not depend on how the image is
+  mirrored in the 2 MiB cartridge space. Packs match the cartridge's original
+  (unpatched) CRC, so ROM patches do not invalidate them.
+- **Regions:** a region start may name a pixel within the byte:
+  `region cart 003000.2 64 1 1`. Saved packs use stride 64, the DMA source
+  width of ROM artwork, and trim each run of rows to its painted columns.
+  Hand-written packs may use any stride.
+- **Writers:** writer tags are recorded for every CPU write to VRAM or extended
+  RAM, resolved through the bank mapped at the writing PC. Internal BIOS ROM
+  writers are tagged `internal`.
+- **Lifecycle:** a warm reset keeps tags, because VRAM survives it. Tags are
+  cleared on power-on, on inserting a different image, on eject and on state
+  load.
+- **Desktop tracking:** tracking runs while a pack is applied or the Colourizer
+  is open, and is off otherwise.
+- **New packs:** a new pack starts with eight starter ramps.
+- **Settings:** `colour_pack=<CRC> off <path>` keeps a custom location while a
+  cartridge's pack is turned off.
+
+## First slice
+
+This is the smallest end-to-end path that proves the idea on Sonic Jam before
+any editor work. Each step builds and passes tests on its own.
+
+1. **Survey.** Add the DMA/CPU share report from section 0 to `gc-cli`, built on
+   the existing `GraphicsFrame::vram_write_flags`
+   ([`graphics.rs`](../crates/gc-core/src/graphics.rs)). Run it on Sonic Jam
+   gameplay and on two other cartridges.
+2. **Sidecar type.** Add a new `gc-core` module, e.g. `provenance.rs`, that
+   owns the VRAM and extended RAM tag arrays, the tag encoding and the
+   per-screen tag frame. `GameComBus` holds it as an `Option<Box<_>>`, so
+   nothing is allocated while it is off.
+3. **DMA propagation.** Add a const generic `TAGS` to `handle_dma_impl`
+   ([`memory.rs`](../crates/gc-core/src/memory.rs)), next to `TRACE`. In the
+   pixel loop, compute the source tag from `src` and `src_addr`/`src_adj` (or
+   read it from the source sidecar for `Mem::Vram`/`Mem::Ext`), and store it
+   wherever the pen byte is written. `handle_dma` picks one of the four
+   variants.
+4. **CPU writes.** In `Bus::write`'s `0xA000..=0xDFFF` arm and the extended
+   RAM write path, store the writer tag. This needs the current instruction's
+   PC and bank, which `System::step_inner` sets on the bus, the same way it
+   sets `in_cpu_step`.
+5. **Snapshot.** In `System::render` ([`system.rs`](../crates/gc-core/src/system.rs)),
+   copy the displayed page's tags into the screen tag frame. Clear the sidecar
+   on reset, insert, eject and state load.
+6. **Debug view.** Add `gc-cli screenshot --tags`, which writes a false-colour
+   PNG (hash of tag to hue, unknown in grey) using the new `png.rs`, plus a text
+   dump of the most common tags with their pixel counts. This checks that
+   moving sprites keep stable tags.
+7. **Minimal pack.** Add a parser for `ramp`, `region` and `writer` lines, and
+   hook it into `presentation.rs` following the section 4 precedence. Add the
+   `--colour-pack` CLI flag. Hand-write a small Sonic Jam pack that colours
+   Sonic and the HUD digits, and compare screenshots against
+   [sonic-jam-colour-mockups.png](sonic-jam-colour-mockups.png).
+
+The Colourizer window (milestones 4 and 5) only starts once step 7 looks right
+in motion.
+
 ## Milestones
 
 1. Viability survey report and results for all cartridges.
@@ -250,8 +430,10 @@ Add a **Colour** mode to the graphics viewer:
    overlay to show tags.
 3. Pack format, loader and saver, presentation integration, and CLI flags for
    screenshots.
-4. Desktop pack enable/load per cartridge, then the Colour editor mode with
-   painting, ramps, save and live preview.
+4. Desktop: the `colour_packs` and `colour_pack` settings, auto-load on
+   cartridge insert, and **View → Colour Packs**. Then the **Tools →
+   Colourize...** window, with a shared ROM-browser widget, painting, ramps,
+   save, draft recovery and live preview.
 5. Pick from screen, coverage overlay, fill by source value, and undo.
 6. Pilot pack and a write-up, then decide whether the CPU-copy extension is
    needed.

@@ -311,6 +311,8 @@ pub struct System {
     pub(crate) frames_since_launch: u32,
     /// The last BIOS-owned frame, for the launch carry-over.
     last_bios_frame: Box<[u8; SCREEN_WIDTH * SCREEN_HEIGHT]>,
+    /// Host-only colour pack applied to cartridge frames; not machine state.
+    colour_pack: Option<crate::colour_pack::ColourPack>,
 }
 
 /// Progress of the BIOS cartridge launch, used only for presentation.
@@ -355,6 +357,7 @@ impl System {
             frame_owner: FrameOwner::Bios,
             frames_since_launch: 0,
             last_bios_frame: Box::new([4; SCREEN_WIDTH * SCREEN_HEIGHT]),
+            colour_pack: None,
         };
         s.power_on();
         s
@@ -528,12 +531,16 @@ impl System {
                 && current.original_crc == cart.original_crc
         });
         self.bus.carts[slot] = Some(cart);
+        if !same_image {
+            self.clear_provenance();
+        }
         self.refresh_display_holds(same_image);
         self.refresh_runtime_effect();
     }
 
     pub fn eject_cart(&mut self, slot: usize) -> Option<Cart> {
         let cart = self.bus.carts[slot].take();
+        self.clear_provenance();
         self.refresh_display_holds(false);
         self.refresh_runtime_effect();
         cart
@@ -620,6 +627,7 @@ impl System {
         self.launch = LaunchState::Bios;
         self.frame_owner = FrameOwner::Bios;
         self.clear_graphics_trace(false);
+        self.clear_provenance();
     }
 
     /// Warm reset (RAM contents survive), as MAME's soft reset.
@@ -648,6 +656,91 @@ impl System {
         }
     }
 
+    /// Enable or disable host-only colour provenance tracking. Pixels drawn
+    /// before tracking starts have unknown origin until they are redrawn.
+    pub fn set_colour_tracking(&mut self, enabled: bool) {
+        if !enabled {
+            self.bus.provenance = None;
+        } else if self.bus.provenance.is_none() {
+            self.bus.provenance = Some(Box::default());
+        }
+    }
+
+    pub fn colour_tracking(&self) -> bool {
+        self.bus.provenance.is_some()
+    }
+
+    /// Provenance tags of the presented frame, while tracking.
+    pub fn screen_tags(&self) -> Option<&[u32]> {
+        self.bus.provenance.as_deref().map(|p| p.screen())
+    }
+
+    /// Installs or removes the colour pack. Installing one starts tracking;
+    /// removing it leaves tracking as it was.
+    pub fn set_colour_pack(&mut self, pack: Option<crate::colour_pack::ColourPack>) {
+        if pack.is_some() {
+            self.set_colour_tracking(true);
+        }
+        self.colour_pack = pack;
+    }
+
+    pub fn colour_pack(&self) -> Option<&crate::colour_pack::ColourPack> {
+        self.colour_pack.as_ref()
+    }
+
+    pub fn colour_pack_mut(&mut self) -> Option<&mut crate::colour_pack::ColourPack> {
+        self.colour_pack.as_mut()
+    }
+
+    /// How much of the presented frame the pack colours, while tracking.
+    pub fn colour_coverage(&self) -> Option<crate::colour_pack::Coverage> {
+        let tags = self.screen_tags()?;
+        Some(match &self.colour_pack {
+            Some(pack) => pack.coverage(tags, &self.bus.carts),
+            None => self.colour_probe().coverage(tags, &self.bus.carts),
+        })
+    }
+
+    /// The installed pack, or an empty one for the first inserted cartridge,
+    /// for resolving tags to file offsets.
+    pub fn colour_probe(&self) -> crate::colour_pack::ColourPack {
+        use crate::colour_pack::ColourPack;
+        match &self.colour_pack {
+            Some(pack) => pack.clone(),
+            None => self
+                .bus
+                .carts
+                .iter()
+                .flatten()
+                .next()
+                .map(ColourPack::for_cart)
+                .unwrap_or_default(),
+        }
+    }
+
+    pub(crate) fn clear_provenance(&mut self) {
+        if let Some(prov) = &mut self.bus.provenance {
+            prov.clear();
+        }
+    }
+
+    /// Writer tag for CPU writes made by the instruction at `pc`.
+    fn writer_tag_at(&self, pc: u16) -> u32 {
+        use crate::provenance::{TAG_UNKNOWN, TagSource, writer_tag};
+        match pc {
+            0x1000..=0x1FFF => writer_tag(TagSource::Internal, usize::from(pc - 0x1000)),
+            0x2000..=0x9FFF => {
+                let bank = self.bus.banks[usize::from((pc - 0x2000) >> 13)];
+                let offset = bank.offset as usize + usize::from(pc & 0x1FFF);
+                match bank.source {
+                    BankSource::Kernel => writer_tag(TagSource::Kernel, offset),
+                    BankSource::Cart(slot) => writer_tag(TagSource::Cart(slot), offset),
+                }
+            }
+            _ => TAG_UNKNOWN,
+        }
+    }
+
     pub(crate) fn clear_graphics_trace(&mut self, partial: bool) {
         if let Some(trace) = &mut self.bus.graphics_trace {
             trace.reset(self.frame + 1, partial);
@@ -660,6 +753,12 @@ impl System {
             self.apply_cheats();
         }
         self.prevent_bios_auto_power_off();
+        if self.bus.provenance.is_some() {
+            let writer = self.writer_tag_at(self.cpu.pc);
+            if let Some(prov) = &mut self.bus.provenance {
+                prov.writer = writer;
+            }
+        }
         if self.bus.graphics_trace.is_some() {
             self.step_inner::<true>()
         } else {
@@ -1468,9 +1567,15 @@ impl System {
         let lcdc = self.bus.reg(regs::LCDC);
         if lcdc & 0x80 == 0 {
             self.framebuffer.fill(0);
+            if let Some(prov) = &mut self.bus.provenance {
+                prov.capture_screen(None);
+            }
             return;
         }
         let base = if lcdc & 0x40 != 0 { 0x2000 } else { 0 };
+        if let Some(prov) = &mut self.bus.provenance {
+            prov.capture_screen(Some(base));
+        }
         let pal = lcd_palette(lcdc);
         for x in 0..SCREEN_WIDTH {
             let line = &self.bus.vram[base + 40 * x..base + 40 * x + 40];
@@ -1510,7 +1615,20 @@ impl System {
                 bios,
             );
         }
+        self.apply_colour_pack(&mut rgba);
         rgba
+    }
+
+    /// Colours cartridge frames with the pack; BIOS frames and recognised
+    /// Lights Out screens keep their own treatment.
+    fn apply_colour_pack(&self, rgba: &mut [u8]) {
+        let (Some(pack), Some(tags)) = (&self.colour_pack, self.screen_tags()) else {
+            return;
+        };
+        if self.frame_owner == FrameOwner::Bios || self.lights_out_color_scene().is_some() {
+            return;
+        }
+        pack.apply(rgba, &self.framebuffer[..], tags, &self.bus.carts);
     }
 
     /// Whether this system uses one of the BIOS pairs supported by BIOS colour.

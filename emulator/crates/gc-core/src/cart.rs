@@ -114,6 +114,16 @@ fn load_offset(size: usize) -> usize {
 }
 
 impl Cart {
+    /// Offset in the cartridge file of byte `rom_index` of [`Self::rom`],
+    /// folding mirrors; `None` for the unbacked space before a 1.75 MiB image.
+    pub fn file_offset(&self, rom_index: usize) -> Option<usize> {
+        let start = load_offset(self.file_size);
+        if rom_index < start || rom_index >= CART_SPACE || self.file_size == 0 {
+            return None;
+        }
+        Some((rom_index - start) % self.file_size)
+    }
+
     pub fn from_bytes(data: &[u8]) -> Result<Self, CartError> {
         let size = data.len();
         if !VALID_SIZES.contains(&size) {

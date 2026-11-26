@@ -1,0 +1,764 @@
+//! User colour packs: ramps attached to source artwork and drawing routines
+//! of one cartridge, applied at presentation through [`crate::provenance`]
+//! tags. See `docs/colour-pack-plan.md` for the design and file format.
+
+use std::collections::{BTreeMap, HashMap};
+
+use crate::bios::KERNEL_SIZE;
+use crate::cart::Cart;
+use crate::provenance::{Tag, TagSource};
+use crate::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
+
+pub const FORMAT_HEADER: &str = "gc-colour-pack 1";
+pub const MAX_RAMPS: u8 = 61;
+/// Bytes per row of saved regions: the DMA source width of ROM artwork, so
+/// sprite sheets read as pictures in the file.
+const SAVE_STRIDE: usize = 64;
+
+pub type Rgb = [u8; 3];
+
+/// Five colours, darkest pen 0 to lightest pen 4, like the LCD pens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ramp {
+    pub name: String,
+    pub colors: [Rgb; 5],
+}
+
+impl Ramp {
+    /// A ramp from black through `base` to white.
+    pub fn from_base(name: &str, base: Rgb) -> Self {
+        let mix = |t: f32, to: f32| -> Rgb {
+            base.map(|c| (f32::from(c) + (to - f32::from(c)) * t).round() as u8)
+        };
+        Self {
+            name: name.to_owned(),
+            colors: [
+                mix(0.75, 0.0),
+                mix(0.4, 0.0),
+                base,
+                mix(0.45, 255.0),
+                mix(0.85, 255.0),
+            ],
+        }
+    }
+}
+
+/// Read-only memory artwork comes from, as written in a pack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PackSource {
+    /// Offsets are positions in the cartridge file.
+    Cart,
+    Kernel,
+    /// Internal BIOS ROM; writer rules only.
+    Internal,
+}
+
+impl PackSource {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Cart => "cart",
+            Self::Kernel => "kernel",
+            Self::Internal => "internal",
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        match text {
+            "cart" => Some(Self::Cart),
+            "kernel" => Some(Self::Kernel),
+            "internal" => Some(Self::Internal),
+            _ => None,
+        }
+    }
+
+    fn bit(self) -> u32 {
+        match self {
+            Self::Cart => 0,
+            Self::Kernel => 1 << 30,
+            Self::Internal => 2 << 30,
+        }
+    }
+
+    fn from_bit(key: u32) -> Self {
+        match key >> 30 {
+            0 => Self::Cart,
+            1 => Self::Kernel,
+            _ => Self::Internal,
+        }
+    }
+}
+
+/// What a presented pixel was drawn from, with file-relative offsets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    Unknown,
+    Pixel {
+        source: PackSource,
+        offset: usize,
+        pixel: u8,
+    },
+    Writer {
+        source: PackSource,
+        offset: usize,
+    },
+    /// Drawn from a cartridge other than the pack's.
+    OtherCart,
+}
+
+/// Share of a frame's pixels by colouring state.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Coverage {
+    pub coloured: usize,
+    /// Known origin, but no ramp assigned yet.
+    pub uncoloured: usize,
+    pub unknown: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ColourPack {
+    pub name: String,
+    /// CRC-32 of the unpatched cartridge file.
+    pub cart_crc: u32,
+    pub cart_size: usize,
+    ramps: BTreeMap<u8, Ramp>,
+    /// Pixel key (source bit | byte << 2 | pixel) to ramp.
+    pixels: HashMap<u32, u8>,
+    /// Writer key (source bit | byte) to ramp.
+    writers: HashMap<u32, u8>,
+}
+
+fn pixel_key(source: PackSource, offset: usize, pixel: u8) -> u32 {
+    source.bit() | ((offset as u32) << 2) | u32::from(pixel & 3)
+}
+
+fn writer_key(source: PackSource, offset: usize) -> u32 {
+    source.bit() | offset as u32
+}
+
+pub fn ramp_char(index: u8) -> char {
+    match index {
+        1..=9 => (b'0' + index) as char,
+        10..=35 => (b'A' + index - 10) as char,
+        36..=61 => (b'a' + index - 36) as char,
+        _ => '?',
+    }
+}
+
+fn ramp_index(c: char) -> Option<u8> {
+    match c {
+        '1'..='9' => Some(c as u8 - b'0'),
+        'A'..='Z' => Some(c as u8 - b'A' + 10),
+        'a'..='z' => Some(c as u8 - b'a' + 36),
+        _ => None,
+    }
+}
+
+impl ColourPack {
+    /// An empty pack for `cart`.
+    pub fn for_cart(cart: &Cart) -> Self {
+        Self {
+            name: cart.title().trim().to_owned(),
+            cart_crc: cart.original_crc,
+            cart_size: cart.file_size,
+            ..Self::default()
+        }
+    }
+
+    pub fn matches_cart(&self, cart: &Cart) -> bool {
+        cart.original_crc == self.cart_crc && cart.file_size == self.cart_size
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ramps.is_empty() && self.pixels.is_empty() && self.writers.is_empty()
+    }
+
+    pub fn ramps(&self) -> impl Iterator<Item = (u8, &Ramp)> {
+        self.ramps.iter().map(|(&i, r)| (i, r))
+    }
+
+    pub fn ramp(&self, index: u8) -> Option<&Ramp> {
+        self.ramps.get(&index)
+    }
+
+    /// Adds or replaces ramp `index` (1-61).
+    pub fn set_ramp(&mut self, index: u8, ramp: Ramp) -> Result<(), String> {
+        if !(1..=MAX_RAMPS).contains(&index) {
+            return Err(format!("ramp index must be 1-{MAX_RAMPS}"));
+        }
+        self.ramps.insert(index, ramp);
+        Ok(())
+    }
+
+    /// The lowest unused ramp index.
+    pub fn free_ramp(&self) -> Option<u8> {
+        (1..=MAX_RAMPS).find(|i| !self.ramps.contains_key(i))
+    }
+
+    /// Removes a ramp and everything painted with it.
+    pub fn remove_ramp(&mut self, index: u8) {
+        self.ramps.remove(&index);
+        self.pixels.retain(|_, r| *r != index);
+        self.writers.retain(|_, r| *r != index);
+    }
+
+    /// Pixels and writer rules painted with each ramp.
+    pub fn ramp_usage(&self, index: u8) -> (usize, usize) {
+        (
+            self.pixels.values().filter(|&&r| r == index).count(),
+            self.writers.values().filter(|&&r| r == index).count(),
+        )
+    }
+
+    pub fn pixel_ramp(&self, source: PackSource, offset: usize, pixel: u8) -> Option<u8> {
+        self.pixels.get(&pixel_key(source, offset, pixel)).copied()
+    }
+
+    /// Paints (`Some`) or erases (`None`) one source pixel.
+    pub fn set_pixel(&mut self, source: PackSource, offset: usize, pixel: u8, ramp: Option<u8>) {
+        let key = pixel_key(source, offset, pixel);
+        match ramp {
+            Some(r) => self.pixels.insert(key, r),
+            None => self.pixels.remove(&key),
+        };
+    }
+
+    pub fn painted_pixels(&self) -> usize {
+        self.pixels.len()
+    }
+
+    pub fn writer_ramp(&self, source: PackSource, offset: usize) -> Option<u8> {
+        self.writers.get(&writer_key(source, offset)).copied()
+    }
+
+    pub fn set_writer(&mut self, source: PackSource, offset: usize, ramp: Option<u8>) {
+        let key = writer_key(source, offset);
+        match ramp {
+            Some(r) => self.writers.insert(key, r),
+            None => self.writers.remove(&key),
+        };
+    }
+
+    /// Writer rules sorted by source and offset.
+    pub fn writers(&self) -> Vec<(PackSource, usize, u8)> {
+        let mut rules: Vec<_> = self
+            .writers
+            .iter()
+            .map(|(&k, &r)| (PackSource::from_bit(k), (k & 0x3FFF_FFFF) as usize, r))
+            .collect();
+        rules.sort();
+        rules
+    }
+
+    /// Resolves a provenance tag against the inserted cartridges.
+    pub fn origin(&self, tag: u32, carts: &[Option<Cart>; 2]) -> Origin {
+        let cart_offset = |slot: usize, rom_index: usize| -> Option<usize> {
+            let cart = carts.get(slot)?.as_ref()?;
+            if !self.matches_cart(cart) {
+                return None;
+            }
+            cart.file_offset(rom_index)
+        };
+        match Tag::decode(tag) {
+            Tag::Unknown => Origin::Unknown,
+            Tag::Pixel {
+                source,
+                offset,
+                pixel,
+            } => match source {
+                TagSource::Cart(slot) => match cart_offset(slot, offset) {
+                    Some(offset) => Origin::Pixel {
+                        source: PackSource::Cart,
+                        offset,
+                        pixel,
+                    },
+                    None => Origin::OtherCart,
+                },
+                TagSource::Kernel => Origin::Pixel {
+                    source: PackSource::Kernel,
+                    offset,
+                    pixel,
+                },
+                TagSource::Internal => Origin::Unknown,
+            },
+            Tag::Writer { source, offset } => match source {
+                TagSource::Cart(slot) => match cart_offset(slot, offset) {
+                    Some(offset) => Origin::Writer {
+                        source: PackSource::Cart,
+                        offset,
+                    },
+                    None => Origin::OtherCart,
+                },
+                TagSource::Kernel => Origin::Writer {
+                    source: PackSource::Kernel,
+                    offset,
+                },
+                TagSource::Internal => Origin::Writer {
+                    source: PackSource::Internal,
+                    offset,
+                },
+            },
+        }
+    }
+
+    fn origin_ramp(&self, origin: Origin) -> Option<u8> {
+        match origin {
+            Origin::Pixel {
+                source,
+                offset,
+                pixel,
+            } => self.pixel_ramp(source, offset, pixel),
+            Origin::Writer { source, offset } => self.writer_ramp(source, offset),
+            Origin::Unknown | Origin::OtherCart => None,
+        }
+    }
+
+    /// Paints (`Some`) or erases (`None`) whatever a screen pixel with `tag`
+    /// was drawn from: its source pixel, or with `writers` its drawing
+    /// routine (which colours everything that routine draws). Returns whether
+    /// anything changed.
+    pub fn paint_tag(
+        &mut self,
+        tag: u32,
+        carts: &[Option<Cart>; 2],
+        ramp: Option<u8>,
+        writers: bool,
+    ) -> bool {
+        match self.origin(tag, carts) {
+            Origin::Pixel {
+                source,
+                offset,
+                pixel,
+            } => {
+                let changed = self.pixel_ramp(source, offset, pixel) != ramp;
+                self.set_pixel(source, offset, pixel, ramp);
+                changed
+            }
+            Origin::Writer { source, offset } if writers => {
+                let changed = self.writer_ramp(source, offset) != ramp;
+                self.set_writer(source, offset, ramp);
+                changed
+            }
+            _ => false,
+        }
+    }
+
+    /// Ramp index for a tag, if painted.
+    pub fn tag_ramp(&self, tag: u32, carts: &[Option<Cart>; 2]) -> Option<u8> {
+        self.origin_ramp(self.origin(tag, carts))
+    }
+
+    /// Recolours `rgba` pixels whose tag has a ramp; others are untouched.
+    pub fn apply(&self, rgba: &mut [u8], pens: &[u8], tags: &[u32], carts: &[Option<Cart>; 2]) {
+        let mut last_tag = u32::MAX;
+        let mut last_ramp: Option<&Ramp> = None;
+        for (i, (&tag, &pen)) in tags.iter().zip(pens).enumerate() {
+            if tag == crate::provenance::TAG_UNKNOWN {
+                continue;
+            }
+            if tag != last_tag {
+                last_tag = tag;
+                last_ramp = self.tag_ramp(tag, carts).and_then(|r| self.ramps.get(&r));
+            }
+            if let (Some(ramp), Some(out)) = (last_ramp, rgba.get_mut(i * 4..i * 4 + 3)) {
+                out.copy_from_slice(&ramp.colors[usize::from(pen.min(4))]);
+            }
+        }
+    }
+
+    pub fn coverage(&self, tags: &[u32], carts: &[Option<Cart>; 2]) -> Coverage {
+        let mut coverage = Coverage::default();
+        for &tag in tags {
+            match self.origin(tag, carts) {
+                Origin::Unknown | Origin::OtherCart => coverage.unknown += 1,
+                origin
+                    if self
+                        .origin_ramp(origin)
+                        .is_some_and(|r| self.ramps.contains_key(&r)) =>
+                {
+                    coverage.coloured += 1
+                }
+                _ => coverage.uncoloured += 1,
+            }
+        }
+        coverage
+    }
+
+    /// Parses the text format; errors name the offending line.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut lines = text.lines().enumerate().map(|(i, l)| (i + 1, l.trim_end()));
+        let mut pack = Self::default();
+        let mut seen_header = false;
+        let mut seen_cart = false;
+        while let Some((line_no, line)) = lines.next() {
+            let line = line.trim_start();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let err = |msg: &str| format!("line {line_no}: {msg}");
+            if !seen_header {
+                if line != FORMAT_HEADER {
+                    return Err(err(&format!("expected '{FORMAT_HEADER}'")));
+                }
+                seen_header = true;
+                continue;
+            }
+            let (keyword, rest) = line.split_once(' ').unwrap_or((line, ""));
+            let words: Vec<&str> = rest.split_whitespace().collect();
+            match keyword {
+                "cart" => {
+                    let [crc, size] = words[..] else {
+                        return Err(err("expected 'cart <crc> <size>'"));
+                    };
+                    pack.cart_crc =
+                        u32::from_str_radix(crc, 16).map_err(|_| err("bad cartridge CRC"))?;
+                    pack.cart_size =
+                        usize::from_str_radix(size, 16).map_err(|_| err("bad cartridge size"))?;
+                    seen_cart = true;
+                }
+                "name" => pack.name = rest.trim().to_owned(),
+                "ramp" => {
+                    let [index, name, colors @ ..] = &words[..] else {
+                        return Err(err("expected 'ramp <index> <name> <5 colours>'"));
+                    };
+                    let index = single_char(index)
+                        .and_then(ramp_index)
+                        .ok_or_else(|| err("ramp index must be one of 1-9, A-Z, a-z"))?;
+                    if colors.len() != 5 {
+                        return Err(err("a ramp needs exactly 5 colours"));
+                    }
+                    let mut ramp = Ramp {
+                        name: (*name).to_owned(),
+                        colors: [[0; 3]; 5],
+                    };
+                    for (slot, text) in ramp.colors.iter_mut().zip(colors) {
+                        *slot = parse_rgb(text).ok_or_else(|| err("colours are 'r,g,b' 0-255"))?;
+                    }
+                    pack.ramps.insert(index, ramp);
+                }
+                "region" => {
+                    let [source, start, stride, width, height] = words[..] else {
+                        return Err(err(
+                            "expected 'region <source> <offset[.pixel]> <stride> <width> <height>'",
+                        ));
+                    };
+                    let source = PackSource::parse(source)
+                        .filter(|&s| s != PackSource::Internal)
+                        .ok_or_else(|| err("region source must be cart or kernel"))?;
+                    let (offset, first) = match start.split_once('.') {
+                        Some((o, p)) => (o, p.parse::<usize>().ok().filter(|&p| p < 4)),
+                        None => (start, Some(0)),
+                    };
+                    let offset =
+                        usize::from_str_radix(offset, 16).map_err(|_| err("bad offset"))?;
+                    let first = first.ok_or_else(|| err("pixel after '.' must be 0-3"))?;
+                    let number = |text: &str| text.parse::<usize>().map_err(|_| err("bad number"));
+                    let (stride, width, height) =
+                        (number(stride)?, number(width)?, number(height)?);
+                    let limit = pack.source_size(source);
+                    let start_pixel = offset * 4 + first;
+                    for y in 0..height {
+                        let (row_no, row) = lines
+                            .next()
+                            .ok_or_else(|| err(&format!("region needs {height} rows")))?;
+                        let row = row.trim();
+                        if row.chars().count() > width {
+                            return Err(format!("line {row_no}: row is wider than {width}"));
+                        }
+                        for (x, c) in row.chars().enumerate() {
+                            if c == '.' {
+                                continue;
+                            }
+                            let ramp = ramp_index(c).ok_or_else(|| {
+                                format!("line {row_no}: '{c}' is not '.' or a ramp index")
+                            })?;
+                            let p = start_pixel + y * stride * 4 + x;
+                            if p / 4 >= limit {
+                                return Err(format!(
+                                    "line {row_no}: pixel outside the {}",
+                                    source.name()
+                                ));
+                            }
+                            let key = pixel_key(source, p / 4, (p % 4) as u8);
+                            // Later regions win where they overlap.
+                            pack.pixels.insert(key, ramp);
+                        }
+                    }
+                }
+                "writer" => {
+                    let [source, offset, ramp] = words[..] else {
+                        return Err(err("expected 'writer <source> <offset> <ramp>'"));
+                    };
+                    let source = PackSource::parse(source)
+                        .ok_or_else(|| err("writer source must be cart, kernel or internal"))?;
+                    let offset =
+                        usize::from_str_radix(offset, 16).map_err(|_| err("bad offset"))?;
+                    let ramp = single_char(ramp)
+                        .and_then(ramp_index)
+                        .ok_or_else(|| err("bad ramp index"))?;
+                    pack.writers.insert(writer_key(source, offset), ramp);
+                }
+                _ => return Err(err(&format!("unknown keyword '{keyword}'"))),
+            }
+        }
+        if !seen_header {
+            return Err(format!("missing '{FORMAT_HEADER}' header"));
+        }
+        if !seen_cart {
+            return Err("missing 'cart <crc> <size>' line".to_owned());
+        }
+        if let Some(r) = pack
+            .pixels
+            .values()
+            .chain(pack.writers.values())
+            .find(|r| !pack.ramps.contains_key(r))
+        {
+            return Err(format!("ramp '{}' is used but not defined", ramp_char(*r)));
+        }
+        Ok(pack)
+    }
+
+    fn source_size(&self, source: PackSource) -> usize {
+        match source {
+            PackSource::Cart => self.cart_size,
+            PackSource::Kernel => KERNEL_SIZE,
+            PackSource::Internal => crate::bios::INTERNAL_SIZE,
+        }
+    }
+
+    /// Serialises to the text format, deterministically.
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        out.push_str(FORMAT_HEADER);
+        out.push('\n');
+        out.push_str(&format!(
+            "cart {:08X} {:X}\n",
+            self.cart_crc, self.cart_size
+        ));
+        if !self.name.is_empty() {
+            out.push_str(&format!("name {}\n", self.name));
+        }
+        for (&index, ramp) in &self.ramps {
+            let name: String = ramp.name.split_whitespace().collect::<Vec<_>>().join("-");
+            let name = if name.is_empty() {
+                "ramp".to_owned()
+            } else {
+                name
+            };
+            out.push_str(&format!("ramp {} {}", ramp_char(index), name));
+            for [r, g, b] in ramp.colors {
+                out.push_str(&format!(" {r},{g},{b}"));
+            }
+            out.push('\n');
+        }
+        // Group painted pixels into runs of consecutive SAVE_STRIDE-byte rows.
+        let mut rows: BTreeMap<(PackSource, usize), BTreeMap<usize, u8>> = BTreeMap::new();
+        for (&key, &ramp) in &self.pixels {
+            let source = PackSource::from_bit(key);
+            let pixel = (key & 0x3FFF_FFFF) as usize;
+            let row = pixel / (SAVE_STRIDE * 4);
+            rows.entry((source, row))
+                .or_default()
+                .insert(pixel % (SAVE_STRIDE * 4), ramp);
+        }
+        let mut runs: Vec<(PackSource, usize, usize)> = Vec::new();
+        for &(source, row) in rows.keys() {
+            match runs.last_mut() {
+                Some((s, start, len)) if *s == source && *start + *len == row => *len += 1,
+                _ => runs.push((source, row, 1)),
+            }
+        }
+        for (source, start, len) in runs {
+            let columns = (start..start + len).flat_map(|r| rows[&(source, r)].keys().copied());
+            let (min, max) = columns.fold((usize::MAX, 0), |(lo, hi), c| (lo.min(c), hi.max(c)));
+            let first = start * SAVE_STRIDE * 4 + min;
+            let pixel = if first.is_multiple_of(4) {
+                String::new()
+            } else {
+                format!(".{}", first % 4)
+            };
+            out.push_str(&format!(
+                "region {} {:06X}{pixel} {SAVE_STRIDE} {} {len}\n",
+                source.name(),
+                first / 4,
+                max - min + 1
+            ));
+            for row in start..start + len {
+                let painted = &rows[&(source, row)];
+                let line: String = (min..=max)
+                    .map(|c| painted.get(&c).map_or('.', |&r| ramp_char(r)))
+                    .collect();
+                out.push_str(line.trim_end_matches('.'));
+                out.push('\n');
+            }
+        }
+        for (source, offset, ramp) in self.writers() {
+            out.push_str(&format!(
+                "writer {} {offset:06X} {}\n",
+                source.name(),
+                ramp_char(ramp)
+            ));
+        }
+        out
+    }
+}
+
+fn single_char(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    let c = chars.next()?;
+    chars.next().is_none().then_some(c)
+}
+
+fn parse_rgb(text: &str) -> Option<Rgb> {
+    let mut parts = text.split(',');
+    let mut rgb = [0u8; 3];
+    for c in &mut rgb {
+        *c = parts.next()?.trim().parse().ok()?;
+    }
+    parts.next().is_none().then_some(rgb)
+}
+
+/// False-colour image of tags (unknown grey), for debugging provenance.
+pub fn tags_rgba(tags: &[u32]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(SCREEN_WIDTH * SCREEN_HEIGHT * 4);
+    for &tag in tags {
+        let rgb = match Tag::decode(tag) {
+            Tag::Unknown => [0x40, 0x40, 0x40],
+            // 1 KiB blocks: 16 rows of DMA artwork, so a sprite reads as one hue.
+            Tag::Pixel { source, offset, .. } => {
+                hue(hash((offset as u32 >> 10) ^ source_salt(source)))
+            }
+            Tag::Writer { source, offset } => {
+                // Writers are pale, to tell CPU drawing from DMA artwork.
+                let [r, g, b] = hue(hash(offset as u32 ^ source_salt(source)));
+                [r / 3 + 0xA0, g / 3 + 0xA0, b / 3 + 0xA0]
+            }
+        };
+        out.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 0xFF]);
+    }
+    out
+}
+
+fn source_salt(source: TagSource) -> u32 {
+    match source {
+        TagSource::Cart(slot) => slot as u32 * 0x9E37,
+        TagSource::Kernel => 0x5555,
+        TagSource::Internal => 0xAAAA,
+    }
+}
+
+fn hash(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7FEB_352D);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846C_A68B);
+    x ^ (x >> 16)
+}
+
+fn hue(h: u32) -> Rgb {
+    let sector = (h % 6) as u8;
+    let t = ((h >> 8) & 0xFF) as u8;
+    match sector {
+        0 => [255, t, 40],
+        1 => [255 - t, 255, 40],
+        2 => [40, 255, t],
+        3 => [40, 255 - t, 255],
+        4 => [t, 40, 255],
+        _ => [255, 40, 255 - t],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> ColourPack {
+        let mut pack = ColourPack {
+            name: "Test Game".into(),
+            cart_crc: 0x1234_ABCD,
+            cart_size: 0x4_0000,
+            ..Default::default()
+        };
+        pack.set_ramp(1, Ramp::from_base("sonic-blue", [40, 80, 200]))
+            .unwrap();
+        pack.set_ramp(36, Ramp::from_base("gold", [220, 170, 40]))
+            .unwrap();
+        for px in 0..4 {
+            pack.set_pixel(PackSource::Cart, 0x1C340, px, Some(1));
+        }
+        pack.set_pixel(PackSource::Cart, 0x1C340 + 64, 1, Some(36));
+        pack.set_pixel(PackSource::Cart, 0x3000, 2, Some(1));
+        pack.set_pixel(PackSource::Kernel, 0x100, 0, Some(36));
+        pack.set_writer(PackSource::Cart, 0x4321, Some(36));
+        pack
+    }
+
+    #[test]
+    fn text_round_trips() {
+        let pack = sample();
+        let text = pack.to_text();
+        let parsed = ColourPack::parse(&text).unwrap();
+        assert_eq!(parsed, pack, "{text}");
+        assert_eq!(parsed.to_text(), text);
+        assert!(
+            text.contains("region cart 01C340 64 4 2\n1111\n.a\n"),
+            "{text}"
+        );
+        assert!(text.contains("region cart 003000.2 64 1 1\n1\n"), "{text}");
+        assert!(text.contains("writer cart 004321 a\n"), "{text}");
+    }
+
+    #[test]
+    fn hand_written_regions_use_their_own_stride() {
+        let text = "gc-colour-pack 1\ncart 1234ABCD 40000\nramp 2 red 1,0,0 2,0,0 3,0,0 4,0,0 5,0,0\n\
+                    region cart 000010.1 2 3 2\n2.2\n.2\n";
+        let pack = ColourPack::parse(text).unwrap();
+        assert_eq!(pack.pixel_ramp(PackSource::Cart, 0x10, 1), Some(2));
+        assert_eq!(pack.pixel_ramp(PackSource::Cart, 0x10, 3), Some(2));
+        // Row 1 starts 2 bytes later: pixel 1 + 8 + 1 = byte 0x12, pixel 2.
+        assert_eq!(pack.pixel_ramp(PackSource::Cart, 0x12, 2), Some(2));
+        assert_eq!(pack.painted_pixels(), 3);
+    }
+
+    #[test]
+    fn errors_name_their_line() {
+        let cases = [
+            ("nope\n", "line 1"),
+            (
+                "gc-colour-pack 1\ncart 1 40000\nbogus\n",
+                "line 3: unknown keyword",
+            ),
+            (
+                "gc-colour-pack 1\ncart 1 40000\nramp 1 x 1,2,3\n",
+                "line 3: a ramp needs exactly 5",
+            ),
+            (
+                "gc-colour-pack 1\ncart 1 40000\nregion cart 0 64 2 1\n1\n",
+                "ramp '1' is used but not defined",
+            ),
+            (
+                "gc-colour-pack 1\ncart 1 8000\nramp 1 x 0,0,0 0,0,0 0,0,0 0,0,0 0,0,0\nregion cart 8000 64 1 1\n1\n",
+                "line 5: pixel outside the cart",
+            ),
+            (
+                "gc-colour-pack 1\ncart 1 8000\nregion cart 0 64 1 2\n.\n",
+                "line 3: region needs 2 rows",
+            ),
+            ("gc-colour-pack 1\nname x\n", "missing 'cart"),
+        ];
+        for (text, expected) in cases {
+            let error = ColourPack::parse(text).unwrap_err();
+            assert!(error.contains(expected), "{error:?} lacks {expected:?}");
+        }
+    }
+
+    #[test]
+    fn removing_a_ramp_erases_its_paint() {
+        let mut pack = sample();
+        assert_eq!(pack.ramp_usage(36), (2, 1));
+        pack.remove_ramp(36);
+        assert_eq!(pack.ramp_usage(36), (0, 0));
+        assert_eq!(pack.painted_pixels(), 5);
+        assert!(ColourPack::parse(&pack.to_text()).is_ok());
+        assert_eq!(pack.free_ramp(), Some(2));
+    }
+}

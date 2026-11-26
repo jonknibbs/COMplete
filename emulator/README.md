@@ -271,6 +271,59 @@ watch or breakpoint; watch lists are saved per cartridge configuration and
 installed as debugger write watches. Memory reads are side-effect-free.
 Keyboard game controls operate in the main window.
 
+### Colourizing cartridges
+
+Select **Tools → Colourize...** to colour the inserted cartridge. The
+Colourizer opens in its own window. It shows the game screen enlarged; paint on
+it with the active colour, and the colour attaches to the ROM artwork that
+pixel was drawn from. The colour then follows that sprite or tile wherever the
+game draws it, for example as Sonic moves or the level scrolls.
+
+How painting works:
+
+- Each colour set has five shades, darkest to lightest, like the LCD. The
+  game's own shading, flashing and fades still show.
+- **Paint shades** limits which LCD shades a stroke touches. By default the
+  lightest is excluded, so **Fill** colours a sprite without the sky behind it.
+- **Paint CPU-drawn pixels** colours text and HUD digits by the routine that
+  drew them.
+- **Show uncoloured** highlights artwork not yet coloured (magenta) and pixels
+  of unknown origin (grey).
+- Hover over a pixel to see where it came from.
+- **Pause game** gives a still frame to paint on.
+- Pixels drawn before the window opened have unknown origin until the game
+  redraws them.
+
+Saving and reuse:
+
+- **Save** writes `colour-packs/<CRC>.gcpack` next to the desktop settings.
+  It is loaded automatically whenever that cartridge is inserted.
+- **Colourize this cartridge** turns the pack on or off for that cartridge.
+- **View → Colour packs** turns all packs on or off.
+- These choices, and packs saved elsewhere with **Save As...** or **Open...**,
+  are remembered in the desktop settings.
+- Unsaved edits are kept in a `.draft` file every 30 seconds and when the
+  window or app closes. They are recovered the next time.
+
+Ready-made packs are in [colour-packs/](colour-packs/). Load one with
+**Open...** in the Colourizer. `sonic-jam.gcpack` colours Sonic Jam's own
+screens and the first level of each game:
+
+- the title, Game Select and Character Select screens;
+- Angel Island (Sonic 3), Emerald Hill (Sonic 2) and Mushroom Hill
+  (Sonic & Knuckles).
+
+Packs are generated from `.spec` files with
+[tools/colourize](tools/colourize/README.md), which also explains how to
+colour more of a game. `gc-cli run --blit-log FILE` and `--origin-at X,Y`
+support that workflow.
+
+Packs store only ROM offsets and colours, not ROM data. The format is described
+in [docs/colour-pack-plan.md](docs/colour-pack-plan.md). The CLI applies a pack
+with `run --colour-pack FILE --screenshot shot.png`. `run --tags tags.png`
+writes the frame's colour provenance as a false-colour image and prints
+coverage and the most common origins.
+
 ### Cheats
 
 The **Cartridge → Cheats** menu lists optional RAM-freeze cheats for the

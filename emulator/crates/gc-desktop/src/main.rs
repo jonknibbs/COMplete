@@ -1,4 +1,5 @@
 mod audio;
+mod colourizer;
 mod controls;
 mod graphics_viewer;
 mod memory_heatmap;
@@ -501,6 +502,7 @@ struct DesktopApp {
     slot_warning: Option<String>,
     auto_launch: Option<AutoLaunch>,
     graphics: graphics_viewer::GraphicsViewer,
+    colourizer: colourizer::Colourizer,
     memory_open: bool,
     memory_region: MemoryRegion,
     memory_address: String,
@@ -768,6 +770,7 @@ impl DesktopApp {
             slot_warning: None,
             auto_launch: None,
             graphics: graphics_viewer::GraphicsViewer::default(),
+            colourizer: colourizer::Colourizer::default(),
             memory_open: false,
             memory_region: MemoryRegion::default(),
             memory_address: "0000".to_owned(),
@@ -2552,6 +2555,16 @@ impl DesktopApp {
                     {
                         self.save_settings();
                     }
+                    if ui
+                        .checkbox(&mut self.settings.colour_packs, "Colour packs")
+                        .on_hover_text(
+                            "Colour cartridges that have a colour pack. Make or edit one with \
+                             Tools > Colourize...",
+                        )
+                        .changed()
+                    {
+                        self.save_settings();
+                    }
                     if self.settings.bios_color {
                         if self
                             .system
@@ -2734,6 +2747,19 @@ impl DesktopApp {
                     {
                         ui.close_menu();
                         self.graphics.open(ctx);
+                    }
+                    let has_cart = self
+                        .system
+                        .as_ref()
+                        .is_some_and(|system| system.bus.carts.iter().any(Option::is_some));
+                    if ui
+                        .add_enabled(has_cart, egui::Button::new("Colourize..."))
+                        .on_hover_text("Paint colours onto the game and save them for this cartridge")
+                        .on_disabled_hover_text("Insert a cartridge to colourize it")
+                        .clicked()
+                    {
+                        ui.close_menu();
+                        self.colourizer.open(ctx);
                     }
                 });
                 ui.menu_button("Cartridge", |ui| {
@@ -3092,6 +3118,30 @@ impl DesktopApp {
             ctx.send_viewport_cmd_to(memory_viewport_id(), egui::ViewportCommand::Focus);
         }
         self.show_memory_window(ctx);
+        if ctx.input(|input| input.viewport().close_requested()) {
+            self.colourizer.flush_draft();
+        }
+        if let Some(system) = &mut self.system {
+            let settings_path = self.settings_path.as_ref().ok().cloned();
+            self.colourizer
+                .sync(system, &self.settings, settings_path.as_deref());
+            let outcome = self.colourizer.show(
+                ctx,
+                system,
+                &mut self.settings,
+                settings_path.as_deref(),
+                self.running,
+            );
+            if outcome.settings_changed {
+                self.save_settings();
+            }
+            if outcome.toggle_pause {
+                toggle_requested = true;
+            }
+            if let Some(status) = outcome.status {
+                self.status = status;
+            }
+        }
 
         let keyboard_enabled = !controls_were_open
             && !self.controls_open
@@ -3132,6 +3182,7 @@ impl DesktopApp {
             || self.controls_open
             || self.cart_prompt.is_some()
             || self.graphics.blocks_pointer(ctx)
+            || self.colourizer.blocks_pointer(ctx)
         {
             if let Some(system) = &mut self.system {
                 system.bus.input.stylus = None;
@@ -4141,6 +4192,33 @@ mod tests {
         click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics...");
         assert!(app.system.as_ref().unwrap().bus.graphics_trace().is_some());
         assert_eq!(app.system.as_ref().unwrap().save_state(), before);
+    }
+
+    #[test]
+    fn colourize_window_opens_for_a_cartridge_and_view_menu_toggles_packs() {
+        let ctx = egui::Context::default();
+        let directory = test_directory("colourize");
+        let mut app = test_app(directory.join("settings"));
+        // Without a cartridge or open window nothing is tracked.
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(!app.system.as_ref().unwrap().colour_tracking());
+        click_menu_item(&ctx, &mut app, &output, "View", "Colour packs");
+        assert!(!app.settings.colour_packs);
+        let saved = std::fs::read_to_string(app.settings_path.as_ref().unwrap()).unwrap();
+        assert!(saved.contains("colour_packs=false"), "{saved}");
+
+        app.system
+            .as_mut()
+            .unwrap()
+            .insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
+        let before = app.system.as_ref().unwrap().save_state();
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        click_menu_item(&ctx, &mut app, &output, "Tools", "Colourize...");
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(visible_text_position(&output, "Colourize this cartridge").is_some());
+        assert!(app.system.as_ref().unwrap().colour_tracking());
+        assert_eq!(app.system.as_ref().unwrap().save_state(), before);
+        let _ = std::fs::remove_dir_all(directory);
     }
 
     #[test]
