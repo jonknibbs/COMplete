@@ -91,7 +91,8 @@ pub(crate) struct ActiveHold {
     since_frame: u64,
 }
 
-pub struct System {
+/// The emulated hardware: everything a save state records.
+pub(crate) struct Machine {
     pub(crate) cpu: Cpu,
     pub(crate) bus: GameComBus,
     /// Machine-clock cycles (5.5296 MHz) since power-on. They drive vblank,
@@ -102,6 +103,18 @@ pub struct System {
     pub(crate) frame: u64,
     /// Pen indices (0-4) of the last completed frame, row-major 200x160.
     pub(crate) framebuffer: Box<[u8; SCREEN_WIDTH * SCREEN_HEIGHT]>,
+    /// Whether the BIOS has handed control to a cartridge since reset. Display
+    /// only: it decides which frames BIOS colour may touch.
+    pub(crate) launch: LaunchState,
+    /// Producer of [`Self::framebuffer`].
+    pub(crate) frame_owner: FrameOwner,
+}
+
+/// A [`Machine`] plus everything the host layers on it: debugger settings,
+/// cheats, display holds, CPU speed, DMA timing, auto power-off, colour packs
+/// and enhancements. None of these is part of a save state.
+pub struct System {
+    pub(crate) machine: Machine,
     pub(crate) breakpoints: Vec<u16>,
     /// Stop on opcodes whose semantics are unknown.
     pub(crate) break_on_unknown: bool,
@@ -120,11 +133,6 @@ pub struct System {
     /// Prevents the known BIOS's inactivity shutdown; not machine state.
     auto_power_off_disabled: bool,
     auto_power_off_disable_supported: bool,
-    /// Whether the BIOS has handed control to a cartridge since reset. Display
-    /// only: it decides which frames BIOS colour may touch.
-    pub(crate) launch: LaunchState,
-    /// Producer of [`Self::framebuffer`].
-    pub(crate) frame_owner: FrameOwner,
     /// Cartridge-owned frames presented since the launch (saturating).
     pub(crate) frames_since_launch: u32,
     /// The last BIOS-owned frame, for the launch carry-over.
@@ -157,44 +165,46 @@ pub(crate) enum LaunchState {
 impl System {
     /// The CPU (registers, PC, flags).
     pub fn cpu(&self) -> &Cpu {
-        &self.cpu
+        &self.machine.cpu
     }
 
     /// The bus: memory, peripherals, inserted carts and input.
     pub fn bus(&self) -> &GameComBus {
-        &self.bus
+        &self.machine.bus
     }
 
     /// Pen indices (0-4) of the last completed frame, row-major 200x160.
     pub fn framebuffer(&self) -> &[u8; SCREEN_WIDTH * SCREEN_HEIGHT] {
-        &self.framebuffer
+        &self.machine.framebuffer
     }
 
     /// Machine-clock cycles (5.5296 MHz) since power-on.
     pub fn cycles(&self) -> u64 {
-        self.cycles
+        self.machine.cycles
     }
 
     /// Number of vblanks so far.
     pub fn frame(&self) -> u64 {
-        self.frame
+        self.machine.frame
     }
 
     /// The pad and stylus state the game will read.
     pub fn input_mut(&mut self) -> &mut InputState {
-        &mut self.bus.input
+        &mut self.machine.bus.input
     }
 
     /// Side-effect-free read of the CPU's view of `addr` (register file
     /// included).
     pub fn peek(&self, addr: u16) -> u8 {
-        self.cpu.peek_byte(&self.bus, addr)
+        self.machine.cpu.peek_byte(&self.machine.bus, addr)
     }
 
     /// Writes `value` at `addr` as the CPU would, keeping the CPU's copy of
     /// the register file and its SYS/SP/PS0 latches in step with memory.
     pub fn poke(&mut self, addr: u16, value: u8) {
-        self.cpu.write_byte(&mut self.bus, addr, value);
+        self.machine
+            .cpu
+            .write_byte(&mut self.machine.bus, addr, value);
     }
 
     /// PCs at which [`Self::run_frame`] stops.
@@ -218,61 +228,61 @@ impl System {
     /// Inclusive address ranges whose writes are reported (see
     /// [`Self::take_watch_hit`]).
     pub fn set_write_watches(&mut self, ranges: Vec<(u16, u16)>) {
-        self.bus.write_watches = ranges;
+        self.machine.bus.write_watches = ranges;
     }
 
     pub fn add_write_watch(&mut self, range: (u16, u16)) {
-        self.bus.write_watches.push(range);
+        self.machine.bus.write_watches.push(range);
     }
 
     /// The sound chip's host-side output: captured and speaker samples.
     pub fn audio_mut(&mut self) -> &mut crate::audio::Audio {
-        &mut self.bus.audio
+        &mut self.machine.bus.audio
     }
 
     pub fn write_watches(&self) -> &[(u16, u16)] {
-        &self.bus.write_watches
+        &self.machine.bus.write_watches
     }
 
     /// The first watched write since the last call, if any.
     pub fn take_watch_hit(&mut self) -> Option<crate::memory::WatchHit> {
-        self.bus.watch_hit.take()
+        self.machine.bus.watch_hit.take()
     }
 
     /// Low-level mutable access to the CPU, for debuggers and tests. Changes
     /// made here bypass the system's invariants.
     pub fn cpu_mut(&mut self) -> &mut Cpu {
-        &mut self.cpu
+        &mut self.machine.cpu
     }
 
     /// Low-level mutable access to the bus, for debuggers and tests. Changes
     /// made here bypass the system's invariants.
     pub fn bus_mut(&mut self) -> &mut GameComBus {
-        &mut self.bus
+        &mut self.machine.bus
     }
 
     /// Both halves at once, for CPU-view writes such as
     /// `cpu.write_word(bus, ..)`. Bypasses the system's invariants.
     pub fn parts_mut(&mut self) -> (&mut Cpu, &mut GameComBus) {
-        (&mut self.cpu, &mut self.bus)
+        (&mut self.machine.cpu, &mut self.machine.bus)
     }
 
     /// Test support: moves the frame counter without running the machine.
     #[doc(hidden)]
     pub fn test_set_frame(&mut self, frame: u64) {
-        self.frame = frame;
+        self.machine.frame = frame;
     }
 
     /// Test support: moves the cycle counter without running the machine.
     #[doc(hidden)]
     pub fn test_set_cycles(&mut self, cycles: u64) {
-        self.cycles = cycles;
+        self.machine.cycles = cycles;
     }
 
     /// Test support: edits the presented frame directly.
     #[doc(hidden)]
     pub fn test_framebuffer_mut(&mut self) -> &mut [u8; SCREEN_WIDTH * SCREEN_HEIGHT] {
-        &mut self.framebuffer
+        &mut self.machine.framebuffer
     }
 }
 
@@ -281,11 +291,15 @@ impl System {
         let auto_power_off_disable_supported =
             crate::presentation::bios_color_supported(bios.info());
         let mut s = System {
-            cpu: Cpu::new(),
-            bus: GameComBus::new(bios),
-            cycles: 0,
-            frame: 0,
-            framebuffer: Box::new([4; SCREEN_WIDTH * SCREEN_HEIGHT]),
+            machine: Machine {
+                cpu: Cpu::new(),
+                bus: GameComBus::new(bios),
+                cycles: 0,
+                frame: 0,
+                framebuffer: Box::new([4; SCREEN_WIDTH * SCREEN_HEIGHT]),
+                launch: LaunchState::Bios,
+                frame_owner: FrameOwner::Bios,
+            },
             breakpoints: Vec::new(),
             break_on_unknown: false,
             cheats: Vec::new(),
@@ -297,8 +311,6 @@ impl System {
             dma_timing: false,
             auto_power_off_disabled: false,
             auto_power_off_disable_supported,
-            launch: LaunchState::Bios,
-            frame_owner: FrameOwner::Bios,
             frames_since_launch: 0,
             last_bios_frame: Box::new([4; SCREEN_WIDTH * SCREEN_HEIGHT]),
             colour_pack: None,
@@ -345,23 +357,23 @@ impl System {
     }
 
     fn apply_cheats(&mut self) {
-        let pc = self.cpu.pc;
+        let pc = self.machine.cpu.pc;
         if !(0x2000..0xa000).contains(&pc) {
             return;
         }
         let window = usize::from((pc - 0x2000) >> 13);
-        let BankSource::Cart(slot) = self.bus.banks[window].source else {
+        let BankSource::Cart(slot) = self.machine.bus.banks[window].source else {
             return;
         };
-        let Some(cart) = self.bus.carts.get(slot).and_then(Option::as_ref) else {
+        let Some(cart) = self.machine.bus.carts.get(slot).and_then(Option::as_ref) else {
             return;
         };
         for cheat in &self.cheats {
             if cheat.cart_crc == cart.original_crc && cheat.cart_size == cart.file_size {
                 match cheat.address {
-                    0x0080..=0x03ff => self.bus.ram[cheat.address as usize] = cheat.value,
+                    0x0080..=0x03ff => self.machine.bus.ram[cheat.address as usize] = cheat.value,
                     0xe000..=0xffff => {
-                        self.bus.ext_ram[(cheat.address - 0xe000) as usize] = cheat.value
+                        self.machine.bus.ext_ram[(cheat.address - 0xe000) as usize] = cheat.value
                     }
                     _ => unreachable!("validated when cheats are installed"),
                 }
@@ -425,12 +437,12 @@ impl System {
         self.dma_timing = enabled;
         self.update_dma_cost();
         if !enabled {
-            self.bus.dma_busy = 0;
+            self.machine.bus.dma_busy = 0;
         }
     }
 
     fn update_dma_cost(&mut self) {
-        self.bus.dma_cycles_per_kilopixel = if self.dma_timing {
+        self.machine.bus.dma_cycles_per_kilopixel = if self.dma_timing {
             DMA_CYCLES_PER_KILOPIXEL * OVERCLOCK_STOCK / self.overclock
         } else {
             0
@@ -439,15 +451,15 @@ impl System {
 
     /// Whether interrupt requests latch as on hardware (see [`Self::set_irq_latch`]).
     pub fn irq_latch(&self) -> bool {
-        self.cpu.irq_latch
+        self.machine.cpu.irq_latch
     }
 
     /// Latches maskable interrupt requests in IR0/IR1 until the CPU can
     /// accept them, as the SM8521 does, instead of dropping requests that
     /// arrive while interrupts are masked (MAME).
     pub fn set_irq_latch(&mut self, enabled: bool) {
-        self.cpu.irq_latch = enabled;
-        self.bus.irq_latch = enabled;
+        self.machine.cpu.irq_latch = enabled;
+        self.machine.bus.irq_latch = enabled;
     }
 
     /// Converts a step's CPU cycles into machine-clock cycles. Halted slices
@@ -466,12 +478,14 @@ impl System {
     /// presentation patches preserves an active hold when its points do not
     /// change.
     pub fn insert_cart(&mut self, slot: usize, cart: Cart) {
-        let same_image = self.bus.carts[slot].as_ref().is_some_and(|current| {
-            current.file_size == cart.file_size
-                && current.file_crc == cart.file_crc
-                && current.original_crc == cart.original_crc
-        });
-        self.bus.carts[slot] = Some(cart);
+        let same_image = self.machine.bus.carts[slot]
+            .as_ref()
+            .is_some_and(|current| {
+                current.file_size == cart.file_size
+                    && current.file_crc == cart.file_crc
+                    && current.original_crc == cart.original_crc
+            });
+        self.machine.bus.carts[slot] = Some(cart);
         if !same_image {
             self.clear_provenance();
         }
@@ -480,7 +494,7 @@ impl System {
     }
 
     pub fn eject_cart(&mut self, slot: usize) -> Option<Cart> {
-        let cart = self.bus.carts[slot].take();
+        let cart = self.machine.bus.carts[slot].take();
         self.clear_provenance();
         self.refresh_display_holds(false);
         self.refresh_enhancements();
@@ -490,7 +504,8 @@ impl System {
     /// Enhancement ids the inserted carts' patches request, with their slot,
     /// in slot order.
     pub fn requested_enhancements(&self) -> impl Iterator<Item = (&'static str, usize)> + '_ {
-        self.bus
+        self.machine
+            .bus
             .carts
             .iter()
             .enumerate()
@@ -543,8 +558,8 @@ impl System {
         }
         if !old.is_empty() {
             // A dropped enhancement may have left a render in progress.
-            self.bus.discard_undo();
-            self.bus.shift_next_blit(None);
+            self.machine.bus.discard_undo();
+            self.machine.bus.shift_next_blit(None);
         }
         self.cpu_hook_indices = (0..self.enhancements.len())
             .filter(|&i| self.enhancements[i].uses_cpu_hooks())
@@ -568,8 +583,8 @@ impl System {
         for enhancement in &mut self.enhancements {
             enhancement.load_state(sections, frame, cycles);
         }
-        self.bus.discard_undo();
-        self.bus.shift_next_blit(None);
+        self.machine.bus.discard_undo();
+        self.machine.bus.shift_next_blit(None);
     }
 
     /// Power-on or reset: enhancements drop their run state and any render
@@ -578,12 +593,13 @@ impl System {
         for enhancement in &mut self.enhancements {
             enhancement.reset();
         }
-        self.bus.discard_undo();
-        self.bus.shift_next_blit(None);
+        self.machine.bus.discard_undo();
+        self.machine.bus.shift_next_blit(None);
     }
 
     fn refresh_display_holds(&mut self, preserve_active: bool) {
         let display_holds = self
+            .machine
             .bus
             .carts
             .iter()
@@ -616,42 +632,43 @@ impl System {
 
     /// Cold boot: clears all RAM, then resets CPU and machine.
     pub fn power_on(&mut self) {
-        self.bus.power_on();
-        self.cpu = Cpu::new();
-        self.cpu.irq_latch = self.bus.irq_latch;
-        self.cpu.reset(&mut self.bus);
-        self.cycles = 0;
-        self.frame = 0;
+        self.machine.bus.power_on();
+        self.machine.cpu = Cpu::new();
+        self.machine.cpu.irq_latch = self.machine.bus.irq_latch;
+        self.machine.cpu.reset(&mut self.machine.bus);
+        self.machine.cycles = 0;
+        self.machine.frame = 0;
         self.overclock_remainder = 0;
         self.reset_enhancements();
-        self.framebuffer.fill(4);
+        self.machine.framebuffer.fill(4);
         self.display_hold = None;
-        self.launch = LaunchState::Bios;
-        self.frame_owner = FrameOwner::Bios;
+        self.machine.launch = LaunchState::Bios;
+        self.machine.frame_owner = FrameOwner::Bios;
         self.clear_graphics_trace(false);
         self.clear_provenance();
     }
 
     /// Warm reset (RAM contents survive), as MAME's soft reset.
     pub fn reset(&mut self) {
-        self.bus.machine_reset();
-        self.cpu.reset(&mut self.bus);
+        self.machine.bus.machine_reset();
+        self.machine.cpu.reset(&mut self.machine.bus);
         self.display_hold = None;
         self.reset_enhancements();
         // The presented frame keeps its owner until the BIOS draws.
-        self.launch = LaunchState::Bios;
+        self.machine.launch = LaunchState::Bios;
         self.clear_graphics_trace(true);
     }
 
     /// Enable or disable host-only DMA and VRAM-write diagnostics.
     pub fn set_graphics_tracing(&mut self, enabled: bool) {
         if enabled {
-            if self.bus.graphics_trace.is_none() {
-                let partial = self.cycles != vblank_cycle(self.frame);
-                self.bus.graphics_trace = Some(GraphicsTrace::new(self.frame + 1, partial));
+            if self.machine.bus.graphics_trace.is_none() {
+                let partial = self.machine.cycles != vblank_cycle(self.machine.frame);
+                self.machine.bus.graphics_trace =
+                    Some(GraphicsTrace::new(self.machine.frame + 1, partial));
             }
         } else {
-            self.bus.graphics_trace = None;
+            self.machine.bus.graphics_trace = None;
         }
     }
 
@@ -659,19 +676,19 @@ impl System {
     /// before tracking starts have unknown origin until they are redrawn.
     pub fn set_colour_tracking(&mut self, enabled: bool) {
         if !enabled {
-            self.bus.provenance = None;
-        } else if self.bus.provenance.is_none() {
-            self.bus.provenance = Some(Box::default());
+            self.machine.bus.provenance = None;
+        } else if self.machine.bus.provenance.is_none() {
+            self.machine.bus.provenance = Some(Box::default());
         }
     }
 
     pub fn colour_tracking(&self) -> bool {
-        self.bus.provenance.is_some()
+        self.machine.bus.provenance.is_some()
     }
 
     /// Provenance tags of the presented frame, while tracking.
     pub fn screen_tags(&self) -> Option<&[u32]> {
-        self.bus.provenance.as_deref().map(|p| p.screen())
+        self.machine.bus.provenance.as_deref().map(|p| p.screen())
     }
 
     /// Installs or removes the colour pack. Installing one starts tracking;
@@ -695,8 +712,8 @@ impl System {
     pub fn colour_coverage(&self) -> Option<crate::colour_pack::Coverage> {
         let tags = self.screen_tags()?;
         Some(match &self.colour_pack {
-            Some(pack) => pack.coverage(tags, &self.bus.carts),
-            None => self.colour_probe().coverage(tags, &self.bus.carts),
+            Some(pack) => pack.coverage(tags, &self.machine.bus.carts),
+            None => self.colour_probe().coverage(tags, &self.machine.bus.carts),
         })
     }
 
@@ -707,6 +724,7 @@ impl System {
         match &self.colour_pack {
             Some(pack) => pack.clone(),
             None => self
+                .machine
                 .bus
                 .carts
                 .iter()
@@ -718,7 +736,7 @@ impl System {
     }
 
     pub(crate) fn clear_provenance(&mut self) {
-        if let Some(prov) = &mut self.bus.provenance {
+        if let Some(prov) = &mut self.machine.bus.provenance {
             prov.clear();
         }
     }
@@ -729,7 +747,7 @@ impl System {
         match pc {
             0x1000..=0x1FFF => writer_tag(TagSource::Internal, usize::from(pc - 0x1000)),
             0x2000..=0x9FFF => {
-                let bank = self.bus.banks[usize::from((pc - 0x2000) >> 13)];
+                let bank = self.machine.bus.banks[usize::from((pc - 0x2000) >> 13)];
                 let offset = bank.offset as usize + usize::from(pc & 0x1FFF);
                 match bank.source {
                     BankSource::Kernel => writer_tag(TagSource::Kernel, offset),
@@ -741,8 +759,8 @@ impl System {
     }
 
     pub(crate) fn clear_graphics_trace(&mut self, partial: bool) {
-        if let Some(trace) = &mut self.bus.graphics_trace {
-            trace.reset(self.frame + 1, partial);
+        if let Some(trace) = &mut self.machine.bus.graphics_trace {
+            trace.reset(self.machine.frame + 1, partial);
         }
     }
 
@@ -752,13 +770,13 @@ impl System {
             self.apply_cheats();
         }
         self.prevent_bios_auto_power_off();
-        if self.bus.provenance.is_some() {
-            let writer = self.writer_tag_at(self.cpu.pc);
-            if let Some(prov) = &mut self.bus.provenance {
+        if self.machine.bus.provenance.is_some() {
+            let writer = self.writer_tag_at(self.machine.cpu.pc);
+            if let Some(prov) = &mut self.machine.bus.provenance {
                 prov.writer = writer;
             }
         }
-        if self.bus.graphics_trace.is_some() {
+        if self.machine.bus.graphics_trace.is_some() {
             self.step_inner::<true>()
         } else {
             self.step_inner::<false>()
@@ -768,25 +786,27 @@ impl System {
     fn prevent_bios_auto_power_off(&mut self) {
         if !self.auto_power_off_disabled
             || !self.auto_power_off_disable_supported
-            || !(0x2000..=0x9FFF).contains(&self.cpu.pc)
+            || !(0x2000..=0x9FFF).contains(&self.machine.cpu.pc)
         {
             return;
         }
 
-        let window = usize::from((self.cpu.pc - 0x2000) >> 13);
-        let bank = self.bus.banks[window];
+        let window = usize::from((self.machine.cpu.pc - 0x2000) >> 13);
+        let bank = self.machine.bus.banks[window];
         if bank.source == BankSource::Kernel
-            && bank.offset + u32::from(self.cpu.pc & 0x1FFF) == BIOS_AUTO_POWER_OFF_COUNTER_READ
+            && bank.offset + u32::from(self.machine.cpu.pc & 0x1FFF)
+                == BIOS_AUTO_POWER_OFF_COUNTER_READ
         {
             // Refresh before the shared BIOS routine reads and decrements the
             // counter, including during cartridge gameplay.
-            self.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER] = BIOS_AUTO_POWER_OFF_RESET;
+            self.machine.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER] = BIOS_AUTO_POWER_OFF_RESET;
         }
     }
 
     fn step_inner<const TRACE: bool>(&mut self) -> StepInfo {
         if TRACE {
             let trace = self
+                .machine
                 .bus
                 .graphics_trace
                 .as_mut()
@@ -794,58 +814,59 @@ impl System {
             trace.in_cpu_step = true;
             trace.dmc_written = false;
         }
-        let launch_from =
-            (self.launch != LaunchState::Launched).then_some((self.cpu.pc, self.cpu.sp));
-        self.bus.undo_paused = self.cpu.irq_depth != 0;
+        let launch_from = (self.machine.launch != LaunchState::Launched)
+            .then_some((self.machine.cpu.pc, self.machine.cpu.sp));
+        self.machine.bus.undo_paused = self.machine.cpu.irq_depth != 0;
         let info = if self.cpu_hooks {
             self.step_with_hooks()
         } else {
-            self.cpu.step(&mut self.bus)
+            self.machine.cpu.step(&mut self.machine.bus)
         };
         if let Some((pc, sp)) = launch_from {
             self.track_cart_launch(pc, sp, &info);
         }
         if TRACE {
             let trace = self
+                .machine
                 .bus
                 .graphics_trace
                 .as_mut()
                 .expect("graphics trace enabled");
             trace.in_cpu_step = false;
             if trace.dmc_written && !info.halted {
-                trace.start_pc = Some(self.cpu.last_pc);
+                trace.start_pc = Some(self.machine.cpu.last_pc);
             }
         }
         if info.halted {
             // A transfer is pending when DMC bit 7 is set.
-            if self.cpu_hooks && self.bus.ram[regs::DMC as usize] & 0x80 != 0 {
+            if self.cpu_hooks && self.machine.bus.ram[regs::DMC as usize] & 0x80 != 0 {
                 let mut ctx = StepCtx {
-                    cpu: &mut self.cpu,
-                    bus: &mut self.bus,
-                    cycles: self.cycles,
-                    frame: self.frame,
+                    cpu: &mut self.machine.cpu,
+                    bus: &mut self.machine.bus,
+                    cycles: self.machine.cycles,
+                    frame: self.machine.frame,
                 };
                 for &index in &self.cpu_hook_indices {
                     self.enhancements[index].before_dma(&mut ctx);
                 }
             }
-            self.bus.handle_dma();
+            self.machine.bus.handle_dma();
         }
         let mut cycles = self.machine_cycles(&info);
         // Interrupt handlers run at full speed: on hardware the transfer runs
         // while the BIOS blit routine waits, and slowing handlers lets
         // Batman's PCM handler starve its re-entrant game tick.
-        if info.halted || self.cpu.irq_depth == 0 {
-            cycles += self.bus.dma_contention(cycles, info.halted);
+        if info.halted || self.machine.cpu.irq_depth == 0 {
+            cycles += self.machine.bus.dma_contention(cycles, info.halted);
         }
-        self.bus.tick_timers(cycles);
-        self.bus.audio.tick(cycles, &self.bus.ram);
-        self.cycles += cycles as u64;
+        self.machine.bus.tick_timers(cycles);
+        self.machine.bus.audio.tick(cycles, &self.machine.bus.ram);
+        self.machine.cycles += cycles as u64;
         self.flush_irqs();
         if !self.display_holds.is_empty() {
             self.track_display_hold();
         }
-        if self.cycles >= vblank_cycle(self.frame + 1) {
+        if self.machine.cycles >= vblank_cycle(self.machine.frame + 1) {
             self.vblank();
         }
         info
@@ -854,10 +875,10 @@ impl System {
     /// One CPU step with the enhancements' step hooks around it.
     #[inline(always)]
     fn step_with_hooks(&mut self) -> StepInfo {
-        let (cycles, frame) = (self.cycles, self.frame);
+        let (cycles, frame) = (self.machine.cycles, self.machine.frame);
         let mut ctx = StepCtx {
-            cpu: &mut self.cpu,
-            bus: &mut self.bus,
+            cpu: &mut self.machine.cpu,
+            bus: &mut self.machine.bus,
             cycles,
             frame,
         };
@@ -869,19 +890,20 @@ impl System {
             }
         }
         let info = match action {
-            (StepAction::Run, _) => self.cpu.step(&mut self.bus),
-            (StepAction::Wait, _) => self.cpu.step_waiting(&mut self.bus),
+            (StepAction::Run, _) => self.machine.cpu.step(&mut self.machine.bus),
+            (StepAction::Wait, _) => self.machine.cpu.step_waiting(&mut self.machine.bus),
             (StepAction::Replace(opcode), index) => {
                 let enhancement = &mut self.enhancements[index];
-                self.cpu
-                    .step_with_opcode(&mut self.bus, opcode, |cpu, bus| {
+                self.machine
+                    .cpu
+                    .step_with_opcode(&mut self.machine.bus, opcode, |cpu, bus| {
                         enhancement.execute(cpu, bus, cycles, frame);
                     })
             }
         };
         let mut ctx = StepCtx {
-            cpu: &mut self.cpu,
-            bus: &mut self.bus,
+            cpu: &mut self.machine.cpu,
+            bus: &mut self.machine.bus,
             cycles,
             frame,
         };
@@ -896,11 +918,11 @@ impl System {
     /// leaves the stack pointer unchanged.
     fn track_cart_launch(&mut self, pc: u16, sp: u16, info: &StepInfo) {
         if !info.halted
-            && self.cpu.sp == sp
+            && self.machine.cpu.sp == sp
             && !self.in_cart_window(pc)
-            && self.in_cart_window(self.cpu.pc)
+            && self.in_cart_window(self.machine.cpu.pc)
         {
-            self.launch = LaunchState::Launched;
+            self.machine.launch = LaunchState::Launched;
             self.frames_since_launch = 0;
         }
     }
@@ -908,7 +930,7 @@ impl System {
     fn in_cart_window(&self, pc: u16) -> bool {
         (0x2000..0xA000).contains(&pc)
             && matches!(
-                self.bus.banks[usize::from((pc - 0x2000) >> 13)].source,
+                self.machine.bus.banks[usize::from((pc - 0x2000) >> 13)].source,
                 BankSource::Cart(_)
             )
     }
@@ -916,18 +938,20 @@ impl System {
     /// Records who drew the frame just rendered. The main menu means the
     /// BIOS is back in charge, whatever happened before.
     fn track_frame_owner(&mut self) {
-        if self.launch != LaunchState::Bios
-            && crate::presentation::bios_menu_visible(&self.framebuffer)
+        if self.machine.launch != LaunchState::Bios
+            && crate::presentation::bios_menu_visible(&self.machine.framebuffer)
         {
-            self.launch = LaunchState::Bios;
+            self.machine.launch = LaunchState::Bios;
         }
-        self.frame_owner = match self.launch {
+        self.machine.frame_owner = match self.machine.launch {
             LaunchState::Unknown => FrameOwner::Unknown,
             LaunchState::Bios => FrameOwner::Bios,
             LaunchState::Launched => FrameOwner::Cartridge,
         };
-        match self.frame_owner {
-            FrameOwner::Bios => self.last_bios_frame.copy_from_slice(&self.framebuffer[..]),
+        match self.machine.frame_owner {
+            FrameOwner::Bios => self
+                .last_bios_frame
+                .copy_from_slice(&self.machine.framebuffer[..]),
             FrameOwner::Cartridge => {
                 self.frames_since_launch = self.frames_since_launch.saturating_add(1);
             }
@@ -937,29 +961,29 @@ impl System {
 
     fn track_display_hold(&mut self) {
         if let Some(hold) = self.display_hold
-            && self.cpu.sp > hold.sp
+            && self.machine.cpu.sp > hold.sp
         {
             self.display_hold = None;
         }
-        if self.display_hold.is_some() || self.cpu.halted {
+        if self.display_hold.is_some() || self.machine.cpu.halted {
             return;
         }
-        let pc = self.cpu.pc;
-        let banks = &self.bus.banks;
+        let pc = self.machine.cpu.pc;
+        let banks = &self.machine.bus.banks;
         if self
             .display_holds
             .iter()
             .any(|p| p.entry == pc && banks[p.window] == p.bank)
         {
             self.display_hold = Some(ActiveHold {
-                sp: self.cpu.sp,
-                since_frame: self.frame,
+                sp: self.machine.cpu.sp,
+                since_frame: self.machine.frame,
             });
         }
     }
 
     fn flush_irqs(&mut self) {
-        let mut pending = std::mem::take(&mut self.bus.irq_requests);
+        let mut pending = std::mem::take(&mut self.machine.bus.irq_requests);
         while pending != 0 {
             let line = pending.trailing_zeros() as u8;
             pending &= pending - 1;
@@ -971,33 +995,35 @@ impl System {
                 7 => Irq::Ck,
                 _ => continue,
             };
-            self.cpu.set_irq(&mut self.bus, irq, true);
+            self.machine.cpu.set_irq(&mut self.machine.bus, irq, true);
         }
     }
 
     fn vblank(&mut self) {
-        self.frame += 1;
+        self.machine.frame += 1;
         let held = self
             .display_hold
-            .is_some_and(|hold| self.frame - hold.since_frame <= MAX_HELD_FRAMES);
+            .is_some_and(|hold| self.machine.frame - hold.since_frame <= MAX_HELD_FRAMES);
         if !held {
             self.render();
             self.track_frame_owner();
         }
-        if let Some(trace) = &mut self.bus.graphics_trace {
-            trace.finish_frame(self.frame);
+        if let Some(trace) = &mut self.machine.bus.graphics_trace {
+            trace.finish_frame(self.machine.frame);
         }
-        self.cpu.set_irq(&mut self.bus, Irq::Lcdc, true);
+        self.machine
+            .cpu
+            .set_irq(&mut self.machine.bus, Irq::Lcdc, true);
     }
 
     /// Runs until `target` cycles have elapsed or a debug stop condition occurs.
     pub fn run_until(&mut self, target: u64) -> StopReason {
         let check_bp = !self.breakpoints.is_empty();
-        while self.cycles < target {
+        while self.machine.cycles < target {
             let info = self.step();
-            if let Some(hit) = self.bus.watch_hit.take() {
+            if let Some(hit) = self.machine.bus.watch_hit.take() {
                 return StopReason::WriteWatch {
-                    pc: self.cpu.last_pc,
+                    pc: self.machine.cpu.last_pc,
                     addr: hit.addr,
                     value: hit.value,
                 };
@@ -1006,12 +1032,15 @@ impl System {
                 && let Some(op) = info.unknown_opcode
             {
                 return StopReason::UnknownOpcode {
-                    pc: self.cpu.last_pc,
+                    pc: self.machine.cpu.last_pc,
                     op,
                 };
             }
-            if check_bp && !self.cpu.halted && self.breakpoints.contains(&self.cpu.pc) {
-                return StopReason::Breakpoint(self.cpu.pc);
+            if check_bp
+                && !self.machine.cpu.halted
+                && self.breakpoints.contains(&self.machine.cpu.pc)
+            {
+                return StopReason::Breakpoint(self.machine.cpu.pc);
             }
         }
         StopReason::Done
@@ -1019,7 +1048,7 @@ impl System {
 
     /// Runs until the next vblank (one emulated frame).
     pub fn run_frame(&mut self) -> StopReason {
-        let target = vblank_cycle(self.frame + 1);
+        let target = vblank_cycle(self.machine.frame + 1);
         self.run_until(target)
     }
 
@@ -1028,25 +1057,26 @@ impl System {
     /// The LCD scans columns: VRAM row `x` (40 bytes) holds the 160 vertical
     /// pixels of screen column `x`, two bits each, MSB first.
     pub fn render(&mut self) {
-        let lcdc = self.bus.reg(regs::LCDC);
+        let lcdc = self.machine.bus.reg(regs::LCDC);
         if lcdc & 0x80 == 0 {
-            self.framebuffer.fill(0);
-            if let Some(prov) = &mut self.bus.provenance {
+            self.machine.framebuffer.fill(0);
+            if let Some(prov) = &mut self.machine.bus.provenance {
                 prov.capture_screen(None);
             }
             return;
         }
         let base = if lcdc & 0x40 != 0 { 0x2000 } else { 0 };
-        if let Some(prov) = &mut self.bus.provenance {
+        if let Some(prov) = &mut self.machine.bus.provenance {
             prov.capture_screen(Some(base));
         }
         let pal = lcd_palette(lcdc);
         for x in 0..SCREEN_WIDTH {
-            let line = &self.bus.vram[base + 40 * x..base + 40 * x + 40];
+            let line = &self.machine.bus.vram[base + 40 * x..base + 40 * x + 40];
             for (i, &p) in line.iter().enumerate() {
                 for k in 0..4 {
                     let y = i * 4 + k;
-                    self.framebuffer[y * SCREEN_WIDTH + x] = pal[((p >> (6 - 2 * k)) & 3) as usize];
+                    self.machine.framebuffer[y * SCREEN_WIDTH + x] =
+                        pal[((p >> (6 - 2 * k)) & 3) as usize];
                 }
             }
         }
@@ -1061,12 +1091,12 @@ impl System {
     /// when `bios_color` is set), then any colour pack colours cartridge
     /// frames that no enhancement claimed.
     pub fn framebuffer_rgba_with_bios_color(&self, bios_color: bool) -> Vec<u8> {
-        let mut rgba = crate::presentation::lcd_rgba(&self.framebuffer);
+        let mut rgba = crate::presentation::lcd_rgba(&self.machine.framebuffer);
         if !self.enhancements.is_empty() {
             let ctx = crate::enhance::PresentCtx {
-                framebuffer: &self.framebuffer,
-                bios: self.bus.bios.info(),
-                owner: self.frame_owner,
+                framebuffer: &self.machine.framebuffer,
+                bios: self.machine.bus.bios.info(),
+                owner: self.machine.frame_owner,
                 bios_color,
                 last_bios_frame: &self.last_bios_frame,
                 frames_since_launch: self.frames_since_launch,
@@ -1089,20 +1119,25 @@ impl System {
         let (Some(pack), Some(tags)) = (&self.colour_pack, self.screen_tags()) else {
             return;
         };
-        if self.frame_owner == FrameOwner::Bios {
+        if self.machine.frame_owner == FrameOwner::Bios {
             return;
         }
-        pack.apply(rgba, &self.framebuffer[..], tags, &self.bus.carts);
+        pack.apply(
+            rgba,
+            &self.machine.framebuffer[..],
+            tags,
+            &self.machine.bus.carts,
+        );
     }
 
     /// Whether this system uses one of the BIOS pairs supported by BIOS colour.
     pub fn bios_color_supported(&self) -> bool {
-        crate::presentation::bios_color_supported(self.bus.bios.info())
+        crate::presentation::bios_color_supported(self.machine.bus.bios.info())
     }
 
     /// Which code drew the presented frame.
     pub fn frame_owner(&self) -> FrameOwner {
-        self.frame_owner
+        self.machine.frame_owner
     }
 }
 
@@ -1157,7 +1192,7 @@ mod tests {
                 assert_eq!(system.overclock(), 800);
                 assert_eq!(system.patch_overclock(), Some(800));
                 assert_eq!(
-                    system.bus.dma_cycles_per_kilopixel,
+                    system.machine.bus.dma_cycles_per_kilopixel,
                     DMA_CYCLES_PER_KILOPIXEL * OVERCLOCK_STOCK / 800
                 );
                 if speed != 800 {
@@ -1173,7 +1208,7 @@ mod tests {
                 assert_eq!(system.overclock(), speed);
                 assert_eq!(system.patch_overclock(), None);
                 assert_eq!(
-                    system.bus.dma_cycles_per_kilopixel,
+                    system.machine.bus.dma_cycles_per_kilopixel,
                     DMA_CYCLES_PER_KILOPIXEL * OVERCLOCK_STOCK / speed
                 );
 
@@ -1209,8 +1244,8 @@ mod tests {
         assert_eq!(system.machine_cycles(&info), 800);
         for _ in 0..3 {
             assert_eq!(system.run_frame(), StopReason::Done);
-            assert!(system.cycles >= vblank_cycle(system.frame));
-            assert!(system.cycles - vblank_cycle(system.frame) < 16);
+            assert!(system.machine.cycles >= vblank_cycle(system.machine.frame));
+            assert!(system.machine.cycles - vblank_cycle(system.machine.frame) < 16);
         }
         system.eject_cart(1);
         assert_eq!(system.overclock(), OVERCLOCK_STOCK);
@@ -1229,17 +1264,17 @@ mod tests {
             LaunchState::Launched,
             LaunchState::Unknown,
         ] {
-            system.launch = launch;
+            system.machine.launch = launch;
             for window in 0..4 {
-                system.cpu.pc = 0x3234 + window as u16 * 0x2000;
-                system.bus.banks[window] = Bank {
+                system.machine.cpu.pc = 0x3234 + window as u16 * 0x2000;
+                system.machine.bus.banks[window] = Bank {
                     source: BankSource::Kernel,
                     offset: 0xA000,
                 };
-                system.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER] = 1;
+                system.machine.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER] = 1;
                 system.prevent_bios_auto_power_off();
                 assert_eq!(
-                    system.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER],
+                    system.machine.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER],
                     BIOS_AUTO_POWER_OFF_RESET
                 );
             }
@@ -1255,13 +1290,13 @@ mod tests {
             (0x3234, BankSource::Kernel, 0xA000, false, true),
             (0x3234, BankSource::Kernel, 0xA000, true, false),
         ] {
-            system.cpu.pc = pc;
-            system.bus.banks[0] = Bank { source, offset };
+            system.machine.cpu.pc = pc;
+            system.machine.bus.banks[0] = Bank { source, offset };
             system.set_auto_power_off_disabled(enabled);
             system.auto_power_off_disable_supported = supported;
-            system.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER] = 1;
+            system.machine.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER] = 1;
             system.prevent_bios_auto_power_off();
-            assert_eq!(system.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER], 1);
+            assert_eq!(system.machine.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER], 1);
         }
     }
 
@@ -1278,8 +1313,8 @@ mod tests {
             value: 42,
         };
         system.insert_cart(1, cart);
-        system.cpu.pc = 0x2000;
-        system.bus.banks[0] = Bank {
+        system.machine.cpu.pc = 0x2000;
+        system.machine.bus.banks[0] = Bank {
             source: BankSource::Cart(1),
             offset: 0,
         };
@@ -1342,27 +1377,27 @@ mod tests {
         system.set_cheats(vec![cheat.clone()]).unwrap();
         let state = system.save_state();
         system.step();
-        assert_eq!(system.bus.ext_ram[0x123], 42);
-        system.bus.ext_ram[0x123] = 3;
+        assert_eq!(system.machine.bus.ext_ram[0x123], 42);
+        system.machine.bus.ext_ram[0x123] = 3;
         system.load_state(&state).unwrap();
         system.step();
-        assert_eq!(system.bus.ext_ram[0x123], 42);
+        assert_eq!(system.machine.bus.ext_ram[0x123], 42);
 
-        system.cpu.pc = 0x1000;
-        system.bus.ext_ram[0x123] = 3;
+        system.machine.cpu.pc = 0x1000;
+        system.machine.bus.ext_ram[0x123] = 3;
         system.step();
-        assert_eq!(system.bus.ext_ram[0x123], 3);
-        system.cpu.pc = 0x2000;
-        system.bus.banks[0].source = BankSource::Kernel;
+        assert_eq!(system.machine.bus.ext_ram[0x123], 3);
+        system.machine.cpu.pc = 0x2000;
+        system.machine.bus.banks[0].source = BankSource::Kernel;
         system.step();
-        assert_eq!(system.bus.ext_ram[0x123], 3);
-        system.bus.banks[0].source = BankSource::Cart(0);
+        assert_eq!(system.machine.bus.ext_ram[0x123], 3);
+        system.machine.bus.banks[0].source = BankSource::Cart(0);
         system.step();
-        assert_eq!(system.bus.ext_ram[0x123], 3);
-        system.bus.banks[0].source = BankSource::Cart(1);
+        assert_eq!(system.machine.bus.ext_ram[0x123], 3);
+        system.machine.bus.banks[0].source = BankSource::Cart(1);
         system.set_cheats(Vec::new()).unwrap();
         system.step();
-        assert_eq!(system.bus.ext_ram[0x123], 3);
+        assert_eq!(system.machine.bus.ext_ram[0x123], 3);
     }
 
     #[test]
@@ -1374,7 +1409,7 @@ mod tests {
         assert!(system.set_cheats(vec![invalid]).is_err());
         assert!(system.set_cheats(vec![cheat.clone(), cheat]).is_err());
         system.step();
-        assert_eq!(system.bus.ext_ram[0x123], 42);
+        assert_eq!(system.machine.bus.ext_ram[0x123], 42);
     }
 
     #[test]
@@ -1382,15 +1417,15 @@ mod tests {
         let (mut system, mut cheat) = cheat_test_system();
         cheat.address = 0x80;
         system.set_cheats(vec![cheat]).unwrap();
-        system.bus.carts[1].as_mut().unwrap().file_crc ^= 1;
+        system.machine.bus.carts[1].as_mut().unwrap().file_crc ^= 1;
         system.step();
-        assert_eq!(system.bus.ram[0x80], 42);
+        assert_eq!(system.machine.bus.ram[0x80], 42);
 
-        system.bus.ram[0x80] = 3;
+        system.machine.bus.ram[0x80] = 3;
         system.insert_cart(1, Cart::from_bytes(&[1; 0x8000]).unwrap());
-        system.cpu.pc = 0x2000;
+        system.machine.cpu.pc = 0x2000;
         system.step();
-        assert_eq!(system.bus.ram[0x80], 3);
+        assert_eq!(system.machine.bus.ram[0x80], 3);
     }
 
     #[test]
@@ -1403,16 +1438,16 @@ mod tests {
             } else {
                 system.reset();
             }
-            system.cpu.pc = 0x2000;
-            system.bus.banks[0].source = BankSource::Cart(1);
+            system.machine.cpu.pc = 0x2000;
+            system.machine.bus.banks[0].source = BankSource::Cart(1);
             system.step();
-            assert_eq!(system.bus.ext_ram[0x123], 42);
-            system.bus.ext_ram[0x123] = 3;
+            assert_eq!(system.machine.bus.ext_ram[0x123], 42);
+            system.machine.bus.ext_ram[0x123] = 3;
         }
         system.eject_cart(1);
-        system.cpu.pc = 0x2000;
+        system.machine.cpu.pc = 0x2000;
         system.step();
-        assert_eq!(system.bus.ext_ram[0x123], 3);
+        assert_eq!(system.machine.bus.ext_ram[0x123], 3);
     }
 
     #[test]

@@ -278,12 +278,12 @@ fn checked_vblank_cycle(n: u64) -> Option<u64> {
 impl System {
     /// Identity of the BIOS and cartridge images currently installed.
     pub fn machine_id(&self) -> MachineId {
-        let info = self.bus.bios.info();
+        let info = self.machine.bus.bios.info();
         MachineId {
             internal_crc: info.internal_crc,
             kernel_crc: info.kernel_crc,
             carts: std::array::from_fn(|slot| {
-                self.bus.carts[slot].as_ref().map(|c| CartId {
+                self.machine.bus.carts[slot].as_ref().map(|c| CartId {
                     file_size: c.file_size as u32,
                     crc: c.file_crc,
                 })
@@ -311,7 +311,7 @@ impl System {
             w.u32(cart.crc);
         }
 
-        let cpu = &self.cpu;
+        let cpu = &self.machine.cpu;
         w.u16(cpu.pc);
         w.u16(cpu.sp);
         w.u8(cpu.sys);
@@ -324,7 +324,7 @@ impl System {
         w.bool(cpu.mirror_base.is_some());
         w.u8(cpu.mirror_base.unwrap_or(0));
 
-        let bus = &self.bus;
+        let bus = &self.machine.bus;
         w.bytes(&bus.ram);
         w.bytes(&bus.vram[..]);
         w.bytes(&bus.ext_ram[..]);
@@ -360,13 +360,13 @@ impl System {
         w.u64(audio.sample_phase);
         w.bytes(&audio.integral.to_le_bytes());
         w.u32(bus.dma_busy);
-        w.u8(self.cpu.irq_depth);
+        w.u8(self.machine.cpu.irq_depth);
 
-        w.u64(self.cycles);
-        w.u64(self.frame);
-        w.bytes(&self.framebuffer[..]);
-        w.u8(launch_code(self.launch));
-        w.u8(owner_code(self.frame_owner));
+        w.u64(self.machine.cycles);
+        w.u64(self.machine.frame);
+        w.bytes(&self.machine.framebuffer[..]);
+        w.u8(launch_code(self.machine.launch));
+        w.u8(owner_code(self.machine.frame_owner));
         let sections: Vec<_> = self
             .enhancements()
             .iter()
@@ -402,9 +402,9 @@ impl System {
                 .check_state(&snap.sections, snap.frame, snap.cycles)
                 .map_err(invalid)?;
         }
-        self.cpu = snap.cpu;
-        self.cpu.irq_latch = self.bus.irq_latch;
-        let bus = &mut self.bus;
+        self.machine.cpu = snap.cpu;
+        self.machine.cpu.irq_latch = self.machine.bus.irq_latch;
+        let bus = &mut self.machine.bus;
         bus.ram = snap.ram;
         bus.vram = snap.vram;
         bus.ext_ram = snap.ext_ram;
@@ -430,16 +430,16 @@ impl System {
             bus.ram[crate::regs::SGC as usize],
             bus.ram[crate::regs::SGDA as usize],
         );
-        self.cycles = snap.cycles;
-        self.frame = snap.frame;
+        self.machine.cycles = snap.cycles;
+        self.machine.frame = snap.frame;
         // The overclock is a host setting and is kept; the sub-cycle
         // remainder is not saved (it is always zero at stock speed).
         self.overclock_remainder = 0;
-        self.framebuffer = snap.framebuffer;
+        self.machine.framebuffer = snap.framebuffer;
         self.display_hold = None;
         self.load_enhancement_states(&snap.sections, snap.frame, snap.cycles);
-        self.launch = snap.launch;
-        self.frame_owner = snap.frame_owner;
+        self.machine.launch = snap.launch;
+        self.machine.frame_owner = snap.frame_owner;
         // The launch carry-over is not resumed.
         self.frames_since_launch = u32::MAX;
         self.clear_graphics_trace(true);

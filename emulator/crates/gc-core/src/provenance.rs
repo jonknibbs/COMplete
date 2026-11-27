@@ -235,7 +235,7 @@ mod tests {
             tracked.step();
             assert_eq!(tracked.save_state(), plain.save_state());
         }
-        let prov = tracked.bus.provenance().unwrap();
+        let prov = tracked.machine.bus.provenance().unwrap();
         for k in 0..4 {
             assert_eq!(prov.vram_tag(1, k), writer_tag(TagSource::Internal, 0x23));
         }
@@ -254,13 +254,13 @@ mod tests {
 
         let mut system = cpu_write_system();
         system.insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
-        system.bus.carts[0].as_mut().unwrap().rom[0x40000] = 0x1B;
+        system.machine.bus.carts[0].as_mut().unwrap().rom[0x40000] = 0x1B;
         system.set_colour_tracking(true);
         let blit = |system: &mut crate::System, setup: &[(u16, u8)]| {
             for &(reg, value) in setup {
-                system.bus.write(reg, value);
+                system.machine.bus.write(reg, value);
             }
-            system.bus.handle_dma();
+            system.machine.bus.handle_dma();
         };
         // Cartridge ROM bank 16 (offset 0x40000) to VRAM page 0, opaque.
         blit(
@@ -280,28 +280,28 @@ mod tests {
             ],
         );
         let source = |k| pixel_tag(TagSource::Cart(0), 0x40000, k);
-        let prov = system.bus.provenance().unwrap();
+        let prov = system.machine.bus.provenance().unwrap();
         for k in 0..4 {
             assert_eq!(prov.vram_tag(0, k), source(k));
         }
         // A transparent blit of zero pixels keeps the destination tags.
         blit(&mut system, &[(regs::DMX1, 4), (regs::DMC, 0x82)]);
-        let prov = system.bus.provenance().unwrap();
+        let prov = system.machine.bus.provenance().unwrap();
         assert!((0..4).all(|k| prov.vram_tag(0, k) == source(k)));
         // VRAM page 0 to extended RAM, then extended RAM to VRAM page 1.
         blit(&mut system, &[(regs::DMX1, 0), (regs::DMC, 0x87)]);
         blit(&mut system, &[(regs::DMVP, 2), (regs::DMC, 0x85)]);
-        let prov = system.bus.provenance().unwrap();
+        let prov = system.machine.bus.provenance().unwrap();
         assert!((0..4).all(|k| prov.ext[k] == source(k)));
         assert!((0..4).all(|k| prov.vram_tag(0x2000, k) == source(k)));
 
-        system.bus.write(regs::LCDC, 0xC0);
+        system.machine.bus.write(regs::LCDC, 0xC0);
         system.render();
-        system.frame_owner = FrameOwner::Cartridge;
+        system.machine.frame_owner = FrameOwner::Cartridge;
         let tags = system.screen_tags().unwrap();
         assert!((0..4).all(|y| tags[y * SCREEN_WIDTH] == source(y)));
 
-        let mut pack = ColourPack::for_cart(system.bus.carts[0].as_ref().unwrap());
+        let mut pack = ColourPack::for_cart(system.machine.bus.carts[0].as_ref().unwrap());
         let ramp = Ramp::from_base("red", [200, 30, 30]);
         pack.set_ramp(1, ramp.clone()).unwrap();
         // Cartridge offset 0x40000 mirrors file offset 0 of a 32 KiB image.
@@ -309,17 +309,17 @@ mod tests {
         system.set_colour_pack(Some(pack));
         let rgba = system.framebuffer_rgba();
         let at = |y: usize| &rgba[y * SCREEN_WIDTH * 4..y * SCREEN_WIDTH * 4 + 3];
-        let pen = system.framebuffer[2 * SCREEN_WIDTH] as usize;
+        let pen = system.machine.framebuffer[2 * SCREEN_WIDTH] as usize;
         assert_eq!(at(2), ramp.colors[pen]);
-        let pen = system.framebuffer[SCREEN_WIDTH] as usize;
+        let pen = system.machine.framebuffer[SCREEN_WIDTH] as usize;
         assert_eq!(at(1), crate::system::PENS[pen]);
         let coverage = system.colour_coverage().unwrap();
         assert_eq!(coverage.coloured, 1);
         assert_eq!(coverage.uncoloured, 3);
 
         // BIOS-owned frames are never pack-coloured.
-        system.frame_owner = FrameOwner::Bios;
-        let pen = system.framebuffer[2 * SCREEN_WIDTH] as usize;
+        system.machine.frame_owner = FrameOwner::Bios;
+        let pen = system.machine.framebuffer[2 * SCREEN_WIDTH] as usize;
         assert_eq!(
             &system.framebuffer_rgba()[2 * SCREEN_WIDTH * 4..][..3],
             crate::system::PENS[pen]

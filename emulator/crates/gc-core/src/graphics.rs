@@ -248,7 +248,7 @@ mod tests {
         internal[0x20..0x20 + code.len()].copy_from_slice(&code);
         let bios = Bios::from_bytes(&internal, &[0; KERNEL_SIZE]).unwrap();
         let mut system = System::new(bios);
-        system.bus.vram[0] = 0x1B;
+        system.machine.bus.vram[0] = 0x1B;
         (system, pc)
     }
 
@@ -263,7 +263,7 @@ mod tests {
             assert_eq!(traced.save_state(), plain.save_state());
         }
 
-        let frame = traced.bus.graphics_trace().unwrap().current();
+        let frame = traced.machine.bus.graphics_trace().unwrap().current();
         assert_eq!(frame.number, 1);
         assert!(!frame.partial);
         assert_eq!(frame.blits.len(), 1);
@@ -300,7 +300,7 @@ mod tests {
 
         assert_eq!(traced.run_frame(), plain.run_frame());
         assert_eq!(traced.save_state(), plain.save_state());
-        let trace = traced.bus.graphics_trace().unwrap();
+        let trace = traced.machine.bus.graphics_trace().unwrap();
         assert_eq!(trace.completed().unwrap().blits.len(), 1);
         assert!(trace.current().blits.is_empty());
         assert_eq!(trace.current().number, 2);
@@ -310,7 +310,7 @@ mod tests {
     fn dma_records_bank_wrapping_transparency_palette_and_reversed_rows() {
         let (mut system, _) = program_system();
         system.insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
-        let rom = &mut system.bus.carts[0].as_mut().unwrap().rom;
+        let rom = &mut system.machine.bus.carts[0].as_mut().unwrap().rom;
         rom[0x43FFF] = 0x03;
         rom[0x40000] = 0x40;
         rom[0x43FBF] = 0x02;
@@ -328,10 +328,10 @@ mod tests {
             (regs::DMPL, 0x1B),
             (regs::DMC, 0x92),
         ] {
-            system.bus.write(reg, value);
+            system.machine.bus.write(reg, value);
         }
-        system.bus.handle_dma();
-        let frame = system.bus.graphics_trace().unwrap().current();
+        system.machine.bus.handle_dma();
+        let frame = system.machine.bus.graphics_trace().unwrap().current();
         let blit = &frame.blits[0];
         assert_eq!(blit.source.region, DmaRegion::CartridgeRom(0));
         assert_eq!(blit.source.base, 0x40000);
@@ -351,12 +351,12 @@ mod tests {
         assert_eq!(frame.vram_write_flags(1, 1), Some(0));
         assert_eq!(frame.vram_write_flags(40, 3), Some(DMA_WRITE));
         assert_eq!(frame.vram_write_flags(41, 0), Some(DMA_WRITE));
-        assert_eq!(system.bus.vram[0] & 3, 0);
-        assert_eq!(system.bus.vram[1] >> 6, 2);
+        assert_eq!(system.machine.bus.vram[0] & 3, 0);
+        assert_eq!(system.machine.bus.vram[1] >> 6, 2);
 
-        system.bus.carts[0].as_mut().unwrap().rom[0x43FFF] = 0;
+        system.machine.bus.carts[0].as_mut().unwrap().rom[0x43FFF] = 0;
         assert_eq!(
-            system.bus.graphics_trace().unwrap().current().blits[0]
+            system.machine.bus.graphics_trace().unwrap().current().blits[0]
                 .pixels
                 .as_ref()
                 .unwrap()[0],
@@ -367,9 +367,9 @@ mod tests {
     #[test]
     fn dma_surfaces_cover_extended_ram_kernel_and_vram_with_their_actual_strides() {
         let (mut system, _) = program_system();
-        system.bus.ext_ram[129] = 0x1B;
-        system.bus.bios.kernel[0xC081] = 0xE4;
-        system.bus.vram[VRAM_PAGE_SIZE + 101] = 0x6C;
+        system.machine.bus.ext_ram[129] = 0x1B;
+        system.machine.bus.bios.kernel[0xC081] = 0xE4;
+        system.machine.bus.vram[VRAM_PAGE_SIZE + 101] = 0x6C;
         system.set_graphics_tracing(true);
         for (reg, value) in [
             (regs::DMX1, 4),
@@ -382,18 +382,18 @@ mod tests {
             (regs::DMVP, 2),
             (regs::DMC, 0x85),
         ] {
-            system.bus.write(reg, value);
+            system.machine.bus.write(reg, value);
         }
-        system.bus.handle_dma();
-        system.bus.write(regs::DMBR, 3);
-        system.bus.write(regs::DMC, 0x83);
-        system.bus.handle_dma();
-        system.bus.write(regs::LCH, 0x20);
-        system.bus.write(regs::DMVP, 1);
-        system.bus.write(regs::DMC, 0x87);
-        system.bus.handle_dma();
+        system.machine.bus.handle_dma();
+        system.machine.bus.write(regs::DMBR, 3);
+        system.machine.bus.write(regs::DMC, 0x83);
+        system.machine.bus.handle_dma();
+        system.machine.bus.write(regs::LCH, 0x20);
+        system.machine.bus.write(regs::DMVP, 1);
+        system.machine.bus.write(regs::DMC, 0x87);
+        system.machine.bus.handle_dma();
 
-        let blits = &system.bus.graphics_trace().unwrap().current().blits;
+        let blits = &system.machine.bus.graphics_trace().unwrap().current().blits;
         assert_eq!(blits.len(), 3);
         assert_eq!(blits[0].source.region, DmaRegion::ExtendedRam);
         assert_eq!(blits[0].source.address(), 129);
@@ -409,7 +409,7 @@ mod tests {
         assert_eq!(blits[2].destination.address(), 64);
         assert_eq!(blits[2].destination.stride, 64);
         assert_eq!(blits[2].pixels.as_deref(), Some([1, 2, 3, 0].as_slice()));
-        assert_eq!(system.bus.ext_ram[64], 0x6C);
+        assert_eq!(system.machine.bus.ext_ram[64], 0x6C);
         assert_eq!(blits[2].destination_bounds, [None, None]);
     }
 
@@ -417,7 +417,7 @@ mod tests {
     fn dma_preview_preserves_reversed_pixels_across_a_bank_boundary() {
         let (mut system, _) = program_system();
         system.insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
-        let rom = &mut system.bus.carts[0].as_mut().unwrap().rom;
+        let rom = &mut system.machine.bus.carts[0].as_mut().unwrap().rom;
         rom[0x40000] = 0x40;
         rom[0x43FFF] = 0x0B;
         system.set_graphics_tracing(true);
@@ -431,10 +431,10 @@ mod tests {
             (regs::DMPL, 0xE4),
             (regs::DMC, 0x8B),
         ] {
-            system.bus.write(reg, value);
+            system.machine.bus.write(reg, value);
         }
-        system.bus.handle_dma();
-        let blit = &system.bus.graphics_trace().unwrap().current().blits[0];
+        system.machine.bus.handle_dma();
+        let blit = &system.machine.bus.graphics_trace().unwrap().current().blits[0];
         assert!(blit.reverse_source_x);
         assert_eq!(blit.source.address(), 0x40000);
         assert_eq!(blit.pixels.as_deref(), Some([1, 3, 2].as_slice()));
@@ -444,14 +444,26 @@ mod tests {
     fn preview_limit_is_reported_without_discarding_frame_metadata() {
         let (mut system, _) = program_system();
         system.set_graphics_tracing(true);
-        let frame = system.bus.graphics_trace.as_mut().unwrap().current_mut();
+        let frame = system
+            .machine
+            .bus
+            .graphics_trace
+            .as_mut()
+            .unwrap()
+            .current_mut();
         for _ in 0..256 {
             assert!(frame.preview(256, 256).is_some());
         }
-        system.bus.write(regs::DMPL, 0xE4);
-        system.bus.write(regs::DMC, 0x81);
-        system.bus.handle_dma();
-        let frame = system.bus.graphics_trace.as_mut().unwrap().current_mut();
+        system.machine.bus.write(regs::DMPL, 0xE4);
+        system.machine.bus.write(regs::DMC, 0x81);
+        system.machine.bus.handle_dma();
+        let frame = system
+            .machine
+            .bus
+            .graphics_trace
+            .as_mut()
+            .unwrap()
+            .current_mut();
         assert_eq!(frame.omitted_previews, 1);
         assert_eq!(frame.blits.len(), 1);
         assert!(frame.blits[0].pixels.is_none());
@@ -469,37 +481,74 @@ mod tests {
         let before = system.save_state();
         system.step();
         system.set_graphics_tracing(true);
-        assert!(system.bus.graphics_trace().unwrap().current().partial);
+        assert!(
+            system
+                .machine
+                .bus
+                .graphics_trace()
+                .unwrap()
+                .current()
+                .partial
+        );
         assert_eq!(system.save_state(), {
             let (mut untraced, _) = program_system();
             untraced.step();
             untraced.save_state()
         });
         system.set_graphics_tracing(true);
-        assert!(system.bus.graphics_trace().unwrap().current().partial);
+        assert!(
+            system
+                .machine
+                .bus
+                .graphics_trace()
+                .unwrap()
+                .current()
+                .partial
+        );
 
         for _ in 0..11 {
             system.step();
         }
         assert_eq!(
-            system.bus.graphics_trace().unwrap().current().blits.len(),
+            system
+                .machine
+                .bus
+                .graphics_trace()
+                .unwrap()
+                .current()
+                .blits
+                .len(),
             1
         );
-        let revision = system.bus.graphics_trace().unwrap().revision();
+        let revision = system.machine.bus.graphics_trace().unwrap().revision();
         let mut corrupt = before.clone();
         corrupt[0] ^= 0xFF;
         let running_state = system.save_state();
         assert!(system.load_state(&corrupt).is_err());
         assert_eq!(system.save_state(), running_state);
-        assert_eq!(system.bus.graphics_trace().unwrap().revision(), revision);
         assert_eq!(
-            system.bus.graphics_trace().unwrap().current().blits.len(),
+            system.machine.bus.graphics_trace().unwrap().revision(),
+            revision
+        );
+        assert_eq!(
+            system
+                .machine
+                .bus
+                .graphics_trace()
+                .unwrap()
+                .current()
+                .blits
+                .len(),
             1
         );
         system.load_state(&before).unwrap();
-        assert_ne!(system.bus.graphics_trace().unwrap().revision(), revision);
+        assert_ne!(
+            system.machine.bus.graphics_trace().unwrap().revision(),
+            revision
+        );
         assert!(
             system
+                .machine
                 .bus
                 .graphics_trace()
                 .unwrap()
@@ -507,17 +556,34 @@ mod tests {
                 .blits
                 .is_empty()
         );
-        assert!(system.bus.graphics_trace().unwrap().completed().is_none());
+        assert!(
+            system
+                .machine
+                .bus
+                .graphics_trace()
+                .unwrap()
+                .completed()
+                .is_none()
+        );
         assert_eq!(system.save_state(), before);
         system.reset();
-        assert!(system.bus.graphics_trace().is_some());
+        assert!(system.machine.bus.graphics_trace().is_some());
         system.power_on();
-        assert!(!system.bus.graphics_trace().unwrap().current().partial);
+        assert!(
+            !system
+                .machine
+                .bus
+                .graphics_trace()
+                .unwrap()
+                .current()
+                .partial
+        );
         system.set_graphics_tracing(false);
-        assert!(system.bus.graphics_trace().is_none());
+        assert!(system.machine.bus.graphics_trace().is_none());
         system.set_graphics_tracing(true);
         assert!(
             system
+                .machine
                 .bus
                 .graphics_trace()
                 .unwrap()

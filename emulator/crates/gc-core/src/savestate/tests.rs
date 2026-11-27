@@ -98,8 +98,8 @@ fn fixture() -> System {
     let mut sys = System::new(bios(0));
     sys.insert_cart(0, cart(3));
     sys.insert_cart(1, cart(5));
-    sys.bus.input.buttons = crate::button::A | crate::button::LEFT;
-    sys.bus.input.stylus = Some((4, 7));
+    sys.machine.bus.input.buttons = crate::button::A | crate::button::LEFT;
+    sys.machine.bus.input.stylus = Some((4, 7));
     sys
 }
 
@@ -122,24 +122,24 @@ fn audio_continues_exactly_after_mid_sample_load() {
         (regs::SG1W0, 0x97),
         (regs::SGC, 0x87),
     ] {
-        a.bus.write(addr, value);
+        a.machine.bus.write(addr, value);
     }
-    a.bus.audio.set_capture(true);
+    a.machine.bus.audio.set_capture(true);
     for _ in 0..913 {
         a.step();
     }
-    assert_ne!(a.bus.audio.state.sample_phase, 0);
+    assert_ne!(a.machine.bus.audio.state.sample_phase, 0);
     let saved = a.save_state();
-    a.bus.audio.clear_samples();
+    a.machine.bus.audio.clear_samples();
     let mut b = fixture();
-    b.bus.audio.set_capture(true);
-    b.bus.audio.tick(3000, &b.bus.ram);
+    b.machine.bus.audio.set_capture(true);
+    b.machine.bus.audio.tick(3000, &b.machine.bus.ram);
     b.load_state(&saved).unwrap();
-    assert_eq!(b.bus.audio.drain_samples().count(), 0);
+    assert_eq!(b.machine.bus.audio.drain_samples().count(), 0);
     assert_lockstep(&mut a, &mut b, 20_000);
     assert_eq!(
-        a.bus.audio.drain_samples().collect::<Vec<_>>(),
-        b.bus.audio.drain_samples().collect::<Vec<_>>()
+        a.machine.bus.audio.drain_samples().collect::<Vec<_>>(),
+        b.machine.bus.audio.drain_samples().collect::<Vec<_>>()
     );
 }
 
@@ -165,8 +165,18 @@ fn assert_lockstep(a: &mut System, b: &mut System, steps: usize) {
         let ib = b.step();
         assert_eq!(ia, ib, "step {n}");
         assert_eq!(
-            (a.cpu.pc, a.cycles, a.frame, a.cpu.iflags),
-            (b.cpu.pc, b.cycles, b.frame, b.cpu.iflags),
+            (
+                a.machine.cpu.pc,
+                a.machine.cycles,
+                a.machine.frame,
+                a.machine.cpu.iflags
+            ),
+            (
+                b.machine.cpu.pc,
+                b.machine.cycles,
+                b.machine.frame,
+                b.machine.cpu.iflags
+            ),
             "step {n}"
         );
     }
@@ -174,7 +184,7 @@ fn assert_lockstep(a: &mut System, b: &mut System, steps: usize) {
         without_launch(&a.save_state()) == without_launch(&b.save_state()),
         "final machine state differs"
     );
-    assert_eq!(a.framebuffer, b.framebuffer);
+    assert_eq!(a.machine.framebuffer, b.machine.framebuffer);
 }
 
 fn temp_dir(name: &str) -> PathBuf {
@@ -225,22 +235,25 @@ fn fixture_exercises_peripherals_and_both_slots() {
     let mut sys = fixture();
     let mut slots = [false; 2];
     let mut halted = false;
-    while sys.frame < 90 {
+    while sys.machine.frame < 90 {
         sys.step();
-        halted |= sys.cpu.halted;
-        if let Some(s) = sys.bus.selected_cart {
+        halted |= sys.machine.cpu.halted;
+        if let Some(s) = sys.machine.bus.selected_cart {
             slots[s] = true;
         }
     }
     for &(vector, counter) in &COUNTERS {
-        assert_ne!(sys.bus.ram[counter as usize], 0, "vector {vector:04X}");
+        assert_ne!(
+            sys.machine.bus.ram[counter as usize], 0,
+            "vector {vector:04X}"
+        );
     }
     assert!(halted);
     assert_eq!(slots, [true, true]);
-    assert!(sys.bus.timers.iter().all(|t| t.enabled));
-    assert!(sys.bus.clock_timer_period.is_some());
-    assert!(sys.bus.vram.iter().any(|&b| b != 0));
-    assert!(sys.framebuffer.iter().any(|&p| p != 4));
+    assert!(sys.machine.bus.timers.iter().all(|t| t.enabled));
+    assert!(sys.machine.bus.clock_timer_period.is_some());
+    assert!(sys.machine.bus.vram.iter().any(|&b| b != 0));
+    assert!(sys.machine.framebuffer.iter().any(|&p| p != 4));
 }
 
 #[test]
@@ -254,11 +267,11 @@ fn mid_frame_state_replays_identically() {
     }
     let state = a.save_state();
     let mut b = fixture();
-    b.bus.input = InputState::default();
+    b.machine.bus.input = InputState::default();
     b.load_state(&state).unwrap();
     assert!(b.save_state() == state, "save after load must round-trip");
-    assert_eq!(b.bus.input, a.bus.input);
-    assert_eq!(b.framebuffer, a.framebuffer);
+    assert_eq!(b.machine.bus.input, a.machine.bus.input);
+    assert_eq!(b.machine.framebuffer, a.machine.framebuffer);
     assert_lockstep(&mut a, &mut b, 400_000);
 }
 
@@ -269,15 +282,15 @@ fn frame_boundary_state_replays_identically() {
         a.run_frame();
     }
     // VRAM has moved on since the last vblank; the saved frame must not be re-rendered.
-    a.bus.vram[0] ^= 0xFF;
-    let shown = a.framebuffer.clone();
+    a.machine.bus.vram[0] ^= 0xFF;
+    let shown = a.machine.framebuffer.clone();
     let mut b = fixture();
     b.load_state(&a.save_state()).unwrap();
-    assert_eq!(b.framebuffer, shown);
+    assert_eq!(b.machine.framebuffer, shown);
     for _ in 0..10 {
         assert_eq!(a.run_frame(), b.run_frame());
-        assert_eq!(a.framebuffer, b.framebuffer);
-        assert_eq!(a.cycles, b.cycles);
+        assert_eq!(a.machine.framebuffer, b.machine.framebuffer);
+        assert_eq!(a.machine.cycles, b.machine.cycles);
     }
     assert!(a.save_state() == b.save_state());
 }
@@ -288,17 +301,17 @@ fn halted_state_with_pending_dma_interrupt_replays_identically() {
     for _ in 0..5 {
         a.run_frame();
     }
-    while !a.cpu.halted {
+    while !a.machine.cpu.halted {
         a.step();
     }
     // The halted step runs the DMA; stop right after it with the IRQ pending.
     a.step();
-    assert!(a.cpu.halted);
-    assert_ne!(a.cpu.iflags, 0);
-    assert!(a.bus.timers.iter().any(|t| t.prescale_count != 0));
+    assert!(a.machine.cpu.halted);
+    assert_ne!(a.machine.cpu.iflags, 0);
+    assert!(a.machine.bus.timers.iter().any(|t| t.prescale_count != 0));
     let mut b = fixture();
     b.load_state(&a.save_state()).unwrap();
-    assert!(b.cpu.halted);
+    assert!(b.machine.cpu.halted);
     assert_lockstep(&mut a, &mut b, 200_000);
 }
 
@@ -340,10 +353,10 @@ fn start_fixture_dma(sys: &mut System) -> u64 {
     for _ in 0..5 {
         sys.run_frame();
     }
-    while !sys.cpu.halted {
+    while !sys.machine.cpu.halted {
         sys.step();
     }
-    let start = sys.cycles;
+    let start = sys.machine.cycles;
     sys.step();
     start
 }
@@ -357,29 +370,29 @@ fn timed_dma_wakes_at_once_and_charges_bus_contention() {
         sys.set_dma_timing(true);
         let start = start_fixture_dma(&mut sys);
         // The halted step that ran the transfer absorbed its own cycles.
-        let first_step = (sys.cycles - start) as u32;
+        let first_step = (sys.machine.cycles - start) as u32;
         assert_eq!(
-            sys.bus.dma_busy + first_step,
+            sys.machine.bus.dma_busy + first_step,
             expected,
             "overclock {overclock}"
         );
         let mut instant = fixture();
         instant.set_overclock(overclock);
         start_fixture_dma(&mut instant);
-        assert_eq!(instant.bus.dma_busy, 0);
+        assert_eq!(instant.machine.bus.dma_busy, 0);
         // Same pixels, and the completion interrupt is pending in both.
-        assert_eq!(sys.bus.vram, instant.bus.vram);
-        assert_eq!(sys.cpu.iflags, instant.cpu.iflags);
-        assert_ne!(sys.cpu.iflags, 0);
+        assert_eq!(sys.machine.bus.vram, instant.machine.bus.vram);
+        assert_eq!(sys.machine.cpu.iflags, instant.machine.cpu.iflags);
+        assert_ne!(sys.machine.cpu.iflags, 0);
 
         // A running CPU is slowed by the outstanding time until it is paid.
         let mut stalled = 0;
-        while sys.bus.dma_busy != 0 {
-            let owed = sys.bus.dma_busy;
-            let before = sys.cycles;
+        while sys.machine.bus.dma_busy != 0 {
+            let owed = sys.machine.bus.dma_busy;
+            let before = sys.machine.cycles;
             let info = sys.step();
-            let took = (sys.cycles - before) as u32;
-            let main_level = sys.cpu.irq_depth == 0;
+            let took = (sys.machine.cycles - before) as u32;
+            let main_level = sys.machine.cpu.irq_depth == 0;
             if main_level && !info.halted && owed >= info.cycles && overclock == 100 {
                 assert_eq!(took, info.cycles * 2, "stalled step at {owed} owed");
             }
@@ -395,13 +408,13 @@ fn interrupt_handlers_run_at_full_speed_during_dma_contention() {
     sys.set_dma_timing(true);
     start_fixture_dma(&mut sys);
     let mut handler_steps = 0;
-    while sys.bus.dma_busy != 0 {
-        let owed = sys.bus.dma_busy;
-        let before = sys.cycles;
+    while sys.machine.bus.dma_busy != 0 {
+        let owed = sys.machine.bus.dma_busy;
+        let before = sys.machine.cycles;
         let info = sys.step();
-        if sys.cpu.irq_depth != 0 && !info.halted {
-            assert_eq!(sys.bus.dma_busy, owed, "handler paid DMA time");
-            assert_eq!((sys.cycles - before) as u32, info.cycles);
+        if sys.machine.cpu.irq_depth != 0 && !info.halted {
+            assert_eq!(sys.machine.bus.dma_busy, owed, "handler paid DMA time");
+            assert_eq!((sys.machine.cycles - before) as u32, info.cycles);
             handler_steps += 1;
         }
     }
@@ -415,21 +428,21 @@ fn state_inside_an_interrupt_handler_keeps_its_depth() {
     for _ in 0..5 {
         a.run_frame();
     }
-    while a.cpu.irq_depth == 0 {
+    while a.machine.cpu.irq_depth == 0 {
         a.step();
     }
     let state = a.save_state();
-    assert_eq!(state[irq_depth_offset(&state)], a.cpu.irq_depth);
+    assert_eq!(state[irq_depth_offset(&state)], a.machine.cpu.irq_depth);
     let mut b = fixture();
     b.set_dma_timing(true);
     b.load_state(&state).unwrap();
-    assert_eq!(b.cpu.irq_depth, a.cpu.irq_depth);
+    assert_eq!(b.machine.cpu.irq_depth, a.machine.cpu.irq_depth);
     assert_lockstep(&mut a, &mut b, 200_000);
 
     // Older states have no depth and load at main level.
     let mut c = fixture();
     c.load_state(&as_version_4_or_3(&state, 4)).unwrap();
-    assert_eq!(c.cpu.irq_depth, 0);
+    assert_eq!(c.machine.cpu.irq_depth, 0);
 }
 
 #[test]
@@ -438,7 +451,7 @@ fn dma_timing_off_matches_instant_dma() {
     let mut b = fixture();
     b.set_dma_timing(true);
     b.set_dma_timing(false);
-    assert_eq!(b.bus.dma_cycles_per_kilopixel, 0);
+    assert_eq!(b.machine.bus.dma_cycles_per_kilopixel, 0);
     assert_lockstep(&mut a, &mut b, 300_000);
 }
 
@@ -447,9 +460,9 @@ fn disabling_dma_timing_drops_the_outstanding_time() {
     let mut sys = fixture();
     sys.set_dma_timing(true);
     start_fixture_dma(&mut sys);
-    assert_ne!(sys.bus.dma_busy, 0);
+    assert_ne!(sys.machine.bus.dma_busy, 0);
     sys.set_dma_timing(false);
-    assert_eq!(sys.bus.dma_busy, 0);
+    assert_eq!(sys.machine.bus.dma_busy, 0);
 }
 
 #[test]
@@ -460,22 +473,22 @@ fn mid_dma_state_replays_identically() {
     for _ in 0..20 {
         a.step();
     }
-    assert_ne!(a.bus.dma_busy, 0);
+    assert_ne!(a.machine.bus.dma_busy, 0);
     let state = a.save_state();
     assert_eq!(
         u32::from_le_bytes(state[dma_busy_offset(&state)..][..4].try_into().unwrap()),
-        a.bus.dma_busy
+        a.machine.bus.dma_busy
     );
     let mut b = fixture();
     b.set_dma_timing(true);
     b.load_state(&state).unwrap();
-    assert_eq!(b.bus.dma_busy, a.bus.dma_busy);
+    assert_eq!(b.machine.bus.dma_busy, a.machine.bus.dma_busy);
     assert_lockstep(&mut a, &mut b, 200_000);
 
     // Without DMA timing the outstanding time is dropped on load.
     let mut c = fixture();
     c.load_state(&state).unwrap();
-    assert_eq!(c.bus.dma_busy, 0);
+    assert_eq!(c.machine.bus.dma_busy, 0);
 }
 
 #[test]
@@ -484,13 +497,13 @@ fn version_3_state_in_a_transfer_raises_its_completion_interrupt() {
     a.set_dma_timing(true);
     start_fixture_dma(&mut a);
     a.step();
-    assert_ne!(a.bus.dma_busy, 0);
+    assert_ne!(a.machine.bus.dma_busy, 0);
     let v3 = as_version_4_or_3(&a.save_state(), 3);
     let mut b = fixture();
     b.set_dma_timing(true);
     b.load_state(&v3).unwrap();
-    assert_eq!(b.bus.dma_busy, a.bus.dma_busy);
-    assert_ne!(b.bus.irq_requests & 1 << Irq::Dma as u8, 0);
+    assert_eq!(b.machine.bus.dma_busy, a.machine.bus.dma_busy);
+    assert_ne!(b.machine.bus.irq_requests & 1 << Irq::Dma as u8, 0);
 }
 
 #[test]
@@ -569,32 +582,35 @@ fn keeps_debugger_settings_and_clears_watch_hit() {
     let mut b = fixture();
     b.breakpoints = vec![0x1234];
     b.break_on_unknown = true;
-    b.bus.write_watches = vec![(0xA000, 0xDFFF)];
-    b.bus.watch_hit = Some(crate::memory::WatchHit {
+    b.machine.bus.write_watches = vec![(0xA000, 0xDFFF)];
+    b.machine.bus.watch_hit = Some(crate::memory::WatchHit {
         addr: 0xA000,
         value: 1,
     });
     b.load_state(&state).unwrap();
     assert_eq!(b.breakpoints, vec![0x1234]);
     assert!(b.break_on_unknown);
-    assert_eq!(b.bus.write_watches, vec![(0xA000, 0xDFFF)]);
-    assert_eq!(b.bus.watch_hit, None);
+    assert_eq!(b.machine.bus.write_watches, vec![(0xA000, 0xDFFF)]);
+    assert_eq!(b.machine.bus.watch_hit, None);
 }
 
 #[test]
 fn migrates_legacy_timer_units() {
     let mut source = fixture();
     source.run_frame();
-    assert_eq!(source.bus.timers[1].prescale_max, 1024 * 3456);
+    assert_eq!(source.machine.bus.timers[1].prescale_max, 1024 * 3456);
     for (legacy_max, expected_count) in [(512, 201 * 2 * 3456), (1024, 201 * 3456)] {
-        source.bus.timers[1].prescale_max = legacy_max;
-        source.bus.timers[1].prescale_count = 201;
+        source.machine.bus.timers[1].prescale_max = legacy_max;
+        source.machine.bus.timers[1].prescale_count = 201;
         let legacy_state = source.save_state();
 
         let mut restored = fixture();
         restored.load_state(&legacy_state).unwrap();
-        assert_eq!(restored.bus.timers[1].prescale_max, 1024 * 3456);
-        assert_eq!(restored.bus.timers[1].prescale_count, expected_count);
+        assert_eq!(restored.machine.bus.timers[1].prescale_max, 1024 * 3456);
+        assert_eq!(
+            restored.machine.bus.timers[1].prescale_count,
+            expected_count
+        );
     }
 }
 
@@ -804,7 +820,7 @@ fn state_size_is_well_below_the_limit() {
 /// halted cycles).
 fn run_counting(sys: &mut System, frames: u64) -> (u64, u64) {
     let (mut cpu, mut halted) = (0, 0);
-    while sys.frame < frames {
+    while sys.machine.frame < frames {
         let info = sys.step();
         if info.halted {
             halted += u64::from(info.cycles);
@@ -824,9 +840,9 @@ fn overclock_converts_cpu_cycles_exactly() {
         assert!(halted > 0, "fixture should halt for DMA");
         let expected = halted + cpu * 100 / u64::from(percent);
         assert!(
-            sys.cycles == expected || sys.cycles == expected + 1,
+            sys.machine.cycles == expected || sys.machine.cycles == expected + 1,
             "{percent}%: {} vs {expected}",
-            sys.cycles
+            sys.machine.cycles
         );
     }
 }
@@ -839,20 +855,23 @@ fn overclock_speeds_cpu_but_keeps_machine_clock() {
     let (stock_cpu, _) = run_counting(&mut stock, 8);
     let (fast_cpu, _) = run_counting(&mut fast, 8);
     assert!(fast_cpu * 10 >= stock_cpu * 24, "{fast_cpu} vs {stock_cpu}");
-    assert_eq!(stock.frame, fast.frame);
-    assert!(stock.cycles.abs_diff(fast.cycles) < 64);
+    assert_eq!(stock.machine.frame, fast.machine.frame);
+    assert!(stock.machine.cycles.abs_diff(fast.machine.cycles) < 64);
     // Peripheral interrupts advance with machine time, not CPU speed; the
     // program-driven DMA count (0x80) rises with CPU speed.
     for (_, counter) in COUNTERS.into_iter().filter(|&(_, c)| c != 0x80) {
-        let a = stock.bus.ram[counter as usize];
-        let b = fast.bus.ram[counter as usize];
+        let a = stock.machine.bus.ram[counter as usize];
+        let b = fast.machine.bus.ram[counter as usize];
         assert!(
             (a.wrapping_sub(b) as i8).abs() <= 1,
             "counter {counter:02X}: {a} vs {b}"
         );
     }
-    assert!(fast.bus.ram[0x80] > stock.bus.ram[0x80]);
-    assert_eq!(stock.bus.ram[0x82], fast.bus.ram[0x82], "vblank count");
+    assert!(fast.machine.bus.ram[0x80] > stock.machine.bus.ram[0x80]);
+    assert_eq!(
+        stock.machine.bus.ram[0x82], fast.machine.bus.ram[0x82],
+        "vblank count"
+    );
 }
 
 #[test]
@@ -865,7 +884,7 @@ fn stock_overclock_is_bit_identical() {
         plain.run_frame();
         toggled.run_frame();
     }
-    assert_eq!(plain.cycles, toggled.cycles);
+    assert_eq!(plain.machine.cycles, toggled.machine.cycles);
     assert!(plain.save_state() == toggled.save_state());
 }
 
@@ -875,23 +894,23 @@ fn eightfold_overclock_keeps_peripherals_at_machine_speed() {
     let mut fast = fixture();
     fast.set_overclock(800);
     assert_eq!(fast.overclock(), 800);
-    stock.bus.audio.set_capture(true);
-    fast.bus.audio.set_capture(true);
+    stock.machine.bus.audio.set_capture(true);
+    fast.machine.bus.audio.set_capture(true);
     let (stock_cpu, _) = run_counting(&mut stock, 8);
     let (fast_cpu, _) = run_counting(&mut fast, 8);
     assert!(fast_cpu > stock_cpu);
-    assert_eq!(stock.frame, fast.frame);
-    assert!(stock.cycles.abs_diff(fast.cycles) < 64);
+    assert_eq!(stock.machine.frame, fast.machine.frame);
+    assert!(stock.machine.cycles.abs_diff(fast.machine.cycles) < 64);
     for (_, counter) in COUNTERS.into_iter().filter(|&(_, c)| c != 0x80) {
-        let a = stock.bus.ram[counter as usize];
-        let b = fast.bus.ram[counter as usize];
+        let a = stock.machine.bus.ram[counter as usize];
+        let b = fast.machine.bus.ram[counter as usize];
         assert!(
             (a.wrapping_sub(b) as i8).abs() <= 1,
             "counter {counter:02X}: {a} vs {b}"
         );
     }
-    let stock_samples = stock.bus.audio.drain_samples().count();
-    let fast_samples = fast.bus.audio.drain_samples().count();
+    let stock_samples = stock.machine.bus.audio.drain_samples().count();
+    let fast_samples = fast.machine.bus.audio.drain_samples().count();
     assert!(stock_samples > 0);
     assert!(stock_samples.abs_diff(fast_samples) <= 1);
 }
@@ -905,9 +924,9 @@ fn host_settings_are_kept_across_power_on_and_loads() {
     assert_eq!(sys.overclock(), crate::system::OVERCLOCK_MIN);
     assert!(!sys.auto_power_off_disable_supported());
     sys.set_auto_power_off_disabled(true);
-    sys.bus.ram[0x012F] = 0;
+    sys.machine.bus.ram[0x012F] = 0;
     sys.step();
-    assert_eq!(sys.bus.ram[0x012F], 0);
+    assert_eq!(sys.machine.bus.ram[0x012F], 0);
     sys.run_frame();
     let state = sys.save_state();
     sys.set_overclock(175);
