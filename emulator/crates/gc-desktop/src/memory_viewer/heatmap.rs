@@ -1,7 +1,7 @@
 use eframe::egui::{Color32, ColorImage, Pos2, Rect};
 use gc_core::System;
 
-use crate::MemoryRegion;
+use super::MemoryRegion;
 
 pub(crate) const COLUMNS: usize = 64;
 pub(crate) const PAGE_BYTES: usize = COLUMNS * COLUMNS;
