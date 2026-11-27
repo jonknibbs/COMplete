@@ -14,9 +14,9 @@ use gc_core::crc32::crc32;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Cart, StopReason, png};
 
-use super::{
-    AnyResult, Press, QUIET, StateArgs, Tap, apply_input, button_from_name, rom_dir, start_system,
-};
+use crate::QUIET;
+use crate::args::{AnyResult, Press, StateArgs, Tap, button_from_name};
+use crate::harness::{apply_input, rom_dir, start_system};
 
 /// A cart whose screen has not changed for this many frames is STATIC.
 const STATIC_FRAMES: u64 = 600;

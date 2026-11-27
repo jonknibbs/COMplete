@@ -1,0 +1,11 @@
+//! One module per subcommand.
+
+pub mod audio_profile;
+pub mod check;
+pub mod disasm;
+pub mod dump;
+pub mod info;
+pub mod ram_trace;
+pub mod run;
+pub mod smoke;
+pub mod trace;

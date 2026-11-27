@@ -1,0 +1,293 @@
+//! Clap argument types and value parsers shared by several subcommands.
+
+use std::path::PathBuf;
+
+use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
+
+pub type AnyResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+#[derive(clap::Args)]
+pub struct StateArgs {
+    /// Start from this save state instead of power-on. The BIOS and --cart
+    /// must be the images the state was saved with.
+    #[arg(long, value_name = "FILE")]
+    pub load_state: Option<PathBuf>,
+    /// Write a save state of the machine when the command stops.
+    #[arg(long, value_name = "FILE")]
+    pub save_state: Option<PathBuf>,
+    #[command(flatten)]
+    pub patches: PatchArgs,
+    /// Enable a built-in cheat by id (repeatable); see `cheats`.
+    #[arg(long = "cheat", value_name = "ID")]
+    pub cheats: Vec<String>,
+    /// Run the CPU faster than stock, keeping vblank, timers and sound at
+    /// real time: a multiplier from 1 to 8, e.g. `2`, `1.5x` or `800%`.
+    /// The Sonic high-refresh patch temporarily overrides this to 8x.
+    #[arg(long, value_name = "MULT", default_value = "1", value_parser = parse_overclock)]
+    pub overclock: u32,
+    /// Give DMA transfers an estimated hardware duration instead of
+    /// completing them instantly as MAME does. Slower games such as Batman
+    /// and Robin then run at their real-hardware speed.
+    #[arg(long)]
+    pub dma_timing: bool,
+    /// Drop interrupt requests that arrive while interrupts are masked, as
+    /// MAME does, instead of latching them until the CPU can take them as
+    /// the hardware does. Games then run faster than on hardware.
+    #[arg(long)]
+    pub mame_irq: bool,
+    /// Start from a fixture's end state (tests/fixtures/NAME.toml), built and
+    /// cached on first use. The fixture supplies the cart, patches and options.
+    #[arg(long, value_name = "NAME", conflicts_with = "load_state")]
+    pub fixture: Option<String>,
+}
+
+impl StateArgs {
+    /// Power-on defaults: no state, patches, cheats or overclock.
+    pub fn plain() -> Self {
+        StateArgs {
+            load_state: None,
+            save_state: None,
+            patches: PatchArgs {
+                enable: Vec::new(),
+                disable: Vec::new(),
+            },
+            cheats: Vec::new(),
+            overclock: gc_core::system::OVERCLOCK_STOCK,
+            dma_timing: false,
+            mame_irq: false,
+            fixture: None,
+        }
+    }
+}
+
+/// Parses an overclock multiplier into a whole percentage of stock speed.
+pub fn parse_overclock(s: &str) -> Result<u32, String> {
+    use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN};
+    let t = s.trim().to_ascii_lowercase();
+    let percent = if let Some(p) = t.strip_suffix('%') {
+        p.trim().parse::<f64>().ok()
+    } else {
+        t.strip_suffix('x')
+            .unwrap_or(&t)
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|m| m * 100.0)
+    }
+    .filter(|p| p.is_finite())
+    .ok_or_else(|| format!("bad overclock '{s}': use e.g. 2, 1.5x or 250%"))?
+    .round();
+    if !(f64::from(OVERCLOCK_MIN)..=f64::from(OVERCLOCK_MAX)).contains(&percent) {
+        return Err(format!(
+            "overclock '{s}' is outside {}x-{}x",
+            OVERCLOCK_MIN / 100,
+            OVERCLOCK_MAX / 100
+        ));
+    }
+    Ok(percent as u32)
+}
+
+#[derive(clap::Args)]
+pub struct PatchArgs {
+    /// Enable a built-in cartridge patch by id (repeatable); see `patches`.
+    #[arg(long = "patch", value_name = "ID")]
+    pub enable: Vec<String>,
+    /// Disable a patch that is on by default (repeatable).
+    #[arg(long = "no-patch", value_name = "ID")]
+    pub disable: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Press {
+    pub frame: u64,
+    pub buttons: u16,
+    pub frames: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tap {
+    pub frame: u64,
+    pub x: u32,
+    pub y: u32,
+    pub frames: u64,
+}
+
+pub fn button_from_name(name: &str) -> Option<u16> {
+    use gc_core::button::*;
+    Some(match name.to_ascii_lowercase().as_str() {
+        "up" => UP,
+        "down" => DOWN,
+        "left" => LEFT,
+        "right" => RIGHT,
+        "menu" => MENU,
+        "pause" => PAUSE,
+        "sound" => SOUND,
+        "a" => A,
+        "b" => B,
+        "c" => C,
+        "d" => D,
+        "power" => POWER,
+        _ => return None,
+    })
+}
+
+pub fn parse_press(s: &str) -> Result<Press, String> {
+    let mut it = s.split(':');
+    let frame = it
+        .next()
+        .and_then(|f| f.parse().ok())
+        .ok_or(format!("bad frame in '{s}'"))?;
+    let name = it.next().ok_or(format!("missing button in '{s}'"))?;
+    let buttons = button_from_name(name).ok_or(format!("unknown button '{name}'"))?;
+    let frames = match it.next() {
+        Some(n) => n.parse().map_err(|_| format!("bad duration in '{s}'"))?,
+        None => 5,
+    };
+    if it.next().is_some() {
+        return Err(format!("too many fields in '{s}'"));
+    }
+    Ok(Press {
+        frame,
+        buttons,
+        frames,
+    })
+}
+
+pub fn parse_tap(s: &str) -> Result<Tap, String> {
+    let mut it = s.split(':');
+    let frame = it
+        .next()
+        .and_then(|f| f.parse().ok())
+        .ok_or(format!("bad frame in '{s}'"))?;
+    let x = it
+        .next()
+        .and_then(|v| v.parse().ok())
+        .ok_or(format!("bad x coordinate in '{s}'"))?;
+    let y = it
+        .next()
+        .and_then(|v| v.parse().ok())
+        .ok_or(format!("bad y coordinate in '{s}'"))?;
+    if x >= SCREEN_WIDTH as u32 || y >= SCREEN_HEIGHT as u32 {
+        return Err(format!(
+            "stylus coordinates must be within 200x160 pixels in '{s}'"
+        ));
+    }
+    let frames = match it.next() {
+        Some(n) => n.parse().map_err(|_| format!("bad duration in '{s}'"))?,
+        None => 1,
+    };
+    if it.next().is_some() {
+        return Err(format!("too many fields in '{s}'"));
+    }
+    Ok(Tap {
+        frame,
+        x,
+        y,
+        frames,
+    })
+}
+
+pub fn parse_hex(s: &str) -> Result<u32, String> {
+    let t = s
+        .trim_start_matches('$')
+        .trim_start_matches("0x")
+        .trim_start_matches("0X");
+    u32::from_str_radix(t, 16).map_err(|e| format!("invalid hex number '{s}': {e}"))
+}
+
+pub fn parse_range(s: &str) -> Result<(u16, u16), String> {
+    let (a, b) = s.split_once('-').unwrap_or((s, s));
+    let lo = parse_hex(a)?;
+    let hi = parse_hex(b)?;
+    if lo > 0xFFFF || hi > 0xFFFF || lo > hi {
+        return Err(format!("invalid address range '{s}'"));
+    }
+    Ok((lo as u16, hi as u16))
+}
+
+pub fn parse_ram_addresses(s: &str) -> Result<Vec<u16>, String> {
+    let mut addresses = Vec::new();
+    let mut seen = [false; gc_core::memory::RAM_SIZE];
+    for part in s.split(',') {
+        let (lo, hi) = parse_range(part.trim())?;
+        if usize::from(hi) >= gc_core::memory::RAM_SIZE {
+            return Err(format!(
+                "RAM address range '{part}' must be within 0000-03FF"
+            ));
+        }
+        for address in lo..=hi {
+            if seen[usize::from(address)] {
+                return Err(format!("RAM address {address:04X} appears more than once"));
+            }
+            seen[usize::from(address)] = true;
+            addresses.push(address);
+        }
+    }
+    if addresses.is_empty() {
+        return Err("at least one RAM address is required".to_owned());
+    }
+    Ok(addresses)
+}
+
+pub fn parse_point(text: &str) -> Result<(usize, usize), String> {
+    let (x, y) = text.split_once(',').ok_or("expected X,Y")?;
+    let x: usize = x.trim().parse().map_err(|_| "bad X")?;
+    let y: usize = y.trim().parse().map_err(|_| "bad Y")?;
+    if x >= SCREEN_WIDTH || y >= SCREEN_HEIGHT {
+        return Err(format!(
+            "point must be within {SCREEN_WIDTH}x{SCREEN_HEIGHT}"
+        ));
+    }
+    Ok((x, y))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_stylus_tap_with_default_duration() {
+        assert_eq!(
+            parse_tap("1200:199:159").unwrap(),
+            Tap {
+                frame: 1200,
+                x: 199,
+                y: 159,
+                frames: 1
+            }
+        );
+    }
+
+    #[test]
+    fn parses_overclock_multipliers() {
+        assert_eq!(parse_overclock("1").unwrap(), 100);
+        assert_eq!(parse_overclock("1.5x").unwrap(), 150);
+        assert_eq!(parse_overclock("2.25X").unwrap(), 225);
+        assert_eq!(parse_overclock("250%").unwrap(), 250);
+        assert_eq!(parse_overclock(" 4 ").unwrap(), 400);
+        assert_eq!(parse_overclock("4.01").unwrap(), 401);
+        assert_eq!(parse_overclock("5x").unwrap(), 500);
+        assert_eq!(parse_overclock("8x").unwrap(), 800);
+        assert_eq!(parse_overclock("800%").unwrap(), 800);
+        for bad in ["0.5", "8.01", "9x", "fast", "", "NaN", "inf", "-2"] {
+            assert!(parse_overclock(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn rejects_out_of_range_stylus_coordinates() {
+        assert!(parse_tap("1:200:0").is_err());
+        assert!(parse_tap("1:0:160").is_err());
+        assert!(parse_tap("1:0:0:2:extra").is_err());
+    }
+
+    #[test]
+    fn parses_ram_trace_addresses_and_ranges() {
+        assert_eq!(
+            parse_ram_addresses("E1-E3,FC").unwrap(),
+            [0xE1, 0xE2, 0xE3, 0xFC]
+        );
+        for invalid in ["", "400", "3FF-400", "E3-E1", "E1,E1"] {
+            assert!(parse_ram_addresses(invalid).is_err(), "{invalid}");
+        }
+    }
+}

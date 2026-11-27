@@ -13,10 +13,11 @@ use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{StopReason, png};
 use toml_edit::{DocumentMut, Item, Table};
 
-use super::{
-    AnyResult, PatchArgs, Press, QUIET, StateArgs, Tap, apply_input, parse_overclock, parse_press,
-    parse_tap, rom_dir, start_system,
+use crate::QUIET;
+use crate::args::{
+    AnyResult, PatchArgs, Press, StateArgs, Tap, parse_overclock, parse_press, parse_tap,
 };
+use crate::harness::{apply_input, rom_dir, start_system};
 
 const TOP_KEYS: &[&str] = &[
     "description",

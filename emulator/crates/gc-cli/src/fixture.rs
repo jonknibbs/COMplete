@@ -14,8 +14,9 @@ use gc_core::crc32::crc32;
 use gc_core::savestate;
 use toml_edit::DocumentMut;
 
-use super::check::{Setup, parse_setup, reject_unknown, uint, workspace_root};
-use super::{AnyResult, apply_input, start_system};
+use crate::args::AnyResult;
+use crate::cmd::check::{Setup, parse_setup, reject_unknown, uint, workspace_root};
+use crate::harness::{apply_input, start_system};
 
 const KEYS: &[&str] = &[
     "description",

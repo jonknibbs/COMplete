@@ -1,0 +1,244 @@
+//! Builds a configured `System` for a subcommand and drives scripted input.
+
+use std::fs::File;
+use std::io::{self, BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
+use gc_core::{Bios, Cart, System, patches, savestate};
+
+use crate::args::{AnyResult, Press, StateArgs, Tap};
+use crate::fixture;
+
+pub fn rom_dir(cli_dir: &Option<PathBuf>) -> AnyResult<&Path> {
+    cli_dir
+        .as_deref()
+        .ok_or_else(|| "no ROM directory: pass --roms <dir> or set GC_ROM_DIR".into())
+}
+
+pub fn load_bios(dir: &Option<PathBuf>) -> AnyResult<Bios> {
+    Ok(Bios::find_in_dir(rom_dir(dir)?)?)
+}
+
+/// Builds the machine and restores `--load-state` if given. Returns the
+/// frame the run starts at; scripted frame numbers are relative to it.
+pub fn start_system(
+    dir: &Option<PathBuf>,
+    cart: &Option<PathBuf>,
+    state: &StateArgs,
+) -> AnyResult<(System, u64)> {
+    start_system_with_carts(dir, [cart.clone(), None], state)
+}
+
+pub fn start_system_with_carts(
+    dir: &Option<PathBuf>,
+    carts: [Option<PathBuf>; 2],
+    state: &StateArgs,
+) -> AnyResult<(System, u64)> {
+    if let Some(name) = &state.fixture {
+        if carts.iter().any(Option::is_some)
+            || !state.patches.enable.is_empty()
+            || !state.patches.disable.is_empty()
+            || !state.cheats.is_empty()
+        {
+            return Err(format!(
+                "--fixture {name} supplies the cart, patches and cheats; drop the other options"
+            )
+            .into());
+        }
+        let setup = fixture::prepare(dir, name)?;
+        let mut fixed = setup.state;
+        fixed.save_state = state.save_state.clone();
+        return start_system_with_carts(dir, [setup.cart, None], &fixed);
+    }
+    let mut sys = System::new(load_bios(dir)?);
+    sys.set_overclock(state.overclock);
+    if state.dma_timing {
+        sys.set_dma_timing(true);
+        note!("DMA timing on");
+    }
+    if state.mame_irq {
+        sys.set_irq_latch(false);
+        note!("MAME interrupt handling");
+    }
+    let enable = patches::resolve(&state.patches.enable)?;
+    let disable = patches::resolve(&state.patches.disable)?;
+    let mut used = Vec::new();
+    for (slot, path) in carts.iter().enumerate() {
+        if let Some(path) = path {
+            let mut cart = Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let chosen: Vec<_> = cart
+                .available_patches()
+                .filter(|p| {
+                    (p.default_enabled || enable.iter().any(|e| e.id == p.id))
+                        && !disable.iter().any(|d| d.id == p.id)
+                })
+                .collect();
+            if !chosen.is_empty() {
+                cart = cart
+                    .with_patches(&chosen)
+                    .map_err(|e| format!("{}: {e}", path.display()))?;
+                for p in &chosen {
+                    note!("patch {} enabled on {}", p.id, path.display());
+                }
+            }
+            used.extend(cart.available_patches().map(|p| p.id));
+            sys.insert_cart(slot, cart);
+        }
+    }
+    for p in enable.iter().chain(&disable) {
+        if !used.contains(&p.id) {
+            return Err(format!(
+                "patch '{}' is for {} (CRC32 {:08X}), which is not inserted",
+                p.id, p.game, p.cart_crc
+            )
+            .into());
+        }
+    }
+    if sys.patch_overclock().is_some() {
+        note!(
+            "CPU overclock {}% (high-refresh patch override)",
+            sys.overclock()
+        );
+    } else if sys.overclock() != gc_core::system::OVERCLOCK_STOCK {
+        note!("CPU overclock {}%", sys.overclock());
+    }
+    let cheats = gc_core::cheats::resolve(&state.cheats)?;
+    for cheat in &cheats {
+        if !sys
+            .bus
+            .carts
+            .iter()
+            .flatten()
+            .any(|cart| cart.original_crc == cheat.cart_crc && cart.file_size == cheat.cart_size)
+        {
+            return Err(format!(
+                "cheat '{}' is for CRC32 {:08X}, which is not inserted",
+                cheat.id, cheat.cart_crc
+            )
+            .into());
+        }
+        note!(
+            "cheat {} enabled (freeze {:04X} at {:02X})",
+            cheat.id,
+            cheat.address,
+            cheat.value
+        );
+    }
+    sys.set_cheats(cheats)?;
+    if let Some(path) = &state.load_state {
+        let data = savestate::read_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        sys.load_state(&data)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        note!(
+            "loaded state {} (frame {}, pc {:04X})",
+            path.file_name().unwrap_or_default().to_string_lossy(),
+            sys.frame,
+            sys.cpu.pc
+        );
+    }
+    let start = sys.frame;
+    Ok((sys, start))
+}
+
+pub fn finish_state(sys: &System, state: &StateArgs) -> AnyResult<()> {
+    if let Some(path) = &state.save_state {
+        savestate::write_file(path, &sys.save_state())
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        eprintln!("saved state {} (frame {})", path.display(), sys.frame);
+    }
+    Ok(())
+}
+
+/// Sets the pad and stylus from the script; frame numbers are relative to `start`.
+pub fn apply_input(sys: &mut System, start: u64, press: &[Press], taps: &[Tap]) {
+    let f = sys.frame - start;
+    sys.bus.input.buttons = press
+        .iter()
+        .filter(|p| f >= p.frame && f - p.frame < p.frames)
+        .fold(0, |acc, p| acc | p.buttons);
+    sys.bus.input.stylus = taps
+        .iter()
+        .rev()
+        .find(|tap| f >= tap.frame && f - tap.frame < tap.frames)
+        .map(|tap| {
+            let col = tap.x * gc_core::memory::GRID_COLUMNS as u32 / SCREEN_WIDTH as u32;
+            let row = tap.y * gc_core::memory::GRID_ROWS as u32 / SCREEN_HEIGHT as u32;
+            (col as u8, row as u8)
+        });
+}
+
+pub fn is_png(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("png"))
+}
+
+pub fn write_ppm(path: &Path, sys: &System, bios_color: bool) -> io::Result<()> {
+    let mut f = BufWriter::new(File::create(path)?);
+    write!(f, "P6\n{SCREEN_WIDTH} {SCREEN_HEIGHT}\n255\n")?;
+    let rgba = sys.framebuffer_rgba_with_bios_color(bios_color);
+    let (pixels, remainder) = rgba.as_chunks::<4>();
+    if !remainder.is_empty() {
+        return Err(io::Error::other("RGBA framebuffer has an incomplete pixel"));
+    }
+    for pixel in pixels {
+        f.write_all(&pixel[..3])?;
+    }
+    f.flush()
+}
+
+/// A blank machine with recognisable bytes in RAM, VRAM, ext RAM and cart 2.
+#[cfg(test)]
+pub fn test_system() -> System {
+    let internal = vec![0; gc_core::bios::INTERNAL_SIZE];
+    let kernel = vec![0; gc_core::bios::KERNEL_SIZE];
+    let mut system = System::new(Bios::from_bytes(&internal, &kernel).unwrap());
+    system.bus.ram[0x30] = 0xA5;
+    system.bus.vram[0] = 0x5A;
+    system.bus.ext_ram[0] = 0xC3;
+    system.insert_cart(1, Cart::from_bytes(&vec![0xA6; 0x8000]).unwrap());
+    system
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::args::parse_press;
+
+    #[test]
+    fn applies_and_releases_stylus_taps_by_frame() {
+        let internal = vec![0; gc_core::bios::INTERNAL_SIZE];
+        let kernel = vec![0; gc_core::bios::KERNEL_SIZE];
+        let mut system = System::new(Bios::from_bytes(&internal, &kernel).unwrap());
+        let tap = Tap {
+            frame: 0,
+            x: 20,
+            y: 30,
+            frames: 1,
+        };
+
+        apply_input(&mut system, 0, &[], &[tap]);
+        assert_eq!(system.bus.input.stylus, Some((1, 1)));
+        system.frame = 1;
+        apply_input(&mut system, 0, &[], &[tap]);
+        assert_eq!(system.bus.input.stylus, None);
+    }
+
+    #[test]
+    fn scripted_frames_count_from_the_starting_frame() {
+        let internal = vec![0; gc_core::bios::INTERNAL_SIZE];
+        let kernel = vec![0; gc_core::bios::KERNEL_SIZE];
+        let mut system = System::new(Bios::from_bytes(&internal, &kernel).unwrap());
+        let press = parse_press("2:a:3").unwrap();
+        system.frame = 500;
+        system.bus.input.buttons = 0xFFF;
+        apply_input(&mut system, 500, &[press], &[]);
+        assert_eq!(system.bus.input.buttons, 0, "restored input is replaced");
+        system.frame = 502;
+        apply_input(&mut system, 500, &[press], &[]);
+        assert_eq!(system.bus.input.buttons, press.buttons);
+        system.frame = 505;
+        apply_input(&mut system, 500, &[press], &[]);
+        assert_eq!(system.bus.input.buttons, 0);
+    }
+}
