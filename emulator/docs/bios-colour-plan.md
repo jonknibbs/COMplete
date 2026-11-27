@@ -97,8 +97,9 @@ usable signal. It returns to the BIOS on power-on, on reset, or when the main
 menu signature is presented again. Each presented frame records its owner
 after rendering, so a held frame keeps the owner it was drawn under.
 
-**Scenes** ([`bios_color.rs`](../crates/gc-core/src/bios_color.rs),
-[`presentation.rs`](../crates/gc-core/src/presentation.rs)). For a
+**Scenes** ([`gc-enhance/src/bios_colour/`](../crates/gc-enhance/src/bios_colour/mod.rs);
+the main-menu signature used for launch tracking stays in
+[`gc-core/src/presentation.rs`](../crates/gc-core/src/presentation.rs)). For a
 BIOS-owned frame the checks run in order: main-menu signature, startup-logo
 signature, application, intro, and finally the default theme. Every
 BIOS-owned frame is therefore coloured; recognition only chooses how.
@@ -254,7 +255,7 @@ held image, even while the machine advances.
 
 **Implemented checks**
 
-- Unit tests in `bios_color.rs` cover application recognition, intro
+- Unit tests in `gc-enhance/src/bios_colour/` cover application recognition, intro
   detection, accents, the Exit dialog and the carry-over column rule;
   `savestate` tests cover version 6 and rejection of invalid ownership bytes.
 - `rom_boot.rs` expects the default theme at frame 450 and the menu at 1200

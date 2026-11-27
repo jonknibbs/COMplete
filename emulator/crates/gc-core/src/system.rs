@@ -313,8 +313,8 @@ pub struct System {
     last_bios_frame: Box<[u8; SCREEN_WIDTH * SCREEN_HEIGHT]>,
     /// Host-only colour pack applied to cartridge frames; not machine state.
     colour_pack: Option<crate::colour_pack::ColourPack>,
-    /// Enhancements requested by the inserted carts' patches, built by the
-    /// installed factory. Rebuilt by [`Self::insert_cart`] and [`Self::eject_cart`].
+    /// Always-on enhancements, then those the inserted carts' patches request,
+    /// built by the installed registry. Rebuilt by [`Self::insert_cart`] and [`Self::eject_cart`].
     enhancements: Vec<Box<dyn crate::enhance::Enhancement>>,
 }
 
@@ -364,6 +364,7 @@ impl System {
             enhancements: Vec::new(),
         };
         s.power_on();
+        s.refresh_enhancements();
         s
     }
 
@@ -567,7 +568,8 @@ impl System {
     }
 
     fn refresh_enhancements(&mut self) {
-        let mut ids: Vec<&'static str> = self.requested_enhancements().collect();
+        let mut ids: Vec<&'static str> = crate::enhance::always_on().to_vec();
+        ids.extend(self.requested_enhancements());
         let mut seen = Vec::new();
         ids.retain(|id| {
             let new = !seen.contains(id);
@@ -1627,47 +1629,29 @@ impl System {
         self.framebuffer_rgba_with_bios_color(false)
     }
 
-    /// The last frame as RGBA8, applying enabled cartridge effects and
-    /// optionally applying BIOS colour to every BIOS-owned frame.
-    pub fn framebuffer_rgba_with_bios_color(&self, enabled: bool) -> Vec<u8> {
-        let bios = self.bus.bios.info();
-        let bios_scene = enabled
-            .then(|| {
-                crate::presentation::bios_color_scene_for_owner(
-                    &self.framebuffer,
-                    bios,
-                    self.frame_owner,
-                )
-            })
-            .flatten();
-        let mut claimed = false;
-        let mut rgba = match bios_scene {
-            Some(scene) => crate::bios_color::bios_scene_rgba(&self.framebuffer, scene),
-            None => {
-                let mut rgba = crate::presentation::lcd_rgba(&self.framebuffer);
-                let ctx = crate::enhance::PresentCtx {
-                    framebuffer: &self.framebuffer,
-                    bios,
-                    owner: self.frame_owner,
-                };
-                claimed = self.enhancements.iter().any(|e| e.present(&ctx, &mut rgba));
-                rgba
+    /// The last frame as RGBA8. Enhancements recolour it (BIOS colour only
+    /// when `bios_color` is set), then any colour pack colours cartridge
+    /// frames that no enhancement claimed.
+    pub fn framebuffer_rgba_with_bios_color(&self, bios_color: bool) -> Vec<u8> {
+        let mut rgba = crate::presentation::lcd_rgba(&self.framebuffer);
+        if !self.enhancements.is_empty() {
+            let ctx = crate::enhance::PresentCtx {
+                framebuffer: &self.framebuffer,
+                bios: self.bus.bios.info(),
+                owner: self.frame_owner,
+                bios_color,
+                last_bios_frame: &self.last_bios_frame,
+                frames_since_launch: self.frames_since_launch,
+            };
+            let claimed = self.enhancements.iter().any(|e| e.present(&ctx, &mut rgba));
+            for enhancement in &self.enhancements {
+                enhancement.finish(&ctx, &mut rgba);
             }
-        };
-        if enabled
-            && self.frame_owner == FrameOwner::Cartridge
-            && self.frames_since_launch <= crate::presentation::LAUNCH_CARRY_FRAMES
-        {
-            crate::presentation::carry_launch_columns(
-                &mut rgba,
-                &self.framebuffer,
-                &self.last_bios_frame,
-                bios,
-            );
+            if claimed {
+                return rgba;
+            }
         }
-        if !claimed {
-            self.apply_colour_pack(&mut rgba);
-        }
+        self.apply_colour_pack(&mut rgba);
         rgba
     }
 
@@ -1691,15 +1675,6 @@ impl System {
     /// Which code drew the presented frame.
     pub fn frame_owner(&self) -> FrameOwner {
         self.frame_owner
-    }
-
-    /// The BIOS scene currently presented, if any.
-    pub fn bios_color_scene(&self) -> Option<crate::presentation::BiosColorScene> {
-        crate::presentation::bios_color_scene_for_owner(
-            &self.framebuffer,
-            self.bus.bios.info(),
-            self.frame_owner,
-        )
     }
 }
 

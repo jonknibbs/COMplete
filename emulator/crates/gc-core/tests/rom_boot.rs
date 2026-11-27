@@ -18,7 +18,18 @@ fn rom_dir() -> PathBuf {
         })
 }
 
+/// The BIOS colour scene the presented frame shows, if any.
+fn bios_scene(system: &System) -> Option<gc_enhance::bios_colour::BiosColorScene> {
+    gc_enhance::bios_colour::bios_color_scene_for_owner(
+        &system.framebuffer,
+        system.bus.bios.info(),
+        system.frame_owner(),
+    )
+}
+
 fn known_bios() -> Option<Bios> {
+    // Colour assertions need the enhancement registry (BIOS colour is always on).
+    gc_enhance::install();
     let dir = rom_dir();
     if !dir.is_dir() {
         eprintln!(
@@ -68,8 +79,8 @@ fn known_bios_reaches_the_main_menu() {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
     assert_eq!(
-        system.bios_color_scene(),
-        Some(gc_core::presentation::BiosColorScene::StartupLogo)
+        bios_scene(&system),
+        Some(gc_enhance::bios_colour::BiosColorScene::StartupLogo)
     );
     let logo_state = system.save_state();
     let logo_rgba = system.framebuffer_rgba_with_bios_color(true);
@@ -85,8 +96,8 @@ fn known_bios_reaches_the_main_menu() {
         gc_core::presentation::FrameOwner::Bios
     );
     assert_eq!(
-        system.bios_color_scene(),
-        Some(gc_core::presentation::BiosColorScene::BiosUi)
+        bios_scene(&system),
+        Some(gc_enhance::bios_colour::BiosColorScene::BiosUi)
     );
     let flash_rgba = system.framebuffer_rgba_with_bios_color(true);
     assert_eq!(rgba_pixel(&flash_rgba, 100, 80), [0xEE, 0xF0, 0xEA, 255]);
@@ -101,8 +112,8 @@ fn known_bios_reaches_the_main_menu() {
     }
     assert_eq!(system.frame, 1200);
     assert_eq!(
-        system.bios_color_scene(),
-        Some(gc_core::presentation::BiosColorScene::MainMenu)
+        bios_scene(&system),
+        Some(gc_enhance::bios_colour::BiosColorScene::MainMenu)
     );
     let menu_rgba = system.framebuffer_rgba_with_bios_color(true);
     assert_eq!(rgba_pixel(&menu_rgba, 90, 35), [99, 168, 160, 255]);
@@ -120,8 +131,8 @@ fn known_bios_reaches_the_main_menu() {
     }
     assert_eq!(restored.frame, 1200);
     assert_eq!(
-        restored.bios_color_scene(),
-        Some(gc_core::presentation::BiosColorScene::MainMenu)
+        bios_scene(&restored),
+        Some(gc_enhance::bios_colour::BiosColorScene::MainMenu)
     );
     assert_eq!(crc32(&restored.framebuffer[..]), 0x5301_BD4E);
     assert!(restored.save_state() == system.save_state());
@@ -429,7 +440,7 @@ fn sonic_jam_physics_prototype_paces_and_updates_gameplay() {
 
 #[test]
 fn bios_colour_covers_the_intro_and_every_application() {
-    use gc_core::presentation::BiosColorScene as Scene;
+    use gc_enhance::bios_colour::BiosColorScene as Scene;
     let Some(bios) = known_bios() else {
         return;
     };
@@ -440,7 +451,7 @@ fn bios_colour_covers_the_intro_and_every_application() {
             system.frame_owner(),
             gc_core::presentation::FrameOwner::Bios
         );
-        let scene = system.bios_color_scene();
+        let scene = bios_scene(&system);
         assert!(
             scene.is_some(),
             "intro frame {} is uncoloured",
@@ -464,12 +475,12 @@ fn bios_colour_covers_the_intro_and_every_application() {
     ] {
         let mut system = System::new(bios.clone());
         run_bios_tap(&mut system, &[(600, icon.0, icon.1)], 800);
-        assert_eq!(system.bios_color_scene(), Some(scene));
+        assert_eq!(bios_scene(&system), Some(scene));
         let rgba = system.framebuffer_rgba_with_bios_color(true);
         assert_ne!(rgba, system.framebuffer_rgba(), "{scene:?}");
         if let Some((x, y)) = exit {
             run_bios_tap(&mut system, &[(820, x, y)], 900);
-            assert_eq!(system.bios_color_scene(), Some(scene));
+            assert_eq!(bios_scene(&system), Some(scene));
             let rgba = system.framebuffer_rgba_with_bios_color(true);
             assert_eq!(
                 rgba_pixel(&rgba, 100, 60),
@@ -485,14 +496,15 @@ fn bios_colour_covers_the_intro_and_every_application() {
         &[(600, 165, 120), (720, 25, 50), (800, 25, 50)],
         870,
     );
-    assert_eq!(solitaire.bios_color_scene(), Some(Scene::Solitaire));
+    assert_eq!(bios_scene(&solitaire), Some(Scene::Solitaire));
     let rgba = solitaire.framebuffer_rgba_with_bios_color(true);
     assert_eq!(rgba_pixel(&rgba, 2, 150), [0x2E, 0x7D, 0x4A, 255], "felt");
 }
 
 #[test]
 fn bios_colour_stops_at_cartridge_launch() {
-    use gc_core::presentation::{BiosColorScene as Scene, FrameOwner};
+    use gc_core::presentation::FrameOwner;
+    use gc_enhance::bios_colour::BiosColorScene as Scene;
     let Some((bios, cart)) = lights_out() else {
         return;
     };
@@ -511,13 +523,9 @@ fn bios_colour_stops_at_cartridge_launch() {
         let colored = system.framebuffer_rgba_with_bios_color(true);
         match (system.frame_owner(), launch) {
             (FrameOwner::Bios, None) => {
-                assert!(
-                    system.bios_color_scene().is_some(),
-                    "frame {}",
-                    system.frame
-                );
+                assert!(bios_scene(&system).is_some(), "frame {}", system.frame);
                 if system.frame == 760 {
-                    assert_eq!(system.bios_color_scene(), Some(Scene::BiosUi));
+                    assert_eq!(bios_scene(&system), Some(Scene::BiosUi));
                     assert_ne!(colored, system.framebuffer_rgba(), "loading animation");
                     loading_state = Some(system.save_state());
                 }
@@ -531,7 +539,7 @@ fn bios_colour_stops_at_cartridge_launch() {
                 launch = Some(system.frame);
             }
             (FrameOwner::Cartridge, Some(start)) => {
-                assert_eq!(system.bios_color_scene(), None);
+                assert_eq!(bios_scene(&system), None);
                 if system.frame == start + 3 {
                     assert_ne!(colored, system.framebuffer_rgba(), "launch wipe carry-over");
                 }
@@ -548,7 +556,7 @@ fn bios_colour_stops_at_cartridge_launch() {
     restored.insert_cart(0, cart.clone());
     restored.load_state(&loading_state.unwrap()).unwrap();
     assert_eq!(restored.frame_owner(), FrameOwner::Bios);
-    assert_eq!(restored.bios_color_scene(), Some(Scene::BiosUi));
+    assert_eq!(bios_scene(&restored), Some(Scene::BiosUi));
     restored.load_state(&game_state).unwrap();
     assert_eq!(restored.frame_owner(), FrameOwner::Cartridge);
     assert_eq!(
@@ -580,7 +588,7 @@ fn bios_colour_stops_at_cartridge_launch() {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
     assert_eq!(system.frame_owner(), FrameOwner::Bios);
-    assert!(system.bios_color_scene().is_some());
+    assert!(bios_scene(&system).is_some());
 }
 
 #[test]
@@ -921,7 +929,8 @@ fn lights_out_rgba(
     bios_color: bool,
 ) -> Vec<u8> {
     use gc_core::enhance::{Enhancement, PresentCtx};
-    use gc_core::presentation::{FrameOwner, bios_color_scene, framebuffer_rgba_with_bios_color};
+    use gc_core::presentation::FrameOwner;
+    use gc_enhance::bios_colour::{bios_color_scene, framebuffer_rgba_with_bios_color};
     if bios_color && bios_color_scene(frame, bios).is_some() {
         return framebuffer_rgba_with_bios_color(frame, bios, true);
     }
@@ -930,6 +939,9 @@ fn lights_out_rgba(
         framebuffer: frame,
         bios,
         owner: FrameOwner::Unknown,
+        bios_color,
+        last_bios_frame: frame,
+        frames_since_launch: u32::MAX,
     };
     gc_enhance::lights_out::LightsOutColour.present(&ctx, &mut rgba);
     rgba
@@ -940,7 +952,6 @@ fn lights_out_colour_patch_colours_every_verified_cart_screen() {
     let Some((bios, cart)) = lights_out() else {
         return;
     };
-    gc_enhance::install();
     let patch = gc_core::patches::find("lights-out/colour").unwrap();
     let colored_cart = cart.with_patches(&[patch]).unwrap();
     assert_eq!(colored_cart.file_crc, cart.file_crc, "display-only patch");

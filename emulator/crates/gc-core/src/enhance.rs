@@ -2,12 +2,14 @@
 //!
 //! The core never names a game. A cartridge patch may name an enhancement id
 //! ([`crate::patches::Patch::enhancement`]); when that cartridge is inserted,
-//! [`crate::System`] asks the installed [`Factory`] to build it and then calls
-//! it at fixed points. The game code itself lives outside the core (the
-//! `gc-enhance` crate), which installs its factory with [`set_factory`].
+//! [`crate::System`] asks the installed [`Registry`] to build it and then
+//! calls it at fixed points. The registry may also name enhancements that are
+//! always built (such as BIOS colour, which a host option switches on). The
+//! game code itself lives outside the core (the `gc-enhance` crate), which
+//! installs its registry with [`set_registry`].
 //!
-//! Accuracy stays the default: with no enhancement patches enabled the list
-//! is empty and every hook is skipped.
+//! Accuracy stays the default: enhancements are display-only or opt-in, and
+//! without a registry the list is empty.
 
 use std::sync::OnceLock;
 
@@ -21,12 +23,18 @@ pub const FRAMEBUFFER_SIZE: usize = SCREEN_WIDTH * SCREEN_HEIGHT;
 /// One frame of pen indices (0-4), row-major.
 pub type Framebuffer = [u8; FRAMEBUFFER_SIZE];
 
-/// What a [`Enhancement::present`] hook may look at.
+/// What the presentation hooks may look at.
 pub struct PresentCtx<'a> {
     pub framebuffer: &'a Framebuffer,
     pub bios: BiosInfo,
     /// Which code drew the frame.
     pub owner: FrameOwner,
+    /// The host's BIOS colour option.
+    pub bios_color: bool,
+    /// The last frame the BIOS drew.
+    pub last_bios_frame: &'a Framebuffer,
+    /// Cartridge-owned frames since the cartridge was launched.
+    pub frames_since_launch: u32,
 }
 
 /// An optional behaviour attached to a cartridge through one of its patches.
@@ -41,21 +49,34 @@ pub trait Enhancement: Send {
     fn present(&self, _ctx: &PresentCtx, _rgba: &mut [u8]) -> bool {
         false
     }
+
+    /// Runs for every enhancement after the `present` pass, whoever claimed
+    /// the frame, and before any colour pack.
+    fn finish(&self, _ctx: &PresentCtx, _rgba: &mut [u8]) {}
 }
 
-/// Builds the enhancement for an id, or `None` for an unknown id.
-pub type Factory = fn(&str) -> Option<Box<dyn Enhancement>>;
+/// The enhancements a frontend makes available.
+pub struct Registry {
+    /// Builds the enhancement for an id, or `None` for an unknown id.
+    pub create: fn(&str) -> Option<Box<dyn Enhancement>>,
+    /// Ids built for every system, ahead of any a patch requests.
+    pub always_on: &'static [&'static str],
+}
 
-static FACTORY: OnceLock<Factory> = OnceLock::new();
+static REGISTRY: OnceLock<Registry> = OnceLock::new();
 
-/// Installs the process-wide enhancement factory. Only the first call takes
-/// effect; frontends call this once at startup, before inserting carts.
-pub fn set_factory(factory: Factory) {
-    let _ = FACTORY.set(factory);
+/// Installs the process-wide enhancement registry. Only the first call takes
+/// effect; frontends call this once at startup, before creating a `System`.
+pub fn set_registry(registry: Registry) {
+    let _ = REGISTRY.set(registry);
 }
 
 pub(crate) fn create(id: &str) -> Option<Box<dyn Enhancement>> {
-    FACTORY.get().and_then(|factory| factory(id))
+    REGISTRY.get().and_then(|registry| (registry.create)(id))
+}
+
+pub(crate) fn always_on() -> &'static [&'static str] {
+    REGISTRY.get().map_or(&[], |registry| registry.always_on)
 }
 
 /// A square framebuffer block at (x, y) and the CRC-32 of its pens.

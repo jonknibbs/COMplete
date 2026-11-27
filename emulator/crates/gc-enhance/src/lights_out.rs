@@ -8,6 +8,8 @@ use gc_core::enhance::{Enhancement, PresentCtx, SignatureBlock, signature_matche
 use gc_core::presentation::bios_color_supported;
 use gc_core::system::{PENS, SCREEN_HEIGHT, SCREEN_WIDTH};
 
+use crate::detect::Rect;
+
 const FRAMEBUFFER_SIZE: usize = SCREEN_WIDTH * SCREEN_HEIGHT;
 const SMALL_SIGNATURE_BLOCK_SIZE: usize = 8;
 
@@ -211,28 +213,6 @@ const LIGHTS_OUT_KEYPAD: Rect = Rect {
     right: 149,
     bottom: 100,
 };
-
-/// Inclusive screen rectangle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Rect {
-    left: usize,
-    top: usize,
-    right: usize,
-    bottom: usize,
-}
-
-impl Rect {
-    fn contains(self, x: usize, y: usize) -> bool {
-        (self.left..=self.right).contains(&x) && (self.top..=self.bottom).contains(&y)
-    }
-
-    fn intersects(self, other: Rect) -> bool {
-        self.left <= other.right
-            && other.left <= self.right
-            && self.top <= other.bottom
-            && other.top <= self.bottom
-    }
-}
 
 /// A dialog drawn over the Lights Out setup or gameplay board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -6,7 +6,6 @@
 
 pub mod audio;
 pub mod bios;
-mod bios_color;
 pub mod cart;
 pub mod cheats;
 pub mod colour_pack;

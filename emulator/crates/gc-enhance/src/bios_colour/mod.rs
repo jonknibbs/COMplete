@@ -1,30 +1,259 @@
-//! Display-only colours for every BIOS-owned screen: the startup intro, the
-//! main menu, the built-in applications and their dialogs, and the cartridge
-//! loading animation. See `docs/bios-colour-plan.md`.
-//!
-//! [`crate::presentation`] decides which scene a frame shows; this module
-//! holds the BIOS route signatures and turns a classified frame into RGBA.
+//! BIOS colour: display-only colours for every BIOS-owned screen (the startup
+//! intro, the main menu, the built-in applications and their dialogs, and
+//! the cartridge loading animation), switched on by the host's BIOS colour
+//! option. See `docs/bios-colour-plan.md`.
 
-use crate::crc32::crc32;
-use crate::presentation::{BiosColorScene, LOGO_PALETTE, MENU_PALETTES, menu_icon_region};
-use crate::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
+mod solitaire;
 
-const FRAMEBUFFER_SIZE: usize = SCREEN_WIDTH * SCREEN_HEIGHT;
+use gc_core::bios::BiosInfo;
+use gc_core::enhance::{Enhancement, PresentCtx};
+use gc_core::presentation::{FrameOwner, bios_color_supported, bios_menu_visible, lcd_rgba};
+use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
+
+use crate::detect::{
+    FRAMEBUFFER_SIZE, Palette, Rect, SignatureBlock, block_crc, signature_matches,
+};
+use solitaire::{TableCell, solitaire_table};
+
+/// Registry id: always built; active while the host option is on.
+pub const ID: &str = "bios/colour";
+
+/// The BIOS colour enhancement.
+pub struct BiosColour;
+
+impl Enhancement for BiosColour {
+    fn id(&self) -> &'static str {
+        ID
+    }
+
+    fn present(&self, ctx: &PresentCtx, rgba: &mut [u8]) -> bool {
+        if !ctx.bios_color {
+            return false;
+        }
+        let Some(scene) = bios_color_scene_for_owner(ctx.framebuffer, ctx.bios, ctx.owner) else {
+            return false;
+        };
+        rgba.copy_from_slice(&bios_scene_rgba(ctx.framebuffer, scene));
+        true
+    }
+
+    fn finish(&self, ctx: &PresentCtx, rgba: &mut [u8]) {
+        if ctx.bios_color
+            && ctx.owner == FrameOwner::Cartridge
+            && ctx.frames_since_launch <= LAUNCH_CARRY_FRAMES
+        {
+            carry_launch(rgba, ctx.framebuffer, ctx.last_bios_frame, ctx.bios);
+        }
+    }
+}
+
+const LOGO_SIGNATURE_BLOCK_SIZE: usize = 16;
+// Captured from repeated logo frames; the threshold allows a few blocks to
+// differ without weakening the match.
+const LOGO_SIGNATURE_MIN_MATCHES: usize = 30;
+
+const LOGO_SIGNATURE: [SignatureBlock; 39] = [
+    (16, 48, 0x1DCF_475F),
+    (32, 48, 0xEE12_47A5),
+    (48, 48, 0x2FEE_C9B4),
+    (64, 48, 0xCF49_AA59),
+    (80, 48, 0x4B3B_B808),
+    (96, 48, 0x62EF_C2D9),
+    (112, 48, 0xBBFA_2702),
+    (128, 48, 0x3766_B90D),
+    (16, 64, 0x9AB3_291E),
+    (32, 64, 0x8CE2_2444),
+    (48, 64, 0x79B7_A1E0),
+    (64, 64, 0xFE85_757A),
+    (80, 64, 0x1A2C_072F),
+    (96, 64, 0xA729_71B1),
+    (112, 64, 0x3B6A_2AA4),
+    (128, 64, 0xFDBC_2506),
+    (144, 64, 0x7AC2_E72A),
+    (160, 64, 0xE49C_480A),
+    (176, 64, 0xAB2B_E430),
+    (0, 80, 0x95B3_8A40),
+    (16, 80, 0xD104_4382),
+    (32, 80, 0x3CC2_4D3F),
+    (48, 80, 0xBADF_92D9),
+    (64, 80, 0x13D6_C825),
+    (80, 80, 0xC834_062C),
+    (96, 80, 0x13D6_C825),
+    (112, 80, 0xAC48_F5B0),
+    (128, 80, 0x13D6_C825),
+    (144, 80, 0x13D6_C825),
+    (160, 80, 0xAD41_8E3E),
+    (176, 80, 0x84D7_6CF1),
+    (192, 80, 0x058E_46BB),
+    (0, 96, 0xBD4F_A64F),
+    (16, 96, 0x25E9_9413),
+    (32, 96, 0x07BD_59C2),
+    (144, 96, 0x5F55_D312),
+    (160, 96, 0x509B_1990),
+    (176, 96, 0x2756_D5A6),
+    (192, 96, 0xCC94_780F),
+];
+
 const ANCHOR_BLOCK_SIZE: usize = 8;
-type Palette = [[u8; 3]; 5];
-type AnchorBlock = (usize, usize, u32);
+type AnchorBlock = SignatureBlock;
 
-/// Which code produced a presented frame.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum FrameOwner {
-    /// Not tracked, as for bare framebuffers and pre-version-6 save states.
-    /// Only the exact menu and logo signatures are coloured.
-    #[default]
-    Unknown,
-    /// The BIOS has not yet handed control to a cartridge.
-    Bios,
-    /// A cartridge has been launched; the BIOS colour treatment is off.
-    Cartridge,
+const LOGO_PALETTE: [[u8; 3]; 5] = [
+    [0x10, 0x1A, 0x3A],
+    [0x9B, 0x71, 0x30],
+    [0x5E, 0xAE, 0xD2],
+    [0xC6, 0xD8, 0xD8],
+    [0xF2, 0xF2, 0xED],
+];
+
+const MENU_PALETTES: [[[u8; 3]; 5]; 6] = [
+    [
+        [0x16, 0x28, 0x3A],
+        [0x2C, 0x4A, 0x65],
+        [0x4D, 0x8A, 0xC0],
+        [0xAA, 0xC6, 0xDB],
+        [0xD6, 0xD9, 0xD4],
+    ],
+    [
+        [0x12, 0x31, 0x36],
+        [0x29, 0x66, 0x69],
+        [0x63, 0xA8, 0xA0],
+        [0xB4, 0xD8, 0xCB],
+        [0xD6, 0xD9, 0xD4],
+    ],
+    [
+        [0x44, 0x28, 0x14],
+        [0x8C, 0x5B, 0x2E],
+        [0xD8, 0x97, 0x54],
+        [0xF1, 0xCF, 0x99],
+        [0xD6, 0xD9, 0xD4],
+    ],
+    [
+        [0x1C, 0x30, 0x3E],
+        [0x42, 0x67, 0x78],
+        [0x7A, 0xA3, 0xB0],
+        [0xC4, 0xD8, 0xD8],
+        [0xD6, 0xD9, 0xD4],
+    ],
+    [
+        [0x31, 0x28, 0x44],
+        [0x65, 0x4F, 0x84],
+        [0xA4, 0x8A, 0xC4],
+        [0xDC, 0xD0, 0xEB],
+        [0xD6, 0xD9, 0xD4],
+    ],
+    [
+        [0x25, 0x3B, 0x2A],
+        [0x4E, 0x76, 0x51],
+        [0x77, 0xA7, 0x7E],
+        [0xBE, 0xD3, 0xAC],
+        [0xD6, 0xD9, 0xD4],
+    ],
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BiosColorScene {
+    /// The finished Game.com logo, matched by its exact signature.
+    StartupLogo,
+    /// Any other mostly-dark intro frame (sphere, starburst, flying TIGER).
+    Intro,
+    MainMenu,
+    PhoneBook,
+    Calendar,
+    Calculator,
+    HighScore,
+    Solitaire,
+    /// Any other BIOS-owned screen: the cartridge loading animation, white
+    /// flashes and fades, and screens without a tailored palette.
+    BiosUi,
+}
+
+/// The BIOS scene for a frame of unknown ownership; only the exact menu and
+/// logo signatures are recognised.
+pub fn bios_color_scene(
+    framebuffer: &[u8; FRAMEBUFFER_SIZE],
+    bios: BiosInfo,
+) -> Option<BiosColorScene> {
+    bios_color_scene_for_owner(framebuffer, bios, FrameOwner::Unknown)
+}
+
+/// The BIOS scene for a frame produced by `owner`. Every BIOS-owned frame on
+/// a supported BIOS has a scene; cartridge-owned frames never do.
+pub fn bios_color_scene_for_owner(
+    framebuffer: &[u8; FRAMEBUFFER_SIZE],
+    bios: BiosInfo,
+    owner: FrameOwner,
+) -> Option<BiosColorScene> {
+    if !bios_color_supported(bios) || owner == FrameOwner::Cartridge {
+        return None;
+    }
+
+    if bios_menu_visible(framebuffer) {
+        Some(BiosColorScene::MainMenu)
+    } else if signature_matches(
+        framebuffer,
+        &LOGO_SIGNATURE,
+        LOGO_SIGNATURE_BLOCK_SIZE,
+        LOGO_SIGNATURE_MIN_MATCHES,
+    ) {
+        Some(BiosColorScene::StartupLogo)
+    } else if owner != FrameOwner::Bios {
+        None
+    } else if let Some(app) = app_scene(framebuffer) {
+        Some(app)
+    } else if intro_frame(framebuffer) {
+        Some(BiosColorScene::Intro)
+    } else {
+        Some(BiosColorScene::BiosUi)
+    }
+}
+
+/// The frame in the LCD palette, or in BIOS colour when `enabled` and the
+/// frame is a recognised BIOS scene.
+pub fn framebuffer_rgba_with_bios_color(
+    framebuffer: &[u8; FRAMEBUFFER_SIZE],
+    bios: BiosInfo,
+    enabled: bool,
+) -> Vec<u8> {
+    framebuffer_rgba_with_owner(framebuffer, bios, FrameOwner::Unknown, enabled)
+}
+
+/// As [`framebuffer_rgba_with_bios_color`] for a frame whose producer is known.
+pub fn framebuffer_rgba_with_owner(
+    framebuffer: &[u8; FRAMEBUFFER_SIZE],
+    bios: BiosInfo,
+    owner: FrameOwner,
+    bios_color_enabled: bool,
+) -> Vec<u8> {
+    match bios_color_enabled
+        .then(|| bios_color_scene_for_owner(framebuffer, bios, owner))
+        .flatten()
+    {
+        Some(scene) => bios_scene_rgba(framebuffer, scene),
+        None => lcd_rgba(framebuffer),
+    }
+}
+
+/// Colours the last BIOS-owned frame and copies its columns that a freshly
+/// launched cartridge has not redrawn yet into `rgba`.
+fn carry_launch(
+    rgba: &mut [u8],
+    framebuffer: &[u8; FRAMEBUFFER_SIZE],
+    last_bios: &[u8; FRAMEBUFFER_SIZE],
+    bios: BiosInfo,
+) {
+    if let Some(scene) = bios_color_scene_for_owner(last_bios, bios, FrameOwner::Bios) {
+        let last_rgba = bios_scene_rgba(last_bios, scene);
+        carry_launch_columns(rgba, framebuffer, last_bios, &last_rgba);
+    }
+}
+
+fn menu_icon_region(x: usize, y: usize) -> usize {
+    let column = match x {
+        0..=65 => 0,
+        66..=132 => 1,
+        _ => 2,
+    };
+    column + if y >= 80 { 3 } else { 0 }
 }
 
 /// Cartridge-owned frames this soon after launch may keep columns of the last
@@ -194,21 +423,6 @@ const CARD_PALETTE: Palette = [
     [0xF6, 0xF4, 0xEC],
 ];
 
-/// Inclusive screen rectangle.
-#[derive(Clone, Copy)]
-struct Rect {
-    left: usize,
-    top: usize,
-    right: usize,
-    bottom: usize,
-}
-
-impl Rect {
-    fn contains(self, x: usize, y: usize) -> bool {
-        (self.left..=self.right).contains(&x) && (self.top..=self.bottom).contains(&y)
-    }
-}
-
 /// The shared "Do you want to Exit?" box drawn over every application.
 const EXIT_DIALOG: Rect = Rect {
     left: 8,
@@ -243,31 +457,25 @@ const HIGH_SCORE_STARS: Rect = Rect {
     right: 16,
     bottom: SCREEN_HEIGHT - 1,
 };
-/// First row of the solitaire table below the timer and score bar.
-const SOLITAIRE_TABLE_TOP: usize = 24;
-
 /// The built-in application whose fixed chrome is on screen, if any.
-pub(crate) fn app_scene(framebuffer: &[u8; FRAMEBUFFER_SIZE]) -> Option<BiosColorScene> {
+fn app_scene(framebuffer: &[u8; FRAMEBUFFER_SIZE]) -> Option<BiosColorScene> {
     APP_ROUTES.iter().find_map(|&(scene, anchors)| {
         let matches = anchors
             .iter()
-            .filter(|&&(x, y, crc)| anchor_crc(framebuffer, x, y) == crc)
+            .filter(|&&(x, y, crc)| block_crc(framebuffer, x, y, ANCHOR_BLOCK_SIZE) == crc)
             .count();
         (matches >= APP_ANCHOR_MIN_MATCHES).then_some(scene)
     })
 }
 
 /// Whether a BIOS-owned frame belongs to the dark startup intro.
-pub(crate) fn intro_frame(framebuffer: &[u8; FRAMEBUFFER_SIZE]) -> bool {
+fn intro_frame(framebuffer: &[u8; FRAMEBUFFER_SIZE]) -> bool {
     let dark = framebuffer.iter().filter(|&&pen| pen == 0).count();
     dark * 100 >= FRAMEBUFFER_SIZE * INTRO_DARK_MIN_PERCENT
 }
 
 /// Colours a frame already classified as a BIOS scene.
-pub(crate) fn bios_scene_rgba(
-    framebuffer: &[u8; FRAMEBUFFER_SIZE],
-    scene: BiosColorScene,
-) -> Vec<u8> {
+fn bios_scene_rgba(framebuffer: &[u8; FRAMEBUFFER_SIZE], scene: BiosColorScene) -> Vec<u8> {
     let dialog = matches!(
         scene,
         BiosColorScene::PhoneBook
@@ -316,7 +524,7 @@ pub(crate) fn bios_scene_rgba(
 /// Copies the coloured columns of the last BIOS frame that the cartridge has
 /// not yet redrawn, so the launch wipe does not flash back to green.
 /// Columns of a single pen carry no picture and are left alone.
-pub(crate) fn carry_launch_columns(
+fn carry_launch_columns(
     rgba: &mut [u8],
     framebuffer: &[u8; FRAMEBUFFER_SIZE],
     last_bios: &[u8; FRAMEBUFFER_SIZE],
@@ -360,81 +568,66 @@ fn exit_dialog_visible(framebuffer: &[u8; FRAMEBUFFER_SIZE]) -> bool {
     dark_pixels * 100 >= frame_pixels * EXIT_DIALOG_FRAME_MIN_PERCENT
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TableCell {
-    Bar,
-    Felt,
-    Slot,
-    Card,
-}
-
-/// Splits the solitaire table into felt (pen 4 reachable from the table
-/// edges), empty foundation slots (pen 2 touching the felt) and cards.
-fn solitaire_table(framebuffer: &[u8; FRAMEBUFFER_SIZE]) -> Vec<TableCell> {
-    let mut cells = vec![TableCell::Card; FRAMEBUFFER_SIZE];
-    cells[..SOLITAIRE_TABLE_TOP * SCREEN_WIDTH].fill(TableCell::Bar);
-
-    let edges = (0..SCREEN_WIDTH)
-        .flat_map(|x| [(x, SOLITAIRE_TABLE_TOP), (x, SCREEN_HEIGHT - 1)])
-        .chain((SOLITAIRE_TABLE_TOP..SCREEN_HEIGHT).flat_map(|y| [(0, y), (SCREEN_WIDTH - 1, y)]))
-        .map(|(x, y)| y * SCREEN_WIDTH + x);
-    let felt_seeds: Vec<usize> = edges.filter(|&i| framebuffer[i] == 4).collect();
-    flood(framebuffer, &mut cells, felt_seeds, 4, TableCell::Felt);
-
-    let slot_seeds: Vec<usize> = (SOLITAIRE_TABLE_TOP * SCREEN_WIDTH..FRAMEBUFFER_SIZE)
-        .filter(|&i| {
-            framebuffer[i] == 2
-                && neighbours(i)
-                    .any(|n| n >= SOLITAIRE_TABLE_TOP * SCREEN_WIDTH && cells[n] == TableCell::Felt)
-        })
-        .collect();
-    flood(framebuffer, &mut cells, slot_seeds, 2, TableCell::Slot);
-    cells
-}
-
-fn flood(
-    framebuffer: &[u8; FRAMEBUFFER_SIZE],
-    cells: &mut [TableCell],
-    mut stack: Vec<usize>,
-    pen: u8,
-    cell: TableCell,
-) {
-    while let Some(index) = stack.pop() {
-        if cells[index] != TableCell::Card || framebuffer[index] != pen {
-            continue;
-        }
-        cells[index] = cell;
-        stack.extend(neighbours(index));
-    }
-}
-
-fn neighbours(index: usize) -> impl Iterator<Item = usize> {
-    let x = index % SCREEN_WIDTH;
-    let y = index / SCREEN_WIDTH;
-    [
-        (x > 0).then(|| index - 1),
-        (x + 1 < SCREEN_WIDTH).then(|| index + 1),
-        (y > 0).then(|| index - SCREEN_WIDTH),
-        (y + 1 < SCREEN_HEIGHT).then(|| index + SCREEN_WIDTH),
-    ]
-    .into_iter()
-    .flatten()
-}
-
-fn anchor_crc(framebuffer: &[u8; FRAMEBUFFER_SIZE], x: usize, y: usize) -> u32 {
-    let mut block = [0; ANCHOR_BLOCK_SIZE * ANCHOR_BLOCK_SIZE];
-    for row in 0..ANCHOR_BLOCK_SIZE {
-        let source = (y + row) * SCREEN_WIDTH + x;
-        let target = row * ANCHOR_BLOCK_SIZE;
-        block[target..target + ANCHOR_BLOCK_SIZE]
-            .copy_from_slice(&framebuffer[source..source + ANCHOR_BLOCK_SIZE]);
-    }
-    crc32(&block)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gc_core::bios::{INTERNAL_CRC, KERNEL_CRC};
+    use gc_core::system::PENS;
+
+    fn known_bios_info() -> BiosInfo {
+        BiosInfo {
+            internal_crc: INTERNAL_CRC,
+            kernel_crc: KERNEL_CRC,
+        }
+    }
+
+    #[test]
+    fn disabled_and_unmatched_frames_use_the_original_lcd_palette() {
+        let framebuffer = Box::new([4; FRAMEBUFFER_SIZE]);
+        let expected: Vec<u8> = framebuffer
+            .iter()
+            .flat_map(|&pen| {
+                let [r, g, b] = PENS[pen as usize];
+                [r, g, b, 0xFF]
+            })
+            .collect();
+
+        assert_eq!(
+            framebuffer_rgba_with_bios_color(&framebuffer, known_bios_info(), false),
+            expected
+        );
+        assert_eq!(
+            framebuffer_rgba_with_bios_color(&framebuffer, known_bios_info(), true),
+            expected
+        );
+        assert_eq!(bios_color_scene(&framebuffer, known_bios_info()), None);
+    }
+
+    #[test]
+    fn unknown_bios_never_matches_a_colour_scene() {
+        let framebuffer = Box::new([0; FRAMEBUFFER_SIZE]);
+        let unknown = BiosInfo {
+            internal_crc: INTERNAL_CRC ^ 1,
+            kernel_crc: KERNEL_CRC,
+        };
+
+        assert!(!bios_color_supported(unknown));
+        assert_eq!(bios_color_scene(&framebuffer, unknown), None);
+        assert_eq!(
+            framebuffer_rgba_with_bios_color(&framebuffer, unknown, true),
+            framebuffer_rgba_with_bios_color(&framebuffer, unknown, false)
+        );
+    }
+
+    #[test]
+    fn menu_region_layout_uses_six_distinct_icon_palettes() {
+        assert_eq!(menu_icon_region(10, 40), 0);
+        assert_eq!(menu_icon_region(90, 40), 1);
+        assert_eq!(menu_icon_region(180, 40), 2);
+        assert_eq!(menu_icon_region(10, 120), 3);
+        assert_eq!(menu_icon_region(90, 120), 4);
+        assert_eq!(menu_icon_region(180, 120), 5);
+    }
 
     fn frame(pen: u8) -> Box<[u8; FRAMEBUFFER_SIZE]> {
         Box::new([pen; FRAMEBUFFER_SIZE])
