@@ -1,0 +1,431 @@
+# Emulator architecture
+
+2026-11-27 · Describes the code after the refactor in
+[architecture-review.md](architecture-review.md) (roadmap steps 1–8, merged to
+`main` at `830a1b9`).
+
+## Summary
+
+The emulator is a Rust workspace of four crates. `gc-core` models the Tiger
+Game.com hardware and knows nothing about individual games. `gc-enhance`
+holds every game-specific feature: BIOS colour, Lights Out colour and Sonic
+Jam's physics and high-refresh modes. These features plug into the core
+through one `Enhancement` trait. `gc-cli` and `gc-desktop` are frontends that
+drive `gc_core::System` through a narrow public API.
+
+Five rules hold the design together:
+
+1. **The core never names a game.** A cartridge patch names an enhancement
+   id; a registry installed by the frontend builds it.
+2. **Accuracy is the default.** With no enhancement patches enabled, the CPU
+   step is the plain interpreter step behind one flag check, and output
+   matches MAME's `gamecom` driver as closely as the core can.
+3. **Machine state is separate from host state.** `Machine` is exactly what
+   a save state records. `System` adds the host-side settings around it:
+   debugger, cheats, speed and enhancements.
+4. **Frontends cannot break invariants.** `System`'s fields are private.
+   Frontends read through accessors and change only input, memory (through
+   the CPU's view), audio buffers and debugger settings.
+5. **Adding a game feature never changes the core state format.** Each
+   enhancement saves a tagged section that the core stores without
+   interpreting it.
+
+## 1. Crates
+
+```text
+          gc-cli                         gc-desktop
+     (clap, hound, toml_edit)        (eframe/egui, rfd, png)
+              \                            /
+               \     gc_enhance::install() at startup
+                v                          v
+           gc-enhance  ── Enhancement impls ──>  gc-core
+   (BIOS colour, Lights Out,                 (no third-party crates)
+    Sonic Jam; depends on gc-core)
+```
+
+| Crate | Lines | Tests | Role |
+|---|---:|---:|---|
+| `gc-core` | 10,765 | 133 | CPU, bus, peripherals, LCD, audio, save states, patches, colour packs, enhancement hook points |
+| `gc-enhance` | 4,237 | 54 | Every per-game feature, behind `Enhancement` |
+| `gc-cli` | 3,216 | 13 | Inspection, headless runs, traces, scenario checks, smoke runs |
+| `gc-desktop` | 10,589 | 84 | Interactive frontend and debugger |
+
+`gc-core` has a dev-dependency on `gc-enhance`. Its ROM integration tests
+(`tests/rom_boot.rs`) need real enhancements to check Lights Out and BIOS
+colour scenes; Cargo allows this cycle for tests.
+
+## 2. gc-core
+
+### 2.1 Machine and System
+
+```text
+System (pub)                                  host-side, never saved
+├── machine: Machine (crate-private)          everything a save state records
+│   ├── cpu: Cpu                              registers, PC, PS0/PS1, IRQ depth
+│   ├── bus: GameComBus                       RAM, VRAM, ext RAM, MMU, timers, DMA,
+│   │                                         input, audio, carts, BIOS
+│   ├── cycles, frame                         machine clock and vblank count
+│   ├── framebuffer                           200×160 pen indices (0–4)
+│   └── launch, frame_owner                   who drew the presented frame
+├── breakpoints, break_on_unknown             debugger
+├── cheats                                    RAM freezes
+├── display_holds, display_hold               patch-driven "keep last frame"
+├── overclock, overclock_setting, ...         CPU speed (machine clock unchanged)
+├── dma_timing, auto_power_off_*              host options
+├── frames_since_launch, last_bios_frame      presentation helpers
+├── colour_pack                               optional cartridge colouring
+└── enhancements, enhancement_keys,           built from patches + registry
+    cpu_hooks, cpu_hook_indices
+```
+
+The split is internal: frontends see only `System`, so the layout can change
+without touching them.
+
+### 2.2 Public API
+
+`System`'s fields are private. The API is grouped by purpose.
+
+| Purpose | Methods |
+|---|---|
+| Read the machine | `cpu()`, `bus()`, `framebuffer()`, `cycles()`, `frame()`, `frame_owner()`, `machine_id()` |
+| Change what a frontend legitimately changes | `input_mut()`, `audio_mut()`, `peek(addr)`, `poke(addr, value)` |
+| Debugger | `breakpoints()`, `set_breakpoints`, `breakpoints_mut`, `set_break_on_unknown`, `set_write_watches`, `add_write_watch`, `write_watches`, `take_watch_hit` |
+| Run | `step`, `run_frame`, `run_until`, `power_on`, `reset` |
+| Carts and enhancements | `insert_cart`, `eject_cart`, `requested_enhancements`, `active_enhancements`, `patch_overclock` |
+| Host options | `set_overclock`, `set_dma_timing`, `set_irq_latch`, `set_auto_power_off_disabled`, `set_cheats`, `set_colour_pack`, colour-tracking methods |
+| Output | `framebuffer_rgba()`, `framebuffer_rgba_with_bios_color(bool)`, `bios_color_supported()` |
+| Save states | `save_state()`, `load_state(&[u8])` |
+| Escape hatch | `cpu_mut()`, `bus_mut()`, `parts_mut()`: for debug tools and tests; documented as bypassing invariants |
+| Test support (doc-hidden) | `test_set_frame`, `test_set_cycles`, `test_framebuffer_mut` |
+
+`poke` writes through `Cpu::write_byte`, as the CPU would. That keeps the
+CPU's copy of the register file (`00–0F`) and its SYS/SP/PS0 latches in step
+with memory. The desktop memory editor uses it. The only production code
+that uses the escape hatch is the CLI's `audio-profile`, which reads the
+bus's raw write log on purpose.
+
+### 2.3 The step and its hook points
+
+`System::step` runs one CPU instruction, or one halted slice, and advances
+the machine clock. Enhancement hooks sit at fixed points:
+
+```text
+step_inner
+ ├─ note launch-tracking start (PC, SP)
+ ├─ bus.undo_paused = (irq_depth != 0)
+ ├─ if cpu_hooks:                                   ── only when an enhancement asks
+ │    ├─ before_step(ctx) for each CPU-hook enhancement
+ │    │     first non-Run answer wins: Run | Wait | Replace(opcode)
+ │    ├─ Run      → cpu.step(bus)
+ │    │  Wait     → cpu.step_waiting(bus)           (idle until an interrupt)
+ │    │  Replace  → cpu.step_with_opcode(bus, opcode, |cpu, bus| enhancement.execute(..))
+ │    └─ after_step(ctx, info) for each CPU-hook enhancement
+ │  else: cpu.step(bus)                             ── the plain path
+ ├─ track cartridge launch; graphics trace bookkeeping
+ ├─ if halted:
+ │    ├─ if cpu_hooks and DMC bit 7 (DMA pending): before_dma(ctx)
+ │    └─ bus.handle_dma()
+ ├─ convert CPU cycles to machine cycles (overclock), DMA contention
+ ├─ timers, audio, cycle counter, interrupts, display holds
+ └─ vblank when the frame boundary is crossed
+```
+
+`StepCtx` gives the hooks `&mut Cpu`, `&mut GameComBus` and the current
+`cycles` and `frame`. The bus offers two generic mechanisms that the hooks
+build on:
+
+- **Write undo.** `begin_undo`, `undo_writes` and `discard_undo` record
+  general-RAM writes and can roll them back. Writes inside interrupt
+  handlers are not recorded.
+- **Blit shift.** `shift_next_blit(Some((dx, dy)))` moves the next VRAM
+  blit's destination, clipped to the page. It affects presentation only.
+
+### 2.4 Presentation
+
+`framebuffer_rgba_with_bios_color(bios_color)` turns pens into RGBA:
+
+```text
+rgba = LCD palette (presentation::lcd_rgba)
+if any enhancements:
+    claimed = first enhancement whose present(ctx, rgba) returns true
+              (BIOS colour is always first, so BIOS scenes take precedence)
+    finish(ctx, rgba) for every enhancement        (e.g. launch carry-over)
+    if claimed: return rgba
+apply colour pack to cartridge frames (not BIOS-owned frames)
+```
+
+`PresentCtx` carries the framebuffer, the BIOS identity, the frame owner,
+the host's BIOS colour flag, the last BIOS-drawn frame and the number of
+frames since the cartridge launched.
+
+The core keeps only what launch tracking needs, in `presentation.rs`:
+`FrameOwner`, the BIOS main-menu signature, `bios_color_supported` and the
+LCD palette. The menu signature tells the core when the BIOS is back in
+charge, and that state is saved.
+
+### 2.5 Patches and the registry
+
+A `Patch` in `patches.rs` is pure data, matched to a cartridge by CRC-32
+and size:
+
+| Field | Effect |
+|---|---|
+| `rom_edits` | Verified byte replacements; a wrong ROM is refused |
+| `display_holds` | Keep the last frame on screen while a routine runs |
+| `enhancement: Option<&str>` | Id of an enhancement to build while the cart is inserted |
+| `runtime: bool` | The enhancement changes how the game runs (a label for the UI and CLI) |
+
+| Patch | Enhancement id |
+|---|---|
+| `lights-out/colour` | `lights-out/colour` |
+| `sonic-jam/physics` | `sonic-jam/physics` |
+| `sonic-jam/high-refresh-movement` | `sonic-jam/high-refresh` |
+| `lights-out/no-flicker`, `lights-out/fast-title`, `batman-and-robin/vblank-gate` | none (ROM edits or display holds only) |
+
+Frontends call `gc_enhance::install()` once at startup. That installs a
+`Registry`:
+
+```rust
+pub struct Registry {
+    pub create: fn(&Request) -> Option<Box<dyn Enhancement>>,
+    pub always_on: &'static [&'static str],   // ["bios/colour"]
+}
+pub struct Request<'a> {
+    pub id: &'static str,
+    pub slot: Option<usize>,                  // None for always-on ids
+    pub requested: &'a [&'static str],        // everything requested, for precedence
+}
+```
+
+`System::refresh_enhancements` runs at construction and on every
+`insert_cart` or `eject_cart`. It does the following:
+
+1. List the always-on ids, then each inserted cart's patch ids, with their
+   slot and without duplicates.
+2. Ask the registry to build each id. The registry may decline: Sonic Jam
+   physics is superseded when high refresh is also requested.
+3. Reuse an existing instance with the same `(id, slot)`, so toggling an
+   unrelated patch keeps an enhancement's state.
+4. Clear any undo log or blit shift left by an enhancement that was dropped.
+5. Recompute which enhancements use CPU hooks, and the CPU-speed override.
+
+Without a registry nothing is built. That is the state in core unit tests,
+which install a small stub registry where they need one.
+
+### 2.6 Save states (format 12)
+
+```text
+"GCSTATE\x1A" | u32 version (12) | u32 payload length
+payload:
+  machine identity (BIOS CRCs, cart size+CRC per slot)
+  CPU, RAM, VRAM, ext RAM, MMU/slot, timers, clock timer, input, IRQs,
+  audio generators, outstanding DMA time, IRQ depth,
+  cycles, frame, framebuffer, launch state, frame owner
+  u8 section count
+  per section: u8 tag length, tag (UTF-8), u32 data length, data
+u32 CRC-32 of everything before
+```
+
+- **Saving.** Each enhancement whose `save_state()` returns
+  `Some((tag, bytes))` contributes one section. Sonic Jam writes
+  `sonic-jam`: 76 bytes in the layout version 11 used.
+- **Loading** is all or nothing:
+  1. Parse and validate the envelope and machine fields.
+  2. Check the BIOS and cart identities.
+  3. Call `check_state` on every enhancement.
+  4. Only then change the machine, and call `load_state` on each
+     enhancement.
+
+  A bad section leaves the machine untouched.
+- **Unknown tags** are ignored, so a state from a build with more
+  enhancements still loads.
+- **Older versions.** Versions 2–11 still load. Versions 7–11 stored Sonic
+  Jam's fields after the machine fields; the core passes those bytes on
+  uninterpreted as a `legacy` section, along with the file version, and
+  Sonic Jam parses them with its old per-version rules. Version-11 files
+  saved before the refactor resume to identical frames.
+
+Breakpoints, watches, cheats, the overclock, DMA timing, auto power-off and
+colour packs are host settings. They are not saved and survive a load.
+
+## 3. gc-enhance
+
+### 3.1 The Enhancement trait
+
+```rust
+pub trait Enhancement: Send {
+    fn id(&self) -> &'static str;
+
+    // CPU step (only if uses_cpu_hooks() is true when built)
+    fn uses_cpu_hooks(&self) -> bool { false }
+    fn before_step(&mut self, ctx: &mut StepCtx) -> StepAction { Run }
+    fn execute(&mut self, cpu: &mut Cpu, bus: &mut GameComBus, cycles: u64, frame: u64) {}
+    fn after_step(&mut self, ctx: &mut StepCtx, info: &StepInfo) {}
+    fn before_dma(&mut self, ctx: &mut StepCtx) {}
+    fn overclock(&self) -> Option<u32> { None }
+
+    // presentation
+    fn present(&self, ctx: &PresentCtx, rgba: &mut [u8]) -> bool { false }
+    fn finish(&self, ctx: &PresentCtx, rgba: &mut [u8]) {}
+
+    // lifecycle and save states
+    fn reset(&mut self) {}
+    fn save_state(&self) -> Option<(&'static str, Vec<u8>)> { None }
+    fn check_state(&self, sections: &[StateSection], frame: u64, cycles: u64) -> Result<(), String> { Ok(()) }
+    fn load_state(&mut self, sections: &[StateSection], frame: u64, cycles: u64) {}
+}
+```
+
+### 3.2 The enhancements
+
+| Module | Id | Hooks used | What it does |
+|---|---|---|---|
+| `bios_colour/` (`mod.rs`, `solitaire.rs`) | `bios/colour` (always on) | `present`, `finish` | Colours the intro, logo, main menu, built-in apps (Solitaire felt and cards included) and the Exit dialog when the host option is on. `finish` carries coloured BIOS columns across the first frames after a cartridge launch. |
+| `lights_out.rs` | `lights-out/colour` | `present` | Recognises the copyright, title, setup and gameplay boards, the exit dialog and the keypad. It colours only scenes it identifies with certainty. |
+| `sonic_jam/` (`mod.rs`, `sonic_physics.rs`, `state.rs`) | `sonic-jam/physics`, `sonic-jam/high-refresh` | all CPU hooks, `overclock`, `reset`, state | Fixed-point momentum physics through ROM hooks. High refresh adds machine-time substeps at 8x CPU, native-cadence logic, extra draw-only renders (dispatcher writes undone, enemy motion smoothed with blit shifts) and a substepped death arc. Physics-only mode paces gameplay to at least 5 vblanks per loop. |
+
+`detect.rs` holds the shared frame-recognition helpers: one `Rect`, the
+`Palette` type and the block-CRC signature matching from the core. Both
+colour enhancements use them.
+
+### 3.3 How Sonic Jam maps onto the hooks
+
+| Old code in `System::step` | Hook now |
+|---|---|
+| Release vertical-arc ownership, start of a dispatcher run, hook selection by PC and bank, flip pacing | `before_step` → `Wait` (pacing), `Replace(opcode)` (hooked instruction) or `Run` |
+| The 23-variant `SonicPhysicsHook` match inside `step_with_opcode` | `execute` |
+| Recording the paced frame; dispatcher return (undo writes or keep the positions it drew) | `after_step` |
+| Enemy blit smoothing | `before_dma` → `bus.shift_next_blit` |
+| High-refresh 8x CPU override | `overclock()` |
+| Reset on power-on, reset and patch change | `reset()`, or a fresh instance from the registry |
+| Save-state fields (versions 7–11) | `sonic-jam` section and `state.rs` codec |
+
+### 3.4 Adding a new enhancement
+
+1. Implement `Enhancement` in a new `gc-enhance/src/<game>.rs`, using only
+   the hooks you need.
+2. Add an arm for its id to `gc_enhance::create` and add the id to `IDS`.
+   The unit test `every_patch_enhancement_is_known` checks that every patch
+   id is buildable.
+3. Add or extend a `Patch` in `gc-core/src/patches.rs` with
+   `enhancement: Some("<id>")`, and `runtime: true` if it changes gameplay.
+4. If it keeps state, return a tagged section from `save_state` and
+   validate it in `check_state`. No core format change is needed.
+5. Add a scenario in `emulator/tests/scenarios/`. Use `rgba_hash` for
+   colour features; it pins the presented RGBA frame rather than the pens.
+
+## 4. gc-cli
+
+```text
+main.rs          Cli/Cmd (clap) and dispatch; installs gc_enhance
+args.rs          StateArgs, PatchArgs, Press/Tap, value parsers, AnyResult
+harness.rs       start_system* (fixtures, patches, cheats, options, --load-state),
+                 apply_input, finish_state, rom_dir
+fixture.rs       cached boot fixtures (tests/fixtures/*.toml → target/fixtures/)
+cmd/info.rs      bios, info, scan, patches, cheats, state
+cmd/disasm.rs    disasm
+cmd/run.rs       run: screenshots, contact sheets, audio, colour tooling, blit log
+cmd/trace.rs     trace
+cmd/dump.rs      dump
+cmd/ram_trace.rs ram-trace
+cmd/audio_profile.rs  audio-profile
+cmd/check.rs     check: scenario runner
+cmd/smoke.rs     smoke: every cart against tests/smoke-baseline.tsv
+```
+
+Each larger subcommand owns a clap `Args` struct, and `main.rs` only
+dispatches. When `--roms` is not given, the ROM directory comes from
+`gc_core::bios::default_rom_dir()`: `$GC_ROM_DIR`, else the repository's
+`Roms` folder.
+
+**Scenarios.** A scenario is a TOML file in `tests/scenarios/`. It
+describes a cart, scripted input, patches and options, plus checkpoints.
+Each checkpoint can check:
+
+| Check | Meaning |
+|---|---|
+| `hash` | Pen-framebuffer CRC |
+| `rgba_hash` | Presented RGBA CRC, colour included; opt-in, and `--bless` only updates it where present |
+| `ram` | Byte values at addresses |
+| `not_blank` | The screen is not a single pen |
+| `moving` | The screen changed recently |
+
+A top-level `bios_color` flag turns BIOS colour on. A scenario can start
+from a cached fixture.
+
+## 5. gc-desktop
+
+```text
+main.rs            DesktopApp struct, constructors, argument parsing, main()
+ui.rs              update_ui (frame loop, input, status bar, screen), debugger panel
+menus.rs           show_toolbar → ToolbarRequests (View/Cartridge/System/Tools, run controls)
+session.rs         BIOS install and startup lookup, cart slots and prompt,
+                   auto-launch, save-state slots, quick save/load, previews
+cart_panel.rs      cartridge panel, patches, cheats
+options.rs         CPU speed, DMA timing, auto power-off, settings persistence
+input.rs           controls window, key capture, stylus, touch grid
+controls.rs        key bindings model and file format
+settings.rs        settings file
+memory_viewer/     MemoryViewer (own state) + heatmap.rs
+graphics_viewer.rs, colourizer.rs, audio.rs, state_preview.rs
+tests/             egui harness (mod.rs) + one file per feature
+```
+
+- **Memory viewer.** This is the one panel that owns its state. It talks to
+  the rest of the app only through `MemoryHost { system, running,
+  states_dir }`, built by `DesktopApp::memory_and_host()`.
+- **Other panels** are `impl DesktopApp` blocks in their own files: their
+  state (settings, carts, the system) is shared across the app.
+- **Toolbar.** It reports what was clicked in `ToolbarRequests`, which
+  `update_ui` then acts on.
+- **BIOS at startup.** The desktop tries `default_rom_dir()` (`$GC_ROM_DIR`,
+  else the repository's `Roms` folder), then the BIOS files last loaded.
+
+## 6. Verification
+
+| Check | Command | Covers |
+|---|---|---|
+| Scenarios | `gc-cli check` (10 scenarios) | BIOS boot and colour (intro, menu, Solitaire, launch carry-over), Lights Out start and colour, Sonic Jam boot and run, physics and high-refresh moves (spin dash, jumps, knockback, rings), resume from a mid-jump state |
+| Smoke | `gc-cli smoke` | All 23 carts against `tests/smoke-baseline.tsv` |
+| Unit and integration tests | `cargo test --workspace` | Core 104 unit + 18 ROM integration tests, enhance 54, CLI 13, desktop 84 |
+| Quick check | `tools/quickcheck.sh` (Stop hook) | Build, check and smoke after source changes |
+
+Every refactor step kept all scenario hashes and the smoke baseline
+unchanged. Each enhancement got a scenario before it moved.
+
+## 7. Known limitations and follow-ups
+
+- **High-refresh Sonic is about 7% slower** than before the refactor: 14.5 s
+  against 13.6 s for the same 1,000-frame run, from indirect hook calls on
+  every instruction. Other games are unaffected. At 8x this leaves about
+  13% headroom over real time instead of about 19%. A profiler run is the
+  next step.
+- **The Sonic death arc** moved unchanged, but no scenario reaches it yet.
+- **The high-refresh scenarios** add about 30 s to every `check`.
+- **Desktop test** `toolbar_wraps_without_hiding_controls_on_a_small_display`
+  was already failing before the refactor.
+- **Desktop panels** other than the memory viewer still take `&mut
+  DesktopApp`; `update_ui` is still 360 lines.
+- **Colour plans.** The per-game colour plans remain separate documents
+  from `colour-pack-plan.md`.
+- **Clippy** reports two warnings that predate the refactor:
+  `savestate.rs` (redundant `cpu` binding) and `audio.rs` (collapsible `if`).
+
+## 8. History
+
+| Commit | Change |
+|---|---|
+| `cf99dc0` | gc-cli split into `args`, `harness`, `cmd/*` |
+| `f8d954a` | `rgba_hash` checks; Lights Out colour scenario |
+| `fab85cd` | `Enhancement` trait; Lights Out colour moved to `gc-enhance` |
+| `124ff45` | BIOS colour scenarios |
+| `06d9ea3` | BIOS colour and Solitaire moved; shared detection helpers |
+| `da52ee8` | Sonic Jam physics and high-refresh scenarios and fixtures |
+| `5013764` | Sonic Jam moved behind CPU-step hooks; save-state format 12 with sections |
+| `7bf2636` | `System` fields private behind a narrow API |
+| `e70822d` | Internal `Machine` struct |
+| `98672d7` | Desktop memory viewer extracted with its own state |
+| `bf815b3` | Desktop split into feature modules and per-feature tests |
+| `8e62ba8` | Shared `default_rom_dir` |
+| `3834c94` | Technical reference updated |
+| `830a1b9` | Desktop uses the repository's `Roms`; `HANDOFF.md` removed |
