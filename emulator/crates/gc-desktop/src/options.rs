@@ -1,0 +1,68 @@
+//! Host options kept in the settings file: CPU speed, DMA timing and BIOS
+//! auto power-off.
+
+use super::*;
+
+/// Formats an overclock percentage as a multiplier, e.g. `1.75×`.
+pub(crate) fn overclock_label(percent: u32) -> String {
+    let text = format!("{:.2}", percent as f64 / 100.0);
+    format!("{}×", text.trim_end_matches('0').trim_end_matches('.'))
+}
+
+impl DesktopApp {
+    pub(crate) fn save_settings(&mut self) {
+        if let Ok(path) = &self.settings_path {
+            self.settings_error = self.settings.save(path).err().map(|error| {
+                format!(
+                    "Could not save desktop settings to {}: {error}; cartridge choices last only for this session.",
+                    path.display()
+                )
+            });
+        }
+    }
+
+    pub(crate) fn effective_overclock(&self) -> u32 {
+        self.system
+            .as_ref()
+            .map_or(self.settings.overclock, System::overclock)
+    }
+
+    /// Changes the configured CPU speed of the running machine and remembers it.
+    pub(crate) fn set_overclock(&mut self, percent: u32) {
+        let percent = percent.clamp(OVERCLOCK_MIN, OVERCLOCK_MAX);
+        if let Some(system) = &mut self.system {
+            system.set_overclock(percent);
+        }
+        if self.settings.overclock != percent {
+            self.settings.overclock = percent;
+            self.save_settings();
+        }
+        self.status = format!("CPU speed {}", overclock_label(self.effective_overclock()));
+    }
+
+    /// Switches DMA timing on the running machine and remembers it.
+    pub(crate) fn set_dma_timing(&mut self, enabled: bool) {
+        if let Some(system) = &mut self.system {
+            system.set_dma_timing(enabled);
+        }
+        if self.settings.dma_timing != enabled {
+            self.settings.dma_timing = enabled;
+            self.save_settings();
+        }
+        self.status = format!("DMA timing {}", if enabled { "on" } else { "off" });
+    }
+
+    pub(crate) fn set_auto_power_off_disabled(&mut self, disabled: bool) {
+        if let Some(system) = &mut self.system {
+            system.set_auto_power_off_disabled(disabled);
+        }
+        if self.settings.disable_auto_power_off != disabled {
+            self.settings.disable_auto_power_off = disabled;
+            self.save_settings();
+        }
+        self.status = format!(
+            "BIOS auto power-off {}",
+            if disabled { "disabled" } else { "enabled" }
+        );
+    }
+}

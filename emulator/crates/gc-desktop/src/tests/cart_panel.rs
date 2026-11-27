@@ -1,0 +1,211 @@
+//! Cartridge panel, patches and cheats.
+
+use super::*;
+
+#[test]
+fn cheats_menu_only_shows_matching_definitions_and_toggles_them() {
+    let mut app = test_app(test_directory("cheat-menu").join("controls.txt"));
+    let cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
+    let cheat = Cheat {
+        id: "test/lives".into(),
+        name: "Test lives".into(),
+        cart_crc: cart.original_crc,
+        cart_size: cart.file_size,
+        address: 0xe123,
+        value: 9,
+    };
+    let mut other = cheat.clone();
+    other.id = "other/lives".into();
+    other.name = "Other game".into();
+    other.cart_crc ^= 1;
+    app.cheats = vec![
+        DesktopCheat {
+            definition: cheat,
+            enabled: false,
+        },
+        DesktopCheat {
+            definition: other,
+            enabled: false,
+        },
+    ];
+    let system = app.system.as_mut().unwrap();
+    system.insert_cart(0, cart);
+    system.insert_cart(1, Cart::from_bytes(&[1; 0x8000]).unwrap());
+    system.cpu_mut().pc = 0x2000;
+    system.bus_mut().banks[0].source = BankSource::Cart(0);
+
+    let ctx = egui::Context::default();
+    let size = Vec2::new(800.0, 400.0);
+    let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+    click_text_at_size(&ctx, &mut app, &output, "Cartridge", size);
+    let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+    let output = hover_submenu_at_size(&ctx, &mut app, &output, "Cheats", size);
+    assert!(visible_text_position(&output, "Other game").is_none());
+    click_text_at_size(&ctx, &mut app, &output, "Test lives", size);
+    assert!(app.cheats[0].enabled);
+    app.system.as_mut().unwrap().step();
+    assert_eq!(app.system.as_ref().unwrap().bus().ext_ram[0x123], 9);
+    let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+    click_text_at_size(&ctx, &mut app, &output, "Test lives", size);
+    assert!(!app.cheats[0].enabled);
+}
+
+#[test]
+fn reload_cheats_rejects_bad_files_without_disabling_existing_cheats() {
+    let dir = test_directory("cheat-reload");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("cheats.txt");
+    let mut app = test_app(dir.join("controls.txt"));
+    let user = gc_core::cheats::builtin().len();
+    fs::write(&path, "test|12345678|8000|E123|09|Test\n").unwrap();
+    app.reload_cheats();
+    assert_eq!(app.cheats.len(), user + 1);
+    app.set_cheat(user, true);
+    fs::write(&path, "bad definition").unwrap();
+    app.reload_cheats();
+    assert!(app.cheats[user].enabled);
+    assert!(app.cheats_error.as_ref().unwrap().contains("line 1"));
+    fs::write(&path, "test|12345678|8000|E123|05|Test\n").unwrap();
+    app.reload_cheats();
+    assert!(!app.cheats[user].enabled);
+    assert_eq!(app.cheats[user].definition.value, 5);
+    assert!(app.cheats_error.is_none());
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn cartridge_panel_tracks_both_slots_and_state_loads() {
+    let directory = test_directory("panel");
+    let mut app = test_app(directory.join("controls.txt"));
+    let ctx = egui::Context::default();
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert_eq!(visible_text_positions(&output, "Empty").len(), 2);
+    assert!(visible_text_position(&output, "BIOS launches this slot").is_some());
+
+    // Launch is disabled while slot 1 is empty.
+    let _ = click_text(&ctx, &mut app, &output, "Launch cart");
+    assert!(!app.cartridge_tap.active());
+
+    let (alpha, alpha_crc) = write_cart(&directory, "alpha.tgc", b"ALPHA    ", 0x11);
+    let (beta, beta_crc) = write_cart(&directory, "beta.tgc", b"BETA     ", 0x22);
+    app.insert_cart_file(1, &beta).unwrap();
+    app.running = false;
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    let beta_crc_text = format!("CRC32 {beta_crc:08X}");
+    for text in ["BETA", "beta.tgc", "32 KiB", beta_crc_text.as_str()] {
+        assert!(
+            visible_text_position(&output, text).is_some(),
+            "{text:?} should be shown for slot 2"
+        );
+    }
+    assert_eq!(visible_text_positions(&output, "Empty").len(), 1);
+    assert_eq!(
+        app.settings.cart, None,
+        "slot 2 must not replace slot 1's startup cartridge"
+    );
+    assert_eq!(
+        app.settings.cart2.as_ref().map(|cart| cart.crc),
+        Some(beta_crc)
+    );
+    assert_eq!(app.settings.recent[0].crc, beta_crc);
+
+    app.insert_cart_file(0, &alpha).unwrap();
+    app.running = false;
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "ALPHA").is_some());
+    assert!(visible_text_position(&output, "alpha.tgc").is_some());
+    assert!(visible_text_positions(&output, "Empty").is_empty());
+    assert_eq!(
+        app.settings.cart.as_ref().map(|cart| cart.crc),
+        Some(alpha_crc)
+    );
+
+    // Save with both slots filled, then eject slot 2 with its own button.
+    let state = directory.join("both.gcs");
+    app.save_state_to(&state, "test state");
+    let ejects = visible_text_positions(&output, "Eject");
+    assert_eq!(ejects.len(), 2);
+    let _ = click_at(&ctx, &mut app, ejects[1]);
+    assert_eq!(slot_crc(&app, 0), Some(alpha_crc));
+    assert_eq!(slot_crc(&app, 1), None);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert_eq!(visible_text_positions(&output, "Empty").len(), 1);
+    assert!(visible_text_position(&output, "BETA").is_none());
+
+    // The state's layout no longer matches: it is rejected with a warning.
+    app.load_state_from(&state, "test state");
+    assert!(app.status.contains("Could not load"), "{}", app.status);
+    let warning = app.slot_warning.clone().expect("a layout warning");
+    assert!(
+        warning.contains(&format!("slot 2 needs CRC32 {beta_crc:08X} but has Empty")),
+        "{warning}"
+    );
+    let _ = ui_frame(&ctx, &mut app, vec![]);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, &warning).is_some());
+
+    // Reinserting the cartridge makes the state load and clears the warning.
+    app.insert_cart_file(1, &beta).unwrap();
+    app.running = false;
+    app.load_state_from(&state, "test state");
+    assert!(app.status.starts_with("Loaded"), "{}", app.status);
+    assert_eq!(app.slot_warning, None);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "ALPHA").is_some());
+    assert!(visible_text_position(&output, "BETA").is_some());
+
+    // Reloading the BIOS keeps both cartridges and their files.
+    app.install_bios(zero_bios(), None, "BIOS reloaded");
+    app.running = false;
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "alpha.tgc").is_some());
+    assert!(visible_text_position(&output, "beta.tgc").is_some());
+
+    // Ejecting slot 1 keeps the startup cartridge.
+    let ejects = visible_text_positions(&output, "Eject");
+    let _ = click_at(&ctx, &mut app, ejects[0]);
+    assert_eq!(slot_crc(&app, 0), None);
+    assert_eq!(slot_crc(&app, 1), Some(beta_crc));
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert_eq!(visible_text_positions(&output, "Empty").len(), 1);
+    assert_eq!(
+        app.settings.cart.as_ref().map(|cart| cart.crc),
+        Some(alpha_crc)
+    );
+
+    fs::remove_dir_all(&directory).unwrap();
+}
+
+#[test]
+fn cartridge_patch_submenu_still_applies_and_saves_choices() {
+    let directory = test_directory("patch-menu");
+    let path = directory.join("controls.txt");
+    let mut app = test_app(path.clone());
+    let patch = gc_core::patches::find("lights-out/no-flicker").unwrap();
+    let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
+    cart.original_crc = patch.cart_crc;
+    app.system.as_mut().unwrap().insert_cart(0, cart);
+    let ctx = egui::Context::default();
+    let size = Vec2::new(800.0, 400.0);
+
+    let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+    click_text_at_size(&ctx, &mut app, &output, "Cartridge", size);
+    let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+    let output = hover_submenu_at_size(&ctx, &mut app, &output, "Patches", size);
+    click_text_at_size(&ctx, &mut app, &output, patch.name, size);
+    assert!(app.settings.patch_enabled(patch));
+    assert!(
+        app.system.as_ref().unwrap().bus().carts[0]
+            .as_ref()
+            .unwrap()
+            .has_patch(patch.id)
+    );
+    assert!(
+        DesktopSettings::load(&path.with_file_name(settings::FILE_NAME))
+            .unwrap()
+            .patch_enabled(patch)
+    );
+
+    fs::remove_dir_all(directory).unwrap();
+}

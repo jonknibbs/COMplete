@@ -1,0 +1,300 @@
+//! Stylus, touch grid, the controls window and debugger keys.
+
+use super::*;
+
+#[test]
+fn stylus_is_released_when_main_window_loses_focus() {
+    let ctx = egui::Context::default();
+    let mut app = test_app(test_directory("stylus-focus").join("settings"));
+    app.screen_rect = Some(egui::Rect::from_min_size(
+        egui::Pos2::ZERO,
+        Vec2::new(200.0, 160.0),
+    ));
+    let pos = egui::pos2(50.0, 50.0);
+    let input = egui::RawInput {
+        events: vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ],
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| app.update_stylus(ctx));
+    assert!(app.system.as_ref().unwrap().bus().input.stylus.is_some());
+
+    let input = egui::RawInput {
+        focused: false,
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| app.update_stylus(ctx));
+    assert_eq!(app.system.as_ref().unwrap().bus().input.stylus, None);
+}
+
+#[test]
+fn touch_grid_uses_transparent_dark_gray() {
+    let mut app = test_app(test_directory("touch-grid-colors").join("controls.txt"));
+    app.system.as_mut().unwrap().bus_mut().input.stylus = Some((1, 1));
+    let ctx = egui::Context::default();
+    let output = ctx.run(egui::RawInput::default(), |ctx| {
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        app.paint_touch_grid(
+            &painter,
+            egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(200.0, 160.0)),
+            Some((0, 0)),
+        );
+    });
+
+    let mut fills = Vec::new();
+    let mut lines = 0;
+    for shape in output.shapes {
+        match shape.shape {
+            egui::Shape::Rect(rect) => fills.push(rect.fill),
+            egui::Shape::LineSegment { stroke, .. } => {
+                assert_eq!(
+                    stroke.color,
+                    egui::Color32::from_rgba_unmultiplied(48, 48, 48, 150)
+                );
+                lines += 1;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        fills,
+        [
+            egui::Color32::from_rgba_unmultiplied(48, 48, 48, 36),
+            egui::Color32::from_rgba_unmultiplied(48, 48, 48, 96),
+        ]
+    );
+    assert_eq!(lines, GRID_COLUMNS + GRID_ROWS + 2);
+}
+
+#[test]
+fn touch_grid_shortcut_persists_without_changing_emulation() {
+    let directory = test_directory("touch-grid");
+    let path = directory.join("controls.txt");
+    let mut app = test_app(path.clone());
+    let framebuffer = app.system.as_ref().unwrap().framebuffer().to_vec();
+    let ctx = egui::Context::default();
+
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F3, true)]);
+    assert!(app.settings.show_touch_grid);
+    assert_eq!(
+        app.system.as_ref().unwrap().framebuffer().as_ref(),
+        framebuffer.as_slice()
+    );
+    assert!(
+        DesktopSettings::load(&path.with_file_name(settings::FILE_NAME))
+            .unwrap()
+            .show_touch_grid
+    );
+
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F3, false)]);
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F3, true)]);
+    assert!(!app.settings.show_touch_grid);
+    assert!(
+        !DesktopSettings::load(&path.with_file_name(settings::FILE_NAME))
+            .unwrap()
+            .show_touch_grid
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn touch_grid_can_be_toggled_from_view_menu() {
+    let directory = test_directory("touch-grid-menu");
+    let path = directory.join("controls.txt");
+    let mut app = test_app(path.clone());
+    let ctx = egui::Context::default();
+
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    let _ = click_text(&ctx, &mut app, &output, "View");
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "Show touch grid (F3)").is_some());
+    click_text(&ctx, &mut app, &output, "Show touch grid (F3)");
+
+    assert!(app.settings.show_touch_grid);
+    assert!(
+        DesktopSettings::load(&path.with_file_name(settings::FILE_NAME))
+            .unwrap()
+            .show_touch_grid
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
+fn controls_window_scrolls_on_a_small_display() {
+    let directory = test_directory("small-window");
+    let mut app = test_app(directory.join("controls.txt"));
+    app.controls_open = true;
+    let ctx = egui::Context::default();
+    let size = Vec2::new(800.0, 400.0);
+    let mut output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+    if visible_text_position(&output, "Close").is_none() {
+        let pos =
+            visible_text_position(&output, "Select a binding, then press a key. Esc cancels.")
+                .expect("controls instructions should be visible");
+        let _ = ui_frame_at_size(&ctx, &mut app, vec![egui::Event::PointerMoved(pos)], size);
+        for _ in 0..5 {
+            output = ui_frame_at_size(
+                &ctx,
+                &mut app,
+                vec![egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: Vec2::new(0.0, -600.0),
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                size,
+            );
+        }
+    }
+    assert!(
+        visible_text_position(&output, "Close").is_some(),
+        "the close button should be reachable in a small window"
+    );
+}
+
+#[test]
+fn controls_window_remaps_swaps_saves_and_restores_defaults() {
+    let directory = test_directory("controls");
+    let path = directory.join("controls.txt");
+    let mut app = test_app(path.clone());
+    let ctx = egui::Context::default();
+
+    let _ = ui_frame(&ctx, &mut app, vec![]);
+    let output = ui_frame(
+        &ctx,
+        &mut app,
+        vec![
+            key_event(egui::Key::Z, true),
+            key_event(egui::Key::ArrowUp, true),
+        ],
+    );
+    assert_eq!(buttons(&app), button::A | button::UP);
+
+    let _ = click_menu_item(&ctx, &mut app, &output, "System", "Controls...");
+    assert!(app.controls_open);
+    assert_eq!(buttons(&app), 0);
+    let output = ui_frame(
+        &ctx,
+        &mut app,
+        vec![
+            key_event(egui::Key::Z, false),
+            key_event(egui::Key::ArrowUp, false),
+        ],
+    );
+    let output = click_text(&ctx, &mut app, &output, "Z");
+    assert_eq!(app.rebinding, Some(Control::A));
+    assert_eq!(
+        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        Duration::ZERO,
+        "the capture prompt should repaint even when emulation is paused"
+    );
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "Press a key...").is_some());
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
+    assert_eq!(app.rebinding, Some(Control::A));
+    assert!(!app.running);
+    assert!(app.controls_notice.contains("reserved"));
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, false)]);
+    let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, true)]);
+    assert_eq!(app.rebinding, None);
+    assert_eq!(app.bindings.key(Control::A), egui::Key::X);
+    assert_eq!(app.bindings.key(Control::B), egui::Key::Z);
+    assert_eq!(KeyBindings::load(&path).unwrap(), app.bindings);
+    assert_eq!(test_app(path.clone()).bindings, app.bindings);
+    assert_eq!(buttons(&app), 0);
+
+    let _ = click_text(&ctx, &mut app, &output, "Z");
+    assert_eq!(app.rebinding, Some(Control::B));
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Escape, true)]);
+    assert_eq!(app.rebinding, None);
+    assert_eq!(app.bindings.key(Control::B), egui::Key::Z);
+    let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Escape, false)]);
+    let _ = click_text(&ctx, &mut app, &output, "Close");
+    assert!(!app.controls_open);
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, true)]);
+    assert_eq!(buttons(&app), 0, "a held remapping key must not leak");
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, false)]);
+    let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, true)]);
+    assert_eq!(buttons(&app), button::A);
+    let output = click_menu_item(&ctx, &mut app, &output, "System", "Controls...");
+    let output = click_text(&ctx, &mut app, &output, "Restore defaults");
+    assert_eq!(app.bindings, KeyBindings::default());
+    assert_eq!(KeyBindings::load(&path).unwrap(), KeyBindings::default());
+    let _ = click_text(&ctx, &mut app, &output, "Close");
+    assert!(!app.controls_open);
+
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(directory).unwrap();
+}
+
+#[test]
+fn debugger_shortcuts_still_work_and_do_not_repeat() {
+    let directory = test_directory("shortcuts");
+    let mut app = test_app(directory.join("controls.txt"));
+    let system = app.system.take();
+    let ctx = egui::Context::default();
+    let _ = ui_frame(&ctx, &mut app, vec![]);
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
+    assert!(app.running);
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
+    assert!(app.running, "holding F5 must not toggle repeatedly");
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, false)]);
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
+    assert!(!app.running);
+
+    app.system = system;
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F10, true)]);
+    let cycles = app.system.as_ref().unwrap().cycles();
+    assert!(cycles > 0, "F10 must execute one instruction");
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F10, true)]);
+    assert_eq!(app.system.as_ref().unwrap().cycles(), cycles);
+    app.system.as_mut().unwrap().cpu_mut().pc = 0x4321;
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F2, true)]);
+    assert_eq!(
+        app.system.as_ref().unwrap().cpu().pc,
+        gc_core::cpu::RESET_PC
+    );
+}
+
+#[test]
+fn debugger_text_focus_blocks_game_and_debugger_keys() {
+    let directory = test_directory("focus");
+    let mut app = test_app(directory.join("controls.txt"));
+    let ctx = egui::Context::default();
+    app.system.as_mut().unwrap().cpu_mut().pc = 0x4321;
+    let _ = ui_frame(&ctx, &mut app, vec![]);
+    ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("breakpoint_input")));
+    let _ = ui_frame(&ctx, &mut app, vec![]);
+    assert!(ctx.wants_keyboard_input());
+
+    let _ = ui_frame(
+        &ctx,
+        &mut app,
+        vec![
+            key_event(egui::Key::Z, true),
+            egui::Event::Text("z".to_owned()),
+            key_event(egui::Key::F5, true),
+            key_event(egui::Key::F10, true),
+            key_event(egui::Key::F2, true),
+        ],
+    );
+    assert_eq!(app.breakpoint_input, "z");
+    assert_eq!(buttons(&app), 0);
+    assert!(!app.running);
+    assert_eq!(app.system.as_ref().unwrap().cpu().pc, 0x4321);
+    assert_eq!(app.system.as_ref().unwrap().cycles(), 0);
+
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Enter, true)]);
+    assert!(!ctx.wants_keyboard_input());
+    assert_eq!(
+        buttons(&app),
+        0,
+        "Enter must not reach the game on focus loss"
+    );
+}

@@ -1,0 +1,698 @@
+//! Machine session: BIOS install and boot, cartridge slots and the insert
+//! prompt, auto-launch from the BIOS menu, and save-state slots.
+
+use super::*;
+
+pub(crate) const CARTRIDGE_TAP_FRAMES: u8 = 60;
+
+/// Frames after power-on by which the BIOS main menu accepts the Cartridge icon.
+pub(crate) const AUTO_LAUNCH_FRAME: u64 = 1200;
+
+/// Frames to watch for cartridge code after a tap before tapping again.
+pub(crate) const AUTO_LAUNCH_RETRY_FRAMES: u64 = 240;
+
+pub(crate) const AUTO_LAUNCH_ATTEMPTS: u8 = 3;
+
+pub(crate) const STATE_SLOTS: u8 = 9;
+
+#[derive(Default)]
+pub(crate) struct CartridgeTap {
+    pub(crate) frames_left: u8,
+}
+
+impl CartridgeTap {
+    pub(crate) fn start(&mut self) {
+        self.frames_left = CARTRIDGE_TAP_FRAMES;
+    }
+
+    pub(crate) fn apply(&self, input: &mut InputState) {
+        if self.frames_left > 0 {
+            input.set_stylus_pixel(30, 40);
+        }
+    }
+
+    pub(crate) fn cancel(&mut self, input: &mut InputState) {
+        if self.frames_left > 0 {
+            input.stylus = None;
+            self.frames_left = 0;
+        }
+    }
+
+    pub(crate) fn frame_completed(&mut self, input: &mut InputState) -> bool {
+        if self.frames_left == 0 {
+            return false;
+        }
+        self.frames_left -= 1;
+        if self.frames_left == 0 {
+            input.stylus = None;
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        self.frames_left > 0
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum AutoLaunchEvent {
+    Attempt(u8),
+    Launched,
+    GaveUp,
+}
+
+/// Runs the cartridge tap once the BIOS menu should be up, retrying until
+/// cartridge code is seen running.
+#[derive(Debug)]
+pub(crate) struct AutoLaunch {
+    pub(crate) next_attempt_frame: u64,
+    pub(crate) attempts: u8,
+}
+
+impl AutoLaunch {
+    pub(crate) fn new() -> Self {
+        Self {
+            next_attempt_frame: AUTO_LAUNCH_FRAME,
+            attempts: 0,
+        }
+    }
+
+    pub(crate) fn frame_completed(
+        &mut self,
+        system: &System,
+        tap: &mut CartridgeTap,
+    ) -> Option<AutoLaunchEvent> {
+        if self.attempts > 0 && running_cart_code(system) {
+            return Some(AutoLaunchEvent::Launched);
+        }
+        if tap.active() || system.frame() < self.next_attempt_frame {
+            return None;
+        }
+        if self.attempts == AUTO_LAUNCH_ATTEMPTS {
+            return Some(AutoLaunchEvent::GaveUp);
+        }
+        self.attempts += 1;
+        tap.start();
+        self.next_attempt_frame =
+            system.frame() + u64::from(CARTRIDGE_TAP_FRAMES) + AUTO_LAUNCH_RETRY_FRAMES;
+        Some(AutoLaunchEvent::Attempt(self.attempts))
+    }
+}
+
+/// Whether the CPU is executing from slot 1's ROM.
+pub(crate) fn running_cart_code(system: &System) -> bool {
+    let pc = system.cpu().pc;
+    (0x2000..0xA000).contains(&pc)
+        && system.bus().banks[usize::from((pc - 0x2000) >> 13)].source == BankSource::Cart(0)
+}
+
+/// The startup cartridge prompt; `message` explains why it is shown.
+pub(crate) struct CartPrompt {
+    pub(crate) message: Option<String>,
+}
+
+pub(crate) enum PromptChoice {
+    Choose,
+    Recent(usize),
+    WithoutCart,
+    Cancel,
+}
+
+pub(crate) fn load_bios_from_env() -> Result<(Bios, (PathBuf, PathBuf)), String> {
+    let Some(path) = std::env::var_os("GC_ROM_DIR").map(PathBuf::from) else {
+        return Err("Set GC_ROM_DIR or load BIOS files to start".to_owned());
+    };
+    Bios::find_paths_in_dir(&path)
+        .and_then(|(internal, external)| {
+            Bios::load(&internal, &external).map(|bios| (bios, (internal, external)))
+        })
+        .map_err(|error| format!("Could not load BIOS from {}: {error}", path.display()))
+}
+
+pub(crate) fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
+}
+
+/// Describes how a save state's cartridge slots differ from the inserted ones.
+pub(crate) fn slot_layout_warning(
+    state: &[Option<savestate::CartId>; 2],
+    current: &[Option<savestate::CartId>; 2],
+) -> Option<String> {
+    let describe = |cart: &Option<savestate::CartId>| match cart {
+        Some(cart) => format!("CRC32 {:08X}", cart.crc),
+        None => "Empty".to_owned(),
+    };
+    let differences: Vec<String> = (0..2)
+        .filter(|&slot| state[slot] != current[slot])
+        .map(|slot| {
+            format!(
+                "slot {} needs {} but has {}",
+                slot + 1,
+                describe(&state[slot]),
+                describe(&current[slot])
+            )
+        })
+        .collect();
+    (!differences.is_empty()).then(|| {
+        format!(
+            "The save state's cartridge layout does not match: {}.",
+            differences.join("; ")
+        )
+    })
+}
+
+pub(crate) fn format_size(bytes: usize) -> String {
+    if bytes >= 1 << 20 {
+        format!("{} MiB", bytes as f64 / (1 << 20) as f64)
+    } else {
+        format!("{} KiB", bytes / 1024)
+    }
+}
+
+/// Folder name for a machine's state slots, e.g. `LIGHTS OUT-496EFA62`.
+pub(crate) fn game_state_key(system: &System) -> String {
+    let parts: Vec<String> = system
+        .bus()
+        .carts
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, cart)| {
+            let cart = cart.as_ref()?;
+            let title: String = cart
+                .title()
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+                .collect();
+            let title = match title.trim() {
+                "" => "cart",
+                title => title,
+            };
+            let prefix = if slot == 0 { "" } else { "slot2 " };
+            Some(format!("{prefix}{title}-{:08X}", cart.file_crc))
+        })
+        .collect();
+    if parts.is_empty() {
+        "no-cart".to_owned()
+    } else {
+        parts.join(" + ")
+    }
+}
+
+impl DesktopApp {
+    /// Loads the BIOS from `GC_ROM_DIR`, falling back to the remembered paths.
+    pub(crate) fn load_startup_bios(&mut self) {
+        let env_error = match std::env::var_os("GC_ROM_DIR") {
+            Some(_) => match load_bios_from_env() {
+                Ok((bios, paths)) => {
+                    self.install_bios(bios, Some(paths), "BIOS loaded from GC_ROM_DIR");
+                    return;
+                }
+                Err(error) => Some(error),
+            },
+            None => None,
+        };
+        let remembered_error = match self.settings.bios.clone() {
+            Some((internal, external)) => match Bios::load(&internal, &external) {
+                Ok(bios) => {
+                    self.install_bios(
+                        bios,
+                        Some((internal, external)),
+                        "BIOS loaded from the last used files",
+                    );
+                    return;
+                }
+                Err(error) => Some(format!(
+                    "Could not load the last used BIOS: {error}; load BIOS files to start"
+                )),
+            },
+            None => None,
+        };
+        self.status = match (env_error, remembered_error) {
+            (Some(env), Some(remembered)) => format!("{env}. {remembered}"),
+            (Some(error), None) | (None, Some(error)) => error,
+            (None, None) => "Set GC_ROM_DIR or load BIOS files to start".to_owned(),
+        };
+    }
+
+    /// Slot files live in a per-game folder so slot numbers are not shared
+    /// between cartridges.
+    pub(crate) fn slot_path(&self) -> Result<PathBuf, String> {
+        let system = self
+            .system
+            .as_ref()
+            .ok_or("Load a BIOS before using save states")?;
+        let dir = self.states_dir.as_ref().map_err(Clone::clone)?;
+        Ok(dir.join(game_state_key(system)).join(format!(
+            "slot{}.{}",
+            self.state_slot,
+            savestate::EXTENSION
+        )))
+    }
+
+    pub(crate) fn quick_save(&mut self) {
+        let label = format!("slot {}", self.state_slot);
+        match self.slot_path() {
+            Ok(path) => {
+                if let Some(dir) = path.parent()
+                    && let Err(error) = std::fs::create_dir_all(dir)
+                {
+                    self.status = format!("Could not save {label}: {}: {error}", dir.display());
+                    return;
+                }
+                self.save_state_to(&path, &label);
+            }
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub(crate) fn quick_load(&mut self) {
+        let label = format!("slot {}", self.state_slot);
+        match self.slot_path() {
+            Ok(path) if !path.exists() => {
+                self.status = format!("{label} is empty for this game");
+            }
+            Ok(path) => self.load_state_from(&path, &label),
+            Err(error) => self.status = error,
+        }
+    }
+
+    pub(crate) fn save_state_to(&mut self, path: &std::path::Path, label: &str) {
+        let Some(system) = &self.system else {
+            self.status = "Load a BIOS before using save states".to_owned();
+            return;
+        };
+        let state = system.save_state();
+        let screenshot = state_preview::encode(
+            &system.framebuffer_rgba_with_bios_color(self.settings.bios_color),
+            &state,
+        );
+        self.state_preview = None;
+        self.status = match savestate::write_file(path, &state) {
+            Ok(()) => {
+                let image_path = path.with_extension("gcs.png");
+                let result = screenshot
+                    .map_err(std::io::Error::other)
+                    .and_then(|data| savestate::write_file(&image_path, &data));
+                match result {
+                    Ok(()) => format!("Saved {label} at frame {}", system.frame()),
+                    Err(error) => {
+                        let cleanup = match std::fs::remove_file(&image_path) {
+                            Ok(()) => String::new(),
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                                String::new()
+                            }
+                            Err(error) => format!("; could not remove old screenshot: {error}"),
+                        };
+                        format!(
+                            "Saved {label}, but could not save screenshot to {}: {error}{cleanup}",
+                            image_path.display()
+                        )
+                    }
+                }
+            }
+            Err(error) => format!("Could not save {label} to {}: {error}", path.display()),
+        };
+    }
+
+    pub(crate) fn show_state_preview(&mut self, ui: &mut egui::Ui) {
+        let path = match self.slot_path() {
+            Ok(path) => path,
+            Err(error) => {
+                ui.label(error);
+                return;
+            }
+        };
+        if self
+            .state_preview
+            .as_ref()
+            .is_none_or(|(cached, _)| cached != &path)
+        {
+            let preview = state_preview::read(&path);
+            self.state_preview_texture = preview
+                .as_ref()
+                .ok()
+                .and_then(|preview| preview.as_ref())
+                .and_then(|preview| preview.image.clone())
+                .map(|image| {
+                    ui.ctx()
+                        .load_texture("state-preview", image, TextureOptions::NEAREST)
+                });
+            self.state_preview = Some((path, preview));
+        }
+        match &self.state_preview.as_ref().unwrap().1 {
+            Ok(Some(preview)) => {
+                ui.label(format!("Saved: {}", preview.saved_at));
+                if let Some(texture) = &self.state_preview_texture {
+                    ui.image((
+                        texture.id(),
+                        Vec2::new(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32),
+                    ));
+                } else {
+                    ui.label("No screenshot available");
+                }
+            }
+            Ok(None) => {
+                ui.label("Empty slot for this game");
+            }
+            Err(error) => {
+                ui.colored_label(egui::Color32::LIGHT_RED, error);
+            }
+        }
+    }
+
+    pub(crate) fn load_state_from(&mut self, path: &std::path::Path, label: &str) {
+        let Some(system) = &mut self.system else {
+            self.status = "Load a BIOS before using save states".to_owned();
+            return;
+        };
+        let data = savestate::read_file(path);
+        if let Ok(data) = &data
+            && let Ok(info) = savestate::inspect(data)
+        {
+            self.slot_warning =
+                slot_layout_warning(&info.machine.carts, &system.machine_id().carts);
+        }
+        let result = data.and_then(|data| system.load_state(&data));
+        self.status = match result {
+            Ok(()) => {
+                self.memory.heatmap.reset();
+                if let Some(audio) = &self.audio {
+                    self.audio_error = audio.clear().err();
+                }
+                self.cartridge_tap.cancel(system.input_mut());
+                self.auto_launch = None;
+                self.next_frame_at = Instant::now();
+                format!("Loaded {label} at frame {}", system.frame())
+            }
+            Err(error) => format!("Could not load {label}: {error}"),
+        };
+    }
+
+    pub(crate) fn save_state_dialog(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Save state as")
+            .add_filter("Game.com save state", &[savestate::EXTENSION])
+            .set_file_name(format!("state.{}", savestate::EXTENSION))
+            .save_file()
+        else {
+            return;
+        };
+        let label = path.display().to_string();
+        self.save_state_to(&path, &label);
+    }
+
+    pub(crate) fn load_state_dialog(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Load state")
+            .add_filter("Game.com save state", &[savestate::EXTENSION])
+            .pick_file()
+        else {
+            return;
+        };
+        let label = path.display().to_string();
+        self.load_state_from(&path, &label);
+    }
+
+    /// Replaces the BIOS, keeping any inserted cartridges, and power-cycles.
+    /// The first BIOS of a session also chooses the startup cartridge.
+    pub(crate) fn install_bios(
+        &mut self,
+        bios: Bios,
+        paths: Option<(PathBuf, PathBuf)>,
+        status: &str,
+    ) {
+        let carts = self
+            .system
+            .as_ref()
+            .map(|system| system.bus().carts.clone())
+            .unwrap_or([None, None]);
+        let mut system = System::new(bios);
+        system.set_overclock(self.settings.overclock);
+        system.set_dma_timing(self.settings.dma_timing);
+        system.set_auto_power_off_disabled(self.settings.disable_auto_power_off);
+        let cheats = self
+            .cheats
+            .iter()
+            .filter(|cheat| cheat.enabled)
+            .map(|cheat| cheat.definition.clone())
+            .collect();
+        if let Err(error) = system.set_cheats(cheats) {
+            self.cheats_error = Some(error);
+            for cheat in &mut self.cheats {
+                cheat.enabled = false;
+            }
+        }
+        system.audio_mut().set_capture(true);
+        for (slot, cart) in carts.into_iter().enumerate() {
+            if let Some(cart) = cart {
+                system.insert_cart(slot, cart);
+            }
+        }
+        self.system = Some(system);
+        self.graphics.clear_capture();
+        self.memory.heatmap.reset();
+        self.cartridge_tap = CartridgeTap::default();
+        if let Some((internal, external)) = paths {
+            let paths = Some((absolute(&internal), absolute(&external)));
+            if self.settings.bios != paths {
+                self.settings.bios = paths;
+                self.save_settings();
+            }
+        }
+        self.status = status.to_owned();
+        if self.startup_pending {
+            self.begin_startup();
+        } else {
+            self.boot();
+            self.running = true;
+        }
+    }
+
+    /// Power-cycles the machine and arms auto-launch for a slot 1 cartridge.
+    pub(crate) fn boot(&mut self) {
+        if let Some(audio) = &self.audio {
+            self.audio_error = audio.clear().err();
+        }
+        let Some(system) = &mut self.system else {
+            return;
+        };
+        system.power_on();
+        self.memory.heatmap.reset();
+        self.cartridge_tap.cancel(system.input_mut());
+        self.auto_launch =
+            (self.settings.auto_launch && system.bus().carts[0].is_some()).then(AutoLaunch::new);
+        self.next_frame_at = Instant::now();
+    }
+
+    /// Inserts the command-line or remembered cartridges, or asks for one.
+    pub(crate) fn begin_startup(&mut self) {
+        self.startup_pending = false;
+        let command_line = self.command_line_cart.take();
+        let mut carts = [None, None];
+        let remembered = [self.settings.cart.clone(), self.settings.cart2.clone()];
+        for (slot, remembered) in remembered.into_iter().enumerate() {
+            let loaded = if slot == 0
+                && let Some(path) = &command_line
+            {
+                Cart::load(path)
+                    .map(|cart| Some((cart, path.clone())))
+                    .map_err(|error| format!("Could not load {}: {error}", path.display()))
+            } else if self.settings.auto_load
+                && let Some(remembered) = remembered
+            {
+                remembered
+                    .load_verified()
+                    .map(|cart| Some((cart, remembered.path)))
+            } else {
+                Ok(None)
+            };
+            match loaded {
+                Ok(cart) => carts[slot] = cart,
+                Err(message) => {
+                    self.open_cart_prompt(Some(message));
+                    return;
+                }
+            }
+        }
+        if carts.iter().all(Option::is_none) {
+            self.open_cart_prompt(None);
+            return;
+        }
+        let mut descriptions = Vec::new();
+        for (slot, cart) in carts.into_iter().enumerate() {
+            if let Some((cart, path)) = cart {
+                descriptions.push(format!(
+                    "{} ({}) in slot {}",
+                    cart.title(),
+                    path.display(),
+                    slot + 1
+                ));
+                self.put_cart(slot, cart, &path);
+            }
+        }
+        self.boot();
+        self.running = true;
+        self.status = if let Some(path) = command_line {
+            format!("Loaded {} from the command line", path.display())
+        } else {
+            format!("Loaded the last cartridges: {}", descriptions.join("; "))
+        };
+    }
+
+    /// Holds the BIOS until the prompt is answered.
+    pub(crate) fn open_cart_prompt(&mut self, message: Option<String>) {
+        self.running = false;
+        self.status = message
+            .clone()
+            .unwrap_or_else(|| "Choose a cartridge to start".to_owned());
+        self.cart_prompt = Some(CartPrompt { message });
+    }
+
+    pub(crate) fn put_cart(&mut self, slot: usize, cart: Cart, path: &Path) {
+        let cart = self.with_enabled_patches(cart);
+        if let Some(system) = &mut self.system {
+            self.slot_files[slot] = Some((cart.file_crc, absolute(path)));
+            system.insert_cart(slot, cart);
+            self.slot_warning = None;
+        }
+    }
+
+    /// Loads a cartridge file into `slot` and power-cycles. Both slots remember
+    /// their startup cartridge and update the recent list.
+    pub(crate) fn insert_cart_file(&mut self, slot: usize, path: &Path) -> Result<(), String> {
+        if self.system.is_none() {
+            return Err("Load a BIOS before inserting a cartridge".to_owned());
+        }
+        let cart = Cart::load(path)
+            .map_err(|error| format!("Could not load {}: {error}", path.display()))?;
+        let remembered = RememberedCart::new(path, cart.file_crc);
+        let title = cart.title().to_owned();
+        self.put_cart(slot, cart, path);
+        if slot == 0 {
+            self.settings.remember_cart(remembered);
+        } else {
+            self.settings.add_recent(remembered.clone());
+            self.settings.cart2 = Some(remembered);
+        }
+        self.save_settings();
+        self.boot();
+        self.running = true;
+        self.status = match (slot, self.auto_launch.is_some()) {
+            (0, true) => {
+                format!("Loaded {title} into slot 1; it will be launched from the BIOS menu")
+            }
+            (0, false) => format!(
+                "Loaded {title} into slot 1; wait for the BIOS menu, then select Launch cart"
+            ),
+            _ => format!("Loaded {title} into slot {}", slot + 1),
+        };
+        Ok(())
+    }
+
+    pub(crate) fn pick_cart_file(slot: usize) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title(format!("Select a Game.com cartridge for slot {}", slot + 1))
+            .add_filter("Game.com cartridge", &["tgc"])
+            .pick_file()
+    }
+
+    pub(crate) fn insert_cart_dialog(&mut self, slot: usize) {
+        if let Some(path) = Self::pick_cart_file(slot)
+            && let Err(error) = self.insert_cart_file(slot, &path)
+        {
+            self.status = error;
+        }
+    }
+
+    pub(crate) fn eject_cart(&mut self, slot: usize) {
+        let Some(system) = &mut self.system else {
+            return;
+        };
+        if system.eject_cart(slot).is_none() {
+            return;
+        }
+        self.slot_files[slot] = None;
+        self.slot_warning = None;
+        self.boot();
+        self.status = format!("Cartridge ejected from slot {}", slot + 1);
+    }
+
+    /// Inserts a cartridge chosen in the prompt, a recent list or by
+    /// drag-and-drop into slot 1, closing the prompt on success.
+    pub(crate) fn choose_startup_cart(&mut self, path: &Path) {
+        match self.insert_cart_file(0, path) {
+            Ok(()) => self.cart_prompt = None,
+            Err(error) => {
+                if let Some(prompt) = &mut self.cart_prompt {
+                    prompt.message = Some(error.clone());
+                }
+                self.status = error;
+            }
+        }
+    }
+
+    pub(crate) fn resolve_cart_prompt(&mut self, choice: PromptChoice) {
+        match choice {
+            PromptChoice::Choose => {
+                if let Some(path) = Self::pick_cart_file(0) {
+                    self.choose_startup_cart(&path);
+                }
+            }
+            PromptChoice::Recent(index) => {
+                if let Some(cart) = self.settings.recent.get(index) {
+                    let path = cart.path.clone();
+                    self.choose_startup_cart(&path);
+                }
+            }
+            PromptChoice::WithoutCart | PromptChoice::Cancel => {
+                let forget = matches!(choice, PromptChoice::WithoutCart);
+                if forget {
+                    let cart = self.settings.cart.take();
+                    let cart2 = self.settings.cart2.take();
+                    if cart.is_some() || cart2.is_some() {
+                        self.save_settings();
+                    }
+                }
+                self.cart_prompt = None;
+                self.boot();
+                self.running = true;
+                self.status = if forget {
+                    "Started without a cartridge".to_owned()
+                } else {
+                    "Cartridge prompt cancelled; started without a cartridge".to_owned()
+                };
+            }
+        }
+    }
+
+    pub(crate) fn load_bios_dialog(&mut self) {
+        let Some(internal) = rfd::FileDialog::new()
+            .set_title("Select the 4 KiB internal BIOS")
+            .add_filter("BIOS ROM", &["bin", "rom"])
+            .pick_file()
+        else {
+            return;
+        };
+        let Some(kernel) = rfd::FileDialog::new()
+            .set_title("Select the 256 KiB external BIOS")
+            .add_filter("BIOS ROM", &["bin", "rom"])
+            .pick_file()
+        else {
+            return;
+        };
+        match Bios::load(&internal, &kernel) {
+            Ok(bios) => {
+                self.install_bios(bios, Some((internal, kernel)), "BIOS loaded; machine reset")
+            }
+            Err(error) => self.status = format!("Could not load BIOS: {error}"),
+        }
+    }
+
+    pub(crate) fn load_bios_from_env(&mut self) {
+        match load_bios_from_env() {
+            Ok((bios, paths)) => self.install_bios(bios, Some(paths), "BIOS loaded; machine reset"),
+            Err(error) => self.status = error,
+        }
+    }
+}
