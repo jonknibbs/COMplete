@@ -1,0 +1,24 @@
+description = "BIOS colour at cartridge launch: columns the cart has not redrawn keep the coloured BIOS frame."
+cart = "Lights Out (1997) (71-735).tgc"
+bios_color = true
+tap = ["1200:30:40:60"]
+
+[[check]]
+frame = 1500  # BIOS loading animation
+rgba_hash = "6F138FF6"
+hash = "EE483A9F"
+
+[[check]]
+frame = 1506  # cart drawing over the carried BIOS columns
+rgba_hash = "E7C2D73E"
+hash = "85BE1845"
+
+[[check]]
+frame = 1508
+rgba_hash = "5B0E4802"
+hash = "4F604D44"
+
+[[check]]
+frame = 1540  # cart frame, LCD palette
+rgba_hash = "1888315D"
+hash = "CE98AC79"

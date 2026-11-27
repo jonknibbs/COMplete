@@ -1,0 +1,29 @@
+description = "BIOS colour: intro, logo, main menu and Solitaire (table and dealt cards)."
+bios_color = true
+tap = ["600:165:120:30", "720:25:50:30", "800:25:50:30"]
+
+[[check]]
+frame = 200  # intro starburst
+rgba_hash = "293DD4B1"
+hash = "60567707"
+
+[[check]]
+frame = 350  # game.com logo
+rgba_hash = "A76B4239"
+hash = "35C4218B"
+
+[[check]]
+frame = 580  # main menu
+rgba_hash = "D1797BAA"
+hash = "C091DE15"
+
+[[check]]
+frame = 700  # Solitaire table
+rgba_hash = "CD480B7D"
+hash = "411BD5FC"
+
+[[check]]
+frame = 900  # Solitaire after two taps
+rgba_hash = "B20124DE"
+not_blank = true
+hash = "85ADF5E8"
