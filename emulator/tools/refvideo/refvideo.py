@@ -8,11 +8,15 @@ to this script. See emulator/docs/hardware-reference-videos.md.
 
 Commands (run from anywhere inside the repository, or pass --root):
 
-  sheet    [VIDEO...] [--step S]     contact sheets for browsing a video
+  fetch    URL NAME [--start T --end T]  download a video or section with yt-dlp into
+                                     reference/ and add it to the manifest
+  fetch    --missing                 re-download manifest videos that have a url
+  sheet    [VIDEO...] [--budget T]   rectified LCD contact sheet, one tile per scene
+                                     change, sized to ~T image tokens (--text: list only)
   grid     VIDEO TIME [--quad ...]   full-resolution frame with a pixel grid,
                                      used to pick LCD corners for the manifest
   extract  [--id ID...]              rectify every manifest keyframe
-  check                              montage of all rectified keyframes
+  check    [ID-PREFIX...]            montage of rectified keyframes
   compare  ID SCREENSHOT [--diff P]  score an emulator screenshot (PPM/PNG)
                                      against a reference keyframe
   calibrate ID SCREENSHOT [--write]  refine a keyframe's corners against an
@@ -26,15 +30,19 @@ Commands (run from anywhere inside the repository, or pass --root):
                                      region, for a video or an emulator dump
   dumpsheet DUMP [--every N]         contact sheet of an emulator frame dump
 
-Requires: python 3.9+, opencv-python, numpy.
+Requires: python 3.9+, opencv-python, numpy; fetch also needs yt-dlp and imageio-ffmpeg
+(and Node or Deno on PATH for YouTube).
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shutil
 import sys
+import zlib
 from pathlib import Path
 
 import cv2
@@ -143,25 +151,275 @@ def parse_quad(text: str):
 # ---------------------------------------------------------------- commands
 
 
+# Model input images are downscaled past this edge length, and an image costs
+# about width * height / 750 tokens, so sheets are sized to stay under both.
+MAX_EDGE = 1568
+TOKEN_PX = 750
+LABEL_H = 12
+
+
+def image_tokens(w: int, h: int) -> int:
+    return round(w * h / TOKEN_PX)
+
+
+def label_tile(img: np.ndarray, text: str) -> np.ndarray:
+    """Grey or BGR tile -> BGR tile with a caption strip on top and a 1 px gap right and below."""
+    if img.ndim == 2:
+        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
+    img = cv2.copyMakeBorder(img, LABEL_H, 1, 0, 1, cv2.BORDER_CONSTANT, value=(40, 40, 40))
+    cv2.putText(img, text, (2, LABEL_H - 3), cv2.FONT_HERSHEY_SIMPLEX, 0.36, (0, 255, 255), 1, cv2.LINE_AA)
+    return img
+
+
+def grid(tiles: list[np.ndarray], cols: int) -> np.ndarray:
+    cols = max(1, min(cols, len(tiles)))
+    tiles = tiles + [np.zeros_like(tiles[0])] * (-len(tiles) % cols)
+    return np.vstack([np.hstack(tiles[r * cols:(r + 1) * cols]) for r in range(len(tiles) // cols)])
+
+
+def sheet_layout(tile_w: int, tile_h: int, budget: int) -> tuple[int, int]:
+    """(cols, max tiles) for labelled tiles that fit MAX_EDGE and roughly `budget` tokens."""
+    cw, ch = tile_w + 1, tile_h + LABEL_H + 1
+    cols = max(1, MAX_EDGE // cw)
+    by_edge = cols * max(1, MAX_EDGE // ch)
+    by_budget = max(1, int(budget * TOKEN_PX / (cw * ch)))
+    return cols, min(by_edge, by_budget)
+
+
+def quad_at(kfs: list[dict], t: float, frame: np.ndarray):
+    """LCD corners for time t: the quad of the nearest keyframe of that video (one per camera shot).
+
+    A video without keyframes yet (fresh from `fetch`) uses the whole frame.
+    """
+    if not kfs:
+        h, w = frame.shape[:2]
+        return [[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]]
+    return min(kfs, key=lambda k: abs(k["t"] - t))["quad"]
+
+
+def scan_video(root: Path, video: dict, start: float, end: float | None, step: float):
+    """Rectified 200x160 luma (uint8) sampled every `step` s, cached in reference/extracted/cache."""
+    kfs = video["keyframes"]
+    key = json.dumps([start, end, step, [(k["t"], k["quad"]) for k in kfs]])
+    cache = out_dir(root, "cache") / f"{Path(video['file']).stem}_{zlib.crc32(key.encode()):08x}.npz"
+    if cache.exists():
+        z = np.load(cache)
+        return z["times"], z["lumas"]
+    cap = open_video(root, video["file"])
+    cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
+    times, lumas, next_t = [], [], start
+    while True:
+        ok, fr = cap.read()
+        if not ok:
+            break
+        t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+        if end is not None and t >= end:
+            break
+        if t + 1e-6 < next_t:
+            continue
+        next_t = t + step
+        times.append(t)
+        lumas.append((to_lcd_luma(rectify(fr, quad_at(kfs, t, fr))) * 255).astype(np.uint8))
+    if not lumas:
+        sys.exit(f"{video['file']}: no frames in range")
+    times, lumas = np.array(times), np.stack(lumas)
+    np.savez_compressed(cache, times=times, lumas=lumas)
+    return times, lumas
+
+
+def pick_scenes(lumas: np.ndarray, min_change: float, max_tiles: int) -> tuple[list[int], float]:
+    """Indices of frames that differ from the previously kept frame by more than a threshold.
+
+    The threshold starts at `min_change` (mean absolute luma change, 0..1) and is raised until
+    the scenes fit in `max_tiles`, so a static stretch costs one tile however long it lasts.
+    """
+    soft = np.stack([cv2.GaussianBlur(l.astype(np.float32) / 255, (0, 0), 1.5) for l in lumas])
+
+    def keep(thr: float) -> list[int]:
+        out = [0]
+        for i in range(1, len(soft)):
+            if np.abs(soft[i] - soft[out[-1]]).mean() > thr:
+                out.append(i)
+        return out
+
+    thr = min_change
+    kept = keep(thr)
+    while len(kept) > max_tiles:
+        thr *= 1.15
+        kept = keep(thr)
+    return kept, thr
+
+
 def cmd_sheet(root: Path, args) -> None:
     manifest = load_manifest(root)
-    names = args.videos or [v["file"] for v in manifest["videos"]]
+    videos = {v["file"]: v for v in manifest["videos"]}
+    names = [n if n.endswith(".mp4") else n + ".mp4" for n in args.videos] or list(videos)
     d = out_dir(root, "sheets")
     for name in names:
-        cap = open_video(root, name)
-        fps, n = cap.get(cv2.CAP_PROP_FPS), int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-        tiles = []
-        for t in np.arange(0, n / fps, args.step):
-            fr = cv2.resize(read_at(cap, float(t))[0], (268, 258))
-            cv2.putText(fr, f"{t:.1f}s", (5, 20), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
-            tiles.append(fr)
-        cols = 8
-        rows = (len(tiles) + cols - 1) // cols
-        tiles += [np.zeros_like(tiles[0])] * (rows * cols - len(tiles))
-        sheet = np.vstack([np.hstack(tiles[r * cols:(r + 1) * cols]) for r in range(rows)])
-        path = d / (Path(name).stem + ".jpg")
-        cv2.imwrite(str(path), sheet, [cv2.IMWRITE_JPEG_QUALITY, 80])
-        print(path)
+        if args.raw:
+            raw_sheet(root, name, args, d)
+            continue
+        if name not in videos:
+            sys.exit(f"{name} has no keyframes in the manifest (use --raw)")
+        video = videos[name]
+        times, lumas = scan_video(root, video, args.start, args.end, args.scan)
+        tw, th = round(LCD_W * args.scale), round(LCD_H * args.scale)
+        cols, max_tiles = sheet_layout(tw, th, args.budget)
+        kept, thr = pick_scenes(lumas, args.min_change, max_tiles)
+        last_t = times[-1] + args.scan
+        print(f"{name}: {len(times)} samples {times[0]:.1f}-{last_t:.1f}s -> {len(kept)} scenes "
+              f"(change > {thr:.3f})")
+        for n, i in enumerate(kept):
+            t1 = times[kept[n + 1]] if n + 1 < len(kept) else last_t
+            kf = [k["id"] for k in video["keyframes"] if times[i] - args.scan / 2 <= k["t"] < t1]
+            print(f"  #{n:<2} {times[i]:5.1f}-{t1:5.1f}s  luma {lumas[i].mean() / 255:.2f}"
+                  + (f"  [{' '.join(kf)}]" if kf else ""))
+        if args.text:
+            continue
+        tiles = [label_tile(cv2.resize(lumas[i], (tw, th), interpolation=cv2.INTER_AREA),
+                            f"#{n} {times[i]:.1f}s") for n, i in enumerate(kept)]
+        sheet = grid(tiles, cols)
+        path = Path(args.out) if args.out and len(names) == 1 else d / f"{Path(name).stem}.png"
+        cv2.imwrite(str(path), sheet)
+        h, w = sheet.shape[:2]
+        print(f"{path} ({w}x{h}, ~{image_tokens(w, h)} tokens)")
+
+
+def raw_sheet(root: Path, name: str, args, d: Path) -> None:
+    """Unrectified frames every --scan s (thinned to the budget), for videos without corners yet."""
+    cap = open_video(root, name)
+    fps, n = cap.get(cv2.CAP_PROP_FPS), int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    tw, th = round(268 * args.scale), round(258 * args.scale)
+    cols, max_tiles = sheet_layout(tw, th, args.budget)
+    ts = np.arange(args.start, args.end or n / fps, max(args.scan, 0.5))
+    if len(ts) > max_tiles:
+        ts = np.linspace(ts[0], ts[-1], max_tiles)
+    tiles = [label_tile(cv2.resize(read_at(cap, float(t))[0], (tw, th), interpolation=cv2.INTER_AREA),
+                        f"{t:.1f}s") for t in ts]
+    sheet = grid(tiles, cols)
+    path = d / f"{Path(name).stem}_raw.jpg"
+    cv2.imwrite(str(path), sheet, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    h, w = sheet.shape[:2]
+    print(f"{path} ({w}x{h}, ~{image_tokens(w, h)} tokens, {len(ts)} frames)")
+
+
+def parse_time(text: str) -> float:
+    """Seconds from `90`, `1:30` or `1:02:03.5`."""
+    secs = 0.0
+    for part in text.split(":"):
+        secs = secs * 60 + float(part)
+    return secs
+
+
+def ffmpeg_dir(root: Path) -> Path:
+    """Folder holding ffmpeg(.exe): yt-dlp only finds it under that exact name, and imageio's is versioned."""
+    import imageio_ffmpeg
+    src = Path(imageio_ffmpeg.get_ffmpeg_exe())
+    d = root / "reference" / ".bin"
+    dst = d / ("ffmpeg" + src.suffix)
+    if not dst.exists() or dst.stat().st_size != src.stat().st_size:
+        d.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+    # Section downloads check for ffmpeg on PATH, ignoring ffmpeg_location.
+    os.environ["PATH"] = str(d) + os.pathsep + os.environ.get("PATH", "")
+    return d
+
+
+def download(root: Path, url: str, path: Path, section: list | None, height: int, audio: bool) -> dict:
+    """Download a YouTube (or other yt-dlp supported) video, or one section of it, to `path`."""
+    try:
+        import imageio_ffmpeg  # noqa: F401
+        import yt_dlp
+        from yt_dlp.utils import download_range_func
+    except ImportError:
+        sys.exit("fetch needs: python -m pip install yt-dlp imageio-ffmpeg")
+    # H.264 decodes in every OpenCV build; VP9/AV1 may not.
+    video = f"bv*[vcodec^=avc1][height<={height}]"
+    fmt = (f"{video}+ba[ext=m4a]/{video}+ba/b[vcodec^=avc1][height<={height}]/bv*+ba/b" if audio
+           else f"{video}/b[vcodec^=avc1][height<={height}]/bv*/b")
+    opts = {
+        "format": fmt,
+        "outtmpl": str(path.with_suffix(".%(ext)s")),
+        "merge_output_format": "mp4",
+        "ffmpeg_location": str(ffmpeg_dir(root)),
+        "js_runtimes": {"node": {}, "deno": {}},
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        "overwrites": True,
+    }
+    if section:
+        section = [section[0] or 0, float("inf") if section[1] is None else section[1]]
+        opts["download_ranges"] = download_range_func(None, [tuple(section)])
+        opts["force_keyframes_at_cuts"] = True  # frame-accurate cut (re-encodes the section)
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=True)
+    except yt_dlp.utils.DownloadError as e:
+        sys.exit(str(e))
+    if "entries" in info:  # a search such as ytsearch1:...
+        info = info["entries"][0]
+    if not path.exists():
+        sys.exit(f"download finished but {path} is missing (format: {info.get('ext')})")
+    return info
+
+
+def add_video_entry(entry: dict) -> None:
+    """Append a video to manifest.json without reformatting the hand-written entries."""
+    with open(MANIFEST, encoding="utf-8", newline="") as f:  # keep CRLF as is
+        text = f.read()
+    nl ="\r\n" if "\r\n" in text else "\n"
+    body = json.dumps({k: v for k, v in entry.items() if k != "keyframes"}, ensure_ascii=False)
+    block = (f",{nl}    {body[:-1]},{nl}      \"keyframes\": []{nl}    }}")
+    end = text.rstrip().rindex("]")  # closes "videos"
+    head = text[:end].rstrip()
+    text = head + block + nl + "  " + text[end:]
+    json.loads(text)
+    MANIFEST.write_text(text, encoding="utf-8", newline="")
+
+
+def cmd_fetch(root: Path, args) -> None:
+    manifest = load_manifest(root)
+    videos = {v["file"]: v for v in manifest["videos"]}
+    if args.missing:
+        jobs = [v for v in manifest["videos"] if v.get("url") and not (root / "reference" / v["file"]).exists()]
+        if not jobs:
+            print("every manifest video with a url is present")
+        for v in jobs:
+            print(f"fetching {v['file']} ...")
+            download(root, v["url"], root / "reference" / v["file"], v.get("section"), v.get("height", args.height),
+                     v.get("audio", args.audio))
+        return
+    if not args.url or not args.name:
+        sys.exit("usage: fetch URL NAME [--start T] [--end T]   (or: fetch --missing)")
+    name = args.name if args.name.endswith(".mp4") else args.name + ".mp4"
+    if name in videos and not args.force:
+        sys.exit(f"{name} is already in the manifest; pass --force to download it again")
+    path = root / "reference" / name
+    section = None
+    if args.start or args.end:
+        section = [parse_time(args.start or "0"), parse_time(args.end) if args.end else float("inf")]
+    info = download(root, args.url, path, section, args.height, args.audio)
+    cap = cv2.VideoCapture(str(path))
+    w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    fps, n = cap.get(cv2.CAP_PROP_FPS), int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    if not cap.isOpened() or n == 0:
+        sys.exit(f"{path}: OpenCV cannot decode it (codec {info.get('vcodec')})")
+    print(f"{path} ({w}x{h}, {fps:.2f} fps, {n / fps:.1f} s, {info.get('vcodec')})")
+    if name not in videos:
+        entry = {"file": name, "url": info.get("webpage_url", args.url),
+                 "source": f"{info.get('uploader', '?')} - {info.get('title', '?')} (YouTube, yt-dlp)",
+                 "content": args.content or ""}
+        if section:
+            entry["section"] = section if section[1] != float("inf") else [section[0], None]
+        if args.height != 1080:
+            entry["height"] = args.height
+        if args.audio:
+            entry["audio"] = True
+        add_video_entry(entry)
+        print(f"added {name} to the manifest (no keyframes yet; sheet shows the whole frame)")
+    print(f"next: refvideo.py sheet {Path(name).stem} --text, then grid {Path(name).stem} T to pick LCD corners")
 
 
 def cmd_grid(root: Path, args) -> None:
@@ -215,24 +473,27 @@ def cmd_extract(root: Path, args) -> None:
 
 def cmd_check(root: Path, args) -> None:
     d = out_dir(root)
-    tiles = []
-    for i in keyframes(load_manifest(root)):
-        img = cv2.imread(str(d / f"{i}.png"))
+    ids = [i for i in keyframes(load_manifest(root)) if not args.ids or any(i.startswith(p) for p in args.ids)]
+    tw, th = round(LCD_W * args.scale), round(LCD_H * args.scale)
+    tiles, names = [], []
+    for i in ids:
+        img = cv2.imread(str(d / f"{i}.png"), cv2.IMREAD_GRAYSCALE)
         if img is None:
             continue
-        img = cv2.resize(img, (LCD_W * 2, LCD_H * 2), interpolation=cv2.INTER_NEAREST)
-        img = cv2.copyMakeBorder(img, 18, 2, 2, 2, cv2.BORDER_CONSTANT, value=(40, 40, 40))
-        cv2.putText(img, i, (4, 13), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 255), 1)
-        tiles.append(img)
+        # Ids do not fit a small tile's caption, so small tiles are numbered and the ids printed.
+        label = i if tw >= 150 else f"#{len(tiles)}"
+        names.append(f"#{len(tiles)} {i}")
+        tiles.append(label_tile(cv2.resize(img, (tw, th), interpolation=cv2.INTER_AREA), label))
+    if tw < 150:
+        print("  ".join(names))
     if not tiles:
         sys.exit("nothing extracted yet; run `extract` first")
-    cols = 5
-    rows = (len(tiles) + cols - 1) // cols
-    tiles += [np.zeros_like(tiles[0])] * (rows * cols - len(tiles))
-    sheet = np.vstack([np.hstack(tiles[r * cols:(r + 1) * cols]) for r in range(rows)])
+    cols, _ = sheet_layout(tw, th, 10**9)
+    sheet = grid(tiles, cols)
     path = d / "check.png"
     cv2.imwrite(str(path), sheet)
-    print(path)
+    h, w = sheet.shape[:2]
+    print(f"{path} ({w}x{h}, ~{image_tokens(w, h)} tokens, {len(tiles)} keyframes)")
 
 
 def load_screenshot(path: Path) -> np.ndarray:
@@ -311,7 +572,7 @@ def cmd_compare(root: Path, args) -> None:
         heat = cv2.applyColorMap((np.clip(diff * 2, 0, 1) * 255).astype(np.uint8), cv2.COLORMAP_INFERNO)
         row = np.hstack([cv2.cvtColor((ref * 255).astype(np.uint8), cv2.COLOR_GRAY2BGR),
                          cv2.cvtColor((emu_w * 255).astype(np.uint8), cv2.COLOR_GRAY2BGR), heat])
-        cv2.imwrite(args.diff, cv2.resize(row, (row.shape[1] * 2, row.shape[0] * 2), interpolation=cv2.INTER_NEAREST))
+        cv2.imwrite(args.diff, row)  # native 600x160, ~130 tokens
         print(f"diff (reference | emulator | difference) -> {args.diff}")
     sys.exit(0 if s >= args.threshold else 1)
 
@@ -674,9 +935,30 @@ def main() -> None:
     ap.add_argument("--root", type=Path, help="repository root (default: auto-detect)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    p = sub.add_parser("sheet", help="contact sheets")
+    p = sub.add_parser("sheet", help="rectified scene-change contact sheets within a token budget")
     p.add_argument("videos", nargs="*")
-    p.add_argument("--step", type=float, default=1.0)
+    p.add_argument("--start", type=float, default=0.0, help="video seconds")
+    p.add_argument("--end", type=float)
+    p.add_argument("--scan", type=float, default=0.1, help="sampling interval in seconds")
+    p.add_argument("--min-change", type=float, default=0.04,
+                   help="mean luma change (0..1) from the last kept frame that starts a new scene")
+    p.add_argument("--budget", type=int, default=1500, help="approximate image tokens per sheet")
+    p.add_argument("--scale", type=float, default=1.0, help="tile size relative to 200x160 (0.5 = overview)")
+    p.add_argument("--text", action="store_true", help="print the scene list only, no image")
+    p.add_argument("--raw", action="store_true", help="unrectified browser frames (for picking corners)")
+    p.add_argument("--out", help="output PNG (single video only)")
+
+    p = sub.add_parser("fetch", help="download a YouTube video (or a section) into reference/ and the manifest")
+    p.add_argument("url", nargs="?")
+    p.add_argument("name", nargs="?", help="file name in reference/, e.g. sonic_jam (.mp4 added)")
+    p.add_argument("--start", help="section start, seconds or M:SS")
+    p.add_argument("--end", help="section end, seconds or M:SS")
+    p.add_argument("--height", type=int, default=1080, help="max video height")
+    p.add_argument("--audio", action="store_true", help="also keep the audio track")
+    p.add_argument("--content", help="what the clip shows, for the manifest")
+    p.add_argument("--force", action="store_true", help="download again even if already in the manifest")
+    p.add_argument("--missing", action="store_true",
+                   help="download every manifest video that has a url but no local file")
 
     p = sub.add_parser("grid", help="gridded frame for picking LCD corners")
     p.add_argument("video")
@@ -686,7 +968,9 @@ def main() -> None:
     p = sub.add_parser("extract", help="rectify manifest keyframes")
     p.add_argument("--id", nargs="*")
 
-    sub.add_parser("check", help="montage of extracted keyframes")
+    p = sub.add_parser("check", help="montage of extracted keyframes")
+    p.add_argument("ids", nargs="*", help="keyframe id prefixes, e.g. boot- re2-")
+    p.add_argument("--scale", type=float, default=0.5, help="tile size relative to 200x160")
 
     p = sub.add_parser("compare", help="score an emulator screenshot against a keyframe")
     p.add_argument("id")
@@ -747,7 +1031,7 @@ def main() -> None:
 
     args = ap.parse_args()
     root = args.root or find_root(Path.cwd())
-    {"sheet": cmd_sheet, "grid": cmd_grid, "extract": cmd_extract, "check": cmd_check,
+    {"fetch": cmd_fetch, "sheet": cmd_sheet, "grid": cmd_grid, "extract": cmd_extract, "check": cmd_check,
      "compare": cmd_compare, "calibrate": cmd_calibrate, "timeline": cmd_timeline,
      "activity": cmd_activity, "dumpsheet": cmd_dumpsheet}[args.cmd](root, args)
 

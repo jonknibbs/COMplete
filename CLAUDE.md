@@ -13,6 +13,9 @@ cargo build --release -q -p gc-cli
 ./target/release/gc-cli.exe check --bless         # record new hashes (only after viewing the PNG)
 ```
 
+- Quickest full check: `tools/quickcheck.sh` (build + check + smoke; prints nothing on success,
+  skips if no sources changed; `--force` to rerun). A Stop hook runs it automatically at the end of
+  each turn and reports failures back, so don't re-run check/smoke just to confirm a pass.
 - After CPU, timing, memory or video changes, run `gc-cli smoke` (all carts, ~15 s): it prints
   only carts that changed vs `tests/smoke-baseline.tsv`. Investigate with `smoke --sheet x.png`;
   `smoke --bless` only once the change is confirmed intended.
@@ -28,3 +31,16 @@ cargo build --release -q -p gc-cli
 - Prefer `--screenshot x.png`, `dump`, `ram-trace` with tight ranges over full `trace` output;
   when a trace is needed, write it with `-o` and grep it rather than printing it.
 - Pipe cargo output through `tail`/`grep` and build with `-q`.
+
+## Real-hardware reference videos (keep it token-cheap)
+
+Videos are in `reference/` (git-ignored); the tool is `emulator/tools/refvideo/refvideo.py` (docs:
+`emulator/docs/hardware-reference-videos.md`).
+
+- New footage: `refvideo.py fetch <youtube-url> <name> --start M:SS --end M:SS` downloads just that
+  section and adds it to the manifest; `fetch --missing` rebuilds `reference/` from the manifest URLs.
+- Run `refvideo.py sheet <video> --text` first: a one-line-per-scene list for about 300 tokens.
+- Only then view `sheet <video>`, a rectified LCD scene sheet of about 1500 tokens. Narrow it with
+  `--start/--end`, or use `--scale 0.5` for an overview. Do not grab raw video frames.
+- Check the emulator against a keyframe with `compare <id> shot.png`. Look at its `--diff` image
+  only when the compare fails.

@@ -376,9 +376,7 @@ fn solitaire_table(framebuffer: &[u8; FRAMEBUFFER_SIZE]) -> Vec<TableCell> {
 
     let edges = (0..SCREEN_WIDTH)
         .flat_map(|x| [(x, SOLITAIRE_TABLE_TOP), (x, SCREEN_HEIGHT - 1)])
-        .chain(
-            (SOLITAIRE_TABLE_TOP..SCREEN_HEIGHT).flat_map(|y| [(0, y), (SCREEN_WIDTH - 1, y)]),
-        )
+        .chain((SOLITAIRE_TABLE_TOP..SCREEN_HEIGHT).flat_map(|y| [(0, y), (SCREEN_WIDTH - 1, y)]))
         .map(|(x, y)| y * SCREEN_WIDTH + x);
     let felt_seeds: Vec<usize> = edges.filter(|&i| framebuffer[i] == 4).collect();
     flood(framebuffer, &mut cells, felt_seeds, 4, TableCell::Felt);
@@ -386,7 +384,8 @@ fn solitaire_table(framebuffer: &[u8; FRAMEBUFFER_SIZE]) -> Vec<TableCell> {
     let slot_seeds: Vec<usize> = (SOLITAIRE_TABLE_TOP * SCREEN_WIDTH..FRAMEBUFFER_SIZE)
         .filter(|&i| {
             framebuffer[i] == 2
-                && neighbours(i).any(|n| n >= SOLITAIRE_TABLE_TOP * SCREEN_WIDTH && cells[n] == TableCell::Felt)
+                && neighbours(i)
+                    .any(|n| n >= SOLITAIRE_TABLE_TOP * SCREEN_WIDTH && cells[n] == TableCell::Felt)
         })
         .collect();
     flood(framebuffer, &mut cells, slot_seeds, 2, TableCell::Slot);
@@ -531,7 +530,11 @@ mod tests {
         let mut rgba = vec![0x11; FRAMEBUFFER_SIZE * 4];
         carry_launch_columns(&mut rgba, &current, &last, &last_rgba);
         let at = |x: usize, y: usize| rgba[(y * SCREEN_WIDTH + x) * 4];
-        assert_eq!(at(10, 0), 0xAA, "unchanged column with a picture is carried");
+        assert_eq!(
+            at(10, 0),
+            0xAA,
+            "unchanged column with a picture is carried"
+        );
         assert_eq!(at(11, 0), 0x11, "redrawn column is not carried");
         assert_eq!(at(12, 0), 0x11, "uniform column is not carried");
     }

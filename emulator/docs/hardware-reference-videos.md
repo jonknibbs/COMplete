@@ -57,14 +57,67 @@ required. Run these commands from anywhere in the repository:
 
 ```powershell
 $t = "emulator\tools\refvideo\refvideo.py"
-python $t sheet                       # contact sheets per video -> reference/extracted/sheets
+python $t fetch https://www.youtube.com/watch?v=ID sonic_jam --start 1:30 --end 2:10 --content "Zone 1"
+python $t fetch --missing             # re-download every manifest video that has a url
+python $t sheet fighters_megamix --text   # scene list only (no image)
+python $t sheet fighters_megamix         # rectified scene sheet, ~1500 tokens -> reference/extracted/sheets
+python $t sheet resident_evil_2 --start 12 --end 16 --scan 0.04  # zoom in on one stretch
+python $t sheet boot_up --raw            # unrectified frames, for picking corners
 python $t grid boot_up 13.0 --quad 268,228,835,226,858,680,265,682   # pick or verify corners
 python $t extract                     # rectify all keyframes (or: --id boot-menu)
 python $t check                       # montage of every keyframe -> reference/extracted/check.png
+python $t check boot- --scale 1       # one video's keyframes at native size
 python $t compare boot-menu shot.ppm --diff diff.png
 python $t calibrate boot-menu shot.ppm --write
 python $t activity fighters_megamix --quad fmm-stage1-a --start 20 --end 36 --csv fmm.csv
 ```
+
+### fetch
+
+`fetch URL NAME` downloads a video with yt-dlp into `reference/NAME.mp4` and
+adds it to the manifest, with its `url`, its `section` and the uploader and
+title as `source`. It needs `python -m pip install yt-dlp imageio-ffmpeg`, plus
+Node or Deno on PATH, which yt-dlp uses to answer YouTube's JavaScript
+challenges. The ffmpeg binary that imageio-ffmpeg provides is copied to
+`reference/.bin/`, so you do not need a system ffmpeg.
+
+- `--start`/`--end` (seconds or `M:SS`) download only that section. The cut is
+  frame-accurate because the section is re-encoded.
+- Only H.264 video is chosen, at most `--height` (1080) lines, because every
+  OpenCV build can decode it. `--audio` keeps the soundtrack as well.
+- The URL can be a search, for example `"ytsearch1:game.com sonic jam gameplay"`.
+  The manifest stores the resolved video URL.
+- `fetch --missing` downloads every manifest video that has a `url` but no
+  local file, so `reference/` can be rebuilt from the manifest. The eight
+  original screen captures have no `url`.
+
+A fetched video has no keyframes, so `sheet` shows the whole frame until you
+add keyframes with corners. Use `sheet NAME --text` to find the scenes, then
+`grid NAME T` to pick the corners.
+
+The footage is third-party content. Keep it in the git-ignored `reference/`
+folder and never commit it.
+
+### sheet
+
+`sheet` is the cheap way to see what a video shows. It samples the video every
+`--scan` seconds (0.1 by default). Each sample is rectified with the quad of the
+video's nearest keyframe, so camera shots without a keyframe come out skewed.
+The command then keeps a frame only when it differs from the last kept one by
+more than `--min-change` (mean luma change, 0.04 by default), so a static screen
+costs one tile however long it lasts. When there are too many scenes, it raises
+the threshold until they fit `--budget` (about 1500 image tokens by default).
+The sheet never exceeds 1568 px on either side, so it is not downscaled when
+read. `--scale 0.5` gives a 100×80 overview with four times as many tiles.
+
+It prints one line per scene (time range, mean luma and any keyframes inside),
+then the sheet's size and approximate token cost. `--text` prints only the list.
+Read the list first, then view the sheet, or zoom in with `--start`/`--end`.
+The rectified samples are cached in `reference/extracted/cache/`, so rerunning
+with a different budget or threshold is instant.
+
+`--raw` makes a sheet of whole browser frames, for videos or shots that do not
+have corners yet.
 
 ### extract
 
@@ -88,8 +141,9 @@ camera, so treat them as rough.
 softness, then searches scale (0.92–1.08) and offset (±8 pixels) for the best
 masked normalised cross-correlation (NCC). The screenshot can be a `gc-cli` PPM
 or any PNG. The default pass threshold is 0.6, and the command exits with code 1
-on a mismatch, so you can use it in scripts. `--diff` writes a side-by-side
-image of reference, emulator and difference.
+on a mismatch, so you can use it in scripts. `--diff` writes a native 600×160
+image (about 130 tokens) of reference, emulator and difference. When a
+compare passes, you do not need to look at it.
 
 ### calibrate
 

@@ -80,7 +80,10 @@ fn known_bios_reaches_the_main_menu() {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
     // The white flash between the logo and the menu takes the default theme.
-    assert_eq!(system.frame_owner(), gc_core::presentation::FrameOwner::Bios);
+    assert_eq!(
+        system.frame_owner(),
+        gc_core::presentation::FrameOwner::Bios
+    );
     assert_eq!(
         system.bios_color_scene(),
         Some(gc_core::presentation::BiosColorScene::BiosUi)
@@ -149,7 +152,10 @@ fn run_bios_tap(system: &mut System, taps: &[(u64, u32, u32)], until: u64) {
     while system.frame < until {
         let f = system.frame;
         system.bus.input.stylus = None;
-        if let Some(&(_, x, y)) = taps.iter().find(|&&(start, _, _)| (start..start + 30).contains(&f)) {
+        if let Some(&(_, x, y)) = taps
+            .iter()
+            .find(|&&(start, _, _)| (start..start + 30).contains(&f))
+        {
             system.bus.input.set_stylus_pixel(x, y);
         }
         assert_eq!(system.run_frame(), StopReason::Done);
@@ -430,9 +436,16 @@ fn bios_colour_covers_the_intro_and_every_application() {
     let mut system = System::new(bios.clone());
     while system.frame < 460 {
         assert_eq!(system.run_frame(), StopReason::Done);
-        assert_eq!(system.frame_owner(), gc_core::presentation::FrameOwner::Bios);
+        assert_eq!(
+            system.frame_owner(),
+            gc_core::presentation::FrameOwner::Bios
+        );
         let scene = system.bios_color_scene();
-        assert!(scene.is_some(), "intro frame {} is uncoloured", system.frame);
+        assert!(
+            scene.is_some(),
+            "intro frame {} is uncoloured",
+            system.frame
+        );
         if [60, 150, 200].contains(&system.frame) {
             assert_eq!(scene, Some(Scene::Intro), "frame {}", system.frame);
             assert_ne!(
@@ -467,7 +480,11 @@ fn bios_colour_covers_the_intro_and_every_application() {
     }
 
     let mut solitaire = System::new(bios);
-    run_bios_tap(&mut solitaire, &[(600, 165, 120), (720, 25, 50), (800, 25, 50)], 870);
+    run_bios_tap(
+        &mut solitaire,
+        &[(600, 165, 120), (720, 25, 50), (800, 25, 50)],
+        870,
+    );
     assert_eq!(solitaire.bios_color_scene(), Some(Scene::Solitaire));
     let rgba = solitaire.framebuffer_rgba_with_bios_color(true);
     assert_eq!(rgba_pixel(&rgba, 2, 150), [0x2E, 0x7D, 0x4A, 255], "felt");
@@ -494,7 +511,11 @@ fn bios_colour_stops_at_cartridge_launch() {
         let colored = system.framebuffer_rgba_with_bios_color(true);
         match (system.frame_owner(), launch) {
             (FrameOwner::Bios, None) => {
-                assert!(system.bios_color_scene().is_some(), "frame {}", system.frame);
+                assert!(
+                    system.bios_color_scene().is_some(),
+                    "frame {}",
+                    system.frame
+                );
                 if system.frame == 760 {
                     assert_eq!(system.bios_color_scene(), Some(Scene::BiosUi));
                     assert_ne!(colored, system.framebuffer_rgba(), "loading animation");
@@ -502,7 +523,11 @@ fn bios_colour_stops_at_cartridge_launch() {
                 }
             }
             (FrameOwner::Cartridge, None) => {
-                assert!((900..=910).contains(&system.frame), "launch at {}", system.frame);
+                assert!(
+                    (900..=910).contains(&system.frame),
+                    "launch at {}",
+                    system.frame
+                );
                 launch = Some(system.frame);
             }
             (FrameOwner::Cartridge, Some(start)) => {

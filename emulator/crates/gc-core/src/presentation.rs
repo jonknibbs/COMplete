@@ -1211,7 +1211,14 @@ mod tests {
         for (x, y) in [(0, 0), (5, 0), (1, 3), (0, 5), (0, 159), (5, 159), (0, 154)] {
             assert_eq!(pixel(&output, x, y), outline, "left ({x}, {y})");
         }
-        for (x, y) in [(195, 0), (199, 0), (197, 1), (199, 3), (195, 159), (199, 156)] {
+        for (x, y) in [
+            (195, 0),
+            (199, 0),
+            (197, 1),
+            (199, 3),
+            (195, 159),
+            (199, 156),
+        ] {
             assert_eq!(pixel(&output, x, y), outline, "right ({x}, {y})");
         }
         assert_eq!(pixel(&output, 6, 0), rgba(LIGHTS_OUT_BODY_PALETTE[4]));
