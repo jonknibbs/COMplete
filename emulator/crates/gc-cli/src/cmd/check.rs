@@ -33,6 +33,7 @@ const TOP_KEYS: &[&str] = &[
     "overclock",
     "dma_timing",
     "mame_irq",
+    "bios_color",
     "check",
 ];
 /// Keys that configure the machine itself; a fixture supplies these.
@@ -46,7 +47,7 @@ const MACHINE_KEYS: &[&str] = &[
     "dma_timing",
     "mame_irq",
 ];
-const CHECK_KEYS: &[&str] = &["frame", "hash", "ram", "not_blank", "moving"];
+const CHECK_KEYS: &[&str] = &["frame", "hash", "rgba_hash", "ram", "not_blank", "moving"];
 
 /// Shows `path` relative to the workspace root when it lies inside it.
 fn short(path: &Path) -> String {
@@ -132,6 +133,9 @@ pub fn run(
 struct Check {
     frame: u64,
     hash: Option<u32>,
+    /// CRC32 of the presented RGBA frame (colour effects included). Opt-in:
+    /// `--bless` only updates it where the key already exists.
+    rgba_hash: Option<u32>,
     ram: Vec<(u16, u8)>,
     not_blank: bool,
     moving: Option<u64>,
@@ -198,21 +202,27 @@ fn parse_ram(s: &str) -> AnyResult<(u16, u8)> {
     Ok((a, v))
 }
 
+fn hex_hash(t: &Table, key: &str) -> AnyResult<Option<u32>> {
+    let Some(i) = t.get(key) else {
+        return Ok(None);
+    };
+    let s = i
+        .as_str()
+        .ok_or_else(|| format!("`{key}` must be a hex string"))?;
+    Ok(Some(
+        u32::from_str_radix(s, 16).map_err(|_| format!("bad {key} `{s}`"))?,
+    ))
+}
+
 fn parse_check(t: &Table) -> AnyResult<Check> {
     reject_unknown(t, CHECK_KEYS, "[[check]]")?;
     let frame = uint(t, "frame")?
         .filter(|&f| f > 0)
         .ok_or("[[check]] needs `frame` >= 1")?;
-    let hash = match t.get("hash") {
-        None => None,
-        Some(i) => {
-            let s = i.as_str().ok_or("`hash` must be a hex string")?;
-            Some(u32::from_str_radix(s, 16).map_err(|_| format!("bad hash `{s}`"))?)
-        }
-    };
     Ok(Check {
         frame,
-        hash,
+        hash: hex_hash(t, "hash")?,
+        rgba_hash: hex_hash(t, "rgba_hash")?,
         ram: strings(t, "ram")?
             .iter()
             .map(|s| parse_ram(s))
@@ -323,11 +333,12 @@ fn run_one(
         press,
         tap,
     } = parse_setup(roms, top, base)?;
+    let bios_color = flag(top, "bios_color")?;
 
     let (mut sys, start) = start_system(roms, &cart, &state)?;
     let mut last_crc = crc32(&sys.framebuffer[..]);
     let mut last_change = 0u64;
-    let mut hashes: Vec<Option<u32>> = vec![None; checks.len()];
+    let mut hashes: Vec<Option<(u32, u32)>> = vec![None; checks.len()];
     let mut failures = Vec::new();
     while sys.frame - start < frames {
         apply_input(&mut sys, start, &press, &tap);
@@ -344,13 +355,21 @@ fn run_one(
             break;
         }
         for (i, ck) in checks.iter().enumerate().filter(|(_, ck)| ck.frame == f) {
-            hashes[i] = Some(c);
+            let rgba = sys.framebuffer_rgba_with_bios_color(bios_color);
+            let rc = crc32(&rgba);
+            hashes[i] = Some((c, rc));
             let mut errs = Vec::new();
             if let Some(h) = ck.hash
                 && h != c
                 && !bless
             {
                 errs.push(format!("hash {c:08X} != {h:08X}"));
+            }
+            if let Some(h) = ck.rgba_hash
+                && h != rc
+                && !bless
+            {
+                errs.push(format!("rgba_hash {rc:08X} != {h:08X}"));
             }
             for &(a, v) in &ck.ram {
                 let got = sys.cpu.peek_byte(&sys.bus, a);
@@ -369,7 +388,6 @@ fn run_one(
             if !errs.is_empty() {
                 fs::create_dir_all(out)?;
                 let shot = out.join(format!("{name}_{f}.png"));
-                let rgba = sys.framebuffer_rgba();
                 fs::write(&shot, png::encode_rgba(SCREEN_WIDTH, SCREEN_HEIGHT, &rgba))?;
                 failures.push(format!("@{f} {} -> {}", errs.join(", "), short(&shot)));
             }
@@ -384,12 +402,18 @@ fn run_one(
     let mut blessed = false;
     if bless && let Some(tables) = doc.get_mut("check").and_then(Item::as_array_of_tables_mut) {
         for (t, h) in tables.iter_mut().zip(&hashes) {
-            if let Some(h) = h {
-                let new = format!("{h:08X}");
-                if t.get("hash").and_then(Item::as_str) != Some(new.as_str()) {
-                    t["hash"] = toml_edit::value(new);
+            let Some((h, rh)) = h else { continue };
+            let has_rgba = t.contains_key("rgba_hash");
+            let mut set = |key: &str, value: u32| {
+                let new = format!("{value:08X}");
+                if t.get(key).and_then(Item::as_str) != Some(new.as_str()) {
+                    t[key] = toml_edit::value(new);
                     blessed = true;
                 }
+            };
+            set("hash", *h);
+            if has_rgba {
+                set("rgba_hash", *rh);
             }
         }
         if blessed {

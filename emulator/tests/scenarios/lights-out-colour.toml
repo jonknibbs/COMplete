@@ -1,0 +1,26 @@
+description = "Lights Out colour patch: copyright, board animation, title and setup board stay coloured."
+cart = "Lights Out (1997) (71-735).tgc"
+patches = ["lights-out/colour"]
+bios_color = true
+tap = ["1200:30:40:60", "2200:100:106:10"]
+
+[[check]]
+frame = 1600  # copyright
+rgba_hash = "8E91E59C"
+hash = "CE98AC79"
+
+[[check]]
+frame = 1800  # board animation with lit cells
+rgba_hash = "3E108E13"
+hash = "2DB1924B"
+
+[[check]]
+frame = 2100  # title
+rgba_hash = "FE6A2F84"
+hash = "0C9FDB37"
+
+[[check]]
+frame = 3000  # setup board, gold control panel
+rgba_hash = "F6014493"
+not_blank = true
+hash = "12F47492"

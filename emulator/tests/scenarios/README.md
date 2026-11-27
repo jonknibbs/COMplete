@@ -26,10 +26,13 @@ cheats = []
 overclock = "1"
 dma_timing = false
 mame_irq = false
+bios_color = false                     # present with BIOS colour (affects rgba_hash)
 
 [[check]]
 frame = 2700          # frames from start (or from the loaded state), >= 1
 hash = "61168A80"     # CRC32 of the pen framebuffer; written by --bless
+rgba_hash = "0"       # CRC32 of the presented RGBA frame, colour patches
+                      # included; --bless only updates it where present
 ram = ["E1=05"]       # CPU address = byte, hex
 not_blank = true      # screen is not a single pen
 moving = 10           # screen changed within the last 10 frames
