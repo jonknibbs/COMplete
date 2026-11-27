@@ -6,8 +6,10 @@
 //! records their identity, and loading requires the same images in the same
 //! slots. Debugger settings (breakpoints, write watches), the CPU overclock,
 //! DMA timing, and BIOS auto-power-off setting are not part of a state and
-//! are kept by [`System::load_state`]. Experimental Sonic Jam physics
-//! accumulators and its pacing phase are included when present.
+//! are kept by [`System::load_state`]. Active enhancements with state (such
+//! as Sonic Jam's physics) add tagged sections after the machine fields:
+//! `u8` count, then per section a `u8`-length tag, a `u32` length and the
+//! bytes. Unknown tags are ignored on load.
 //!
 //! File layout (little-endian):
 //!
@@ -27,6 +29,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::cpu::{Cpu, REGISTER_RAM_SIZE};
 use crate::crc32::crc32;
+use crate::enhance::{LEGACY_TAG, StateSection};
 use crate::memory::{
     Bank, BankSource, EXT_RAM_SIZE, GRID_COLUMNS, GRID_ROWS, InputState, RAM_SIZE, TIMER_LIMIT,
     Timer, VRAM_SIZE,
@@ -35,7 +38,7 @@ use crate::presentation::FrameOwner;
 use crate::system::{CPU_HZ, LaunchState, PENS, REFRESH_UHZ, SCREEN_HEIGHT, SCREEN_WIDTH, System};
 
 pub const MAGIC: [u8; 8] = *b"GCSTATE\x1A";
-pub const VERSION: u32 = 11;
+pub const VERSION: u32 = 12;
 /// Oldest format version [`System::load_state`] still accepts. Version 2 lacks
 /// the outstanding DMA transfer time and loads with none. In version 3 that
 /// time delayed the DMA completion interrupt; such a state loads with the
@@ -48,9 +51,12 @@ pub const VERSION: u32 = 11;
 /// game-written launches take the arc back; version 9 adds substep velocity
 /// remainders. Older states load those remainders as zero. Version 10 records
 /// machine-time substeps, animation pacing, and movement fractions. Version 11
-/// also preserves the current loop's native-rate logic tick.
+/// also preserves the current loop's native-rate logic tick. Version 12 moves
+/// enhancement state into tagged sections (see [`StateSection`]); the Sonic
+/// fields of versions 7-11 are handed to enhancements as a
+/// [`LEGACY_TAG`] section.
 pub const MIN_VERSION: u32 = 2;
-/// Upper bound on accepted state files; a version 11 state is about 58 KiB.
+/// Upper bound on accepted state files; a version 12 state is about 58 KiB.
 pub const MAX_STATE_SIZE: u64 = 256 * 1024;
 /// Conventional file extension for state files.
 pub const EXTENSION: &str = "gcs";
@@ -193,9 +199,7 @@ struct Snapshot {
     framebuffer: Box<[u8; FRAMEBUFFER_LEN]>,
     launch: LaunchState,
     frame_owner: FrameOwner,
-    sonic_physics: crate::sonic_physics::State,
-    sonic_timing: crate::sonic_physics::Timing,
-    last_paced_frame: Option<u64>,
+    sections: Vec<StateSection>,
 }
 
 struct Writer(Vec<u8>);
@@ -211,9 +215,6 @@ impl Writer {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
     fn u32(&mut self, v: u32) {
-        self.0.extend_from_slice(&v.to_le_bytes());
-    }
-    fn i32(&mut self, v: i32) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
     fn u64(&mut self, v: u64) {
@@ -258,9 +259,6 @@ impl<'a> Reader<'a> {
     }
     fn u32(&mut self) -> Result<u32, StateError> {
         Ok(u32::from_le_bytes(self.array()?))
-    }
-    fn i32(&mut self) -> Result<i32, StateError> {
-        Ok(i32::from_le_bytes(self.array()?))
     }
     fn u64(&mut self) -> Result<u64, StateError> {
         Ok(u64::from_le_bytes(self.array()?))
@@ -369,29 +367,18 @@ impl System {
         w.bytes(&self.framebuffer[..]);
         w.u8(launch_code(self.launch));
         w.u8(owner_code(self.frame_owner));
-        let physics = self.sonic_physics;
-        w.bool(physics.horizontal_initialized);
-        w.i32(physics.horizontal_velocity);
-        w.i32(physics.horizontal_velocity_remainder);
-        w.i32(physics.horizontal_position_fraction);
-        w.u8(physics.horizontal_last_emitted);
-        w.bool(physics.vertical_initialized);
-        w.i32(physics.vertical_velocity);
-        w.i32(physics.vertical_velocity_remainder);
-        w.i32(physics.vertical_position_fraction);
-        w.u8(physics.vertical_last_emitted);
-        w.bool(self.last_paced_frame.is_some());
-        w.u64(self.last_paced_frame.unwrap_or(0));
-        let timing = self.sonic_timing;
-        w.bool(timing.last_update_cycles.is_some());
-        w.u64(timing.last_update_cycles.unwrap_or(0));
-        w.i32(timing.timestep);
-        w.u64(timing.timestep_remainder);
-        w.bool(timing.last_animation_frame.is_some());
-        w.u64(timing.last_animation_frame.unwrap_or(0));
-        w.i32(timing.horizontal_fraction);
-        w.i32(timing.vertical_fraction);
-        w.bool(timing.native_tick);
+        let sections: Vec<_> = self
+            .enhancements()
+            .iter()
+            .filter_map(|e| e.save_state())
+            .collect();
+        w.u8(sections.len() as u8);
+        for (tag, data) in sections {
+            w.u8(tag.len() as u8);
+            w.bytes(tag.as_bytes());
+            w.u32(data.len() as u32);
+            w.bytes(&data);
+        }
 
         let mut out = w.0;
         let payload_len = (out.len() - HEADER_LEN) as u32;
@@ -410,6 +397,11 @@ impl System {
     pub fn load_state(&mut self, data: &[u8]) -> Result<(), StateError> {
         let snap = parse(data)?;
         check_machine(&snap.machine, &self.machine_id())?;
+        for enhancement in self.enhancements() {
+            enhancement
+                .check_state(&snap.sections, snap.frame, snap.cycles)
+                .map_err(invalid)?;
+        }
         self.cpu = snap.cpu;
         self.cpu.irq_latch = self.bus.irq_latch;
         let bus = &mut self.bus;
@@ -445,10 +437,7 @@ impl System {
         self.overclock_remainder = 0;
         self.framebuffer = snap.framebuffer;
         self.display_hold = None;
-        self.sonic_physics = snap.sonic_physics;
-        self.sonic_timing = snap.sonic_timing;
-        self.cancel_sonic_draw_only();
-        self.last_paced_frame = snap.last_paced_frame;
+        self.load_enhancement_states(&snap.sections, snap.frame, snap.cycles);
         self.launch = snap.launch;
         self.frame_owner = snap.frame_owner;
         // The launch carry-over is not resumed.
@@ -762,99 +751,37 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
     } else {
         (LaunchState::Unknown, FrameOwner::Unknown)
     };
-    let (sonic_physics, last_paced_frame) = if version >= 7 {
-        let mut physics = crate::sonic_physics::State {
-            horizontal_initialized: r.bool("Sonic horizontal physics")?,
-            horizontal_velocity: r.i32()?,
-            horizontal_velocity_remainder: if version >= 9 { r.i32()? } else { 0 },
-            horizontal_position_fraction: r.i32()?,
-            horizontal_last_emitted: r.u8()?,
-            vertical_initialized: r.bool("Sonic vertical physics")?,
-            vertical_velocity: r.i32()?,
-            vertical_velocity_remainder: if version >= 9 { r.i32()? } else { 0 },
-            vertical_position_fraction: r.i32()?,
-            vertical_last_emitted: if version >= 8 { r.u8()? } else { 0 },
-        };
-        // Version 7 had no fall-speed cap or arc ownership, so its vertical
-        // state may be unbounded; drop it and let the game own the arc.
-        if version < 8 {
-            crate::sonic_physics::release_vertical(&mut physics);
-        }
-        if !(0..256).contains(&physics.horizontal_position_fraction)
-            || !(0..256).contains(&physics.vertical_position_fraction)
-            || !(0..256).contains(&physics.horizontal_velocity_remainder)
-            || !(0..256).contains(&physics.vertical_velocity_remainder)
-            || physics.horizontal_velocity.unsigned_abs() > 31 * 256
-            || !(-crate::sonic_physics::MAX_RISE_SPEED..=crate::sonic_physics::MAX_FALL_SPEED)
-                .contains(&physics.vertical_velocity)
-            || physics.horizontal_last_emitted & !0x9F != 0
-            || physics.vertical_last_emitted > 0x64
-            || !physics.horizontal_initialized
-                && (physics.horizontal_velocity != 0
-                    || physics.horizontal_velocity_remainder != 0
-                    || physics.horizontal_position_fraction != 0
-                    || physics.horizontal_last_emitted != 0)
-            || !physics.vertical_initialized
-                && (physics.vertical_velocity != 0
-                    || physics.vertical_velocity_remainder != 0
-                    || physics.vertical_position_fraction != 0
-                    || physics.vertical_last_emitted != 0)
-        {
-            return Err(invalid("Sonic physics accumulator state is invalid"));
-        }
-        let has_paced_frame = r.bool("Sonic pacing phase")?;
-        let paced_frame = r.u64()?;
-        let last_paced_frame = if has_paced_frame {
-            if paced_frame > frame {
-                return Err(invalid("Sonic pacing phase is ahead of the current frame"));
+    // Versions 7-11 stored Sonic Jam state after the machine fields; it is
+    // handed on, uninterpreted, to whichever enhancement wrote it.
+    let mut sections = Vec::new();
+    if (7..12).contains(&version) {
+        sections.push(StateSection {
+            tag: LEGACY_TAG.to_owned(),
+            state_version: version,
+            data: r.bytes(r.data.len() - r.pos)?.to_vec(),
+        });
+    } else if version >= 12 {
+        for _ in 0..r.u8()? {
+            let tag_len = r.u8()?;
+            let tag = std::str::from_utf8(r.bytes(usize::from(tag_len))?)
+                .map_err(|_| invalid("enhancement section tag is not UTF-8"))?
+                .to_owned();
+            if tag.is_empty()
+                || tag == LEGACY_TAG
+                || sections.iter().any(|s: &StateSection| s.tag == tag)
+            {
+                return Err(invalid(format!(
+                    "enhancement section tag {tag:?} is invalid"
+                )));
             }
-            Some(paced_frame)
-        } else {
-            if paced_frame != 0 {
-                return Err(invalid("empty Sonic pacing phase has a nonzero frame"));
-            }
-            None
-        };
-        (physics, last_paced_frame)
-    } else {
-        (crate::sonic_physics::State::default(), None)
-    };
-    let sonic_timing = if version >= 10 {
-        let has_update = r.bool("Sonic substep clock")?;
-        let last_update = r.u64()?;
-        let timestep = r.i32()?;
-        let timestep_remainder = r.u64()?;
-        let has_animation = r.bool("Sonic animation clock")?;
-        let last_animation = r.u64()?;
-        let horizontal_fraction = r.i32()?;
-        let vertical_fraction = r.i32()?;
-        if last_update > cycles
-            || !has_update && last_update != 0
-            || last_animation > frame
-            || !has_animation && last_animation != 0
-            || !(0..=crate::sonic_physics::MAX_TIMESTEP).contains(&timestep)
-            || timestep_remainder >= crate::sonic_physics::TIMESTEP_DENOMINATOR
-            || !(0..256).contains(&horizontal_fraction)
-            || !(0..256).contains(&vertical_fraction)
-        {
-            return Err(invalid("Sonic substep timing state is invalid"));
+            let len = r.u32()? as usize;
+            sections.push(StateSection {
+                tag,
+                state_version: version,
+                data: r.bytes(len)?.to_vec(),
+            });
         }
-        crate::sonic_physics::Timing {
-            last_update_cycles: has_update.then_some(last_update),
-            timestep,
-            timestep_remainder,
-            last_animation_frame: has_animation.then_some(last_animation),
-            horizontal_fraction,
-            vertical_fraction,
-            native_tick: if version >= 11 {
-                r.bool("Sonic native logic tick")?
-            } else {
-                true
-            },
-        }
-    } else {
-        crate::sonic_physics::Timing::default()
-    };
+    }
     if r.pos != r.data.len() {
         return Err(invalid(format!(
             "{} unexpected bytes after the framebuffer",
@@ -883,9 +810,7 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         framebuffer,
         launch,
         frame_owner,
-        sonic_physics,
-        sonic_timing,
-        last_paced_frame,
+        sections,
     })
 }
 

@@ -565,10 +565,10 @@ fn bios_colour_stops_at_cartridge_launch() {
     );
     assert_eq!(restored.save_state(), game_state);
 
-    // A version 5 state has no launch tracking or Sonic physics tail:
+    // A version 5 state has no launch tracking or enhancement sections:
     // its frames stay uncoloured unless they show the exact menu or logo.
-    // Tail since v6: launch/owner (2), physics (37), substep timing (39).
-    let payload_end = game_state.len() - 4 - 78;
+    // Tail since v6: launch/owner (2), then (v12, no sections) a zero count.
+    let payload_end = game_state.len() - 4 - 3;
     let mut legacy = game_state[..payload_end].to_vec();
     legacy[8..12].copy_from_slice(&5u32.to_le_bytes());
     let payload_len = (payload_end - 16) as u32;

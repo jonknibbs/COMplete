@@ -1,4 +1,4 @@
-use crate::memory::RAM_SIZE;
+use gc_core::memory::RAM_SIZE;
 
 const E1: usize = 0xE1;
 const E3: usize = 0xE3;
@@ -45,7 +45,8 @@ pub(crate) struct State {
 }
 
 pub(crate) const NATIVE_STEP_FRAMES: u64 = 5;
-pub(crate) const TIMESTEP_DENOMINATOR: u64 = crate::system::CPU_HZ * 1_000_000 * NATIVE_STEP_FRAMES;
+pub(crate) const TIMESTEP_DENOMINATOR: u64 =
+    gc_core::system::CPU_HZ * 1_000_000 * NATIVE_STEP_FRAMES;
 pub(crate) const MAX_TIMESTEP: i32 = 2 * SCALE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +78,7 @@ impl Timing {
     pub fn begin_step(&mut self, cycles: u64) {
         if let Some(last) = self.last_update_cycles {
             let total = u128::from(cycles.saturating_sub(last))
-                * u128::from(crate::system::REFRESH_UHZ)
+                * u128::from(gc_core::system::REFRESH_UHZ)
                 * SCALE as u128
                 + u128::from(self.timestep_remainder);
             self.timestep =
@@ -451,7 +452,7 @@ mod tests {
             timing.begin_step(cycles);
             total_steps += timing.timestep;
         }
-        let expected = 550_000u128 * u128::from(crate::system::REFRESH_UHZ) * SCALE as u128
+        let expected = 550_000u128 * u128::from(gc_core::system::REFRESH_UHZ) * SCALE as u128
             / u128::from(TIMESTEP_DENOMINATOR);
         assert_eq!(total_steps as u128, expected);
         timing.begin_step(u64::MAX);

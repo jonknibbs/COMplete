@@ -11,9 +11,9 @@
 //!   routine, the emulator keeps showing the last completed frame instead of
 //!   a half-drawn one. Emulated machine state is unaffected.
 //! - An `enhancement` names a [`crate::enhance::Enhancement`] (built outside
-//!   the core) that the cartridge turns on, e.g. a colour treatment.
-//! - [`RuntimeEffect`]s alter host-side emulation behavior without editing the
-//!   ROM, so they work only in this emulator.
+//!   the core) that the cartridge turns on: a colour treatment, or (with
+//!   `runtime` set) a change to how the game runs, such as Sonic Jam's
+//!   physics. These work only in this emulator.
 //!
 //! The ROM file on disk is never modified, and ROM bytes are never distributed
 //! here: only offsets, expected bytes and replacements.
@@ -40,12 +40,6 @@ pub struct DisplayHold {
     pub entry: u16,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RuntimeEffect {
-    SonicJamPhysics { vblanks_per_loop: u8 },
-    SonicJamHighRefresh,
-}
-
 /// A held frame is shown for at most this many vblanks, so that a routine
 /// that never returns cannot freeze the display.
 pub const MAX_HELD_FRAMES: u64 = 4;
@@ -66,7 +60,8 @@ pub struct Patch {
     pub display_holds: &'static [DisplayHold],
     /// Id of the [`crate::enhance::Enhancement`] this patch turns on.
     pub enhancement: Option<&'static str>,
-    pub runtime_effect: Option<RuntimeEffect>,
+    /// Its enhancement changes how the game runs, not only what is shown.
+    pub runtime: bool,
 }
 
 impl Patch {
@@ -101,7 +96,7 @@ pub static PATCHES: &[Patch] = &[
             entry: 0x55D0,
         }],
         enhancement: None,
-        runtime_effect: None,
+        runtime: false,
     },
     Patch {
         id: "lights-out/colour",
@@ -117,7 +112,7 @@ pub static PATCHES: &[Patch] = &[
         rom_edits: &[],
         display_holds: &[],
         enhancement: Some("lights-out/colour"),
-        runtime_effect: None,
+        runtime: false,
     },
     Patch {
         id: "lights-out/fast-title",
@@ -137,7 +132,7 @@ pub static PATCHES: &[Patch] = &[
         }],
         display_holds: &[],
         enhancement: None,
-        runtime_effect: None,
+        runtime: false,
     },
     Patch {
         id: "batman-and-robin/vblank-gate",
@@ -166,7 +161,7 @@ pub static PATCHES: &[Patch] = &[
         }],
         display_holds: &[],
         enhancement: None,
-        runtime_effect: None,
+        runtime: false,
     },
     Patch {
         id: "sonic-jam/physics",
@@ -185,10 +180,8 @@ pub static PATCHES: &[Patch] = &[
         experimental: true,
         rom_edits: &[],
         display_holds: &[],
-        enhancement: None,
-        runtime_effect: Some(RuntimeEffect::SonicJamPhysics {
-            vblanks_per_loop: 5,
-        }),
+        enhancement: Some("sonic-jam/physics"),
+        runtime: true,
     },
     Patch {
         id: "sonic-jam/high-refresh-movement",
@@ -210,8 +203,8 @@ pub static PATCHES: &[Patch] = &[
         experimental: true,
         rom_edits: &[],
         display_holds: &[],
-        enhancement: None,
-        runtime_effect: Some(RuntimeEffect::SonicJamHighRefresh),
+        enhancement: Some("sonic-jam/high-refresh"),
+        runtime: true,
     },
 ];
 
@@ -400,7 +393,6 @@ mod tests {
                 !patch.rom_edits.is_empty()
                     || !patch.display_holds.is_empty()
                     || patch.enhancement.is_some()
-                    || patch.runtime_effect.is_some()
             );
             for edit in patch.rom_edits {
                 assert_eq!(edit.original.len(), edit.patched.len(), "{}", patch.id);
@@ -430,7 +422,7 @@ mod tests {
             rom_edits: edits,
             display_holds: &[],
             enhancement: None,
-            runtime_effect: None,
+            runtime: false,
         })
     }
 

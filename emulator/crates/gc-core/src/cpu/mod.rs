@@ -275,7 +275,7 @@ impl Cpu {
         self.reg_ram[(self.ps0 & 0xF8) as usize + n as usize]
     }
 
-    pub(crate) fn set_r(&mut self, n: u8, value: u8) {
+    pub fn set_r(&mut self, n: u8, value: u8) {
         self.reg_ram[(self.ps0 & 0xF8) as usize + n as usize] = value;
     }
 

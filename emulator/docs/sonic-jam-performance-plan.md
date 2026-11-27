@@ -219,10 +219,12 @@ preference. Desktop speed controls show the override and are disabled until
 the patch is removed. Vblank, timers, sound, and movement timing remain
 machine-time based.
 
-Save-state version 11 stores the substep clock, timing remainder, animation
-phase, movement fractions, and latched native tick. Version 10 loads its timing
-with the tick enabled until the next loop; version 9 and earlier default the
-timing state while preserving the older physics data.
+The `sonic-jam` save-state section stores the substep clock, timing
+remainder, animation phase, movement fractions, and latched native tick (the
+layout version 11 states stored after the machine fields; see
+[`sonic_jam/state.rs`](../crates/gc-enhance/src/sonic_jam/state.rs)). Version 10
+loads its timing with the tick enabled until the next loop; version 9 and
+earlier default the timing state while preserving the older physics data.
 
 ### Timing and controls regressions
 

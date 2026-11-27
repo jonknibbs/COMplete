@@ -8,20 +8,31 @@
 pub mod bios_colour;
 pub mod detect;
 pub mod lights_out;
+pub mod sonic_jam;
 
-use gc_core::enhance::{Enhancement, Registry};
+use gc_core::enhance::{Enhancement, Registry, Request};
 
 /// Every enhancement id this crate can build.
-pub const IDS: &[&str] = &[bios_colour::ID, lights_out::ID];
+pub const IDS: &[&str] = &[
+    bios_colour::ID,
+    lights_out::ID,
+    sonic_jam::PHYSICS_ID,
+    sonic_jam::HIGH_REFRESH_ID,
+];
 
 /// Ids built for every system.
 pub const ALWAYS_ON: &[&str] = &[bios_colour::ID];
 
-/// Builds the enhancement for `id`, or `None` if it is unknown.
-pub fn create(id: &str) -> Option<Box<dyn Enhancement>> {
-    match id {
+/// Builds the requested enhancement, or `None` if its id is unknown or
+/// superseded (Sonic Jam physics, when high refresh is also requested).
+pub fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
+    let slot = request.slot.unwrap_or(0);
+    match request.id {
         bios_colour::ID => Some(Box::new(bios_colour::BiosColour)),
         lights_out::ID => Some(Box::new(lights_out::LightsOutColour)),
+        sonic_jam::PHYSICS_ID if request.requested.contains(&sonic_jam::HIGH_REFRESH_ID) => None,
+        sonic_jam::PHYSICS_ID => Some(Box::new(sonic_jam::SonicJam::new(false, slot))),
+        sonic_jam::HIGH_REFRESH_ID => Some(Box::new(sonic_jam::SonicJam::new(true, slot))),
         _ => None,
     }
 }
@@ -40,10 +51,26 @@ mod tests {
 
     #[test]
     fn every_id_builds_and_reports_itself() {
+        let build = |id| {
+            create(&Request {
+                id,
+                slot: Some(0),
+                requested: &[id],
+            })
+        };
         for &id in IDS {
-            assert_eq!(create(id).map(|e| e.id()), Some(id));
+            assert_eq!(build(id).map(|e| e.id()), Some(id));
         }
-        assert!(create("no-such/enhancement").is_none());
+        assert!(build("no-such/enhancement").is_none());
+        let both = [sonic_jam::PHYSICS_ID, sonic_jam::HIGH_REFRESH_ID];
+        for id in both {
+            let built = create(&Request {
+                id,
+                slot: Some(0),
+                requested: &both,
+            });
+            assert_eq!(built.is_some(), id == sonic_jam::HIGH_REFRESH_ID);
+        }
     }
 
     #[test]

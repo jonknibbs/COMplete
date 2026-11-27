@@ -177,7 +177,7 @@ pub fn state(roms: &Option<PathBuf>, file: &Path) -> AnyResult<()> {
 pub fn patch_tags(p: &patches::Patch) -> String {
     let mut tags = vec![if p.changes_rom() {
         "rom edit"
-    } else if p.runtime_effect.is_some() {
+    } else if p.runtime {
         "emulator runtime"
     } else {
         "display only"

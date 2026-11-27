@@ -20,7 +20,6 @@ pub mod presentation;
 pub mod provenance;
 pub mod regs;
 pub mod savestate;
-mod sonic_physics;
 pub mod system;
 
 pub use bios::Bios;

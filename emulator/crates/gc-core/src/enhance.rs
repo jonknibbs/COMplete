@@ -8,13 +8,26 @@
 //! game code itself lives outside the core (the `gc-enhance` crate), which
 //! installs its registry with [`set_registry`].
 //!
+//! Hooks, in the order they run:
+//!
+//! - CPU steps ([`Enhancement::before_step`], [`Enhancement::execute`],
+//!   [`Enhancement::after_step`], [`Enhancement::before_dma`]) only for
+//!   enhancements whose [`Enhancement::uses_cpu_hooks`] is true; with none
+//!   active a step checks one flag.
+//! - Presentation ([`Enhancement::present`], [`Enhancement::finish`]).
+//! - Machine lifecycle ([`Enhancement::reset`]) and save states: each
+//!   enhancement with state writes one tagged [`StateSection`], so adding one
+//!   never changes the core state format.
+//!
 //! Accuracy stays the default: enhancements are display-only or opt-in, and
 //! without a registry the list is empty.
 
 use std::sync::OnceLock;
 
 use crate::bios::BiosInfo;
+use crate::cpu::{Cpu, StepInfo};
 use crate::crc32::crc32;
+use crate::memory::GameComBus;
 use crate::presentation::FrameOwner;
 use crate::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
@@ -37,10 +50,94 @@ pub struct PresentCtx<'a> {
     pub frames_since_launch: u32,
 }
 
+/// The machine as the CPU-step hooks see it.
+pub struct StepCtx<'a> {
+    pub cpu: &'a mut Cpu,
+    pub bus: &'a mut GameComBus,
+    /// Machine-clock cycles and vblanks so far (before this step's cycles).
+    pub cycles: u64,
+    pub frame: u64,
+}
+
+/// What [`Enhancement::before_step`] asks the CPU to do for this step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StepAction {
+    /// Execute the instruction normally.
+    Run,
+    /// Execute nothing: wait as if halted until an interrupt is taken.
+    Wait,
+    /// Take this opcode's timing and call [`Enhancement::execute`] instead of
+    /// executing the instruction at PC (which the hook usually moves).
+    Replace(u8),
+}
+
+/// A tagged block of enhancement state inside a save state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateSection {
+    pub tag: String,
+    /// Format version of the save state the section came from.
+    pub state_version: u32,
+    pub data: Vec<u8>,
+}
+
+/// Tag of the bytes that versions 7-11 stored after the machine fields,
+/// before sections existed; the enhancement that wrote them parses them.
+pub const LEGACY_TAG: &str = "legacy";
+
 /// An optional behaviour attached to a cartridge through one of its patches.
 pub trait Enhancement: Send {
     /// The id a patch names to request this enhancement.
     fn id(&self) -> &'static str;
+
+    /// Whether the CPU-step hooks are used. Read when the enhancement is built.
+    fn uses_cpu_hooks(&self) -> bool {
+        false
+    }
+
+    /// Before each CPU step. Every CPU-hook enhancement runs; the first that
+    /// returns something other than [`StepAction::Run`] decides the step.
+    fn before_step(&mut self, _ctx: &mut StepCtx) -> StepAction {
+        StepAction::Run
+    }
+
+    /// Runs in place of the instruction after a [`StepAction::Replace`].
+    fn execute(&mut self, _cpu: &mut Cpu, _bus: &mut GameComBus, _cycles: u64, _frame: u64) {}
+
+    /// After each CPU step, before timers and vblank advance.
+    fn after_step(&mut self, _ctx: &mut StepCtx, _info: &StepInfo) {}
+
+    /// While the CPU is halted, just before a pending DMA transfer (DMC bit
+    /// 7 set) runs.
+    fn before_dma(&mut self, _ctx: &mut StepCtx) {}
+
+    /// CPU speed (percent of stock) this enhancement requires, overriding the
+    /// host setting while it is active.
+    fn overclock(&self) -> Option<u32> {
+        None
+    }
+
+    /// Power-on or reset: drop state that belonged to the old run.
+    fn reset(&mut self) {}
+
+    /// This enhancement's save-state section, if it has state to keep.
+    fn save_state(&self) -> Option<(&'static str, Vec<u8>)> {
+        None
+    }
+
+    /// Validates the sections of a state about to be loaded (`frame` and
+    /// `cycles` are the state's). An error leaves the machine untouched.
+    fn check_state(
+        &self,
+        _sections: &[StateSection],
+        _frame: u64,
+        _cycles: u64,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Restores from a state that [`Self::check_state`] accepted; without a
+    /// section of its own the enhancement starts fresh.
+    fn load_state(&mut self, _sections: &[StateSection], _frame: u64, _cycles: u64) {}
 
     /// Recolours a frame that no BIOS colour scene claimed. `rgba` holds the
     /// frame in the LCD palette (RGBA8). Returns `true` when the enhancement
@@ -55,10 +152,20 @@ pub trait Enhancement: Send {
     fn finish(&self, _ctx: &PresentCtx, _rgba: &mut [u8]) {}
 }
 
+/// One enhancement a system wants built.
+pub struct Request<'a> {
+    pub id: &'static str,
+    /// Cartridge slot whose patch asked for it; `None` for always-on ids.
+    pub slot: Option<usize>,
+    /// Every id requested for this system, so an id can defer to another.
+    pub requested: &'a [&'static str],
+}
+
 /// The enhancements a frontend makes available.
 pub struct Registry {
-    /// Builds the enhancement for an id, or `None` for an unknown id.
-    pub create: fn(&str) -> Option<Box<dyn Enhancement>>,
+    /// Builds the requested enhancement, or `None` for an unknown or
+    /// superseded id.
+    pub create: fn(&Request) -> Option<Box<dyn Enhancement>>,
     /// Ids built for every system, ahead of any a patch requests.
     pub always_on: &'static [&'static str],
 }
@@ -71,8 +178,10 @@ pub fn set_registry(registry: Registry) {
     let _ = REGISTRY.set(registry);
 }
 
-pub(crate) fn create(id: &str) -> Option<Box<dyn Enhancement>> {
-    REGISTRY.get().and_then(|registry| (registry.create)(id))
+pub(crate) fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
+    REGISTRY
+        .get()
+        .and_then(|registry| (registry.create)(request))
 }
 
 pub(crate) fn always_on() -> &'static [&'static str] {

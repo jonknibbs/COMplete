@@ -171,13 +171,14 @@ pub struct GameComBus {
     /// only when the interrupt would be taken (MAME). Set by [`crate::System`].
     pub(crate) irq_latch: bool,
     /// Prior values of general RAM (on-chip `0x80`-`0x3FF` and extended RAM)
-    /// written while set, so [`crate::System`] can undo a routine's state
-    /// changes while keeping what it drew. Writes are skipped while
-    /// `undo_paused` (interrupt handlers).
+    /// written while set (see [`Self::begin_undo`]), so an enhancement can
+    /// undo a routine's state changes while keeping what it drew. Writes are
+    /// skipped while `undo_paused` (interrupt handlers).
     pub(crate) undo_log: Option<Vec<(u16, u8)>>,
     pub(crate) undo_paused: bool,
     /// One-shot destination offset `(x, y)` in pixels for the next VRAM
-    /// blit, clipped to the page; set by [`crate::System`] for presentation.
+    /// blit, clipped to the page; set by an enhancement for presentation
+    /// (see [`Self::shift_next_blit`]).
     pub(crate) dma_shift: Option<(i32, i32)>,
 }
 
@@ -817,8 +818,25 @@ impl GameComBus {
         }
     }
 
-    /// Restores every recorded byte (newest first, so the oldest value wins).
-    pub(crate) fn undo_writes(&mut self) {
+    /// Starts recording general-RAM writes so they can be undone.
+    pub fn begin_undo(&mut self) {
+        self.undo_log = Some(Vec::new());
+    }
+
+    /// Stops recording and keeps every write made since [`Self::begin_undo`].
+    pub fn discard_undo(&mut self) {
+        self.undo_log = None;
+    }
+
+    /// Moves the next VRAM blit's destination by `(x, y)` pixels, clipped to
+    /// the page. Presentation only; `None` cancels a pending shift.
+    pub fn shift_next_blit(&mut self, shift: Option<(i32, i32)>) {
+        self.dma_shift = shift;
+    }
+
+    /// Restores every recorded byte (newest first, so the oldest value wins)
+    /// and stops recording.
+    pub fn undo_writes(&mut self) {
         let Some(log) = self.undo_log.take() else {
             return;
         };

@@ -2854,7 +2854,7 @@ impl DesktopApp {
                             }
                             let effect = if patch.changes_rom() {
                                 "Edits ROM bytes in memory (the file is untouched); toggling power-cycles the machine and save states are kept separate."
-                            } else if patch.runtime_effect.is_some() {
+                            } else if patch.runtime {
                                 "Changes emulator behavior only; the ROM is untouched and the patch will not work in other emulators."
                             } else {
                                 "Display only; takes effect immediately."
@@ -3698,6 +3698,7 @@ mod tests {
     }
 
     fn test_app(path: PathBuf) -> DesktopApp {
+        gc_enhance::install();
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
         let mut app =
             DesktopApp::with_settings(Some(System::new(bios)), "Test machine".to_owned(), Ok(path));
