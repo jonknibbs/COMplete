@@ -35,7 +35,7 @@ Within `emulator/`:
 | [`tools/refvideo/`](../tools/refvideo/) | Video comparison utility and its manifest. |
 | [`README.md`](../README.md) | Build/run and feature documentation. |
 | [`PLAN.md`](../PLAN.md) | Implementation status and remaining work. |
-| [`HANDOFF.md`](../HANDOFF.md) | Development handoff snapshot. |
+| `HANDOFF.md` (since removed) | Development handoff snapshot. |
 | [`target/`](../target/) | Cargo build output; ignored and not source. |
 
 ## Runtime shape
@@ -154,7 +154,7 @@ The main concentration of complexity is the desktop application module, which
 contains the app shell and a large share of UI workflows. The CLI has a similar
 but smaller single-file concentration. A second maintenance concern is keeping
 the many compatibility/status documents synchronized: for example,
-[`HANDOFF.md`](../HANDOFF.md) describes save-state version 5 and 20 core unit
+`HANDOFF.md` (since removed) described save-state version 5 and 20 core unit
 tests, whereas the current
 [`savestate.rs`](../crates/gc-core/src/savestate.rs) declares version 6 and
 the current test run exercises substantially more tests. See

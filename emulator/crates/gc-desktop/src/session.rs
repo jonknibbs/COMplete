@@ -119,8 +119,10 @@ pub(crate) enum PromptChoice {
     Cancel,
 }
 
+/// Loads the BIOS from `$GC_ROM_DIR`, or else the repository's `Roms` folder
+/// (see [`gc_core::bios::default_rom_dir`]).
 pub(crate) fn load_bios_from_env() -> Result<(Bios, (PathBuf, PathBuf)), String> {
-    let Some(path) = std::env::var_os(gc_core::bios::ROM_DIR_ENV).map(PathBuf::from) else {
+    let Some(path) = gc_core::bios::default_rom_dir() else {
         return Err("Set GC_ROM_DIR or load BIOS files to start".to_owned());
     };
     Bios::find_paths_in_dir(&path)
@@ -200,12 +202,18 @@ pub(crate) fn game_state_key(system: &System) -> String {
 }
 
 impl DesktopApp {
-    /// Loads the BIOS from `GC_ROM_DIR`, falling back to the remembered paths.
+    /// Loads the BIOS from `GC_ROM_DIR` (or the repository's `Roms` folder),
+    /// falling back to the remembered paths.
     pub(crate) fn load_startup_bios(&mut self) {
-        let env_error = match std::env::var_os(gc_core::bios::ROM_DIR_ENV) {
-            Some(_) => match load_bios_from_env() {
+        let env_error = match gc_core::bios::default_rom_dir() {
+            Some(dir) => match load_bios_from_env() {
                 Ok((bios, paths)) => {
-                    self.install_bios(bios, Some(paths), "BIOS loaded from GC_ROM_DIR");
+                    let from = if std::env::var_os(gc_core::bios::ROM_DIR_ENV).is_some() {
+                        "GC_ROM_DIR".to_owned()
+                    } else {
+                        dir.display().to_string()
+                    };
+                    self.install_bios(bios, Some(paths), &format!("BIOS loaded from {from}"));
                     return;
                 }
                 Err(error) => Some(error),

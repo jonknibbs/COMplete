@@ -49,9 +49,9 @@ differences.
   [`rom_boot.rs`](../crates/gc-core/tests/rom_boot.rs). Frame numbers and
   animation phases are capture checkpoints, **not** reliable runtime scene
   identifiers.
-- [HANDOFF.md](../HANDOFF.md) identifies boot and menu checkpoints and notes
-  known differences from hardware. Its older menu CRC is superseded by the
-  current test and [mame-compat.md](mame-compat.md).
+- The boot and menu checkpoints and known differences from hardware are
+  covered by the current tests, the `bios-boot` and `bios-colour` scenarios,
+  and [mame-compat.md](mame-compat.md).
 - [hardware-reference-videos.md](hardware-reference-videos.md) describes the
   local hardware footage and extracted boot, logo and menu frames. These are
   useful for understanding shapes and timing, not as evidence of original

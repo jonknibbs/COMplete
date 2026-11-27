@@ -240,7 +240,7 @@ fn remembered_bios_paths_are_saved_and_reloaded() {
     let mut app =
         DesktopApp::with_settings(None, String::new(), Ok(directory.join("controls.txt")));
     assert_eq!(app.settings.bios, Some((internal, external)));
-    if std::env::var_os("GC_ROM_DIR").is_none() {
+    if gc_core::bios::default_rom_dir().is_none() {
         app.load_startup_bios();
         assert!(app.system.is_some(), "{}", app.status);
         assert!(
@@ -602,15 +602,7 @@ fn cartridge_tap_is_held_for_completed_frames_and_released() {
 
 #[test]
 fn cartridge_tap_enters_real_cartridge_code() {
-    let dir = std::env::var_os("GC_ROM_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .ancestors()
-                .nth(3)
-                .expect("gc-desktop must remain in the emulator/crates workspace")
-                .join("Roms")
-        });
+    let dir = gc_core::bios::default_rom_dir().unwrap_or_else(|| PathBuf::from("Roms"));
     if !dir.is_dir() {
         eprintln!(
             "skipping cartridge integration test; {} is absent",

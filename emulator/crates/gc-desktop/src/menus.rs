@@ -83,7 +83,9 @@ impl DesktopApp {
                         }
                         if ui
                             .button("GC_ROM_DIR")
-                            .on_hover_text("Load BIOS images from the GC_ROM_DIR directory")
+                            .on_hover_text(
+                                "Load BIOS images from the GC_ROM_DIR directory,                                  or the repository's Roms folder",
+                            )
                             .clicked()
                         {
                             ui.close_menu();

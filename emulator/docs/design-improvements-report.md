@@ -131,7 +131,7 @@ number of commands continues to grow.
 
 **Priority: Medium · Effort: Small**
 
-The [`HANDOFF.md`](../HANDOFF.md) snapshot is stale in concrete ways: it says
+The `HANDOFF.md` snapshot (since removed) was stale in concrete ways: it says
 save states are version 5 and reports 20 core unit tests, while the current
 save-state code in [`savestate.rs`](../crates/gc-core/src/savestate.rs)
 declares version 6 and the current workspace run includes substantially more
