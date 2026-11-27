@@ -336,15 +336,15 @@ fn run_one(
     let bios_color = flag(top, "bios_color")?;
 
     let (mut sys, start) = start_system(roms, &cart, &state)?;
-    let mut last_crc = crc32(&sys.framebuffer[..]);
+    let mut last_crc = crc32(&sys.framebuffer()[..]);
     let mut last_change = 0u64;
     let mut hashes: Vec<Option<(u32, u32)>> = vec![None; checks.len()];
     let mut failures = Vec::new();
-    while sys.frame - start < frames {
+    while sys.frame() - start < frames {
         apply_input(&mut sys, start, &press, &tap);
         let reason = sys.run_frame();
-        let f = sys.frame - start;
-        let fb = &sys.framebuffer[..];
+        let f = sys.frame() - start;
+        let fb = &sys.framebuffer()[..];
         let c = crc32(fb);
         if c != last_crc {
             last_crc = c;
@@ -372,7 +372,7 @@ fn run_one(
                 errs.push(format!("rgba_hash {rc:08X} != {h:08X}"));
             }
             for &(a, v) in &ck.ram {
-                let got = sys.cpu.peek_byte(&sys.bus, a);
+                let got = sys.peek(a);
                 if got != v {
                     errs.push(format!("[{a:04X}]={got:02X} want {v:02X}"));
                 }

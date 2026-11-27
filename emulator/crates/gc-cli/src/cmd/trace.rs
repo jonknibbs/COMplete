@@ -70,7 +70,7 @@ pub fn run(roms: &Option<PathBuf>, args: TraceArgs) -> AnyResult<()> {
         state,
     } = args;
     let (mut sys, start) = start_system(roms, &cart, &state)?;
-    sys.bus.write_watches = until_write;
+    sys.set_write_watches(until_write);
     let breakpoints: Vec<u16> = breakpoints.iter().map(|&b| b as u16).collect();
     let mut w: Box<dyn Write> = match out {
         Some(p) => Box::new(BufWriter::new(File::create(p)?)),
@@ -78,23 +78,26 @@ pub fn run(roms: &Option<PathBuf>, args: TraceArgs) -> AnyResult<()> {
     };
     let mut started = from_pc.is_none();
     for n in 0..steps {
-        let cycles_before = sys.cycles;
+        let cycles_before = sys.cycles();
         apply_input(&mut sys, start, &press, &tap);
-        if !started && Some(sys.cpu.pc as u32) == from_pc {
+        if !started && Some(sys.cpu().pc as u32) == from_pc {
             started = true;
         }
         let info = sys.step();
         if log_writes {
-            if let Some(hit) = sys.bus.watch_hit.take() {
+            if let Some(hit) = sys.take_watch_hit() {
                 writeln!(
                     w,
                     "{cycles_before:>10} frame {:>5} pc {:04X}  [{:04X}] <- {:02X}",
-                    sys.frame, sys.cpu.last_pc, hit.addr, hit.value
+                    sys.frame(),
+                    sys.cpu().last_pc,
+                    hit.addr,
+                    hit.value
                 )?;
             }
             continue;
         }
-        if started && n >= skip && sys.frame - start >= from_frame {
+        if started && n >= skip && sys.frame() - start >= from_frame {
             if let Some(v) = info.took_interrupt {
                 writeln!(w, "{cycles_before:>10}  ---- interrupt via vector {v:04X}")?;
             }
@@ -102,16 +105,18 @@ pub fn run(roms: &Option<PathBuf>, args: TraceArgs) -> AnyResult<()> {
                 write_trace_line(&mut w, &sys, cycles_before, info.halted)?;
             }
         }
-        if let Some(hit) = sys.bus.watch_hit.take() {
+        if let Some(hit) = sys.take_watch_hit() {
             writeln!(
                 w,
                 "write watch: [{:04X}] <- {:02X} at pc {:04X}",
-                hit.addr, hit.value, sys.cpu.last_pc
+                hit.addr,
+                hit.value,
+                sys.cpu().last_pc
             )?;
             break;
         }
-        if !sys.cpu.halted && breakpoints.contains(&sys.cpu.pc) {
-            writeln!(w, "breakpoint at {:04X}", sys.cpu.pc)?;
+        if !sys.cpu().halted && breakpoints.contains(&sys.cpu().pc) {
+            writeln!(w, "breakpoint at {:04X}", sys.cpu().pc)?;
             break;
         }
     }
@@ -122,11 +127,11 @@ pub fn run(roms: &Option<PathBuf>, args: TraceArgs) -> AnyResult<()> {
 }
 
 fn write_trace_line(w: &mut dyn Write, sys: &System, cycles: u64, halted: bool) -> io::Result<()> {
-    let cpu = &sys.cpu;
+    let cpu = &sys.cpu();
     if halted {
         return writeln!(w, "{cycles:>10}  {:04X}: (halted)", cpu.pc);
     }
-    let instr = decode(cpu.last_pc, |a| cpu.peek_byte(&sys.bus, a));
+    let instr = decode(cpu.last_pc, |a| cpu.peek_byte(sys.bus(), a));
     let regs: String = (0..16).map(|i| format!("{:02X}", cpu.r(i))).collect();
     writeln!(
         w,

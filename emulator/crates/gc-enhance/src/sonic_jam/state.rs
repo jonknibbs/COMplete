@@ -426,9 +426,9 @@ mod tests {
         assert_eq!(system.overclock(), 800);
         let state = system.save_state();
         let mut saved = sample();
-        saved.last_paced_frame = Some(system.frame);
-        saved.timing.last_update_cycles = Some(system.cycles - 10);
-        saved.timing.last_animation_frame = Some(system.frame);
+        saved.last_paced_frame = Some(system.frame());
+        saved.timing.last_update_cycles = Some(system.cycles() - 10);
+        saved.timing.last_animation_frame = Some(system.frame());
         let custom = with_section(&state, &bytes(&saved));
         system.load_state(&custom).unwrap();
         assert!(system.save_state() == custom, "the section must round-trip");

@@ -6,7 +6,7 @@ use crate::cheats::Cheat;
 use crate::cpu::{Cpu, Irq, StepInfo};
 use crate::enhance::{StepAction, StepCtx};
 use crate::graphics::GraphicsTrace;
-use crate::memory::{Bank, BankSource, GameComBus};
+use crate::memory::{Bank, BankSource, GameComBus, InputState};
 use crate::patches::MAX_HELD_FRAMES;
 use crate::presentation::FrameOwner;
 use crate::regs;
@@ -92,19 +92,19 @@ pub(crate) struct ActiveHold {
 }
 
 pub struct System {
-    pub cpu: Cpu,
-    pub bus: GameComBus,
+    pub(crate) cpu: Cpu,
+    pub(crate) bus: GameComBus,
     /// Machine-clock cycles (5.5296 MHz) since power-on. They drive vblank,
     /// timers, the clock timer and sound. Without overclocking they equal CPU
     /// cycles.
-    pub cycles: u64,
+    pub(crate) cycles: u64,
     /// Number of vblanks so far.
-    pub frame: u64,
+    pub(crate) frame: u64,
     /// Pen indices (0-4) of the last completed frame, row-major 200x160.
-    pub framebuffer: Box<[u8; SCREEN_WIDTH * SCREEN_HEIGHT]>,
-    pub breakpoints: Vec<u16>,
+    pub(crate) framebuffer: Box<[u8; SCREEN_WIDTH * SCREEN_HEIGHT]>,
+    pub(crate) breakpoints: Vec<u16>,
     /// Stop on opcodes whose semantics are unknown.
-    pub break_on_unknown: bool,
+    pub(crate) break_on_unknown: bool,
     /// Host-only cheats; not included in save states.
     cheats: Vec<Cheat>,
     /// Rebuilt by [`Self::insert_cart`] and [`Self::eject_cart`].
@@ -148,6 +148,132 @@ pub(crate) enum LaunchState {
     Unknown,
     Bios,
     Launched,
+}
+
+/// The public face of the machine: read access to its parts, and narrow
+/// mutation for what frontends legitimately change (input, memory edits,
+/// debugger settings). [`System::cpu_mut`] and [`System::bus_mut`] are the
+/// escape hatch for debuggers and tests that set up arbitrary state.
+impl System {
+    /// The CPU (registers, PC, flags).
+    pub fn cpu(&self) -> &Cpu {
+        &self.cpu
+    }
+
+    /// The bus: memory, peripherals, inserted carts and input.
+    pub fn bus(&self) -> &GameComBus {
+        &self.bus
+    }
+
+    /// Pen indices (0-4) of the last completed frame, row-major 200x160.
+    pub fn framebuffer(&self) -> &[u8; SCREEN_WIDTH * SCREEN_HEIGHT] {
+        &self.framebuffer
+    }
+
+    /// Machine-clock cycles (5.5296 MHz) since power-on.
+    pub fn cycles(&self) -> u64 {
+        self.cycles
+    }
+
+    /// Number of vblanks so far.
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+
+    /// The pad and stylus state the game will read.
+    pub fn input_mut(&mut self) -> &mut InputState {
+        &mut self.bus.input
+    }
+
+    /// Side-effect-free read of the CPU's view of `addr` (register file
+    /// included).
+    pub fn peek(&self, addr: u16) -> u8 {
+        self.cpu.peek_byte(&self.bus, addr)
+    }
+
+    /// Writes `value` at `addr` as the CPU would, keeping the CPU's copy of
+    /// the register file and its SYS/SP/PS0 latches in step with memory.
+    pub fn poke(&mut self, addr: u16, value: u8) {
+        self.cpu.write_byte(&mut self.bus, addr, value);
+    }
+
+    /// PCs at which [`Self::run_frame`] stops.
+    pub fn breakpoints(&self) -> &[u16] {
+        &self.breakpoints
+    }
+
+    pub fn set_breakpoints(&mut self, breakpoints: Vec<u16>) {
+        self.breakpoints = breakpoints;
+    }
+
+    pub fn breakpoints_mut(&mut self) -> &mut Vec<u16> {
+        &mut self.breakpoints
+    }
+
+    /// Whether [`Self::run_frame`] stops on opcodes whose semantics are unknown.
+    pub fn set_break_on_unknown(&mut self, enabled: bool) {
+        self.break_on_unknown = enabled;
+    }
+
+    /// Inclusive address ranges whose writes are reported (see
+    /// [`Self::take_watch_hit`]).
+    pub fn set_write_watches(&mut self, ranges: Vec<(u16, u16)>) {
+        self.bus.write_watches = ranges;
+    }
+
+    pub fn add_write_watch(&mut self, range: (u16, u16)) {
+        self.bus.write_watches.push(range);
+    }
+
+    /// The sound chip's host-side output: captured and speaker samples.
+    pub fn audio_mut(&mut self) -> &mut crate::audio::Audio {
+        &mut self.bus.audio
+    }
+
+    pub fn write_watches(&self) -> &[(u16, u16)] {
+        &self.bus.write_watches
+    }
+
+    /// The first watched write since the last call, if any.
+    pub fn take_watch_hit(&mut self) -> Option<crate::memory::WatchHit> {
+        self.bus.watch_hit.take()
+    }
+
+    /// Low-level mutable access to the CPU, for debuggers and tests. Changes
+    /// made here bypass the system's invariants.
+    pub fn cpu_mut(&mut self) -> &mut Cpu {
+        &mut self.cpu
+    }
+
+    /// Low-level mutable access to the bus, for debuggers and tests. Changes
+    /// made here bypass the system's invariants.
+    pub fn bus_mut(&mut self) -> &mut GameComBus {
+        &mut self.bus
+    }
+
+    /// Both halves at once, for CPU-view writes such as
+    /// `cpu.write_word(bus, ..)`. Bypasses the system's invariants.
+    pub fn parts_mut(&mut self) -> (&mut Cpu, &mut GameComBus) {
+        (&mut self.cpu, &mut self.bus)
+    }
+
+    /// Test support: moves the frame counter without running the machine.
+    #[doc(hidden)]
+    pub fn test_set_frame(&mut self, frame: u64) {
+        self.frame = frame;
+    }
+
+    /// Test support: moves the cycle counter without running the machine.
+    #[doc(hidden)]
+    pub fn test_set_cycles(&mut self, cycles: u64) {
+        self.cycles = cycles;
+    }
+
+    /// Test support: edits the presented frame directly.
+    #[doc(hidden)]
+    pub fn test_framebuffer_mut(&mut self) -> &mut [u8; SCREEN_WIDTH * SCREEN_HEIGHT] {
+        &mut self.framebuffer
+    }
 }
 
 impl System {

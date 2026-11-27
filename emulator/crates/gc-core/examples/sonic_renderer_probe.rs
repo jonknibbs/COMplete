@@ -52,7 +52,7 @@ fn mapped(system: &System, pc: u16, bank: u8) -> bool {
         return false;
     }
     let window = usize::from((pc - 0x2000) >> 13);
-    system.bus.banks[window]
+    system.bus().banks[window]
         == (Bank {
             source: BankSource::Cart(0),
             offset: u32::from(bank) << 13,
@@ -66,9 +66,9 @@ fn boot(bios: Bios, cart: Cart, options: Options) -> Result<System, Box<dyn Erro
         system.set_overclock(200);
     }
     system.insert_cart(0, cart);
-    while system.frame < 3100 {
-        let frame = system.frame;
-        system.bus.input.buttons = if [2150..2160, 2450..2460, 2650..2660]
+    while system.frame() < 3100 {
+        let frame = system.frame();
+        system.bus_mut().input.buttons = if [2150..2160, 2450..2460, 2650..2660]
             .iter()
             .any(|range| range.contains(&frame))
         {
@@ -77,27 +77,27 @@ fn boot(bios: Bios, cart: Cart, options: Options) -> Result<System, Box<dyn Erro
             0
         };
         if (1200..1260).contains(&frame) {
-            system.bus.input.set_stylus_pixel(30, 40);
+            system.bus_mut().input.set_stylus_pixel(30, 40);
         } else {
-            system.bus.input.stylus = None;
+            system.bus_mut().input.stylus = None;
         }
         if system.run_frame() != StopReason::Done {
-            return Err(format!("boot stopped at frame {}", system.frame).into());
+            return Err(format!("boot stopped at frame {}", system.frame()).into());
         }
     }
-    system.bus.input.buttons = button::RIGHT;
-    system.bus.input.stylus = None;
+    system.bus_mut().input.buttons = button::RIGHT;
+    system.bus_mut().input.stylus = None;
     Ok(system)
 }
 
 fn find_entry(system: &mut System, bank: u8, pc: u16) -> Result<(), Box<dyn Error>> {
     for _ in 0..STEP_LIMIT {
-        if system.cpu.pc == pc && mapped(system, pc, bank) && !system.cpu.halted {
+        if system.cpu().pc == pc && mapped(system, pc, bank) && !system.cpu().halted {
             return Ok(());
         }
         let info = system.step();
         if let Some(op) = info.unknown_opcode {
-            return Err(format!("unknown opcode {op:02X} at {:04X}", system.cpu.last_pc).into());
+            return Err(format!("unknown opcode {op:02X} at {:04X}", system.cpu().last_pc).into());
         }
     }
     Err(format!("timed out searching for Sonic routine {bank:02X}:{pc:04X}").into())
@@ -108,23 +108,23 @@ fn run_until(
     done: impl Fn(&System) -> bool,
     description: &str,
 ) -> Result<Run, Box<dyn Error>> {
-    let start = system.cycles;
+    let start = system.cycles();
     let mut completed_blits = 0;
     let mut player_updates = 0;
     system.set_graphics_tracing(true);
     for steps in 1..=STEP_LIMIT {
-        let frame = system.frame;
-        let player_update = system.cpu.pc == 0x6724 && mapped(system, 0x6724, 0x29);
+        let frame = system.frame();
+        let player_update = system.cpu().pc == 0x6724 && mapped(system, 0x6724, 0x29);
         let info = system.step();
         if player_update && !info.halted && info.took_interrupt.is_none() {
             player_updates += 1;
         }
         if let Some(op) = info.unknown_opcode {
-            return Err(format!("unknown opcode {op:02X} at {:04X}", system.cpu.last_pc).into());
+            return Err(format!("unknown opcode {op:02X} at {:04X}", system.cpu().last_pc).into());
         }
-        if system.frame != frame {
+        if system.frame() != frame {
             let trace = system
-                .bus
+                .bus()
                 .graphics_trace()
                 .ok_or("graphics trace disappeared")?;
             completed_blits += trace
@@ -135,12 +135,12 @@ fn run_until(
         }
         if done(system) {
             let trace = system
-                .bus
+                .bus()
                 .graphics_trace()
                 .ok_or("graphics trace disappeared")?;
             let run = Run {
                 steps,
-                cycles: system.cycles - start,
+                cycles: system.cycles() - start,
                 blits: completed_blits + trace.current().blits.len(),
                 player_updates,
             };
@@ -152,11 +152,12 @@ fn run_until(
 }
 
 fn run_routine(system: &mut System) -> Result<Run, Box<dyn Error>> {
-    let entry_sp = system.cpu.sp;
+    let entry_sp = system.cpu().sp;
     run_until(
         system,
         |system| {
-            system.cpu.sp == entry_sp.wrapping_add(2) && system.bus.peek(system.cpu.last_pc) == 0xF8
+            system.cpu().sp == entry_sp.wrapping_add(2)
+                && system.bus().peek(system.cpu().last_pc) == 0xF8
         },
         "drawing routine to return",
     )
@@ -165,7 +166,7 @@ fn run_routine(system: &mut System) -> Result<Run, Box<dyn Error>> {
 fn run_to_flip(system: &mut System) -> Result<Run, Box<dyn Error>> {
     run_until(
         system,
-        |system| system.cpu.pc == 0x55BD && mapped(system, 0x55BD, 0x20),
+        |system| system.cpu().pc == 0x55BD && mapped(system, 0x55BD, 0x20),
         "20:55BD page-flip stub",
     )
 }
@@ -183,7 +184,7 @@ fn run_rate_check(
     system.insert_cart(0, cart.clone());
     system.load_state(snapshot)?;
     system.set_overclock(speed);
-    system.bus.write_watches = vec![
+    system.bus_mut().write_watches = vec![
         (0xE7, 0xE7),
         (0xFC, 0xFF),
         (0x020E, 0x020E),
@@ -191,15 +192,15 @@ fn run_rate_check(
         (0x02C4, 0x02C4),
     ];
 
-    let start_frame = system.frame;
-    let start_cycles = system.cycles;
-    let mut current_page = system.bus.ram[0x94];
+    let start_frame = system.frame();
+    let start_cycles = system.cycles();
+    let mut current_page = system.bus().ram[0x94];
     let start_values = [
-        system.bus.ram[0x027A],
-        system.bus.ram[0x02C4],
-        system.bus.ram[0x020E],
+        system.bus().ram[0x027A],
+        system.bus().ram[0x02C4],
+        system.bus().ram[0x020E],
     ];
-    let start_position = u16::from_be_bytes([system.bus.ram[0xFC], system.bus.ram[0xFD]]);
+    let start_position = u16::from_be_bytes([system.bus().ram[0xFC], system.bus().ram[0xFD]]);
     let mut end_position = start_position;
     let mut flips = 0;
     let mut animation_changes = 0;
@@ -207,39 +208,39 @@ fn run_rate_check(
     let mut steps = 0;
     let mut writes = Vec::new();
     let mut timer_calls = Vec::new();
-    while system.frame < start_frame + frames {
-        if system.cpu.pc == 0x55BD && mapped(&system, 0x55BD, 0x20) && !system.cpu.halted {
-            end_position = u16::from_be_bytes([system.bus.ram[0xFC], system.bus.ram[0xFD]]);
+    while system.frame() < start_frame + frames {
+        if system.cpu().pc == 0x55BD && mapped(&system, 0x55BD, 0x20) && !system.cpu().halted {
+            end_position = u16::from_be_bytes([system.bus().ram[0xFC], system.bus().ram[0xFD]]);
         }
-        if system.cpu.pc == 0x68CF && mapped(&system, 0x68CF, 0x24) && timer_calls.len() < 32 {
-            let sp = system.cpu.sp;
+        if system.cpu().pc == 0x68CF && mapped(&system, 0x68CF, 0x24) && timer_calls.len() < 32 {
+            let sp = system.cpu().sp;
             let return_pc =
-                u16::from_be_bytes([system.bus.peek(sp), system.bus.peek(sp.wrapping_add(1))]);
-            timer_calls.push((return_pc, system.cpu.r(0), system.bus.ram[0x020E]));
+                u16::from_be_bytes([system.bus().peek(sp), system.bus().peek(sp.wrapping_add(1))]);
+            timer_calls.push((return_pc, system.cpu().r(0), system.bus().ram[0x020E]));
         }
-        let old_animation = system.bus.ram[0xE7];
-        let old_animation_elapsed = system.bus.ram[0xE6];
+        let old_animation = system.bus().ram[0xE7];
+        let old_animation_elapsed = system.bus().ram[0xE6];
         let info = system.step();
-        animation_changes += u64::from(system.bus.ram[0xE7] != old_animation);
+        animation_changes += u64::from(system.bus().ram[0xE7] != old_animation);
         animation_ticks += u64::from(
-            system.cpu.last_pc == 0x6028
+            system.cpu().last_pc == 0x6028
                 && mapped(&system, 0x6028, 0x23)
                 && info.took_interrupt.is_none()
                 && !info.halted
-                && system.bus.ram[0xE6] == old_animation_elapsed.wrapping_add(1),
+                && system.bus().ram[0xE6] == old_animation_elapsed.wrapping_add(1),
         );
         steps += 1;
         if steps > 50_000_000 {
             return Err("timed out during rate check".into());
         }
         if let Some(op) = info.unknown_opcode {
-            return Err(format!("unknown opcode {op:02X} at {:04X}", system.cpu.last_pc).into());
+            return Err(format!("unknown opcode {op:02X} at {:04X}", system.cpu().last_pc).into());
         }
-        if let Some(hit) = system.bus.watch_hit.take() {
-            let pc = system.cpu.last_pc;
+        if let Some(hit) = system.bus_mut().watch_hit.take() {
+            let pc = system.cpu().last_pc;
             let bank = if (0x2000..0xA000).contains(&pc) {
                 let window = usize::from((pc - 0x2000) >> 13);
-                let mapping = system.bus.banks[window];
+                let mapping = system.bus().banks[window];
                 match mapping.source {
                     BankSource::Cart(_) => format!("{:02X}", mapping.offset >> 13),
                     BankSource::Kernel => format!("K{:02X}", mapping.offset >> 13),
@@ -251,8 +252,8 @@ fn run_rate_check(
                 writes.push((hit.addr, bank, pc, hit.value));
             }
         }
-        if system.bus.ram[0x94] != current_page {
-            current_page = system.bus.ram[0x94];
+        if system.bus().ram[0x94] != current_page {
+            current_page = system.bus().ram[0x94];
             flips += 1;
         }
     }
@@ -261,12 +262,12 @@ fn run_rate_check(
         flips,
         animation_changes,
         animation_ticks,
-        cycles: system.cycles - start_cycles,
+        cycles: system.cycles() - start_cycles,
         before: start_values,
         after: [
-            system.bus.ram[0x027A],
-            system.bus.ram[0x02C4],
-            system.bus.ram[0x020E],
+            system.bus().ram[0x027A],
+            system.bus().ram[0x02C4],
+            system.bus().ram[0x020E],
         ],
         start_position,
         end_position,
@@ -311,7 +312,7 @@ fn replay(
     sandbox.set_overclock(speed);
     sandbox.insert_cart(0, cart.clone());
     sandbox.load_state(snapshot)?;
-    if sandbox.cpu.pc != entry_pc || !mapped(&sandbox, entry_pc, entry_bank) {
+    if sandbox.cpu().pc != entry_pc || !mapped(&sandbox, entry_pc, entry_bank) {
         return Err("snapshot is not at the expected Sonic drawing entry".into());
     }
     let result = run_routine(&mut sandbox)?;
@@ -353,7 +354,7 @@ fn probe(bios: Bios, cart: Cart, options: Options) -> Result<(), Box<dyn Error>>
             },
             if options.physics { "on" } else { "off" },
             if options.high_refresh { "on" } else { "off" },
-            initial.frame
+            initial.frame()
         );
         for speed in [100, 800] {
             let result = run_rate_check(&bios, &cart, &snapshot, options, speed, frames)?;
@@ -402,11 +403,11 @@ fn probe(bios: Bios, cart: Cart, options: Options) -> Result<(), Box<dyn Error>>
 
     for sample in 1..=options.samples {
         find_entry(&mut live, options.entry_bank, options.entry_pc)?;
-        let frame = live.frame;
+        let frame = live.frame();
         let snapshot = live.save_state();
-        let before_ram = live.bus.ram;
-        let before_ext = live.bus.ext_ram.clone();
-        let before_vram = live.bus.vram.clone();
+        let before_ram = live.bus().ram;
+        let before_ext = live.bus().ext_ram.clone();
+        let before_vram = live.bus().vram.clone();
 
         let (mut same_speed, same_run) = replay(
             &bios,
@@ -423,13 +424,13 @@ fn probe(bios: Bios, cart: Cart, options: Options) -> Result<(), Box<dyn Error>>
         let live_run = run_routine(&mut live)?;
         let same_state = same_speed.save_state() == live.save_state();
 
-        let ram = changed_addresses(&before_ram, &live.bus.ram, 0);
-        let ext = changed_addresses(&before_ext[..], &live.bus.ext_ram[..], 0xE000);
+        let ram = changed_addresses(&before_ram, &live.bus().ram, 0);
+        let ext = changed_addresses(&before_ext[..], &live.bus().ext_ram[..], 0xE000);
         let pages: Vec<_> = (0..2)
             .map(|page| {
                 let start = page * 0x2000;
                 let end = start + 8000;
-                changed_pixels(&before_vram[start..end], &live.bus.vram[start..end])
+                changed_pixels(&before_vram[start..end], &live.bus().vram[start..end])
             })
             .collect();
         println!(
@@ -444,14 +445,17 @@ fn probe(bios: Bios, cart: Cart, options: Options) -> Result<(), Box<dyn Error>>
             if same_state { "identical" } else { "DIFFERS" }
         );
         if !same_state {
-            let ram_diff = changed_addresses(&live.bus.ram, &same_speed.bus.ram, 0);
-            let vram_diff = changed_addresses(&live.bus.vram[..], &same_speed.bus.vram[..], 0);
-            let ext_diff =
-                changed_addresses(&live.bus.ext_ram[..], &same_speed.bus.ext_ram[..], 0xE000);
+            let ram_diff = changed_addresses(&live.bus().ram, &same_speed.bus().ram, 0);
+            let vram_diff = changed_addresses(&live.bus().vram[..], &same_speed.bus().vram[..], 0);
+            let ext_diff = changed_addresses(
+                &live.bus().ext_ram[..],
+                &same_speed.bus().ext_ram[..],
+                0xE000,
+            );
             println!(
                 "  WARNING: live cycles {}, sandbox cycles {}; differing bytes: RAM {}, VRAM {}, extended RAM {}",
-                live.cycles,
-                same_speed.cycles,
+                live.cycles(),
+                same_speed.cycles(),
                 ram_diff.len(),
                 vram_diff.len(),
                 ext_diff.len()
@@ -489,7 +493,8 @@ fn probe(bios: Bios, cart: Cart, options: Options) -> Result<(), Box<dyn Error>>
                 .map(|&address| {
                     format!(
                         "{address:04X}:{:02X}>{:02X}",
-                        before_ram[address], live.bus.ram[address]
+                        before_ram[address],
+                        live.bus().ram[address]
                     )
                 })
                 .collect::<Vec<_>>()
@@ -510,17 +515,17 @@ fn probe(bios: Bios, cart: Cart, options: Options) -> Result<(), Box<dyn Error>>
                 .map(|page| {
                     let start = page * 0x2000;
                     let end = start + 8000;
-                    changed_pixels(&live.bus.vram[start..end], &fast.bus.vram[start..end])
+                    changed_pixels(&live.bus().vram[start..end], &fast.bus().vram[start..end])
                 })
                 .collect();
             let different_bytes =
-                changed_addresses(&live.bus.vram[..], &fast.bus.vram[..], 0).len();
+                changed_addresses(&live.bus().vram[..], &fast.bus().vram[..], 0).len();
             println!(
                 "  sandbox {speed}%: {} steps, {} cycles, {} blits, page pixel differences {page_diffs:?}, VRAM byte differences {different_bytes}, CRC32 {:08X}",
                 run.steps,
                 run.cycles,
                 run.blits,
-                crc32(&fast.bus.vram[..])
+                crc32(&fast.bus().vram[..])
             );
             fast_replays.push((speed, fast, run.cycles));
         }
@@ -537,11 +542,11 @@ fn probe(bios: Bios, cart: Cart, options: Options) -> Result<(), Box<dyn Error>>
             same_tail.cycles,
             same_tail.blits,
             same_tail.player_updates,
-            changed_addresses(&live.bus.vram[..], &same_speed.bus.vram[..], 0).len()
+            changed_addresses(&live.bus().vram[..], &same_speed.bus().vram[..], 0).len()
         );
         for (speed, mut fast, draw_cycles) in fast_replays {
             let tail = run_to_flip(&mut fast)?;
-            let diff = changed_addresses(&live.bus.vram[..], &fast.bus.vram[..], 0).len();
+            let diff = changed_addresses(&live.bus().vram[..], &fast.bus().vram[..], 0).len();
             let combined_cycles = draw_cycles + tail.cycles;
             println!(
                 "  sandbox {speed}% tail: {} steps, {} cycles, {} blits, {} player-update entries, {diff} VRAM byte differences; combined {combined_cycles} cycles",

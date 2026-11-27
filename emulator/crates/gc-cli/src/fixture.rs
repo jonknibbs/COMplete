@@ -95,13 +95,13 @@ pub fn prepare(roms: &Option<PathBuf>, name: &str) -> AnyResult<Setup> {
     let cache = dir.join(format!("{name}-{key:08X}.gcs"));
     if !cache.exists() {
         let (mut sys, start) = start_system(roms, &setup.cart, &setup.state)?;
-        while sys.frame - start < frames {
+        while sys.frame() - start < frames {
             apply_input(&mut sys, start, &setup.press, &setup.tap);
             let reason = sys.run_frame();
             if reason != StopReason::Done {
                 return Err(format!(
                     "fixture `{name}` stopped at frame {}: {reason:?}",
-                    sys.frame - start
+                    sys.frame() - start
                 )
                 .into());
             }

@@ -15,7 +15,7 @@ use controls::{Capture, Control, KeyBindings, KeyboardState};
 use eframe::egui;
 use egui::{ColorImage, TextureHandle, TextureOptions, Vec2};
 use gc_core::cheats::Cheat;
-use gc_core::cpu::{Bus, decode, format_instr};
+use gc_core::cpu::{decode, format_instr};
 use gc_core::memory::{BankSource, GRID_COLUMNS, GRID_ROWS, InputState};
 use gc_core::patches::Patch;
 use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK, SCREEN_HEIGHT, SCREEN_WIDTH};
@@ -145,7 +145,7 @@ impl AutoLaunch {
         if self.attempts > 0 && running_cart_code(system) {
             return Some(AutoLaunchEvent::Launched);
         }
-        if tap.active() || system.frame < self.next_attempt_frame {
+        if tap.active() || system.frame() < self.next_attempt_frame {
             return None;
         }
         if self.attempts == AUTO_LAUNCH_ATTEMPTS {
@@ -154,16 +154,16 @@ impl AutoLaunch {
         self.attempts += 1;
         tap.start();
         self.next_attempt_frame =
-            system.frame + u64::from(CARTRIDGE_TAP_FRAMES) + AUTO_LAUNCH_RETRY_FRAMES;
+            system.frame() + u64::from(CARTRIDGE_TAP_FRAMES) + AUTO_LAUNCH_RETRY_FRAMES;
         Some(AutoLaunchEvent::Attempt(self.attempts))
     }
 }
 
 /// Whether the CPU is executing from slot 1's ROM.
 fn running_cart_code(system: &System) -> bool {
-    let pc = system.cpu.pc;
+    let pc = system.cpu().pc;
     (0x2000..0xA000).contains(&pc)
-        && system.bus.banks[usize::from((pc - 0x2000) >> 13)].source == BankSource::Cart(0)
+        && system.bus().banks[usize::from((pc - 0x2000) >> 13)].source == BankSource::Cart(0)
 }
 
 /// The startup cartridge prompt; `message` explains why it is shown.
@@ -270,12 +270,12 @@ impl MemoryRegion {
             Self::Ram => gc_core::memory::RAM_SIZE,
             Self::Vram => gc_core::memory::VRAM_SIZE,
             Self::ExtendedRam => gc_core::memory::EXT_RAM_SIZE,
-            Self::InternalBios => system.bus.bios.internal.len(),
-            Self::KernelBios => system.bus.bios.kernel.len(),
-            Self::Cart1 => system.bus.carts[0]
+            Self::InternalBios => system.bus().bios.internal.len(),
+            Self::KernelBios => system.bus().bios.kernel.len(),
+            Self::Cart1 => system.bus().carts[0]
                 .as_ref()
                 .map_or(0, |cart| cart.rom.len()),
-            Self::Cart2 => system.bus.carts[1]
+            Self::Cart2 => system.bus().carts[1]
                 .as_ref()
                 .map_or(0, |cart| cart.rom.len()),
         }
@@ -283,17 +283,17 @@ impl MemoryRegion {
 
     fn read(self, system: &System, offset: usize) -> Option<u8> {
         match self {
-            Self::Cpu => Some(system.cpu.peek_byte(&system.bus, offset as u16)),
-            Self::Ram => system.bus.ram.get(offset).copied(),
-            Self::Vram => system.bus.vram.get(offset).copied(),
-            Self::ExtendedRam => system.bus.ext_ram.get(offset).copied(),
-            Self::InternalBios => system.bus.bios.internal.get(offset).copied(),
-            Self::KernelBios => system.bus.bios.kernel.get(offset).copied(),
-            Self::Cart1 => system.bus.carts[0]
+            Self::Cpu => Some(system.peek(offset as u16)),
+            Self::Ram => system.bus().ram.get(offset).copied(),
+            Self::Vram => system.bus().vram.get(offset).copied(),
+            Self::ExtendedRam => system.bus().ext_ram.get(offset).copied(),
+            Self::InternalBios => system.bus().bios.internal.get(offset).copied(),
+            Self::KernelBios => system.bus().bios.kernel.get(offset).copied(),
+            Self::Cart1 => system.bus().carts[0]
                 .as_ref()
                 .and_then(|cart| cart.rom.get(offset))
                 .copied(),
-            Self::Cart2 => system.bus.carts[1]
+            Self::Cart2 => system.bus().carts[1]
                 .as_ref()
                 .and_then(|cart| cart.rom.get(offset))
                 .copied(),
@@ -413,7 +413,7 @@ fn vram_tile_image(
     let height = height.clamp(1, SCREEN_HEIGHT);
     let page_start = (page.min(1)) * 0x2000;
     let page_end = page_start + 0x2000;
-    let lcdc = system.bus.reg(gc_core::regs::LCDC);
+    let lcdc = system.bus().reg(gc_core::regs::LCDC);
     let lcd_palette = gc_core::system::lcd_palette(lcdc);
     let grayscale = [0, 85, 170, 255];
     let mut image = ColorImage::new([width, height], egui::Color32::BLACK);
@@ -423,7 +423,7 @@ fn vram_tile_image(
             if address >= page_end {
                 continue;
             }
-            let packed = system.bus.vram[address];
+            let packed = system.bus().vram[address];
             let value = usize::from((packed >> (6 - 2 * (y % 4))) & 3);
             let color = if use_lcd_palette {
                 let [r, g, b] = gc_core::system::PENS[lcd_palette[value] as usize];
@@ -568,7 +568,7 @@ impl DesktopApp {
         if let Some((column, row)) = self
             .system
             .as_ref()
-            .and_then(|system| system.bus.input.stylus)
+            .and_then(|system| system.bus().input.stylus)
             .map(|(column, row)| (column as usize, row as usize))
         {
             painter.rect_filled(
@@ -867,7 +867,7 @@ impl DesktopApp {
                     .map_err(std::io::Error::other)
                     .and_then(|data| savestate::write_file(&image_path, &data));
                 match result {
-                    Ok(()) => format!("Saved {label} at frame {}", system.frame),
+                    Ok(()) => format!("Saved {label} at frame {}", system.frame()),
                     Err(error) => {
                         let cleanup = match std::fs::remove_file(&image_path) {
                             Ok(()) => String::new(),
@@ -952,10 +952,10 @@ impl DesktopApp {
                 if let Some(audio) = &self.audio {
                     self.audio_error = audio.clear().err();
                 }
-                self.cartridge_tap.cancel(&mut system.bus.input);
+                self.cartridge_tap.cancel(system.input_mut());
                 self.auto_launch = None;
                 self.next_frame_at = Instant::now();
-                format!("Loaded {label} at frame {}", system.frame)
+                format!("Loaded {label} at frame {}", system.frame())
             }
             Err(error) => format!("Could not load {label}: {error}"),
         };
@@ -992,7 +992,7 @@ impl DesktopApp {
         let carts = self
             .system
             .as_ref()
-            .map(|system| system.bus.carts.clone())
+            .map(|system| system.bus().carts.clone())
             .unwrap_or([None, None]);
         let mut system = System::new(bios);
         system.set_overclock(self.settings.overclock);
@@ -1010,7 +1010,7 @@ impl DesktopApp {
                 cheat.enabled = false;
             }
         }
-        system.bus.audio.set_capture(true);
+        system.audio_mut().set_capture(true);
         for (slot, cart) in carts.into_iter().enumerate() {
             if let Some(cart) = cart {
                 system.insert_cart(slot, cart);
@@ -1046,9 +1046,9 @@ impl DesktopApp {
         };
         system.power_on();
         self.memory_heatmap.reset();
-        self.cartridge_tap.cancel(&mut system.bus.input);
+        self.cartridge_tap.cancel(system.input_mut());
         self.auto_launch =
-            (self.settings.auto_launch && system.bus.carts[0].is_some()).then(AutoLaunch::new);
+            (self.settings.auto_launch && system.bus().carts[0].is_some()).then(AutoLaunch::new);
         self.next_frame_at = Instant::now();
     }
 
@@ -1498,10 +1498,10 @@ impl DesktopApp {
         };
         if let Some((x, y)) = stylus {
             if let Some(system) = &mut self.system {
-                system.bus.input.set_stylus_pixel(x, y);
+                system.input_mut().set_stylus_pixel(x, y);
             }
         } else if let Some(system) = &mut self.system {
-            system.bus.input.stylus = None;
+            system.input_mut().stylus = None;
         }
     }
 
@@ -1515,8 +1515,8 @@ impl DesktopApp {
         match u16::from_str_radix(parsed, 16) {
             Ok(address) => {
                 if let Some(system) = &mut self.system {
-                    if !system.breakpoints.contains(&address) {
-                        system.breakpoints.push(address);
+                    if !system.breakpoints().contains(&address) {
+                        system.breakpoints_mut().push(address);
                     }
                     self.status = format!("Breakpoint set at {address:04X}");
                     self.breakpoint_input.clear();
@@ -1602,7 +1602,7 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<Option<PathBuf
 /// Folder name for a machine's state slots, e.g. `LIGHTS OUT-496EFA62`.
 fn game_state_key(system: &System) -> String {
     let parts: Vec<String> = system
-        .bus
+        .bus()
         .carts
         .iter()
         .enumerate()
@@ -1647,7 +1647,7 @@ impl DesktopApp {
         self.memory_watches.clear();
         self.memory_error = None;
         if let Some(system) = &mut self.system {
-            system.bus.write_watches.clear();
+            system.set_write_watches(Vec::new());
         }
         let path = match self.memory_watches_path() {
             Ok(path) => path,
@@ -1707,11 +1707,12 @@ impl DesktopApp {
             }
         }
         if let Some(system) = &mut self.system {
-            system.bus.write_watches = self
-                .memory_watches
-                .iter()
-                .map(|watch| (watch.address, watch.address))
-                .collect();
+            system.set_write_watches(
+                self.memory_watches
+                    .iter()
+                    .map(|watch| (watch.address, watch.address))
+                    .collect(),
+            );
         }
     }
 
@@ -1811,14 +1812,14 @@ impl DesktopApp {
                 }
                 if self.memory_region == MemoryRegion::Cpu {
                     if ui.small_button("PC").clicked() {
-                        self.memory_start = usize::from(system.cpu.pc);
-                        self.memory_address = format!("{:04X}", system.cpu.pc);
+                        self.memory_start = usize::from(system.cpu().pc);
+                        self.memory_address = format!("{:04X}", system.cpu().pc);
                         self.memory_hex_reset_scroll = true;
                         self.memory_error = None;
                     }
                     if ui.small_button("SP").clicked() {
-                        self.memory_start = usize::from(system.cpu.sp);
-                        self.memory_address = format!("{:04X}", system.cpu.sp);
+                        self.memory_start = usize::from(system.cpu().sp);
+                        self.memory_address = format!("{:04X}", system.cpu().sp);
                         self.memory_hex_reset_scroll = true;
                         self.memory_error = None;
                     }
@@ -1848,7 +1849,7 @@ impl DesktopApp {
             if region == MemoryRegion::Cpu {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("MMU banks:");
-                    for (index, bank) in system.bus.banks.iter().enumerate() {
+                    for (index, bank) in system.bus().banks.iter().enumerate() {
                         let source = match bank.source {
                             BankSource::Kernel => "BIOS".to_owned(),
                             BankSource::Cart(slot) => format!("cart {}", slot + 1),
@@ -2086,10 +2087,7 @@ impl DesktopApp {
                             ui.horizontal(|ui| {
                                 ui.monospace(format!("{:04X}", watch.address));
                                 ui.label(&watch.name);
-                                ui.monospace(format!(
-                                    "{:02X}",
-                                    system.cpu.peek_byte(&system.bus, watch.address)
-                                ));
+                                ui.monospace(format!("{:02X}", system.peek(watch.address)));
                                 if ui.small_button("Remove").clicked() {
                                     remove = Some(index);
                                 }
@@ -2239,7 +2237,7 @@ impl DesktopApp {
                         ui.selectable_value(&mut self.memory_graph_page, 0, "VRAM page 0");
                         ui.selectable_value(&mut self.memory_graph_page, 1, "VRAM page 1");
                         let displayed_page =
-                            usize::from(system.bus.reg(gc_core::regs::LCDC) & 0x40 != 0);
+                            usize::from(system.bus().reg(gc_core::regs::LCDC) & 0x40 != 0);
                         ui.label(if displayed_page == self.memory_graph_page {
                             "Displayed by LCD"
                         } else {
@@ -2318,7 +2316,7 @@ impl DesktopApp {
                             self.memory_selected_offset = Some(offset);
                             self.memory_start = offset;
                             self.memory_address = format!("{:04X}", 0xA000 + offset);
-                            self.memory_edit_value = format!("{:02X}", system.bus.vram[offset]);
+                            self.memory_edit_value = format!("{:02X}", system.bus().vram[offset]);
                             self.memory_hex_reset_scroll = true;
                             self.memory_tab = MemoryTab::Hex;
                         }
@@ -2424,16 +2422,16 @@ impl DesktopApp {
             if self.running {
                 self.memory_error = Some("Pause emulation before editing memory.".into());
             } else if let Some(system) = &mut self.system {
-                system.bus.write(address, value);
+                system.poke(address, value);
                 self.memory_error = None;
                 ctx.request_repaint();
             }
         }
         if let Some(address) = self.memory_pending_breakpoint.take()
             && let Some(system) = &mut self.system
-            && !system.breakpoints.contains(&address)
+            && !system.breakpoints().contains(&address)
         {
-            system.breakpoints.push(address);
+            system.breakpoints_mut().push(address);
         }
         if let Some(index) = self.memory_pending_watch_remove.take()
             && index < self.memory_watches.len()
@@ -2443,11 +2441,12 @@ impl DesktopApp {
                 self.memory_error = Some(error);
             }
             if let Some(system) = &mut self.system {
-                system.bus.write_watches = self
-                    .memory_watches
-                    .iter()
-                    .map(|watch| (watch.address, watch.address))
-                    .collect();
+                system.set_write_watches(
+                    self.memory_watches
+                        .iter()
+                        .map(|watch| (watch.address, watch.address))
+                        .collect(),
+                );
             }
         }
         if let Some(watch) = self.memory_pending_watch.take()
@@ -2458,10 +2457,7 @@ impl DesktopApp {
         {
             self.memory_watches.push(watch.clone());
             if let Some(system) = &mut self.system {
-                system
-                    .bus
-                    .write_watches
-                    .push((watch.address, watch.address));
+                system.add_write_watch((watch.address, watch.address));
             }
             if let Err(error) = self.save_memory_watches() {
                 self.memory_error = Some(error);
@@ -2751,7 +2747,7 @@ impl DesktopApp {
                     let has_cart = self
                         .system
                         .as_ref()
-                        .is_some_and(|system| system.bus.carts.iter().any(Option::is_some));
+                        .is_some_and(|system| system.bus().carts.iter().any(Option::is_some));
                     if ui
                         .add_enabled(has_cart, egui::Button::new("Colourize..."))
                         .on_hover_text("Paint colours onto the game and save them for this cartridge")
@@ -2799,7 +2795,7 @@ impl DesktopApp {
                         let inserted = self
                             .system
                             .as_ref()
-                            .is_some_and(|system| system.bus.carts[slot].is_some());
+                            .is_some_and(|system| system.bus().carts[slot].is_some());
                         if ui
                             .add_enabled(inserted, egui::Button::new(format!("Eject slot {}", slot + 1)))
                             .clicked()
@@ -2835,7 +2831,7 @@ impl DesktopApp {
                     ui.menu_button("Patches", |ui| {
                         let mut available: Vec<&'static Patch> = Vec::new();
                         if let Some(system) = &self.system {
-                            for cart in system.bus.carts.iter().flatten() {
+                            for cart in system.bus().carts.iter().flatten() {
                                 for patch in cart.available_patches() {
                                     if !available.iter().any(|p| p.id == patch.id) {
                                         available.push(patch);
@@ -2877,7 +2873,7 @@ impl DesktopApp {
                             ui.label(format!("Definitions: {}", path.display()));
                         }
                         if let Some(system) = &self.system {
-                            for (slot, cart) in system.bus.carts.iter().enumerate() {
+                            for (slot, cart) in system.bus().carts.iter().enumerate() {
                                 if let Some(cart) = cart {
                                     ui.label(format!(
                                         "Slot {}: original CRC32 {:08X}, size {:X} hex",
@@ -2900,7 +2896,7 @@ impl DesktopApp {
                         let mut available = false;
                         for (index, cheat) in self.cheats.iter().enumerate() {
                             let matches_cart = self.system.as_ref().is_some_and(|system| {
-                                system.bus.carts.iter().flatten().any(|cart| {
+                                system.bus().carts.iter().flatten().any(|cart| {
                                     cart.original_crc == cheat.definition.cart_crc
                                         && cart.file_size == cheat.definition.cart_size
                                 })
@@ -2976,7 +2972,7 @@ impl DesktopApp {
                 let cart_loaded = self
                     .system
                     .as_ref()
-                    .is_some_and(|system| system.bus.carts[0].is_some());
+                    .is_some_and(|system| system.bus().carts[0].is_some());
                 if ui
                     .add_enabled(cart_loaded, egui::Button::new("Launch cart"))
                     .on_hover_text("On the BIOS main menu, hold the Cartridge icon for one second")
@@ -3023,15 +3019,16 @@ impl DesktopApp {
                 if let Some(system) = &self.system {
                     ui.label(format!(
                         "Frame: {}   Cycles: {}",
-                        system.frame, system.cycles
+                        system.frame(),
+                        system.cycles()
                     ));
                     ui.monospace(format!(
                         "PC {:04X}   SP {:04X}\nPS0 {:02X}   PS1 {:02X}   SYS {:02X}",
-                        system.cpu.pc,
-                        system.cpu.sp,
-                        system.cpu.ps0,
-                        system.cpu.ps1,
-                        system.cpu.sys
+                        system.cpu().pc,
+                        system.cpu().sp,
+                        system.cpu().ps0,
+                        system.cpu().ps1,
+                        system.cpu().sys
                     ));
                     ui.separator();
                     ui.label("Registers");
@@ -3040,7 +3037,7 @@ impl DesktopApp {
                             for col in 0..2 {
                                 let reg = row + col * 8;
                                 ui.monospace(format!("r{reg:X}"));
-                                ui.monospace(format!("{:02X}", system.cpu.r(reg as u8)));
+                                ui.monospace(format!("{:02X}", system.cpu().r(reg as u8)));
                             }
                             ui.end_row();
                         }
@@ -3056,7 +3053,7 @@ impl DesktopApp {
                             add_breakpoint = true;
                         }
                     });
-                    for &address in &system.breakpoints {
+                    for &address in system.breakpoints() {
                         ui.horizontal(|ui| {
                             ui.monospace(format!("{address:04X}"));
                             if ui.small_button("Remove").clicked() {
@@ -3066,11 +3063,11 @@ impl DesktopApp {
                     }
                     ui.separator();
                     ui.label("Disassembly");
-                    let mut address = system.cpu.pc;
+                    let mut address = system.cpu().pc;
                     for _ in 0..12 {
-                        let instr = decode(address, |at| system.cpu.peek_byte(&system.bus, at));
+                        let instr = decode(address, |at| system.peek(at));
                         let text = format!("{:04X}: {}", address, format_instr(&instr));
-                        if address == system.cpu.pc {
+                        if address == system.cpu().pc {
                             ui.monospace(
                                 egui::RichText::new(text)
                                     .strong()
@@ -3094,7 +3091,7 @@ impl DesktopApp {
         }
         if let (Some(address), Some(system)) = (remove_breakpoint, &mut self.system) {
             system
-                .breakpoints
+                .breakpoints_mut()
                 .retain(|&breakpoint| breakpoint != address);
         }
         if let Some(system) = &mut self.system
@@ -3176,7 +3173,7 @@ impl DesktopApp {
             ctx.request_repaint();
         }
         if let Some(system) = &mut self.system {
-            system.bus.input.buttons = buttons;
+            system.input_mut().buttons = buttons;
         }
         if controls_were_open
             || self.controls_open
@@ -3185,7 +3182,7 @@ impl DesktopApp {
             || self.colourizer.blocks_pointer(ctx)
         {
             if let Some(system) = &mut self.system {
-                system.bus.input.stylus = None;
+                system.input_mut().stylus = None;
             }
         } else {
             self.update_stylus(ctx);
@@ -3213,7 +3210,7 @@ impl DesktopApp {
             if let Some(audio) = &self.audio {
                 self.audio_error = audio.clear().err();
             }
-            self.cartridge_tap.cancel(&mut system.bus.input);
+            self.cartridge_tap.cancel(system.input_mut());
             self.auto_launch = None;
             self.status = "Machine reset".to_owned();
         }
@@ -3232,13 +3229,13 @@ impl DesktopApp {
                 && frames_run < MAX_FRAMES_PER_UPDATE
                 && Instant::now() >= self.next_frame_at
             {
-                self.cartridge_tap.apply(&mut system.bus.input);
-                let previous_frame = system.frame;
+                self.cartridge_tap.apply(system.input_mut());
+                let previous_frame = system.frame();
                 let reason = system.run_frame();
                 self.emu_fps
-                    .record(system.frame.saturating_sub(previous_frame) as u32);
-                if system.frame != previous_frame {
-                    if self.cartridge_tap.frame_completed(&mut system.bus.input)
+                    .record(system.frame().saturating_sub(previous_frame) as u32);
+                if system.frame() != previous_frame {
+                    if self.cartridge_tap.frame_completed(system.input_mut())
                         && self.auto_launch.is_none()
                     {
                         self.status =
@@ -3280,7 +3277,7 @@ impl DesktopApp {
             }
             let now = Instant::now();
             if let Some(system) = &mut self.system {
-                let dropped = system.bus.audio.take_dropped_samples();
+                let dropped = system.audio_mut().take_dropped_samples();
                 if dropped != 0 {
                     self.audio_error = Some(format!(
                         "Audio synthesis overrun: dropped {dropped} samples"
@@ -3288,7 +3285,7 @@ impl DesktopApp {
                 }
                 if let Some(audio) = &self.audio {
                     if let Err(error) = audio.submit(
-                        system.bus.audio.drain_speaker_samples(),
+                        system.audio_mut().drain_speaker_samples(),
                         self.running && !self.audio_muted && self.cart_prompt.is_none(),
                         self.audio_volume,
                     ) {
@@ -3298,7 +3295,7 @@ impl DesktopApp {
                         self.audio_error = Some(error);
                     }
                 } else {
-                    system.bus.audio.clear_samples();
+                    system.audio_mut().clear_samples();
                 }
             }
             if now >= self.next_frame_at {
@@ -3459,7 +3456,7 @@ impl DesktopApp {
         };
         let mut swapped = false;
         for slot in 0..2 {
-            let Some(cart) = &system.bus.carts[slot] else {
+            let Some(cart) = &system.bus().carts[slot] else {
                 continue;
             };
             if !cart.available_patches().any(|p| p.id == patch.id) {
@@ -3523,7 +3520,7 @@ impl DesktopApp {
                         let cart = self
                             .system
                             .as_ref()
-                            .and_then(|system| system.bus.carts[slot].as_ref());
+                            .and_then(|system| system.bus().carts[slot].as_ref());
                         let name = format!("Slot {}", slot + 1);
                         if slot == 0 {
                             ui.strong(name).on_hover_text(
@@ -3814,7 +3811,7 @@ mod tests {
     }
 
     fn buttons(app: &DesktopApp) -> u16 {
-        app.system.as_ref().unwrap().bus.input.buttons
+        app.system.as_ref().unwrap().bus().input.buttons
     }
 
     fn zero_bios() -> Bios {
@@ -3850,8 +3847,8 @@ mod tests {
         let system = app.system.as_mut().unwrap();
         system.insert_cart(0, cart);
         system.insert_cart(1, Cart::from_bytes(&[1; 0x8000]).unwrap());
-        system.cpu.pc = 0x2000;
-        system.bus.banks[0].source = BankSource::Cart(0);
+        system.cpu_mut().pc = 0x2000;
+        system.bus_mut().banks[0].source = BankSource::Cart(0);
 
         let ctx = egui::Context::default();
         let size = Vec2::new(800.0, 400.0);
@@ -3863,7 +3860,7 @@ mod tests {
         click_text_at_size(&ctx, &mut app, &output, "Test lives", size);
         assert!(app.cheats[0].enabled);
         app.system.as_mut().unwrap().step();
-        assert_eq!(app.system.as_ref().unwrap().bus.ext_ram[0x123], 9);
+        assert_eq!(app.system.as_ref().unwrap().bus().ext_ram[0x123], 9);
         let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
         click_text_at_size(&ctx, &mut app, &output, "Test lives", size);
         assert!(!app.cheats[0].enabled);
@@ -3896,35 +3893,35 @@ mod tests {
     #[test]
     fn memory_region_reads_are_side_effect_free() {
         let mut system = System::new(zero_bios());
-        system.bus.ram[0x30] = 0xA5;
-        system.bus.vram[0] = 0x5A;
-        system.bus.ext_ram[0] = 0xC3;
-        system.bus.write_watches.push((0xA000, 0xA000));
-        let cycles = system.cycles;
-        let frame = system.frame;
-        let framebuffer = system.framebuffer.to_vec();
+        system.bus_mut().ram[0x30] = 0xA5;
+        system.bus_mut().vram[0] = 0x5A;
+        system.bus_mut().ext_ram[0] = 0xC3;
+        system.bus_mut().write_watches.push((0xA000, 0xA000));
+        let cycles = system.cycles();
+        let frame = system.frame();
+        let framebuffer = system.framebuffer().to_vec();
 
         assert_eq!(MemoryRegion::Cpu.read(&system, 0x30), Some(0xA5));
         assert_eq!(MemoryRegion::Ram.read(&system, 0x30), Some(0xA5));
         assert_eq!(MemoryRegion::Vram.read(&system, 0), Some(0x5A));
         assert_eq!(MemoryRegion::ExtendedRam.read(&system, 0), Some(0xC3));
         assert_eq!(MemoryRegion::InternalBios.read(&system, 0), Some(0));
-        assert_eq!(system.cycles, cycles);
-        assert_eq!(system.frame, frame);
-        assert_eq!(system.framebuffer.as_slice(), framebuffer);
-        assert_eq!(system.bus.watch_hit, None);
+        assert_eq!(system.cycles(), cycles);
+        assert_eq!(system.frame(), frame);
+        assert_eq!(system.framebuffer().as_slice(), framebuffer);
+        assert_eq!(system.bus().watch_hit, None);
     }
 
     #[test]
     fn cpu_memory_view_tracks_active_mmu_bank_mapping() {
         let mut system = System::new(zero_bios());
-        system.bus.bios.kernel[0] = 0x19;
+        system.bus_mut().bios.kernel[0] = 0x19;
         assert_eq!(MemoryRegion::Cpu.read(&system, 0x2000), Some(0x19));
 
         let mut cart = Cart::from_bytes(&vec![0; 0x8000]).unwrap();
         cart.rom[0] = 0xA7;
         system.insert_cart(0, cart);
-        system.bus.banks[0] = gc_core::memory::Bank {
+        system.bus_mut().banks[0] = gc_core::memory::Bank {
             source: BankSource::Cart(0),
             offset: 0,
         };
@@ -3934,8 +3931,8 @@ mod tests {
     #[test]
     fn memory_vram_decode_uses_column_major_pixels_and_palettes() {
         let mut system = System::new(zero_bios());
-        system.bus.vram[0] = 0b00_01_10_11;
-        system.bus.vram[0x2000] = 0b11_10_01_00;
+        system.bus_mut().vram[0] = 0b00_01_10_11;
+        system.bus_mut().vram[0x2000] = 0b11_10_01_00;
 
         let lcd = vram_tile_image(&system, 0, 0, 1, 4, true);
         assert_eq!(lcd.size, [1, 4]);
@@ -3959,13 +3956,13 @@ mod tests {
     #[test]
     fn memory_search_finds_and_narrows_values() {
         let mut system = System::new(zero_bios());
-        system.bus.ram[0x90] = 0x20;
-        system.bus.ram[0x91] = 0x12;
-        system.bus.ram[0x92] = 0x34;
+        system.bus_mut().ram[0x90] = 0x20;
+        system.bus_mut().ram[0x91] = 0x12;
+        system.bus_mut().ram[0x92] = 0x34;
 
         let mut candidates = find_memory_values(&system, MemoryRegion::Ram, 0x20, false);
         assert_eq!(candidates, [(0x90, 0x20)]);
-        system.bus.ram[0x90] = 0x25;
+        system.bus_mut().ram[0x90] = 0x25;
         narrow_memory_values(
             &system,
             MemoryRegion::Ram,
@@ -3974,7 +3971,7 @@ mod tests {
             &mut candidates,
         );
         assert_eq!(candidates, [(0x90, 0x25)]);
-        system.bus.ram[0x90] = 0x30;
+        system.bus_mut().ram[0x90] = 0x30;
         narrow_memory_values(
             &system,
             MemoryRegion::Ram,
@@ -4030,7 +4027,7 @@ mod tests {
             }]
         );
         assert_eq!(
-            restored.system.as_ref().unwrap().bus.write_watches,
+            restored.system.as_ref().unwrap().bus().write_watches,
             [(0xA123, 0xA123)]
         );
         fs::remove_dir_all(dir).unwrap();
@@ -4087,16 +4084,16 @@ mod tests {
         assert!(visible_text_position(&output, "ADDRESS").is_none());
         assert!(visible_text_position(child_outputs.borrow().last().unwrap(), "ADDRESS").is_some());
 
-        app.system.as_mut().unwrap().bus.ram[0x30] = 0xA5;
+        app.system.as_mut().unwrap().bus_mut().ram[0x30] = 0xA5;
         app.memory_start = 0x30;
         send_keys.set(true);
-        let frame = app.system.as_ref().unwrap().frame;
-        let cycles = app.system.as_ref().unwrap().cycles;
+        let frame = app.system.as_ref().unwrap().frame();
+        let cycles = app.system.as_ref().unwrap().cycles();
         ui_frame(&ctx, &mut app, vec![]);
         assert!(!app.running);
         assert_eq!(buttons(&app), 0);
-        assert_eq!(app.system.as_ref().unwrap().frame, frame);
-        assert_eq!(app.system.as_ref().unwrap().cycles, cycles);
+        assert_eq!(app.system.as_ref().unwrap().frame(), frame);
+        assert_eq!(app.system.as_ref().unwrap().cycles(), cycles);
         assert!(visible_text_position(child_outputs.borrow().last().unwrap(), "0030").is_some());
         assert!(visible_text_position(child_outputs.borrow().last().unwrap(), "A5").is_some());
 
@@ -4174,7 +4171,14 @@ mod tests {
 
         let output = ui_frame(&ctx, &mut app, vec![]);
         click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics...");
-        assert!(app.system.as_ref().unwrap().bus.graphics_trace().is_some());
+        assert!(
+            app.system
+                .as_ref()
+                .unwrap()
+                .bus()
+                .graphics_trace()
+                .is_some()
+        );
         assert_eq!(app.system.as_ref().unwrap().save_state(), before);
         assert!(
             visible_text_position(child_outputs.borrow().last().unwrap(), "VRAM pages").is_some()
@@ -4187,12 +4191,26 @@ mod tests {
 
         close.set(true);
         ui_frame(&ctx, &mut app, vec![]);
-        assert!(app.system.as_ref().unwrap().bus.graphics_trace().is_none());
+        assert!(
+            app.system
+                .as_ref()
+                .unwrap()
+                .bus()
+                .graphics_trace()
+                .is_none()
+        );
         let calls_after_close = child_outputs.borrow().len();
         let output = ui_frame(&ctx, &mut app, vec![]);
         assert_eq!(child_outputs.borrow().len(), calls_after_close);
         click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics...");
-        assert!(app.system.as_ref().unwrap().bus.graphics_trace().is_some());
+        assert!(
+            app.system
+                .as_ref()
+                .unwrap()
+                .bus()
+                .graphics_trace()
+                .is_some()
+        );
         assert_eq!(app.system.as_ref().unwrap().save_state(), before);
     }
 
@@ -4227,7 +4245,7 @@ mod tests {
     fn graphics_browser_click_opens_memory_and_arrow_keys_do_not_press_game_controls() {
         let ctx = egui::Context::default();
         let mut app = test_app(test_directory("graphics-browser").join("settings"));
-        app.system.as_mut().unwrap().bus.vram[801] = 0xA5;
+        app.system.as_mut().unwrap().bus_mut().vram[801] = 0xA5;
         let before = app.system.as_ref().unwrap().save_state();
 
         let output = ui_frame(&ctx, &mut app, vec![]);
@@ -4270,7 +4288,7 @@ mod tests {
             &mut app,
             vec![egui::Event::PointerMoved(pos), pointer(true)],
         );
-        assert_eq!(app.system.as_ref().unwrap().bus.input.stylus, None);
+        assert_eq!(app.system.as_ref().unwrap().bus().input.stylus, None);
         ui_frame(&ctx, &mut app, vec![pointer(false)]);
         assert!(app.memory_open);
         assert_eq!(app.memory_region, MemoryRegion::Vram);
@@ -4296,7 +4314,7 @@ mod tests {
         let output = ui_frame(&ctx, &mut app, vec![]);
         click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics...");
         let system = app.system.as_mut().unwrap();
-        system.bus.vram[0] = 0x1B;
+        system.bus_mut().vram[0] = 0x1B;
         for (reg, value) in [
             (gc_core::regs::DMDX, 3),
             (gc_core::regs::DMDY, 0),
@@ -4305,9 +4323,9 @@ mod tests {
             (gc_core::regs::DMPL, 0xE4),
             (gc_core::regs::DMC, 0x81),
         ] {
-            system.bus.write(reg, value);
+            system.poke(reg, value);
         }
-        system.bus.handle_dma();
+        system.bus_mut().handle_dma();
 
         let output = ui_frame(&ctx, &mut app, vec![]);
         click_text(&ctx, &mut app, &output, "DMA blit log");
@@ -4317,7 +4335,7 @@ mod tests {
         assert_eq!(app.graphics.frozen_vram_byte(0), Some(0x1B));
         let system = app.system.as_mut().unwrap();
         assert_eq!(system.run_frame(), StopReason::Done);
-        system.bus.vram[0] = 0xFF;
+        system.bus_mut().vram[0] = 0xFF;
         let output = ui_frame(&ctx, &mut app, vec![]);
         assert!(visible_text_position(&output, "Frame 1 (frozen) · 1 DMA transfers").is_some());
         assert_eq!(app.graphics.frozen_vram_byte(0), Some(0x1B));
@@ -4359,8 +4377,8 @@ mod tests {
         app.memory_open = true;
         app.memory_region = MemoryRegion::Ram;
         app.memory_tab = MemoryTab::HeatMap;
-        app.system.as_mut().unwrap().bus.ram[0xC5] = 0x5A;
-        let cycles = app.system.as_ref().unwrap().cycles;
+        app.system.as_mut().unwrap().bus_mut().ram[0xC5] = 0x5A;
+        let cycles = app.system.as_ref().unwrap().cycles();
 
         let output = ui_frame(&ctx, &mut app, vec![]);
         let texture_id = app.memory_graph_texture.as_ref().unwrap().id();
@@ -4403,7 +4421,7 @@ mod tests {
         assert_eq!(app.memory_edit_value, "5A");
         let output = ui_frame(&ctx, &mut app, vec![]);
         assert!(visible_text_position(&output, "Selected 00C5").is_some());
-        assert_eq!(app.system.as_ref().unwrap().cycles, cycles);
+        assert_eq!(app.system.as_ref().unwrap().cycles(), cycles);
     }
 
     #[test]
@@ -4413,7 +4431,7 @@ mod tests {
         app.memory_open = true;
         app.memory_region = MemoryRegion::Vram;
         app.memory_tab = MemoryTab::HeatMap;
-        app.system.as_mut().unwrap().bus.vram[0x1000] = 0xA5;
+        app.system.as_mut().unwrap().bus_mut().vram[0x1000] = 0xA5;
 
         let output = ui_frame(&ctx, &mut app, vec![]);
         let output = click_text(&ctx, &mut app, &output, "Next page");
@@ -4456,20 +4474,20 @@ mod tests {
             ..Default::default()
         };
         let _ = ctx.run(input, |ctx| app.update_stylus(ctx));
-        assert!(app.system.as_ref().unwrap().bus.input.stylus.is_some());
+        assert!(app.system.as_ref().unwrap().bus().input.stylus.is_some());
 
         let input = egui::RawInput {
             focused: false,
             ..Default::default()
         };
         let _ = ctx.run(input, |ctx| app.update_stylus(ctx));
-        assert_eq!(app.system.as_ref().unwrap().bus.input.stylus, None);
+        assert_eq!(app.system.as_ref().unwrap().bus().input.stylus, None);
     }
 
     #[test]
     fn touch_grid_uses_transparent_dark_gray() {
         let mut app = test_app(test_directory("touch-grid-colors").join("controls.txt"));
-        app.system.as_mut().unwrap().bus.input.stylus = Some((1, 1));
+        app.system.as_mut().unwrap().bus_mut().input.stylus = Some((1, 1));
         let ctx = egui::Context::default();
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             let painter = ctx.layer_painter(egui::LayerId::background());
@@ -4695,13 +4713,13 @@ mod tests {
         let directory = test_directory("touch-grid");
         let path = directory.join("controls.txt");
         let mut app = test_app(path.clone());
-        let framebuffer = app.system.as_ref().unwrap().framebuffer.to_vec();
+        let framebuffer = app.system.as_ref().unwrap().framebuffer().to_vec();
         let ctx = egui::Context::default();
 
         let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F3, true)]);
         assert!(app.settings.show_touch_grid);
         assert_eq!(
-            app.system.as_ref().unwrap().framebuffer.as_ref(),
+            app.system.as_ref().unwrap().framebuffer().as_ref(),
             framebuffer.as_slice()
         );
         assert!(
@@ -4765,7 +4783,7 @@ mod tests {
     }
 
     fn slot_crc(app: &DesktopApp, slot: usize) -> Option<u32> {
-        app.system.as_ref().unwrap().bus.carts[slot]
+        app.system.as_ref().unwrap().bus().carts[slot]
             .as_ref()
             .map(|cart| cart.file_crc)
     }
@@ -5181,31 +5199,32 @@ mod tests {
         let mut input = InputState::default();
         let mut auto = AutoLaunch::new();
 
-        system.frame = AUTO_LAUNCH_FRAME - 1;
+        system.test_set_frame(AUTO_LAUNCH_FRAME - 1);
         assert_eq!(auto.frame_completed(&system, &mut tap), None);
         assert!(!tap.active());
-        system.frame = AUTO_LAUNCH_FRAME;
+        system.test_set_frame(AUTO_LAUNCH_FRAME);
         assert_eq!(
             auto.frame_completed(&system, &mut tap),
             Some(AutoLaunchEvent::Attempt(1))
         );
         assert!(tap.active());
         for _ in 0..CARTRIDGE_TAP_FRAMES {
-            system.frame += 1;
+            system.test_set_frame(system.frame() + 1);
             assert_eq!(auto.frame_completed(&system, &mut tap), None);
             tap.frame_completed(&mut input);
         }
         // Still in the BIOS: wait, then tap again.
         assert_eq!(auto.frame_completed(&system, &mut tap), None);
-        system.frame =
-            AUTO_LAUNCH_FRAME + u64::from(CARTRIDGE_TAP_FRAMES) + AUTO_LAUNCH_RETRY_FRAMES;
+        system.test_set_frame(
+            AUTO_LAUNCH_FRAME + u64::from(CARTRIDGE_TAP_FRAMES) + AUTO_LAUNCH_RETRY_FRAMES,
+        );
         assert_eq!(
             auto.frame_completed(&system, &mut tap),
             Some(AutoLaunchEvent::Attempt(2))
         );
 
-        system.cpu.pc = 0x4020;
-        system.bus.banks[1] = gc_core::memory::Bank {
+        system.cpu_mut().pc = 0x4020;
+        system.bus_mut().banks[1] = gc_core::memory::Bank {
             source: BankSource::Cart(0),
             offset: 0,
         };
@@ -5218,14 +5237,14 @@ mod tests {
         let mut tap = CartridgeTap::default();
         let mut auto = AutoLaunch::new();
         for attempt in 1..=AUTO_LAUNCH_ATTEMPTS {
-            system.frame = auto.next_attempt_frame;
+            system.test_set_frame(auto.next_attempt_frame);
             assert_eq!(
                 auto.frame_completed(&system, &mut tap),
                 Some(AutoLaunchEvent::Attempt(attempt))
             );
             tap.cancel(&mut input);
         }
-        system.frame = auto.next_attempt_frame;
+        system.test_set_frame(auto.next_attempt_frame);
         assert_eq!(
             auto.frame_completed(&system, &mut tap),
             Some(AutoLaunchEvent::GaveUp)
@@ -5495,15 +5514,18 @@ mod tests {
         let output = ui_frame(&ctx, &mut app, vec![]);
         click_text(&ctx, &mut app, &output, "Pause (F5)");
         assert!(!app.running);
-        let cycles = app.system.as_ref().unwrap().cycles;
+        let cycles = app.system.as_ref().unwrap().cycles();
         let output = ui_frame(&ctx, &mut app, vec![]);
         click_text(&ctx, &mut app, &output, "Step (F10)");
-        assert!(app.system.as_ref().unwrap().cycles > cycles);
+        assert!(app.system.as_ref().unwrap().cycles() > cycles);
 
-        app.system.as_mut().unwrap().cpu.pc = 0x4321;
+        app.system.as_mut().unwrap().cpu_mut().pc = 0x4321;
         let output = ui_frame(&ctx, &mut app, vec![]);
         click_text(&ctx, &mut app, &output, "Reset (F2)");
-        assert_eq!(app.system.as_ref().unwrap().cpu.pc, gc_core::cpu::RESET_PC);
+        assert_eq!(
+            app.system.as_ref().unwrap().cpu().pc,
+            gc_core::cpu::RESET_PC
+        );
     }
 
     #[test]
@@ -5567,7 +5589,7 @@ mod tests {
         click_text_at_size(&ctx, &mut app, &output, patch.name, size);
         assert!(app.settings.patch_enabled(patch));
         assert!(
-            app.system.as_ref().unwrap().bus.carts[0]
+            app.system.as_ref().unwrap().bus().carts[0]
                 .as_ref()
                 .unwrap()
                 .has_patch(patch.id)
@@ -5592,7 +5614,14 @@ mod tests {
         click_text(&ctx, &mut app, &output, "Graphics...");
         app.system = Some(System::new(zero_bios()));
         let output = ui_frame(&ctx, &mut app, vec![]);
-        assert!(app.system.as_ref().unwrap().bus.graphics_trace().is_none());
+        assert!(
+            app.system
+                .as_ref()
+                .unwrap()
+                .bus()
+                .graphics_trace()
+                .is_none()
+        );
         assert!(visible_text_position(&output, "Graphics Viewer").is_none());
     }
 
@@ -5626,12 +5655,12 @@ mod tests {
         for _ in 0..2 {
             app.system.as_mut().unwrap().run_frame();
         }
-        app.system.as_mut().unwrap().breakpoints.push(0x1234);
+        app.system.as_mut().unwrap().breakpoints_mut().push(0x1234);
         let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, true)]);
         let system = app.system.as_ref().unwrap();
-        assert_eq!(system.frame, 3, "{}", app.status);
+        assert_eq!(system.frame(), 3, "{}", app.status);
         assert_eq!(system.save_state(), saved);
-        assert_eq!(system.breakpoints, [0x1234]);
+        assert_eq!(system.breakpoints(), [0x1234]);
         assert!(app.status.contains("Loaded slot 1"), "{}", app.status);
         let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, false)]);
 
@@ -5648,7 +5677,7 @@ mod tests {
         assert!(app.status.contains("empty"), "{}", app.status);
         app.load_state_from(&slot1, "slot 1");
         assert!(app.status.contains("Could not load"), "{}", app.status);
-        assert_eq!(app.system.as_ref().unwrap().frame, 3);
+        assert_eq!(app.system.as_ref().unwrap().frame(), 3);
 
         fs::remove_dir_all(&directory).unwrap();
     }
@@ -5657,7 +5686,7 @@ mod tests {
     fn state_preview_saves_exact_screen_and_timestamp_and_refreshes_slots() {
         let directory = test_directory("state-preview");
         let mut app = test_app(directory.join("controls.txt"));
-        app.system.as_mut().unwrap().framebuffer[0] = 3;
+        app.system.as_mut().unwrap().test_framebuffer_mut()[0] = 3;
         let expected = ColorImage::from_rgba_unmultiplied(
             [SCREEN_WIDTH, SCREEN_HEIGHT],
             &app.system
@@ -5706,7 +5735,7 @@ mod tests {
         assert!(app.state_preview_texture.is_none());
 
         app.state_slot = 1;
-        app.system.as_mut().unwrap().framebuffer[0] = 0;
+        app.system.as_mut().unwrap().test_framebuffer_mut()[0] = 0;
         app.quick_save();
         assert!(app.state_preview.is_none());
         let updated = state_preview::read(&path).unwrap().unwrap();
@@ -5898,13 +5927,16 @@ mod tests {
 
         app.system = system;
         let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F10, true)]);
-        let cycles = app.system.as_ref().unwrap().cycles;
+        let cycles = app.system.as_ref().unwrap().cycles();
         assert!(cycles > 0, "F10 must execute one instruction");
         let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F10, true)]);
-        assert_eq!(app.system.as_ref().unwrap().cycles, cycles);
-        app.system.as_mut().unwrap().cpu.pc = 0x4321;
+        assert_eq!(app.system.as_ref().unwrap().cycles(), cycles);
+        app.system.as_mut().unwrap().cpu_mut().pc = 0x4321;
         let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F2, true)]);
-        assert_eq!(app.system.as_ref().unwrap().cpu.pc, gc_core::cpu::RESET_PC);
+        assert_eq!(
+            app.system.as_ref().unwrap().cpu().pc,
+            gc_core::cpu::RESET_PC
+        );
     }
 
     #[test]
@@ -5912,7 +5944,7 @@ mod tests {
         let directory = test_directory("focus");
         let mut app = test_app(directory.join("controls.txt"));
         let ctx = egui::Context::default();
-        app.system.as_mut().unwrap().cpu.pc = 0x4321;
+        app.system.as_mut().unwrap().cpu_mut().pc = 0x4321;
         let _ = ui_frame(&ctx, &mut app, vec![]);
         ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("breakpoint_input")));
         let _ = ui_frame(&ctx, &mut app, vec![]);
@@ -5932,8 +5964,8 @@ mod tests {
         assert_eq!(app.breakpoint_input, "z");
         assert_eq!(buttons(&app), 0);
         assert!(!app.running);
-        assert_eq!(app.system.as_ref().unwrap().cpu.pc, 0x4321);
-        assert_eq!(app.system.as_ref().unwrap().cycles, 0);
+        assert_eq!(app.system.as_ref().unwrap().cpu().pc, 0x4321);
+        assert_eq!(app.system.as_ref().unwrap().cycles(), 0);
 
         let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Enter, true)]);
         assert!(!ctx.wants_keyboard_input());
@@ -6053,35 +6085,35 @@ mod tests {
             let mut tap = CartridgeTap::default();
             tap.start();
             let mut entered = false;
-            while system.frame < 1320 {
-                let frame = system.frame;
-                tap.apply(&mut system.bus.input);
-                while system.frame == frame {
+            while system.frame() < 1320 {
+                let frame = system.frame();
+                tap.apply(system.input_mut());
+                while system.frame() == frame {
                     let info = system.step();
                     if !info.halted
-                        && system.cpu.last_pc == 0x4020
-                        && system.bus.banks[1].source == BankSource::Cart(0)
-                        && system.bus.banks[1].offset == offset
+                        && system.cpu().last_pc == 0x4020
+                        && system.bus().banks[1].source == BankSource::Cart(0)
+                        && system.bus().banks[1].offset == offset
                     {
                         entered = true;
                     }
                 }
-                tap.frame_completed(&mut system.bus.input);
+                tap.frame_completed(system.input_mut());
             }
             assert!(entered, "BIOS did not enter cartridge code: {name}");
-            assert_eq!(system.bus.input.stylus, None);
+            assert_eq!(system.bus().input.stylus, None);
 
             if name == "Lights Out (1997) (71-735).tgc" {
-                while system.frame < 2500 {
-                    if (1900..1960).contains(&system.frame) {
-                        system.bus.input.set_stylus_pixel(100, 103);
+                while system.frame() < 2500 {
+                    if (1900..1960).contains(&system.frame()) {
+                        system.bus_mut().input.set_stylus_pixel(100, 103);
                     } else {
-                        system.bus.input.stylus = None;
+                        system.input_mut().stylus = None;
                     }
                     assert_eq!(system.run_frame(), StopReason::Done);
                 }
                 assert_eq!(
-                    gc_core::crc32::crc32(&system.framebuffer[..]),
+                    gc_core::crc32::crc32(&system.framebuffer()[..]),
                     0x12F4_7492,
                     "Lights Out did not reach its puzzle screen"
                 );

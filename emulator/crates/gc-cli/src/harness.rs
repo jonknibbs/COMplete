@@ -106,7 +106,7 @@ pub fn start_system_with_carts(
     let cheats = gc_core::cheats::resolve(&state.cheats)?;
     for cheat in &cheats {
         if !sys
-            .bus
+            .bus()
             .carts
             .iter()
             .flatten()
@@ -133,11 +133,11 @@ pub fn start_system_with_carts(
         note!(
             "loaded state {} (frame {}, pc {:04X})",
             path.file_name().unwrap_or_default().to_string_lossy(),
-            sys.frame,
-            sys.cpu.pc
+            sys.frame(),
+            sys.cpu().pc
         );
     }
-    let start = sys.frame;
+    let start = sys.frame();
     Ok((sys, start))
 }
 
@@ -145,19 +145,19 @@ pub fn finish_state(sys: &System, state: &StateArgs) -> AnyResult<()> {
     if let Some(path) = &state.save_state {
         savestate::write_file(path, &sys.save_state())
             .map_err(|e| format!("{}: {e}", path.display()))?;
-        eprintln!("saved state {} (frame {})", path.display(), sys.frame);
+        eprintln!("saved state {} (frame {})", path.display(), sys.frame());
     }
     Ok(())
 }
 
 /// Sets the pad and stylus from the script; frame numbers are relative to `start`.
 pub fn apply_input(sys: &mut System, start: u64, press: &[Press], taps: &[Tap]) {
-    let f = sys.frame - start;
-    sys.bus.input.buttons = press
+    let f = sys.frame() - start;
+    sys.input_mut().buttons = press
         .iter()
         .filter(|p| f >= p.frame && f - p.frame < p.frames)
         .fold(0, |acc, p| acc | p.buttons);
-    sys.bus.input.stylus = taps
+    sys.input_mut().stylus = taps
         .iter()
         .rev()
         .find(|tap| f >= tap.frame && f - tap.frame < tap.frames)
@@ -193,9 +193,9 @@ pub fn test_system() -> System {
     let internal = vec![0; gc_core::bios::INTERNAL_SIZE];
     let kernel = vec![0; gc_core::bios::KERNEL_SIZE];
     let mut system = System::new(Bios::from_bytes(&internal, &kernel).unwrap());
-    system.bus.ram[0x30] = 0xA5;
-    system.bus.vram[0] = 0x5A;
-    system.bus.ext_ram[0] = 0xC3;
+    system.bus_mut().ram[0x30] = 0xA5;
+    system.bus_mut().vram[0] = 0x5A;
+    system.bus_mut().ext_ram[0] = 0xC3;
     system.insert_cart(1, Cart::from_bytes(&vec![0xA6; 0x8000]).unwrap());
     system
 }
@@ -218,10 +218,10 @@ mod tests {
         };
 
         apply_input(&mut system, 0, &[], &[tap]);
-        assert_eq!(system.bus.input.stylus, Some((1, 1)));
-        system.frame = 1;
+        assert_eq!(system.bus().input.stylus, Some((1, 1)));
+        system.test_set_frame(1);
         apply_input(&mut system, 0, &[], &[tap]);
-        assert_eq!(system.bus.input.stylus, None);
+        assert_eq!(system.bus().input.stylus, None);
     }
 
     #[test]
@@ -230,15 +230,15 @@ mod tests {
         let kernel = vec![0; gc_core::bios::KERNEL_SIZE];
         let mut system = System::new(Bios::from_bytes(&internal, &kernel).unwrap());
         let press = parse_press("2:a:3").unwrap();
-        system.frame = 500;
-        system.bus.input.buttons = 0xFFF;
+        system.test_set_frame(500);
+        system.input_mut().buttons = 0xFFF;
         apply_input(&mut system, 500, &[press], &[]);
-        assert_eq!(system.bus.input.buttons, 0, "restored input is replaced");
-        system.frame = 502;
+        assert_eq!(system.bus().input.buttons, 0, "restored input is replaced");
+        system.test_set_frame(502);
         apply_input(&mut system, 500, &[press], &[]);
-        assert_eq!(system.bus.input.buttons, press.buttons);
-        system.frame = 505;
+        assert_eq!(system.bus().input.buttons, press.buttons);
+        system.test_set_frame(505);
         apply_input(&mut system, 500, &[press], &[]);
-        assert_eq!(system.bus.input.buttons, 0);
+        assert_eq!(system.bus().input.buttons, 0);
     }
 }

@@ -23,18 +23,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     let patches = gc_core::patches::resolve(args.get(6..).unwrap_or_default())?;
     system.insert_cart(0, Cart::load(Path::new(&args[2]))?.with_patches(&patches)?);
     system.load_state(&std::fs::read(&args[3])?)?;
-    system.bus.input.buttons = match args[4].as_str() {
+    system.bus_mut().input.buttons = match args[4].as_str() {
         "idle" => 0,
         "right" => button::RIGHT,
         _ => return Err("input must be idle or right".into()),
     };
-    system.bus.input.stylus = None;
+    system.bus_mut().input.stylus = None;
     system.set_graphics_tracing(true);
 
-    let start_frame = system.frame;
-    let start_cycles = system.cycles;
-    let mut old_page = system.bus.reg(regs::LCDC) & 0x40;
-    let mut old_crc = crc32(&system.framebuffer[..]);
+    let start_frame = system.frame();
+    let start_cycles = system.cycles();
+    let mut old_page = system.bus().reg(regs::LCDC) & 0x40;
+    let mut old_crc = crc32(&system.framebuffer()[..]);
     let mut flips = Vec::new();
     let mut flip_windows = [0u64; 3];
     let mut changed_windows = [0u64; 3];
@@ -45,8 +45,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut pixels = 0u64;
     let mut frames_with_blits = 0usize;
 
-    while system.frame < start_frame + 300 {
-        let frame = system.frame;
+    while system.frame() < start_frame + 300 {
+        let frame = system.frame();
         let info = system.step();
         if info.halted {
             halted += u64::from(info.cycles);
@@ -57,22 +57,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         if let Some(vector) = info.took_interrupt {
             *irq.entry(vector).or_default() += 1;
         }
-        let page = system.bus.reg(regs::LCDC) & 0x40;
+        let page = system.bus().reg(regs::LCDC) & 0x40;
         if page != old_page {
-            flips.push((system.cycles, system.frame));
-            if system.frame < start_frame + 300 {
-                flip_windows[((system.frame - start_frame) / 100) as usize] += 1;
+            flips.push((system.cycles(), system.frame()));
+            if system.frame() < start_frame + 300 {
+                flip_windows[((system.frame() - start_frame) / 100) as usize] += 1;
             }
             old_page = page;
         }
-        if frame != system.frame {
-            let crc = crc32(&system.framebuffer[..]);
+        if frame != system.frame() {
+            let crc = crc32(&system.framebuffer()[..]);
             if crc != old_crc {
-                changed_windows[((system.frame - start_frame - 1) / 100) as usize] += 1;
+                changed_windows[((system.frame() - start_frame - 1) / 100) as usize] += 1;
             }
             old_crc = crc;
             let finished = system
-                .bus
+                .bus()
                 .graphics_trace()
                 .and_then(|trace| trace.completed())
                 .ok_or("missing completed graphics frame")?;
@@ -86,10 +86,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
     }
 
-    let cycles = system.cycles - start_cycles;
+    let cycles = system.cycles() - start_cycles;
     println!(
         "frames {start_frame}..{}, cycles {cycles}, halted {halted} ({:.2}%), unknown {unknown}",
-        system.frame,
+        system.frame(),
         100.0 * halted as f64 / cycles as f64
     );
     println!(

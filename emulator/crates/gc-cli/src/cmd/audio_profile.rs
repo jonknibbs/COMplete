@@ -42,46 +42,46 @@ pub fn run(roms: &Option<PathBuf>, args: AudioProfileArgs) -> AnyResult<()> {
         return Err("--from-frame must be less than --frames".into());
     }
     let (mut sys, start) = start_system(roms, &Some(cart), &state)?;
-    sys.bus.write_watches = vec![(regs::SGC, regs::SGDA), (regs::SG0W0, regs::SG1W0 + 15)];
-    sys.bus.log_all_writes = true;
+    sys.bus_mut().write_watches = vec![(regs::SGC, regs::SGDA), (regs::SG0W0, regs::SG1W0 + 15)];
+    sys.bus_mut().log_all_writes = true;
     let mut profile = AudioProfile::default();
-    while sys.frame - start < frames {
+    while sys.frame() - start < frames {
         apply_input(&mut sys, start, &press, &tap);
-        sys.bus.watch_hit = None;
-        let cycles_before = sys.cycles;
+        sys.bus_mut().watch_hit = None;
+        let cycles_before = sys.cycles();
         sys.step();
-        let elapsed = sys.cycles - cycles_before;
-        let measuring = sys.frame - start >= from_frame;
-        let mut hits = mem::take(&mut sys.bus.write_hits);
+        let elapsed = sys.cycles() - cycles_before;
+        let measuring = sys.frame() - start >= from_frame;
+        let mut hits = mem::take(&mut sys.bus_mut().write_hits);
         if measuring {
-            profile.observe_state(elapsed, &sys.bus.ram);
+            profile.observe_state(elapsed, &sys.bus().ram);
             for hit in hits.drain(..) {
-                let (source, source_offset) = mapped_memory_location(&sys, sys.cpu.last_pc);
-                let (data_source, data_offset) = mapped_memory_location(&sys, sys.cpu.rr(2));
+                let (source, source_offset) = mapped_memory_location(&sys, sys.cpu().last_pc);
+                let (data_source, data_offset) = mapped_memory_location(&sys, sys.cpu().rr(2));
                 profile.observe_write(
                     AudioWrite {
                         addr: hit.addr,
                         value: hit.value,
                         cycle: cycles_before,
-                        pc: sys.cpu.last_pc,
+                        pc: sys.cpu().last_pc,
                         code_source: source,
                         code_offset: source_offset,
                         rr2_source: data_source,
                         rr2_offset: data_offset,
                     },
-                    &sys.bus.ram,
+                    &sys.bus().ram,
                 );
             }
         } else {
             hits.clear();
         }
-        sys.bus.write_hits = hits;
-        sys.bus.watch_hit = None;
+        sys.bus_mut().write_hits = hits;
+        sys.bus_mut().watch_hit = None;
     }
-    let loaded_cart = sys.bus.carts[0]
+    let loaded_cart = sys.bus().carts[0]
         .as_ref()
         .ok_or("audio-profile requires a cartridge in slot 1")?;
-    profile.print(loaded_cart, frames, sys.frame - start, from_frame);
+    profile.print(loaded_cart, frames, sys.frame() - start, from_frame);
     finish_state(&sys, &state)?;
     Ok(())
 }
@@ -395,7 +395,7 @@ fn mapped_memory_location(sys: &System, addr: u16) -> (String, u32) {
     match addr {
         0x1000..=0x1FFF => ("Internal BIOS".to_owned(), (addr - 0x1000) as u32),
         0x2000..=0x9FFF => {
-            let bank = sys.bus.banks[((addr - 0x2000) / 0x2000) as usize];
+            let bank = sys.bus().banks[((addr - 0x2000) / 0x2000) as usize];
             let offset = bank.offset + u32::from(addr & 0x1FFF);
             match bank.source {
                 gc_core::memory::BankSource::Kernel => ("Kernel BIOS".to_owned(), offset),

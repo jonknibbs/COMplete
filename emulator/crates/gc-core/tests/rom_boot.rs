@@ -21,8 +21,8 @@ fn rom_dir() -> PathBuf {
 /// The BIOS colour scene the presented frame shows, if any.
 fn bios_scene(system: &System) -> Option<gc_enhance::bios_colour::BiosColorScene> {
     gc_enhance::bios_colour::bios_color_scene_for_owner(
-        &system.framebuffer,
-        system.bus.bios.info(),
+        system.framebuffer(),
+        system.bus().bios.info(),
         system.frame_owner(),
     )
 }
@@ -110,7 +110,7 @@ fn known_bios_reaches_the_main_menu() {
     for _ in 600..1200 {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
-    assert_eq!(system.frame, 1200);
+    assert_eq!(system.frame(), 1200);
     assert_eq!(
         bios_scene(&system),
         Some(gc_enhance::bios_colour::BiosColorScene::MainMenu)
@@ -121,7 +121,7 @@ fn known_bios_reaches_the_main_menu() {
     assert_ne!(menu_rgba, system.framebuffer_rgba());
     // Timer-paced menu animation phases and the BIOS time display follow the
     // fitted 5 MHz timer clock.
-    assert_eq!(crc32(&system.framebuffer[..]), 0x5301_BD4E);
+    assert_eq!(crc32(&system.framebuffer()[..]), 0x5301_BD4E);
 
     let mut restored = System::new(known_bios().unwrap());
     restored.load_state(&state).unwrap();
@@ -129,14 +129,21 @@ fn known_bios_reaches_the_main_menu() {
     for _ in 0..600 {
         assert_eq!(restored.run_frame(), StopReason::Done);
     }
-    assert_eq!(restored.frame, 1200);
+    assert_eq!(restored.frame(), 1200);
     assert_eq!(
         bios_scene(&restored),
         Some(gc_enhance::bios_colour::BiosColorScene::MainMenu)
     );
-    assert_eq!(crc32(&restored.framebuffer[..]), 0x5301_BD4E);
+    assert_eq!(crc32(&restored.framebuffer()[..]), 0x5301_BD4E);
     assert!(restored.save_state() == system.save_state());
-    assert!(restored.bus.graphics_trace().unwrap().completed().is_some());
+    assert!(
+        restored
+            .bus()
+            .graphics_trace()
+            .unwrap()
+            .completed()
+            .is_some()
+    );
 }
 
 #[test]
@@ -153,21 +160,21 @@ fn disabling_bios_auto_power_off_keeps_the_console_awake() {
     }
 
     assert!(
-        system.framebuffer.iter().any(|&pen| pen != 0),
+        system.framebuffer().iter().any(|&pen| pen != 0),
         "the BIOS turned off despite auto power-off being disabled"
     );
 }
 
 /// Holds each `(start, x, y)` tap for 30 frames while running until `until`.
 fn run_bios_tap(system: &mut System, taps: &[(u64, u32, u32)], until: u64) {
-    while system.frame < until {
-        let f = system.frame;
-        system.bus.input.stylus = None;
+    while system.frame() < until {
+        let f = system.frame();
+        system.bus_mut().input.stylus = None;
         if let Some(&(_, x, y)) = taps
             .iter()
             .find(|&&(start, _, _)| (start..start + 30).contains(&f))
         {
-            system.bus.input.set_stylus_pixel(x, y);
+            system.bus_mut().input.set_stylus_pixel(x, y);
         }
         assert_eq!(system.run_frame(), StopReason::Done);
     }
@@ -194,62 +201,61 @@ fn sonic_jam_spin_dash_hooks_launch_once_and_preserve_momentum() {
                 let mut system = System::new(bios.clone());
                 system.insert_cart(0, cart.with_patches(&patches).unwrap());
                 system.set_dma_timing(dma);
-                system.cpu.write_byte(&mut system.bus, regs::SYS, 0x40);
-                system.cpu.write_word(&mut system.bus, regs::SPH, 0x03F4);
-                system.cpu.write_byte(&mut system.bus, regs::P3, 0x40);
-                system.cpu.write_byte(&mut system.bus, regs::MMU3, 0x29);
-                system.cpu.write_byte(&mut system.bus, regs::MMU4, 0x27);
-                system.bus.ram[0xDF] = 0x02;
+                system.poke(regs::SYS, 0x40);
+                {
+                    let (cpu, bus) = system.parts_mut();
+                    cpu.write_word(bus, regs::SPH, 0x03F4);
+                }
+                system.poke(regs::P3, 0x40);
+                system.poke(regs::MMU3, 0x29);
+                system.poke(regs::MMU4, 0x27);
+                system.bus_mut().ram[0xDF] = 0x02;
                 // The original crouched direction-change path enters spin,
                 // then copies motion direction into facing before launching.
-                system.bus.ram[0xEC] = if left { 0x14 } else { 0 };
-                system.bus.ram[0xEA] = if left { 0x08 } else { 0x04 };
-                system.bus.ram[0xEB] = system.bus.ram[0xEA];
-                system.cpu.pc = 0x6CE9;
+                system.bus_mut().ram[0xEC] = if left { 0x14 } else { 0 };
+                system.bus_mut().ram[0xEA] = if left { 0x08 } else { 0x04 };
+                system.bus_mut().ram[0xEB] = system.bus_mut().ram[0xEA];
+                system.cpu_mut().pc = 0x6CE9;
                 run_until_pc(&mut system, 0x6D3E);
-                system.cpu.pc = 0x676A;
+                system.cpu_mut().pc = 0x676A;
                 run_until_pc(&mut system, 0x67F6);
-                assert_eq!(system.bus.ram[0xDF], 0x0B);
-                assert_eq!(system.cpu.r(5), 0x81, "spin sound setup changed");
+                assert_eq!(system.bus().ram[0xDF], 0x0B);
+                assert_eq!(system.cpu().r(5), 0x81, "spin sound setup changed");
                 let patched = !patch_ids.is_empty();
                 if patched {
-                    assert_eq!(system.bus.ram[0xE1] & 0x1F, 30);
-                    assert_eq!(system.bus.ram[0xE1] & 0x80 != 0, left);
+                    assert_eq!(system.bus().ram[0xE1] & 0x1F, 30);
+                    assert_eq!(system.bus().ram[0xE1] & 0x80 != 0, left);
                 }
 
                 let mut travel = 0;
                 let mut substep_travel: i32 = 0;
                 let high_refresh = patch_ids.contains(&"sonic-jam/high-refresh-movement");
-                system.bus.ram[0xEA] = 0;
+                system.bus_mut().ram[0xEA] = 0;
                 for animation_step in 0..4 {
-                    system.bus.ram[0xE7] = animation_step;
-                    system.cpu.pc = 0x676A;
+                    system.bus_mut().ram[0xE7] = animation_step;
+                    system.cpu_mut().pc = 0x676A;
                     run_until_pc(&mut system, 0x6847);
-                    let speed = system.bus.ram[0xE1] & 0x1F;
+                    let speed = system.bus().ram[0xE1] & 0x1F;
                     if patched {
                         assert!(
                             (28..=30).contains(&speed),
                             "{patch_ids:?}, dma={dma}, left={left}: spin lost momentum: {speed}"
                         );
-                        assert_eq!(system.bus.ram[0xE1] & 0x80 != 0, left);
+                        assert_eq!(system.bus().ram[0xE1] & 0x80 != 0, left);
                     } else {
                         assert_eq!(speed, 3 - animation_step);
                     }
                     travel += u32::from(speed);
                     if high_refresh {
-                        system.cpu.write_byte(&mut system.bus, regs::MMU3, 0x23);
-                        system.cpu.pc = 0x64FE;
+                        system.poke(regs::MMU3, 0x23);
+                        system.cpu_mut().pc = 0x64FE;
                         system.step();
-                        assert_eq!(system.cpu.pc, 0x650B, "roll was not substepped");
-                        system.cpu.pc = 0x651A;
-                        system.cpu.write_byte(
-                            &mut system.bus,
-                            1,
-                            if left { (-(speed as i8)) as u8 } else { speed },
-                        );
+                        assert_eq!(system.cpu().pc, 0x650B, "roll was not substepped");
+                        system.cpu_mut().pc = 0x651A;
+                        system.poke(1, if left { (-(speed as i8)) as u8 } else { speed });
                         system.step();
-                        substep_travel += i32::from(system.cpu.r(1) as i8);
-                        system.cpu.write_byte(&mut system.bus, regs::MMU3, 0x29);
+                        substep_travel += i32::from(system.cpu().r(1) as i8);
+                        system.poke(regs::MMU3, 0x29);
                     }
                 }
                 assert!(
@@ -265,13 +271,13 @@ fn sonic_jam_spin_dash_hooks_launch_once_and_preserve_momentum() {
                     let state = system.save_state();
                     system.load_state(&state).unwrap();
                     assert_eq!(system.save_state(), state);
-                    system.bus.ram[0xDF] = 0;
-                    system.cpu.pc = 0x6CE9;
+                    system.bus_mut().ram[0xDF] = 0;
+                    system.cpu_mut().pc = 0x6CE9;
                     run_until_pc(&mut system, 0x6D3E);
-                    system.cpu.pc = 0x676A;
+                    system.cpu_mut().pc = 0x676A;
                     run_until_pc(&mut system, 0x6847);
                     assert!(
-                        system.bus.ram[0xE1] & 0x1F > 15,
+                        system.bus().ram[0xE1] & 0x1F > 15,
                         "leaving the spin animation discarded the boost"
                     );
                 }
@@ -282,13 +288,13 @@ fn sonic_jam_spin_dash_hooks_launch_once_and_preserve_momentum() {
 
 fn run_until_pc(system: &mut System, target: u16) {
     for _ in 0..1000 {
-        if system.cpu.pc == target {
+        if system.cpu().pc == target {
             return;
         }
         let info = system.step();
         assert!(info.unknown_opcode.is_none(), "{info:?}");
     }
-    panic!("did not reach {target:04X}; PC={:04X}", system.cpu.pc);
+    panic!("did not reach {target:04X}; PC={:04X}", system.cpu().pc);
 }
 
 #[test]
@@ -307,9 +313,9 @@ fn sonic_jam_physics_prototype_paces_and_updates_gameplay() {
     let mut system = System::new(bios.clone());
     system.insert_cart(0, cart);
 
-    while system.frame < 3100 {
-        let frame = system.frame;
-        system.bus.input.buttons = if [2150..2160, 2450..2460, 2650..2660]
+    while system.frame() < 3100 {
+        let frame = system.frame();
+        system.bus_mut().input.buttons = if [2150..2160, 2450..2460, 2650..2660]
             .iter()
             .any(|range| range.contains(&frame))
         {
@@ -318,9 +324,9 @@ fn sonic_jam_physics_prototype_paces_and_updates_gameplay() {
             0
         };
         if (1200..1260).contains(&frame) {
-            system.bus.input.set_stylus_pixel(30, 40);
+            system.bus_mut().input.set_stylus_pixel(30, 40);
         } else {
-            system.bus.input.stylus = None;
+            system.bus_mut().input.stylus = None;
         }
         assert_eq!(system.run_frame(), StopReason::Done);
     }
@@ -333,18 +339,18 @@ fn sonic_jam_physics_prototype_paces_and_updates_gameplay() {
     system.insert_cart(0, patched_cart.clone());
     system.load_state(&baseline_state).unwrap();
     system.set_overclock(200);
-    let start_x = u16::from_be_bytes([system.bus.ram[0xFC], system.bus.ram[0xFD]]);
-    system.bus.input.buttons = button::RIGHT;
-    let mut page = system.bus.ram[0x94];
+    let start_x = u16::from_be_bytes([system.bus().ram[0xFC], system.bus().ram[0xFD]]);
+    system.bus_mut().input.buttons = button::RIGHT;
+    let mut page = system.bus().ram[0x94];
     let mut flips = Vec::new();
     let mut speeds = Vec::new();
     for _ in 0..120 {
         assert_eq!(system.run_frame(), StopReason::Done);
-        let next_page = system.bus.ram[0x94];
+        let next_page = system.bus().ram[0x94];
         if next_page != page {
             page = next_page;
-            flips.push(system.frame);
-            speeds.push(system.bus.ram[0xE1]);
+            flips.push(system.frame());
+            speeds.push(system.bus().ram[0xE1]);
         }
     }
     assert!(flips.len() >= 5, "expected gameplay page flips: {flips:?}");
@@ -355,43 +361,43 @@ fn sonic_jam_physics_prototype_paces_and_updates_gameplay() {
         );
     }
 
-    let running_x = u16::from_be_bytes([system.bus.ram[0xFC], system.bus.ram[0xFD]]);
+    let running_x = u16::from_be_bytes([system.bus().ram[0xFC], system.bus().ram[0xFD]]);
     assert!(running_x > start_x, "Right did not move Sonic");
     assert!(
-        system.bus.ram[0xE1] & 0x1F >= 3,
+        system.bus().ram[0xE1] & 0x1F >= 3,
         "ground acceleration did not raise speed: E1={:02X}, DF={:02X}, EC={:02X}, EB={:02X}, PC={:04X}, last PC={:04X}, speeds={speeds:?}",
-        system.bus.ram[0xE1],
-        system.bus.ram[0xDF],
-        system.bus.ram[0xEC],
-        system.bus.ram[0xEB],
-        system.cpu.pc,
-        system.cpu.last_pc
+        system.bus().ram[0xE1],
+        system.bus().ram[0xDF],
+        system.bus().ram[0xEC],
+        system.bus().ram[0xEB],
+        system.cpu().pc,
+        system.cpu().last_pc
     );
 
-    let start_y = u16::from_be_bytes([system.bus.ram[0xFE], system.bus.ram[0xFF]]);
-    system.bus.input.buttons = button::RIGHT | button::A;
+    let start_y = u16::from_be_bytes([system.bus().ram[0xFE], system.bus().ram[0xFF]]);
+    system.bus_mut().input.buttons = button::RIGHT | button::A;
     for _ in 0..20 {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
     assert_ne!(
-        system.bus.ram[0xEC] & 0x08,
+        system.bus().ram[0xEC] & 0x08,
         0,
         "jump input did not enter the airborne state"
     );
-    let air_start_x = u16::from_be_bytes([system.bus.ram[0xFC], system.bus.ram[0xFD]]);
-    let air_start_speed = system.bus.ram[0xE1] & 0x1F;
-    system.bus.input.buttons = button::A;
+    let air_start_x = u16::from_be_bytes([system.bus().ram[0xFC], system.bus().ram[0xFD]]);
+    let air_start_speed = system.bus().ram[0xE1] & 0x1F;
+    system.bus_mut().input.buttons = button::A;
     for _ in 0..20 {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
-    let jumped_y = u16::from_be_bytes([system.bus.ram[0xFE], system.bus.ram[0xFF]]);
+    let jumped_y = u16::from_be_bytes([system.bus().ram[0xFE], system.bus().ram[0xFF]]);
     let jump_delta = jumped_y.wrapping_sub(start_y) as i16;
     assert!(
         (-100..=-10).contains(&jump_delta),
         "jump did not produce the expected upward displacement: {jump_delta}"
     );
-    let air_end_x = u16::from_be_bytes([system.bus.ram[0xFC], system.bus.ram[0xFD]]);
-    let air_end_speed = system.bus.ram[0xE1] & 0x1F;
+    let air_end_x = u16::from_be_bytes([system.bus().ram[0xFC], system.bus().ram[0xFD]]);
+    let air_end_speed = system.bus().ram[0xE1] & 0x1F;
     assert!(
         air_end_x > air_start_x,
         "air momentum was lost after releasing Right: {air_start_x} -> {air_end_x}"
@@ -401,19 +407,19 @@ fn sonic_jam_physics_prototype_paces_and_updates_gameplay() {
         "air speed dropped after releasing Right: {air_start_speed} -> {air_end_speed}"
     );
 
-    system.bus.input.buttons = 0;
+    system.bus_mut().input.buttons = 0;
     for _ in 0..240 {
         assert_eq!(system.run_frame(), StopReason::Done);
-        if system.bus.ram[0xEC] & 0x08 == 0 {
+        if system.bus().ram[0xEC] & 0x08 == 0 {
             break;
         }
     }
     assert_eq!(
-        system.bus.ram[0xEC] & 0x08,
+        system.bus().ram[0xEC] & 0x08,
         0,
         "Sonic did not land within 240 vblanks"
     );
-    let landed_y = u16::from_be_bytes([system.bus.ram[0xFE], system.bus.ram[0xFF]]);
+    let landed_y = u16::from_be_bytes([system.bus().ram[0xFE], system.bus().ram[0xFF]]);
     let landing_delta = landed_y.wrapping_sub(start_y) as i16;
     assert!(
         (-8..=8).contains(&landing_delta),
@@ -431,9 +437,9 @@ fn sonic_jam_physics_prototype_paces_and_updates_gameplay() {
     assert_eq!(restored.save_state(), state);
     for _ in 0..20 {
         assert_eq!(system.run_frame(), restored.run_frame());
-        assert_eq!(system.bus.ram[0xE1], restored.bus.ram[0xE1]);
-        assert_eq!(system.bus.ram[0xE4], restored.bus.ram[0xE4]);
-        assert_eq!(system.framebuffer, restored.framebuffer);
+        assert_eq!(system.bus().ram[0xE1], restored.bus().ram[0xE1]);
+        assert_eq!(system.bus().ram[0xE4], restored.bus().ram[0xE4]);
+        assert_eq!(system.framebuffer(), restored.framebuffer());
     }
     assert_eq!(system.save_state(), restored.save_state());
 }
@@ -445,7 +451,7 @@ fn bios_colour_covers_the_intro_and_every_application() {
         return;
     };
     let mut system = System::new(bios.clone());
-    while system.frame < 460 {
+    while system.frame() < 460 {
         assert_eq!(system.run_frame(), StopReason::Done);
         assert_eq!(
             system.frame_owner(),
@@ -455,10 +461,10 @@ fn bios_colour_covers_the_intro_and_every_application() {
         assert!(
             scene.is_some(),
             "intro frame {} is uncoloured",
-            system.frame
+            system.frame()
         );
-        if [60, 150, 200].contains(&system.frame) {
-            assert_eq!(scene, Some(Scene::Intro), "frame {}", system.frame);
+        if [60, 150, 200].contains(&system.frame()) {
+            assert_eq!(scene, Some(Scene::Intro), "frame {}", system.frame());
             assert_ne!(
                 system.framebuffer_rgba_with_bios_color(true),
                 system.framebuffer_rgba()
@@ -512,19 +518,19 @@ fn bios_colour_stops_at_cartridge_launch() {
     system.insert_cart(0, cart.clone());
     let mut launch = None;
     let mut loading_state = None;
-    while system.frame < 1000 {
-        let f = system.frame;
+    while system.frame() < 1000 {
+        let f = system.frame();
         if (600..660).contains(&f) {
-            system.bus.input.set_stylus_pixel(30, 40);
+            system.bus_mut().input.set_stylus_pixel(30, 40);
         } else {
-            system.bus.input.stylus = None;
+            system.bus_mut().input.stylus = None;
         }
         assert_eq!(system.run_frame(), StopReason::Done);
         let colored = system.framebuffer_rgba_with_bios_color(true);
         match (system.frame_owner(), launch) {
             (FrameOwner::Bios, None) => {
-                assert!(bios_scene(&system).is_some(), "frame {}", system.frame);
-                if system.frame == 760 {
+                assert!(bios_scene(&system).is_some(), "frame {}", system.frame());
+                if system.frame() == 760 {
                     assert_eq!(bios_scene(&system), Some(Scene::BiosUi));
                     assert_ne!(colored, system.framebuffer_rgba(), "loading animation");
                     loading_state = Some(system.save_state());
@@ -532,22 +538,27 @@ fn bios_colour_stops_at_cartridge_launch() {
             }
             (FrameOwner::Cartridge, None) => {
                 assert!(
-                    (900..=910).contains(&system.frame),
+                    (900..=910).contains(&system.frame()),
                     "launch at {}",
-                    system.frame
+                    system.frame()
                 );
-                launch = Some(system.frame);
+                launch = Some(system.frame());
             }
             (FrameOwner::Cartridge, Some(start)) => {
                 assert_eq!(bios_scene(&system), None);
-                if system.frame == start + 3 {
+                if system.frame() == start + 3 {
                     assert_ne!(colored, system.framebuffer_rgba(), "launch wipe carry-over");
                 }
-                if system.frame > start + 70 {
-                    assert_eq!(colored, system.framebuffer_rgba(), "frame {}", system.frame);
+                if system.frame() > start + 70 {
+                    assert_eq!(
+                        colored,
+                        system.framebuffer_rgba(),
+                        "frame {}",
+                        system.frame()
+                    );
                 }
             }
-            (owner, _) => panic!("frame {} owned by {owner:?}", system.frame),
+            (owner, _) => panic!("frame {} owned by {owner:?}", system.frame()),
         }
     }
 
@@ -598,28 +609,31 @@ fn graphics_tracing_preserves_known_bios_instruction_trace() {
     };
     let mut plain = System::new(bios.clone());
     let mut traced = System::new(bios);
-    plain.bus.write_watches.push((0, u16::MAX));
-    traced.bus.write_watches.push((0, u16::MAX));
+    plain.bus_mut().write_watches.push((0, u16::MAX));
+    traced.bus_mut().write_watches.push((0, u16::MAX));
     traced.set_graphics_tracing(true);
     for step in 0..100_000 {
         assert_eq!(traced.step(), plain.step(), "step {step}");
-        assert_eq!(traced.cpu.pc, plain.cpu.pc, "PC at step {step}");
+        assert_eq!(traced.cpu().pc, plain.cpu().pc, "PC at step {step}");
         assert_eq!(
-            traced.cpu.last_pc, plain.cpu.last_pc,
+            traced.cpu().last_pc,
+            plain.cpu().last_pc,
             "last PC at step {step}"
         );
         assert_eq!(
-            traced.cpu.reg_ram, plain.cpu.reg_ram,
+            traced.cpu().reg_ram,
+            plain.cpu().reg_ram,
             "registers at step {step}"
         );
         assert_eq!(
-            traced.cpu.iflags, plain.cpu.iflags,
+            traced.cpu().iflags,
+            plain.cpu().iflags,
             "interrupts at step {step}"
         );
-        assert_eq!(traced.cycles, plain.cycles, "cycles at step {step}");
+        assert_eq!(traced.cycles(), plain.cycles(), "cycles at step {step}");
         assert_eq!(
-            traced.bus.watch_hit.take(),
-            plain.bus.watch_hit.take(),
+            traced.bus_mut().watch_hit.take(),
+            plain.bus_mut().watch_hit.take(),
             "first bus write at step {step}"
         );
     }
@@ -632,19 +646,19 @@ fn boot_speech_dac_pacing_uses_the_peripheral_clock() {
         return;
     };
     let mut system = System::new(bios);
-    system.bus.write_watches = vec![(regs::SGDA, regs::SGDA), (regs::TM1D, regs::TM1D)];
+    system.bus_mut().write_watches = vec![(regs::SGDA, regs::SGDA), (regs::TM1D, regs::TM1D)];
     let mut first = None;
     let mut last = None;
     let mut samples = 0u64;
     let mut completed = false;
-    while system.cycles < CPU_HZ * 6 {
+    while system.cycles() < CPU_HZ * 6 {
         system.step();
-        let Some(hit) = system.bus.watch_hit.take() else {
+        let Some(hit) = system.bus_mut().watch_hit.take() else {
             continue;
         };
-        if hit.addr == regs::SGDA && system.bus.reg(regs::SGC) & 0x8f == 0x88 {
-            first.get_or_insert(system.cycles);
-            last = Some(system.cycles);
+        if hit.addr == regs::SGDA && system.bus().reg(regs::SGC) & 0x8f == 0x88 {
+            first.get_or_insert(system.cycles());
+            last = Some(system.cycles());
             samples += 1;
         } else if hit.addr == regs::TM1D && hit.value == 0x18 && first.is_some() {
             completed = true;
@@ -674,15 +688,15 @@ fn boot_speech_dac_ramps_do_not_step_the_speaker() {
         return;
     };
     let mut system = System::new(bios);
-    system.bus.audio.set_capture(true);
+    system.bus_mut().audio.set_capture(true);
     let mut was_direct = false;
     let mut started = None;
     let mut stopped = None;
     let mut samples = Vec::new();
-    while system.cycles < CPU_HZ * 5 {
+    while system.cycles() < CPU_HZ * 5 {
         system.step();
-        samples.extend(system.bus.audio.drain_speaker_samples());
-        let direct = system.bus.reg(regs::SGC) & 0x8f == 0x88;
+        samples.extend(system.bus_mut().audio.drain_speaker_samples());
+        let direct = system.bus().reg(regs::SGC) & 0x8f == 0x88;
         if !was_direct && direct && started.is_none() {
             started = Some(samples.len());
         }
@@ -729,16 +743,16 @@ fn corrected_timer_clock_still_launches_representative_cartridges() {
         let mut system = System::new(bios.clone());
         system.insert_cart(0, gc_core::Cart::load(&path).unwrap());
         let mut entered_cart = false;
-        while system.frame < 1800 {
-            if (1200..1260).contains(&system.frame) {
-                system.bus.input.set_stylus_pixel(30, 40);
+        while system.frame() < 1800 {
+            if (1200..1260).contains(&system.frame()) {
+                system.bus_mut().input.set_stylus_pixel(30, 40);
             } else {
-                system.bus.input.stylus = None;
+                system.bus_mut().input.stylus = None;
             }
             assert_eq!(system.run_frame(), StopReason::Done);
-            let pc = system.cpu.pc;
+            let pc = system.cpu().pc;
             if (0x2000..0xa000).contains(&pc)
-                && system.bus.banks[((pc - 0x2000) >> 13) as usize].source
+                && system.bus().banks[((pc - 0x2000) >> 13) as usize].source
                     == gc_core::memory::BankSource::Cart(0)
             {
                 entered_cart = true;
@@ -784,19 +798,19 @@ fn run_lights_out(
     let mut system = System::new(bios.clone());
     system.insert_cart(0, cart);
     let mut crcs = Vec::new();
-    while system.frame < frames {
-        let f = system.frame;
-        system.bus.input.stylus = None;
+    while system.frame() < frames {
+        let f = system.frame();
+        system.bus_mut().input.stylus = None;
         if let Some(&(_, x, y, _)) = LIGHTS_OUT_TAPS
             .iter()
             .rev()
             .find(|&&(start, _, _, len)| f >= start && f - start < len)
         {
-            system.bus.input.set_stylus_pixel(x, y);
+            system.bus_mut().input.set_stylus_pixel(x, y);
         }
         assert_eq!(system.run_frame(), StopReason::Done);
-        if record.contains(&system.frame) {
-            crcs.push(crc32(&system.framebuffer[..]));
+        if record.contains(&system.frame()) {
+            crcs.push(crc32(&system.framebuffer()[..]));
         }
     }
     (system, crcs)
@@ -808,13 +822,13 @@ fn lights_out_auto_power_off_can_be_disabled_during_gameplay() {
         return;
     };
     let (mut system, _) = run_lights_out(&bios, cart, 2620, 0..0);
-    system.bus.input.stylus = None;
+    system.bus_mut().input.stylus = None;
     assert!(!system.auto_power_off_disabled());
     assert_eq!(
         system.frame_owner(),
         gc_core::presentation::FrameOwner::Cartridge
     );
-    let board = lights_out_color_scene(&system.framebuffer, bios.info());
+    let board = lights_out_color_scene(system.framebuffer(), bios.info());
     assert!(matches!(
         board,
         Some(LightsOutScene::Board {
@@ -823,32 +837,32 @@ fn lights_out_auto_power_off_can_be_disabled_during_gameplay() {
         })
     ));
     let state = system.save_state();
-    let end = system.frame + 12_000;
+    let end = system.frame() + 12_000;
     system.set_auto_power_off_disabled(true);
-    while system.frame < end {
+    while system.frame() < end {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
-    assert_ne!(system.bus.reg(regs::LCDC) & 0x80, 0);
+    assert_ne!(system.bus().reg(regs::LCDC) & 0x80, 0);
     assert_eq!(
-        lights_out_color_scene(&system.framebuffer, bios.info()),
+        lights_out_color_scene(system.framebuffer(), bios.info()),
         board,
         "Lights Out should remain on its active board after inactivity"
     );
 
-    let tap = system.frame;
+    let tap = system.frame();
     run_bios_tap(&mut system, &[(tap, 18, 18)], tap + 90);
-    let after_tap = lights_out_color_scene(&system.framebuffer, bios.info());
+    let after_tap = lights_out_color_scene(system.framebuffer(), bios.info());
     assert!(matches!(after_tap, Some(LightsOutScene::Board { .. })));
     assert_ne!(after_tap, board, "the board should still respond to touch");
 
     system.set_auto_power_off_disabled(false);
     system.load_state(&state).unwrap();
-    while system.frame < end {
+    while system.frame() < end {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
-    assert_eq!(system.bus.reg(regs::LCDC) & 0x80, 0);
+    assert_eq!(system.bus().reg(regs::LCDC) & 0x80, 0);
     assert!(
-        system.framebuffer.iter().all(|&pen| pen == 0),
+        system.framebuffer().iter().all(|&pen| pen == 0),
         "normal inactivity power-off should remain enabled by default"
     );
 }
@@ -862,19 +876,19 @@ fn run_lights_out_with_snapshots(
     let mut system = System::new(bios.clone());
     system.insert_cart(0, cart);
     let mut snapshots = Vec::new();
-    while system.frame < frames {
-        let frame = system.frame;
-        system.bus.input.stylus = None;
+    while system.frame() < frames {
+        let frame = system.frame();
+        system.input_mut().stylus = None;
         if let Some(&(_, x, y, _)) = LIGHTS_OUT_TAPS
             .iter()
             .rev()
             .find(|&&(start, _, _, length)| frame >= start && frame - start < length)
         {
-            system.bus.input.set_stylus_pixel(x, y);
+            system.bus_mut().input.set_stylus_pixel(x, y);
         }
         assert_eq!(system.run_frame(), StopReason::Done);
-        if capture_frames.contains(&system.frame) {
-            snapshots.push((system.frame, system.framebuffer.clone()));
+        if capture_frames.contains(&system.frame()) {
+            snapshots.push((system.frame(), Box::new(*system.framebuffer())));
         }
     }
     (system, snapshots)
@@ -912,9 +926,9 @@ fn lights_out_no_flicker_hides_half_drawn_boards_only() {
     for crc in &patched_crcs {
         assert!(plain_crcs.contains(crc), "new image {crc:08X}");
     }
-    assert_eq!(crc32(&patched.framebuffer[..]), 0x0E8F_075F);
+    assert_eq!(crc32(&patched.framebuffer()[..]), 0x0E8F_075F);
     assert!(patched.save_state() == plain.save_state());
-    assert!(lights_out_color_scene(&patched.framebuffer, bios.info()).is_some());
+    assert!(lights_out_color_scene(patched.framebuffer(), bios.info()).is_some());
     assert_ne!(
         patched.framebuffer_rgba_with_bios_color(false),
         plain.framebuffer_rgba_with_bios_color(false)
@@ -963,7 +977,7 @@ fn lights_out_colour_patch_colours_every_verified_cart_screen() {
         run_lights_out_with_snapshots(&bios, colored_cart.clone(), 3000, &checkpoints);
 
     assert_eq!(colored.save_state(), plain.save_state());
-    assert_eq!(colored.framebuffer, plain.framebuffer);
+    assert_eq!(colored.framebuffer(), plain.framebuffer());
     assert_eq!(
         plain_frames
             .iter()
@@ -1148,19 +1162,20 @@ fn batman_route(patched: bool, dma_timing: bool) -> Option<System> {
     let mut system = System::new(bios);
     system.insert_cart(0, cart);
     system.set_dma_timing(dma_timing);
-    while system.frame < 3700 {
-        let f = system.frame;
-        system.bus.input.stylus = None;
+    while system.frame() < 3700 {
+        let f = system.frame();
+        system.bus_mut().input.stylus = None;
         if (1200..1260).contains(&f) {
-            system.bus.input.set_stylus_pixel(30, 40);
+            system.bus_mut().input.set_stylus_pixel(30, 40);
         } else if (3300..3360).contains(&f) {
-            system.bus.input.set_stylus_pixel(82, 135);
+            system.bus_mut().input.set_stylus_pixel(82, 135);
         }
-        system.bus.input.buttons = if [2100, 2800, 3000].iter().any(|&s| (s..s + 60).contains(&f)) {
-            gc_core::button::A
-        } else {
-            0
-        };
+        system.bus_mut().input.buttons =
+            if [2100, 2800, 3000].iter().any(|&s| (s..s + 60).contains(&f)) {
+                gc_core::button::A
+            } else {
+                0
+            };
         assert_eq!(system.run_frame(), StopReason::Done);
     }
     Some(system)
@@ -1179,19 +1194,19 @@ fn batman_hero_select_survives_timed_dma() {
     let Some(mut system) = batman_route(false, true) else {
         return;
     };
-    let lives = system.bus.ram[0x2C1];
+    let lives = system.bus().ram[0x2C1];
     assert_eq!(lives, 3, "gameplay not reached");
-    let mut page = system.bus.reg(regs::LCDC) & 0x40;
+    let mut page = system.bus().reg(regs::LCDC) & 0x40;
     let mut flipped = 0;
     for _ in 0..120 {
         assert_eq!(system.run_frame(), StopReason::Done);
-        let now = system.bus.reg(regs::LCDC) & 0x40;
+        let now = system.bus().reg(regs::LCDC) & 0x40;
         flipped += usize::from(now != page);
         page = now;
         assert!(
-            !(0x26C5..0x2720).contains(&system.cpu.pc),
+            !(0x26C5..0x2720).contains(&system.cpu().pc),
             "BIOS power-off at {:04X}",
-            system.cpu.pc
+            system.cpu().pc
         );
     }
     assert!(flipped > 20, "only {flipped} game updates in gameplay");
@@ -1199,11 +1214,11 @@ fn batman_hero_select_survives_timed_dma() {
 
 /// Runs `frames` frames and counts the LCD page flips (game updates).
 fn page_flips(system: &mut System, frames: usize) -> usize {
-    let mut page = system.bus.reg(regs::LCDC) & 0x40;
+    let mut page = system.bus().reg(regs::LCDC) & 0x40;
     let mut flipped = 0;
     for _ in 0..frames {
         assert_eq!(system.run_frame(), StopReason::Done);
-        let now = system.bus.reg(regs::LCDC) & 0x40;
+        let now = system.bus().reg(regs::LCDC) & 0x40;
         flipped += usize::from(now != page);
         page = now;
     }
@@ -1215,7 +1230,7 @@ fn batman_vblank_gate_locks_updates_to_vblank() {
     let Some(mut system) = batman_gameplay(true) else {
         return;
     };
-    assert_eq!(crc32(&system.framebuffer[..]), 0x2321_3EE6);
+    assert_eq!(crc32(&system.framebuffer()[..]), 0x2321_3EE6);
 
     // With a 1.5x CPU, every vblank shows a new game update.
     system.set_overclock(150);
@@ -1261,15 +1276,15 @@ fn batman_matches_hardware_update_rate() {
     system.load_state(&start).unwrap();
     system.set_dma_timing(true);
     for k in 0..4400 {
-        system.bus.input.buttons = if k % 10 < 8 {
+        system.bus_mut().input.buttons = if k % 10 < 8 {
             gc_core::button::RIGHT
         } else {
             0
         } | if k % 30 < 2 { gc_core::button::A } else { 0 };
-        system.bus.ram[0x2C1] = 3;
+        system.bus_mut().ram[0x2C1] = 3;
         assert_eq!(system.run_frame(), StopReason::Done);
     }
-    system.bus.input.buttons = gc_core::button::RIGHT;
+    system.bus_mut().input.buttons = gc_core::button::RIGHT;
     system.set_dma_timing(false);
     let busy = system.save_state();
     let instant = page_flips(&mut system, 300);
@@ -1292,7 +1307,7 @@ fn batman_cheats_keep_health_and_lives() {
     };
     const HEALTH: usize = 0x02C0;
     const LIVES: usize = 0x02C1;
-    assert_eq!(system.bus.ram[LIVES], 3);
+    assert_eq!(system.bus().ram[LIVES], 3);
     let start = system.save_state();
 
     // Standing still beside the first enemy drains health and loses a life
@@ -1300,16 +1315,16 @@ fn batman_cheats_keep_health_and_lives() {
     for _ in 0..2000 {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
-    assert_eq!(system.bus.ram[LIVES], 2);
+    assert_eq!(system.bus().ram[LIVES], 2);
 
     system.load_state(&start).unwrap();
     let cheats = gc_core::cheats::resolve(&["batman-and-robin/no-damage".to_owned()]).unwrap();
     system.set_cheats(cheats).unwrap();
     for _ in 0..2500 {
         assert_eq!(system.run_frame(), StopReason::Done);
-        assert_eq!(system.bus.ram[LIVES], 3);
+        assert_eq!(system.bus().ram[LIVES], 3);
     }
-    assert_eq!(system.bus.ram[HEALTH], 0x14);
+    assert_eq!(system.bus().ram[HEALTH], 0x14);
 
     // Infinite lives alone: health still drains and refills on each death.
     system.load_state(&start).unwrap();
@@ -1318,8 +1333,8 @@ fn batman_cheats_keep_health_and_lives() {
     let mut health_lost = false;
     for _ in 0..2500 {
         assert_eq!(system.run_frame(), StopReason::Done);
-        assert_eq!(system.bus.ram[LIVES], 3);
-        health_lost |= system.bus.ram[HEALTH] == 0;
+        assert_eq!(system.bus().ram[LIVES], 3);
+        health_lost |= system.bus().ram[HEALTH] == 0;
     }
     assert!(health_lost, "Batman never lost a life to test against");
 }
@@ -1335,6 +1350,6 @@ fn lights_out_fast_title_patch_matches_documented_image() {
     assert_eq!(patched.file_crc, 0xA4F0_D774);
     let (plain, _) = run_lights_out(&bios, cart, 1900, 0..0);
     let (system, _) = run_lights_out(&bios, patched, 1900, 0..0);
-    assert_eq!(crc32(&plain.framebuffer[..]), 0xBF89_E09E);
-    assert_eq!(crc32(&system.framebuffer[..]), 0xD686_8D79);
+    assert_eq!(crc32(&plain.framebuffer()[..]), 0xBF89_E09E);
+    assert_eq!(crc32(&system.framebuffer()[..]), 0xD686_8D79);
 }

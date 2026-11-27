@@ -52,12 +52,12 @@ pub fn run(roms: &Option<PathBuf>, args: RamTraceArgs) -> AnyResult<()> {
     let (mut sys, start) = start_system_with_carts(roms, [Some(cart), cart2], &state)?;
     let mut writer = BufWriter::new(File::create(&out)?);
     write_ram_trace_header(&mut writer, &addresses)?;
-    let mut old_page = sys.bus.reg(regs::LCDC) & 0x40;
+    let mut old_page = sys.bus().reg(regs::LCDC) & 0x40;
     let mut loops = 0u64;
-    while sys.frame - start < frames {
+    while sys.frame() - start < frames {
         apply_input(&mut sys, start, &press, &tap);
         sys.step();
-        let page = sys.bus.reg(regs::LCDC) & 0x40;
+        let page = sys.bus().reg(regs::LCDC) & 0x40;
         if page != old_page {
             loops += 1;
             write_ram_trace_row(&mut writer, loops, &sys, &addresses)?;
@@ -67,7 +67,7 @@ pub fn run(roms: &Option<PathBuf>, args: RamTraceArgs) -> AnyResult<()> {
     writer.flush()?;
     println!(
         "recorded {loops} page flips over {} vblanks to {}",
-        sys.frame - start,
+        sys.frame() - start,
         out.display()
     );
     finish_state(&sys, &state)?;
@@ -91,10 +91,12 @@ fn write_ram_trace_row(
     write!(
         writer,
         "{loop_number},{},{},{:04X}",
-        sys.frame, sys.cycles, sys.cpu.pc
+        sys.frame(),
+        sys.cycles(),
+        sys.cpu().pc
     )?;
     for address in addresses {
-        write!(writer, ",{:02X}", sys.bus.ram[usize::from(*address)])?;
+        write!(writer, ",{:02X}", sys.bus().ram[usize::from(*address)])?;
     }
     writeln!(writer)
 }
@@ -107,7 +109,7 @@ mod tests {
     #[test]
     fn ram_trace_writes_csv_header_and_values() {
         let mut system = test_system();
-        system.bus.ram[0xE1] = 0xA5;
+        system.bus_mut().ram[0xE1] = 0xA5;
         let addresses = [0xE1];
         let mut csv = Vec::new();
         write_ram_trace_header(&mut csv, &addresses).unwrap();
@@ -116,7 +118,7 @@ mod tests {
             String::from_utf8(csv).unwrap(),
             format!(
                 "loop,frame,cycles,pc,ram_E1\n1,0,0,{:04X},A5\n",
-                system.cpu.pc
+                system.cpu().pc
             )
         );
     }

@@ -112,14 +112,14 @@ fn run_cart(roms: &Option<PathBuf>, name: &str, path: &Path, o: &Options) -> Row
         Err(e) => return fail(format!("ERR {e}")),
     };
     let mut seen = HashSet::new();
-    let mut last = crc32(&sys.framebuffer[..]);
+    let mut last = crc32(&sys.framebuffer()[..]);
     let mut last_change = 0;
     let mut status = None;
-    while sys.frame - start < o.frames {
+    while sys.frame() - start < o.frames {
         apply_input(&mut sys, start, &o.press, &o.tap);
         let reason = sys.run_frame();
-        let f = sys.frame - start;
-        let c = crc32(&sys.framebuffer[..]);
+        let f = sys.frame() - start;
+        let c = crc32(&sys.framebuffer()[..]);
         seen.insert(c);
         if c != last {
             last = c;
@@ -130,8 +130,8 @@ fn run_cart(roms: &Option<PathBuf>, name: &str, path: &Path, o: &Options) -> Row
             break;
         }
     }
-    let f = sys.frame - start;
-    let fb = &sys.framebuffer[..];
+    let f = sys.frame() - start;
+    let fb = &sys.framebuffer()[..];
     let status = status.unwrap_or_else(|| {
         if fb.iter().all(|&p| p == fb[0]) {
             "BLANK".into()

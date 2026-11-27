@@ -133,7 +133,13 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
     if let Some(path) = &colour_pack {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let pack = ColourPack::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-        if !sys.bus.carts.iter().flatten().any(|c| pack.matches_cart(c)) {
+        if !sys
+            .bus()
+            .carts
+            .iter()
+            .flatten()
+            .any(|c| pack.matches_cart(c))
+        {
             eprintln!(
                 "colour pack {} is for cartridge CRC32 {:08X}; no inserted cartridge matches",
                 path.display(),
@@ -145,8 +151,8 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
     if bios_color && !sys.bios_color_supported() {
         eprintln!(
             "BIOS colour unavailable for internal/external BIOS CRC32 {:08X}/{:08X}; using the LCD palette",
-            sys.bus.bios.info().internal_crc,
-            sys.bus.bios.info().kernel_crc
+            sys.bus().bios.info().internal_crc,
+            sys.bus().bios.info().kernel_crc
         );
     }
     let mut frame_dump = dump_frames
@@ -167,30 +173,30 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
             )
         })
         .transpose()?;
-    sys.bus.audio.set_capture(recording.is_some());
-    sys.breakpoints = breakpoints.iter().map(|&b| b as u16).collect();
+    sys.audio_mut().set_capture(recording.is_some());
+    sys.set_breakpoints(breakpoints.iter().map(|&b| b as u16).collect());
     let mut reason = StopReason::Done;
-    while sys.frame - start < frames {
+    while sys.frame() - start < frames {
         apply_input(&mut sys, start, &press, &tap);
         reason = sys.run_frame();
         if let Some(log) = &mut blit_log {
-            write_blits(&sys, sys.frame - start, log)?;
+            write_blits(&sys, sys.frame() - start, log)?;
         }
         if let Some(writer) = &mut frame_dump
-            && sys.frame - start > dump_from
+            && sys.frame() - start > dump_from
         {
-            writer.write_all(&sys.framebuffer[..])?;
+            writer.write_all(&sys.framebuffer()[..])?;
         }
-        let n = sys.frame - start;
+        let n = sys.frame() - start;
         if sheet.is_some() && n % every == 0 && sheet_tiles.len() < MAX_SHEET_TILES {
             sheet_tiles.push((n, sys.framebuffer_rgba_with_bios_color(bios_color)));
         }
         if let Some(writer) = &mut recording {
-            let dropped = sys.bus.audio.take_dropped_samples();
+            let dropped = sys.audio_mut().take_dropped_samples();
             if dropped != 0 {
                 return Err(format!("Audio capture overrun: dropped {dropped} samples").into());
             }
-            for sample in sys.bus.audio.drain_samples() {
+            for sample in sys.audio_mut().drain_samples() {
                 writer.write_sample(sample)?;
             }
         }
@@ -205,9 +211,11 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
     }
     println!(
         "frames {}  cycles {}  pc {:04X}",
-        sys.frame, sys.cycles, sys.cpu.pc
+        sys.frame(),
+        sys.cycles(),
+        sys.cpu().pc
     );
-    println!("framebuffer crc32 {:08X}", crc32(&sys.framebuffer[..]));
+    println!("framebuffer crc32 {:08X}", crc32(&sys.framebuffer()[..]));
     if let Some(mut writer) = frame_dump {
         writer.flush()?;
         println!("wrote frames {}", dump_frames.as_ref().unwrap().display());
@@ -226,7 +234,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
     }
     print_origins(&sys, &origin_at);
     if let Some(path) = sheet {
-        let n = sys.frame - start;
+        let n = sys.frame() - start;
         if sheet_tiles.last().is_none_or(|(f, _)| *f != n) {
             if sheet_tiles.len() == MAX_SHEET_TILES {
                 sheet_tiles.pop();
@@ -257,7 +265,7 @@ fn print_origins(sys: &System, points: &[(usize, usize)]) {
     let probe = sys.colour_probe();
     for &(x, y) in points {
         let i = y * SCREEN_WIDTH + x;
-        let what = match probe.origin(tags[i], &sys.bus.carts) {
+        let what = match probe.origin(tags[i], &sys.bus().carts) {
             Origin::Pixel {
                 source,
                 offset,
@@ -268,7 +276,7 @@ fn print_origins(sys: &System, points: &[(usize, usize)]) {
                 format!(
                     "{source:?} artwork {offset:06X}.{pixel}: bank {:02X} sheet ({sheet_x}, {sheet_y}), ramp {:?}",
                     offset / 0x4000,
-                    probe.tag_ramp(tags[i], &sys.bus.carts)
+                    probe.tag_ramp(tags[i], &sys.bus().carts)
                 )
                 .to_lowercase()
             }
@@ -277,21 +285,21 @@ fn print_origins(sys: &System, points: &[(usize, usize)]) {
             }
             other => format!("{other:?}").to_lowercase(),
         };
-        println!("origin ({x}, {y}) shade {}: {what}", sys.framebuffer[i]);
+        println!("origin ({x}, {y}) shade {}: {what}", sys.framebuffer()[i]);
     }
 }
 
 /// Appends the last completed frame's blits from ROM and extended RAM.
 fn write_blits(sys: &System, frame: u64, log: &mut impl Write) -> AnyResult<()> {
     use gc_core::graphics::DmaRegion;
-    let Some(done) = sys.bus.graphics_trace().and_then(|t| t.completed()) else {
+    let Some(done) = sys.bus().graphics_trace().and_then(|t| t.completed()) else {
         return Ok(());
     };
     for blit in &done.blits {
         let address = blit.source.address();
         let (source, offset) = match blit.source.region {
             DmaRegion::CartridgeRom(slot) => {
-                let Some(offset) = sys.bus.carts[slot]
+                let Some(offset) = sys.bus().carts[slot]
                     .as_ref()
                     .and_then(|cart| cart.file_offset(address))
                 else {
@@ -328,7 +336,7 @@ fn write_tags(sys: &System, path: &Path) -> AnyResult<()> {
     )?;
     println!("wrote {}", path.display());
     let probe = sys.colour_probe();
-    let coverage = probe.coverage(tags, &sys.bus.carts);
+    let coverage = probe.coverage(tags, &sys.bus().carts);
     let total = tags.len() as f64 / 100.0;
     println!(
         "colour coverage: {:.1}% coloured, {:.1}% known origin but uncoloured, {:.1}% unknown",
@@ -338,7 +346,7 @@ fn write_tags(sys: &System, path: &Path) -> AnyResult<()> {
     );
     let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for &tag in tags {
-        let label = match probe.origin(tag, &sys.bus.carts) {
+        let label = match probe.origin(tag, &sys.bus().carts) {
             Origin::Unknown => "unknown".to_owned(),
             Origin::OtherCart => "other cartridge".to_owned(),
             // Group source pixels by their 64-byte artwork row.

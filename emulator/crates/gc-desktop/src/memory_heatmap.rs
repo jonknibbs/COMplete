@@ -33,11 +33,11 @@ impl HeatMap {
         if self.region != Some(region)
             || self.start != start
             || self.values.len() != count
-            || system.cycles < self.last_cycles
+            || system.cycles() < self.last_cycles
         {
             self.region = Some(region);
             self.start = start;
-            self.last_cycles = system.cycles;
+            self.last_cycles = system.cycles();
             self.values = (start..start + count)
                 .map(|offset| {
                     region
@@ -49,7 +49,7 @@ impl HeatMap {
             return;
         }
 
-        let advanced = system.cycles != self.last_cycles;
+        let advanced = system.cycles() != self.last_cycles;
         for (index, (previous, heat)) in self.values.iter_mut().zip(&mut self.heat).enumerate() {
             if advanced {
                 *heat = heat.saturating_sub(DECAY_PER_SAMPLE);
@@ -62,7 +62,7 @@ impl HeatMap {
                 *previous = current;
             }
         }
-        self.last_cycles = system.cycles;
+        self.last_cycles = system.cycles();
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -138,41 +138,41 @@ mod tests {
     #[test]
     fn changes_are_sampled_without_mutating_the_machine_or_fading_when_paused() {
         let mut system = system();
-        let framebuffer = system.framebuffer.to_vec();
+        let framebuffer = system.framebuffer().to_vec();
         let mut map = HeatMap::default();
         map.sample(&system, MemoryRegion::Ram, 0);
         assert_eq!(map.len(), 0x400);
         assert_eq!(map.active_count(), 0);
 
-        system.bus.ram[0x90] = 0x5A;
+        system.bus_mut().ram[0x90] = 0x5A;
         map.sample(&system, MemoryRegion::Ram, 0);
         assert_eq!(map.value(0x90), Some(0x5A));
         assert_eq!(map.heat[0x90], 255);
         assert_eq!(map.active_count(), 1);
         map.sample(&system, MemoryRegion::Ram, 0);
         assert_eq!(map.heat[0x90], 255);
-        system.cycles += 1;
+        system.test_set_cycles(system.cycles() + 1);
         map.sample(&system, MemoryRegion::Ram, 0);
         assert_eq!(map.heat[0x90], 251);
         for _ in 0..64 {
-            system.cycles += 1;
+            system.test_set_cycles(system.cycles() + 1);
             map.sample(&system, MemoryRegion::Ram, 0);
         }
         assert_eq!(map.active_count(), 0);
-        assert_eq!(system.bus.ram[0x90], 0x5A);
-        assert_eq!(system.framebuffer.as_slice(), framebuffer);
-        assert_eq!(system.bus.watch_hit, None);
+        assert_eq!(system.bus().ram[0x90], 0x5A);
+        assert_eq!(system.framebuffer().as_slice(), framebuffer);
+        assert_eq!(system.bus().watch_hit, None);
     }
 
     #[test]
     fn changing_regions_pages_or_rewinding_restarts_the_baseline() {
         let mut system = system();
         let mut map = HeatMap::default();
-        system.bus.vram[0] = 0x10;
-        system.bus.vram[PAGE_BYTES] = 0x20;
+        system.bus_mut().vram[0] = 0x10;
+        system.bus_mut().vram[PAGE_BYTES] = 0x20;
         map.sample(&system, MemoryRegion::Vram, 0);
-        system.bus.vram[0] = 0x11;
-        system.cycles = 10;
+        system.bus_mut().vram[0] = 0x11;
+        system.test_set_cycles(10);
         map.sample(&system, MemoryRegion::Vram, 0);
         assert_eq!(map.active_count(), 1);
 
@@ -181,8 +181,8 @@ mod tests {
         assert_eq!(map.active_count(), 0);
         map.sample(&system, MemoryRegion::Ram, 0);
         assert_eq!(map.active_count(), 0);
-        system.bus.ram[0] = 0x44;
-        system.cycles = 5;
+        system.bus_mut().ram[0] = 0x44;
+        system.test_set_cycles(5);
         map.sample(&system, MemoryRegion::Ram, 0);
         assert_eq!(map.value(0), Some(0x44));
         assert_eq!(map.active_count(), 0);
@@ -192,15 +192,15 @@ mod tests {
     fn maps_values_and_activity_to_distinct_colors() {
         let mut system = system();
         let mut map = HeatMap::default();
-        system.bus.ram[0] = 0;
-        system.bus.ram[1] = 255;
+        system.bus_mut().ram[0] = 0;
+        system.bus_mut().ram[1] = 255;
         map.sample(&system, MemoryRegion::Ram, 0);
         let values = map.image(HeatMapMode::Values);
         assert_eq!(values.size, [64, 16]);
         assert_eq!(values.pixels[0], Color32::BLACK);
         assert_eq!(values.pixels[1], Color32::WHITE);
 
-        system.bus.ram[0] = 1;
+        system.bus_mut().ram[0] = 1;
         map.sample(&system, MemoryRegion::Ram, 0);
         let activity = map.image(HeatMapMode::Changes);
         assert_eq!(activity.pixels[0], Color32::from_rgb(255, 239, 140));

@@ -110,7 +110,7 @@ impl Default for Colourizer {
 
 /// The cartridge a pack applies to: slot 1, else slot 2.
 fn current_cart(system: &System) -> Option<&gc_core::Cart> {
-    system.bus.carts.iter().flatten().next()
+    system.bus().carts.iter().flatten().next()
 }
 
 fn draft_path(path: &Path) -> PathBuf {
@@ -725,7 +725,7 @@ impl Colourizer {
             && let Some(tags) = system.screen_tags()
         {
             for (i, &tag) in tags.iter().enumerate() {
-                let tint = match probe.origin(tag, &system.bus.carts) {
+                let tint = match probe.origin(tag, &system.bus().carts) {
                     Origin::Unknown | Origin::OtherCart => Some([90u8, 90, 90]),
                     origin if !self.origin_coloured(origin) => Some([255, 0, 255]),
                     _ => None,
@@ -807,7 +807,7 @@ impl Colourizer {
             return String::new();
         };
         let i = y * SCREEN_WIDTH + x;
-        let pen = system.framebuffer[i];
+        let pen = system.framebuffer()[i];
         let ramp_name = |ramp: Option<u8>| {
             ramp.and_then(|r| self.pack.as_ref()?.ramp(r).map(|p| (r, p)))
                 .map_or("uncoloured".to_owned(), |(r, p)| {
@@ -815,7 +815,7 @@ impl Colourizer {
                 })
         };
         let source_name = |source: PackSource| format!("{source:?}").to_lowercase();
-        let what = match probe.origin(tags[i], &system.bus.carts) {
+        let what = match probe.origin(tags[i], &system.bus().carts) {
             Origin::Unknown => "unknown origin (drawn before colour tracking started?)".to_owned(),
             Origin::OtherCart => "drawn from another cartridge".to_owned(),
             Origin::Pixel {
@@ -848,12 +848,12 @@ impl Colourizer {
         let Some(tags) = system.screen_tags().map(<[u32]>::to_vec) else {
             return;
         };
-        let pens = system.framebuffer.to_vec();
+        let pens = system.framebuffer().to_vec();
         if self.tool == Tool::Pick {
             if let Some(ramp) = self
                 .pack
                 .as_ref()
-                .and_then(|p| p.tag_ramp(tags[y * SCREEN_WIDTH + x], &system.bus.carts))
+                .and_then(|p| p.tag_ramp(tags[y * SCREEN_WIDTH + x], &system.bus().carts))
             {
                 self.active_ramp = ramp;
             }
@@ -899,7 +899,7 @@ impl Colourizer {
             return;
         }
         let snapshot = self.pack.clone();
-        let carts = system.bus.carts.clone();
+        let carts = system.bus().carts.clone();
         let include_writers = self.include_writers;
         let Some(pack) = self.pack_mut(system) else {
             return;
@@ -987,7 +987,7 @@ mod tests {
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
         let mut system = System::new(bios);
         system.insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
-        system.bus.carts[0].as_mut().unwrap().rom[0x40000] = 0x1B;
+        system.bus_mut().carts[0].as_mut().unwrap().rom[0x40000] = 0x1B;
         system.set_colour_tracking(true);
         for (reg, value) in [
             (regs::P3, 0x40),
@@ -997,9 +997,9 @@ mod tests {
             (regs::DMC, 0x83),
             (regs::LCDC, 0x80),
         ] {
-            system.bus.write(reg, value);
+            system.bus_mut().write(reg, value);
         }
-        system.bus.handle_dma();
+        system.bus_mut().handle_dma();
         system.render();
         system
     }
@@ -1040,7 +1040,7 @@ mod tests {
         colourizer.flush_draft();
         let default = settings.colour_pack_file(
             &settings_path,
-            system.bus.carts[0].as_ref().unwrap().original_crc,
+            system.bus().carts[0].as_ref().unwrap().original_crc,
         );
         assert!(draft_path(&default).exists());
         let mut reloaded = Colourizer::default();
@@ -1060,7 +1060,7 @@ mod tests {
         assert_eq!(fresh.colour_pack(), colourizer.pack.as_ref());
 
         // Turning the cartridge's pack off uninstalls it but keeps the file.
-        let crc = fresh.bus.carts[0].as_ref().unwrap().original_crc;
+        let crc = fresh.bus().carts[0].as_ref().unwrap().original_crc;
         settings.set_colour_pack_enabled(crc, false);
         reloaded.sync(&mut fresh, &settings, Some(&settings_path));
         assert!(fresh.colour_pack().is_none());
