@@ -11,6 +11,21 @@ use std::path::{Path, PathBuf};
 
 use crate::crc32::crc32;
 
+/// Environment variable naming the directory that holds the BIOS (and
+/// usually the cartridges).
+pub const ROM_DIR_ENV: &str = "GC_ROM_DIR";
+
+/// The ROM directory to use when none is given: `$GC_ROM_DIR` if set,
+/// otherwise the repository's `Roms` folder when this is a development
+/// checkout that has one.
+pub fn default_rom_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os(ROM_DIR_ENV) {
+        return Some(PathBuf::from(dir));
+    }
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Roms");
+    repo.is_dir().then_some(repo)
+}
+
 pub const INTERNAL_SIZE: usize = 0x1000;
 pub const KERNEL_SIZE: usize = 0x4_0000;
 
@@ -107,6 +122,7 @@ impl Bios {
     }
 
     /// Finds the two BIOS files in a directory by size, preferring known-good CRCs.
+    /// See [`default_rom_dir`] for where frontends look by default.
     pub fn find_in_dir(dir: &Path) -> Result<Self, BiosError> {
         let (internal, kernel) = Self::find_paths_in_dir(dir)?;
         Self::load(&internal, &kernel)

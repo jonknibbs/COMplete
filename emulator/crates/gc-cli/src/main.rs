@@ -4,7 +4,7 @@
 //! Layout: `args` holds shared clap types and parsers, `harness` builds a
 //! configured `System`, and each subcommand lives in `cmd/<name>.rs`.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -111,8 +111,7 @@ fn main() -> ExitCode {
     gc_enhance::install();
     let mut cli = Cli::parse();
     if cli.roms.is_none() {
-        let default = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Roms");
-        cli.roms = default.is_dir().then_some(default);
+        cli.roms = gc_core::bios::default_rom_dir();
     }
     match run(cli) {
         Ok(()) => ExitCode::SUCCESS,
@@ -178,6 +177,7 @@ fn run(cli: Cli) -> AnyResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn state_options_parse_on_run_and_trace() {

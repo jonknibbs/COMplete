@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use gc_core::bios::BiosError;
 use gc_core::crc32::crc32;
@@ -7,15 +7,7 @@ use gc_core::{regs, system::CPU_HZ};
 use gc_enhance::lights_out::{LightsOutOverlay, LightsOutScene, lights_out_color_scene};
 
 fn rom_dir() -> PathBuf {
-    std::env::var_os("GC_ROM_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .ancestors()
-                .nth(3)
-                .expect("gc-core must remain in the emulator/crates workspace")
-                .join("Roms")
-        })
+    gc_core::bios::default_rom_dir().unwrap_or_else(|| PathBuf::from("Roms"))
 }
 
 /// The BIOS colour scene the presented frame shows, if any.
