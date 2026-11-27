@@ -1,0 +1,55 @@
+description = "Sonic Jam sonic-jam/physics patch: spin dash, jumps over the rock, a climb, enemy knockback with scattered rings."
+fixture = "sonic-jam-level1-physics"
+press = ["30:down:90", "60:a:5", "80:a:5", "200:right:1100", "700:a:20", "1000:a:20", "1100:a:20"]
+
+[[check]]
+frame = 80
+hash = "0DD2BA7A"
+
+[[check]]
+frame = 100
+hash = "D27038F1"
+
+[[check]]
+frame = 180
+hash = "E7D8BA49"
+
+[[check]]
+frame = 300
+hash = "593ED7D9"
+
+[[check]]
+frame = 460
+hash = "DCAD75BD"
+
+[[check]]
+frame = 620
+hash = "8EF1A131"
+
+[[check]]
+frame = 720
+hash = "2F7D37DF"
+
+[[check]]
+frame = 760
+hash = "6C712BF7"
+
+[[check]]
+frame = 900
+hash = "69515F24"
+
+[[check]]
+frame = 1040
+hash = "FDBE6408"
+
+[[check]]
+frame = 1100
+hash = "30E1ACAF"
+
+[[check]]
+frame = 1180
+hash = "2B014161"
+
+[[check]]
+frame = 1260
+hash = "95C15EB6"

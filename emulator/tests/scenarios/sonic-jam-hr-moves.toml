@@ -1,0 +1,55 @@
+description = "Sonic Jam sonic-jam/high-refresh-movement patch: spin dash, jumps over the rock, a climb, enemy knockback with scattered rings."
+fixture = "sonic-jam-level1-hr"
+press = ["30:down:90", "60:a:5", "80:a:5", "200:right:1100", "700:a:20", "1000:a:20", "1100:a:20"]
+
+[[check]]
+frame = 80
+hash = "F2809623"
+
+[[check]]
+frame = 100
+hash = "2BF3AF7B"
+
+[[check]]
+frame = 180
+hash = "D9EDB33C"
+
+[[check]]
+frame = 300
+hash = "A8086D8F"
+
+[[check]]
+frame = 460
+hash = "32CDD498"
+
+[[check]]
+frame = 620
+hash = "8601FE64"
+
+[[check]]
+frame = 720
+hash = "C991F7A2"
+
+[[check]]
+frame = 760
+hash = "61FDBB54"
+
+[[check]]
+frame = 900
+hash = "0822C8E3"
+
+[[check]]
+frame = 1040
+hash = "66E8B902"
+
+[[check]]
+frame = 1100
+hash = "46D1DDDD"
+
+[[check]]
+frame = 1180
+hash = "69479180"
+
+[[check]]
+frame = 1260
+hash = "27571F51"

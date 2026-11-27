@@ -1,0 +1,31 @@
+description = "Sonic Jam high refresh resumed from a mid-jump save state (pins the physics state round trip)."
+fixture = "sonic-jam-hr-midjump"
+press = ["0:right:580", "280:a:20", "380:a:20"]
+
+[[check]]
+frame = 1
+hash = "3A476839"
+
+[[check]]
+frame = 10
+hash = "7CA79798"
+
+[[check]]
+frame = 40
+hash = "61FDBB54"
+
+[[check]]
+frame = 180
+hash = "0822C8E3"
+
+[[check]]
+frame = 320
+hash = "66E8B902"
+
+[[check]]
+frame = 460
+hash = "69479180"
+
+[[check]]
+frame = 580
+hash = "2F9B75F9"
