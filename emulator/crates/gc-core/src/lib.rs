@@ -12,6 +12,7 @@ pub mod cheats;
 pub mod colour_pack;
 pub mod cpu;
 pub mod crc32;
+pub mod enhance;
 pub mod graphics;
 pub mod memory;
 pub mod patches;

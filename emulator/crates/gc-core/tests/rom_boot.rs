@@ -2,9 +2,9 @@ use std::path::{Path, PathBuf};
 
 use gc_core::bios::BiosError;
 use gc_core::crc32::crc32;
-use gc_core::presentation::{LightsOutOverlay, LightsOutScene};
 use gc_core::{Bios, Cart, StopReason, System, button};
 use gc_core::{regs, system::CPU_HZ};
+use gc_enhance::lights_out::{LightsOutOverlay, LightsOutScene, lights_out_color_scene};
 
 fn rom_dir() -> PathBuf {
     std::env::var_os("GC_ROM_DIR")
@@ -806,7 +806,7 @@ fn lights_out_auto_power_off_can_be_disabled_during_gameplay() {
         system.frame_owner(),
         gc_core::presentation::FrameOwner::Cartridge
     );
-    let board = gc_core::presentation::lights_out_color_scene(&system.framebuffer, bios.info());
+    let board = lights_out_color_scene(&system.framebuffer, bios.info());
     assert!(matches!(
         board,
         Some(LightsOutScene::Board {
@@ -822,14 +822,14 @@ fn lights_out_auto_power_off_can_be_disabled_during_gameplay() {
     }
     assert_ne!(system.bus.reg(regs::LCDC) & 0x80, 0);
     assert_eq!(
-        gc_core::presentation::lights_out_color_scene(&system.framebuffer, bios.info()),
+        lights_out_color_scene(&system.framebuffer, bios.info()),
         board,
         "Lights Out should remain on its active board after inactivity"
     );
 
     let tap = system.frame;
     run_bios_tap(&mut system, &[(tap, 18, 18)], tap + 90);
-    let after_tap = gc_core::presentation::lights_out_color_scene(&system.framebuffer, bios.info());
+    let after_tap = lights_out_color_scene(&system.framebuffer, bios.info());
     assert!(matches!(after_tap, Some(LightsOutScene::Board { .. })));
     assert_ne!(after_tap, board, "the board should still respond to touch");
 
@@ -906,11 +906,33 @@ fn lights_out_no_flicker_hides_half_drawn_boards_only() {
     }
     assert_eq!(crc32(&patched.framebuffer[..]), 0x0E8F_075F);
     assert!(patched.save_state() == plain.save_state());
-    assert!(patched.lights_out_color_scene().is_some());
+    assert!(lights_out_color_scene(&patched.framebuffer, bios.info()).is_some());
     assert_ne!(
         patched.framebuffer_rgba_with_bios_color(false),
         plain.framebuffer_rgba_with_bios_color(false)
     );
+}
+
+/// A frame as presented with the Lights Out colour enhancement: BIOS colour
+/// first (when on), else the enhancement over the LCD palette.
+fn lights_out_rgba(
+    frame: &LightsOutFramebuffer,
+    bios: gc_core::bios::BiosInfo,
+    bios_color: bool,
+) -> Vec<u8> {
+    use gc_core::enhance::{Enhancement, PresentCtx};
+    use gc_core::presentation::{FrameOwner, bios_color_scene, framebuffer_rgba_with_bios_color};
+    if bios_color && bios_color_scene(frame, bios).is_some() {
+        return framebuffer_rgba_with_bios_color(frame, bios, true);
+    }
+    let mut rgba = gc_core::presentation::lcd_rgba(frame);
+    let ctx = PresentCtx {
+        framebuffer: frame,
+        bios,
+        owner: FrameOwner::Unknown,
+    };
+    gc_enhance::lights_out::LightsOutColour.present(&ctx, &mut rgba);
+    rgba
 }
 
 #[test]
@@ -918,6 +940,7 @@ fn lights_out_colour_patch_colours_every_verified_cart_screen() {
     let Some((bios, cart)) = lights_out() else {
         return;
     };
+    gc_enhance::install();
     let patch = gc_core::patches::find("lights-out/colour").unwrap();
     let colored_cart = cart.with_patches(&[patch]).unwrap();
     assert_eq!(colored_cart.file_crc, cart.file_crc, "display-only patch");
@@ -943,21 +966,10 @@ fn lights_out_colour_patch_colours_every_verified_cart_screen() {
 
     for ((frame, original), (colored_frame, _)) in plain_frames.iter().zip(&colored_frames) {
         assert_eq!(frame, colored_frame);
-        let original_rgba = gc_core::presentation::framebuffer_rgba_with_effects(
-            original,
-            bios.info(),
-            false,
-            false,
-        );
-        let colored_rgba = gc_core::presentation::framebuffer_rgba_with_effects(
-            original,
-            bios.info(),
-            false,
-            true,
-        );
-        let colored_with_bios_setting =
-            gc_core::presentation::framebuffer_rgba_with_effects(original, bios.info(), true, true);
-        let scene = gc_core::presentation::lights_out_color_scene(original, bios.info());
+        let original_rgba = gc_core::presentation::lcd_rgba(original);
+        let colored_rgba = lights_out_rgba(original, bios.info(), false);
+        let colored_with_bios_setting = lights_out_rgba(original, bios.info(), true);
+        let scene = lights_out_color_scene(original, bios.info());
 
         assert_ne!(
             colored_rgba, original_rgba,

@@ -292,7 +292,7 @@ mod tests {
                 patched: &[0x01],
             }],
             display_holds: &[],
-            presentation_effect: None,
+            enhancement: None,
             runtime_effect: None,
         }));
 

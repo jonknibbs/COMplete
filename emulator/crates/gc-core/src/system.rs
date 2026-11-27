@@ -313,6 +313,9 @@ pub struct System {
     last_bios_frame: Box<[u8; SCREEN_WIDTH * SCREEN_HEIGHT]>,
     /// Host-only colour pack applied to cartridge frames; not machine state.
     colour_pack: Option<crate::colour_pack::ColourPack>,
+    /// Enhancements requested by the inserted carts' patches, built by the
+    /// installed factory. Rebuilt by [`Self::insert_cart`] and [`Self::eject_cart`].
+    enhancements: Vec<Box<dyn crate::enhance::Enhancement>>,
 }
 
 /// Progress of the BIOS cartridge launch, used only for presentation.
@@ -358,6 +361,7 @@ impl System {
             frames_since_launch: 0,
             last_bios_frame: Box::new([4; SCREEN_WIDTH * SCREEN_HEIGHT]),
             colour_pack: None,
+            enhancements: Vec::new(),
         };
         s.power_on();
         s
@@ -536,6 +540,7 @@ impl System {
         }
         self.refresh_display_holds(same_image);
         self.refresh_runtime_effect();
+        self.refresh_enhancements();
     }
 
     pub fn eject_cart(&mut self, slot: usize) -> Option<Cart> {
@@ -543,7 +548,33 @@ impl System {
         self.clear_provenance();
         self.refresh_display_holds(false);
         self.refresh_runtime_effect();
+        self.refresh_enhancements();
         cart
+    }
+
+    /// Enhancement ids the inserted carts' patches request, in slot order.
+    pub fn requested_enhancements(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.bus
+            .carts
+            .iter()
+            .flatten()
+            .flat_map(|cart| cart.patches.iter().filter_map(|patch| patch.enhancement))
+    }
+
+    /// Ids of the enhancements currently built and active.
+    pub fn active_enhancements(&self) -> Vec<&'static str> {
+        self.enhancements.iter().map(|e| e.id()).collect()
+    }
+
+    fn refresh_enhancements(&mut self) {
+        let mut ids: Vec<&'static str> = self.requested_enhancements().collect();
+        let mut seen = Vec::new();
+        ids.retain(|id| {
+            let new = !seen.contains(id);
+            seen.push(*id);
+            new
+        });
+        self.enhancements = ids.into_iter().filter_map(crate::enhance::create).collect();
     }
 
     fn refresh_runtime_effect(&mut self) {
@@ -814,8 +845,8 @@ impl System {
             let physics = &mut self.sonic_physics;
             let timing = &mut self.sonic_timing;
             let death = &mut self.sonic_death;
-            let death_period = vblank_cycle(crate::sonic_physics::NATIVE_STEP_FRAMES)
-                - vblank_cycle(0);
+            let death_period =
+                vblank_cycle(crate::sonic_physics::NATIVE_STEP_FRAMES) - vblank_cycle(0);
             let high_refresh = self.runtime_effect == Some(RuntimeEffect::SonicJamHighRefresh);
             let cycles = self.cycles;
             let frame = self.frame;
@@ -979,21 +1010,24 @@ impl System {
                         }
                         // `7EDA: mov $E4, #$24` / `7EF3: clr $E9; clr $E4`.
                         SonicPhysicsHook::DeathStart(rising) => {
-                            let (speed, position) =
-                                if rising { (0x24, bus.ram[0xE9]) } else { (0, 0) };
+                            let (speed, position) = if rising {
+                                (0x24, bus.ram[0xE9])
+                            } else {
+                                (0, 0)
+                            };
                             bus.ram[0xE4] = speed;
                             bus.ram[0xE9] = position;
-                            let after_rise = (!rising
-                                && death.active
-                                && death.rising
-                                && death.exit_pending)
-                                .then(|| {
-                                    (
-                                        death.progress + cycles.saturating_sub(death.last_cycle),
-                                        death.position,
-                                    )
-                                });
-                            *death = SonicDeath::start(rising, speed, position, cycles, death_period);
+                            let after_rise =
+                                (!rising && death.active && death.rising && death.exit_pending)
+                                    .then(|| {
+                                        (
+                                            death.progress
+                                                + cycles.saturating_sub(death.last_cycle),
+                                            death.position,
+                                        )
+                                    });
+                            *death =
+                                SonicDeath::start(rising, speed, position, cycles, death_period);
                             // The game shows the apex for a whole step before
                             // the first fall step.
                             if let Some((progress, apex)) = after_rise {
@@ -1597,13 +1631,29 @@ impl System {
     /// optionally applying BIOS colour to every BIOS-owned frame.
     pub fn framebuffer_rgba_with_bios_color(&self, enabled: bool) -> Vec<u8> {
         let bios = self.bus.bios.info();
-        let mut rgba = crate::presentation::framebuffer_rgba_with_owner(
-            &self.framebuffer,
-            bios,
-            self.frame_owner,
-            enabled,
-            self.lights_out_color_enabled(),
-        );
+        let bios_scene = enabled
+            .then(|| {
+                crate::presentation::bios_color_scene_for_owner(
+                    &self.framebuffer,
+                    bios,
+                    self.frame_owner,
+                )
+            })
+            .flatten();
+        let mut claimed = false;
+        let mut rgba = match bios_scene {
+            Some(scene) => crate::bios_color::bios_scene_rgba(&self.framebuffer, scene),
+            None => {
+                let mut rgba = crate::presentation::lcd_rgba(&self.framebuffer);
+                let ctx = crate::enhance::PresentCtx {
+                    framebuffer: &self.framebuffer,
+                    bios,
+                    owner: self.frame_owner,
+                };
+                claimed = self.enhancements.iter().any(|e| e.present(&ctx, &mut rgba));
+                rgba
+            }
+        };
         if enabled
             && self.frame_owner == FrameOwner::Cartridge
             && self.frames_since_launch <= crate::presentation::LAUNCH_CARRY_FRAMES
@@ -1615,17 +1665,19 @@ impl System {
                 bios,
             );
         }
-        self.apply_colour_pack(&mut rgba);
+        if !claimed {
+            self.apply_colour_pack(&mut rgba);
+        }
         rgba
     }
 
-    /// Colours cartridge frames with the pack; BIOS frames and recognised
-    /// Lights Out screens keep their own treatment.
+    /// Colours cartridge frames with the pack; BIOS frames keep their own
+    /// treatment (frames an enhancement coloured are skipped by the caller).
     fn apply_colour_pack(&self, rgba: &mut [u8]) {
         let (Some(pack), Some(tags)) = (&self.colour_pack, self.screen_tags()) else {
             return;
         };
-        if self.frame_owner == FrameOwner::Bios || self.lights_out_color_scene().is_some() {
+        if self.frame_owner == FrameOwner::Bios {
             return;
         }
         pack.apply(rgba, &self.framebuffer[..], tags, &self.bus.carts);
@@ -1648,24 +1700,6 @@ impl System {
             self.bus.bios.info(),
             self.frame_owner,
         )
-    }
-
-    /// The verified Lights Out screen currently presented, if its patch is enabled.
-    pub fn lights_out_color_scene(&self) -> Option<crate::presentation::LightsOutScene> {
-        self.lights_out_color_enabled()
-            .then(|| {
-                crate::presentation::lights_out_color_scene(&self.framebuffer, self.bus.bios.info())
-            })
-            .flatten()
-    }
-
-    fn lights_out_color_enabled(&self) -> bool {
-        self.bus.carts.iter().flatten().any(|cart| {
-            cart.patches.iter().any(|patch| {
-                patch.presentation_effect
-                    == Some(crate::patches::PresentationEffect::LightsOutColor)
-            })
-        })
     }
 }
 
@@ -1831,15 +1865,16 @@ mod tests {
         let mut system = System::new(bios);
         let patch = crate::patches::find("lights-out/colour").unwrap();
 
-        assert!(!system.lights_out_color_enabled());
+        let requested = |s: &System| s.requested_enhancements().collect::<Vec<_>>();
+        assert!(requested(&system).is_empty());
         for slot in 0..2 {
             let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
             cart.original_crc = patch.cart_crc;
             cart.patches.push(patch);
             system.insert_cart(slot, cart);
-            assert!(system.lights_out_color_enabled());
+            assert_eq!(requested(&system), ["lights-out/colour"]);
             assert!(system.eject_cart(slot).is_some());
-            assert!(!system.lights_out_color_enabled());
+            assert!(requested(&system).is_empty());
         }
     }
 

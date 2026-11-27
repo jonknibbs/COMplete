@@ -6,3 +6,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+
+[dev-dependencies]
+# ROM integration tests check Lights Out scenes through the enhancement crate.
+gc-enhance = { path = "../gc-enhance" }

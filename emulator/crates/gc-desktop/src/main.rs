@@ -3656,6 +3656,7 @@ impl eframe::App for DesktopApp {
 }
 
 fn main() -> eframe::Result<()> {
+    gc_enhance::install();
     let command_line_cart = match parse_args(std::env::args_os().skip(1)) {
         Ok(cart) => cart,
         Err(message) => {

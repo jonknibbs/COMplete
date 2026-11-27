@@ -10,7 +10,8 @@
 //! - [`DisplayHold`]s are presentation-only: while the game is inside a given
 //!   routine, the emulator keeps showing the last completed frame instead of
 //!   a half-drawn one. Emulated machine state is unaffected.
-//! - [`PresentationEffect`]s change only the host-side colour conversion.
+//! - An `enhancement` names a [`crate::enhance::Enhancement`] (built outside
+//!   the core) that the cartridge turns on, e.g. a colour treatment.
 //! - [`RuntimeEffect`]s alter host-side emulation behavior without editing the
 //!   ROM, so they work only in this emulator.
 //!
@@ -40,11 +41,6 @@ pub struct DisplayHold {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PresentationEffect {
-    LightsOutColor,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuntimeEffect {
     SonicJamPhysics { vblanks_per_loop: u8 },
     SonicJamHighRefresh,
@@ -68,7 +64,8 @@ pub struct Patch {
     pub experimental: bool,
     pub rom_edits: &'static [RomEdit],
     pub display_holds: &'static [DisplayHold],
-    pub presentation_effect: Option<PresentationEffect>,
+    /// Id of the [`crate::enhance::Enhancement`] this patch turns on.
+    pub enhancement: Option<&'static str>,
     pub runtime_effect: Option<RuntimeEffect>,
 }
 
@@ -103,7 +100,7 @@ pub static PATCHES: &[Patch] = &[
             mmu: 0x40,
             entry: 0x55D0,
         }],
-        presentation_effect: None,
+        enhancement: None,
         runtime_effect: None,
     },
     Patch {
@@ -119,7 +116,7 @@ pub static PATCHES: &[Patch] = &[
         experimental: false,
         rom_edits: &[],
         display_holds: &[],
-        presentation_effect: Some(PresentationEffect::LightsOutColor),
+        enhancement: Some("lights-out/colour"),
         runtime_effect: None,
     },
     Patch {
@@ -139,7 +136,7 @@ pub static PATCHES: &[Patch] = &[
             patched: &[0x78, 0x00, 0x01],
         }],
         display_holds: &[],
-        presentation_effect: None,
+        enhancement: None,
         runtime_effect: None,
     },
     Patch {
@@ -168,7 +165,7 @@ pub static PATCHES: &[Patch] = &[
             patched: &[0x88, 0x12, 0x03, 0x98, 0x42, 0x96, 0xA0, 0x12, 0xD8, 0x1C],
         }],
         display_holds: &[],
-        presentation_effect: None,
+        enhancement: None,
         runtime_effect: None,
     },
     Patch {
@@ -188,7 +185,7 @@ pub static PATCHES: &[Patch] = &[
         experimental: true,
         rom_edits: &[],
         display_holds: &[],
-        presentation_effect: None,
+        enhancement: None,
         runtime_effect: Some(RuntimeEffect::SonicJamPhysics {
             vblanks_per_loop: 5,
         }),
@@ -213,7 +210,7 @@ pub static PATCHES: &[Patch] = &[
         experimental: true,
         rom_edits: &[],
         display_holds: &[],
-        presentation_effect: None,
+        enhancement: None,
         runtime_effect: Some(RuntimeEffect::SonicJamHighRefresh),
     },
 ];
@@ -402,7 +399,7 @@ mod tests {
             assert!(
                 !patch.rom_edits.is_empty()
                     || !patch.display_holds.is_empty()
-                    || patch.presentation_effect.is_some()
+                    || patch.enhancement.is_some()
                     || patch.runtime_effect.is_some()
             );
             for edit in patch.rom_edits {
@@ -432,7 +429,7 @@ mod tests {
             experimental: false,
             rom_edits: edits,
             display_holds: &[],
-            presentation_effect: None,
+            enhancement: None,
             runtime_effect: None,
         })
     }

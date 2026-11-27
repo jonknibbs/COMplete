@@ -108,6 +108,7 @@ enum Cmd {
 }
 
 fn main() -> ExitCode {
+    gc_enhance::install();
     let mut cli = Cli::parse();
     if cli.roms.is_none() {
         let default = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Roms");
