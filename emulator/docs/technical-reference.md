@@ -13,15 +13,20 @@ accuracy target is instruction- and memory-level comparability with MAME's
 `gamecom` driver and `sm8500` CPU implementation. This is not a claim of
 cycle-perfect timing or complete hardware emulation.
 
-The workspace has three crates:
+The workspace has four crates:
 
 | Crate | Role |
 |---|---|
-| `gc-core` | CPU interpreter, address bus, machine peripherals, video, input, and save states |
-| `gc-cli` | ROM inspection, disassembly, headless execution, trace capture, and save-state inspection |
+| `gc-core` | CPU interpreter, address bus, machine peripherals, video, input, save states, and the enhancement hook points |
+| `gc-enhance` | Optional per-game enhancements behind those hooks: BIOS colour, Lights Out colour, Sonic Jam physics and high refresh |
+| `gc-cli` | ROM inspection, disassembly, headless execution, trace capture, scenario checks, and save-state inspection |
 | `gc-desktop` | Interactive eframe/egui frontend, controller input, and debugger UI |
 
-The core has no third-party crate dependencies. The CLI uses `clap`; the
+The core never names a game: a cartridge patch names an enhancement id, and
+`System` builds it through the registry that `gc_enhance::install()` sets up
+at startup. Frontends use `System`'s narrow API (`cpu()`, `bus()`,
+`framebuffer()`, `input_mut()`, `poke()`, debugger methods) rather than its
+fields. The core has no third-party crate dependencies. The CLI uses `clap`; the
 desktop frontend uses `eframe`/egui and `rfd` for native file dialogs.
 
 The project uses Rust edition 2024. The workspace version is `0.1.0`, and
@@ -430,7 +435,7 @@ emulated.
 
 ## 7. Save-state format
 
-Save states use the `.gcs` extension and version 5 format. They represent the
+Save states use the `.gcs` extension and version 12 format. They represent the
 machine at an instruction boundary and are independent of host frontend state.
 
 The file envelope is little-endian:
@@ -438,7 +443,7 @@ The file envelope is little-endian:
 | Offset | Size | Contents |
 |---:|---:|---|
 | 0 | 8 | Magic `GCSTATE\x1A` |
-| 8 | 4 | Format version (`6`; `2` to `5` are still read) |
+| 8 | 4 | Format version (`12`; `2` to `11` are still read) |
 | 12 | 4 | Payload length |
 | 16 | variable | Machine identity and serialized snapshot |
 | End - 4 | 4 | CRC-32 of the entire preceding file |
@@ -450,7 +455,12 @@ phases/positions, LFSR state and partial PCM sample accumulator, the
 outstanding timed-DMA bus time, the interrupt nesting depth, cycle/frame
 counters, the last completed framebuffer, and (from version 6) two bytes of
 launch tracking: whether the BIOS has launched the cartridge and which of
-them owns the presented frame. ROM bytes are not embedded. A
+them owns the presented frame. From version 12 the machine fields are
+followed by enhancement sections: a `u8` count, then per section a
+`u8`-length tag, a `u32` length and the bytes (Sonic Jam's physics state is
+the `sonic-jam` section). Unknown tags are ignored; the Sonic fields that
+versions 7-11 stored after the machine fields are handed to the enhancement
+as a `legacy` section. ROM bytes are not embedded. A
 load requires the same BIOS CRCs and the same cartridge identity in each slot.
 The state reader validates version, length, checksum, machine-state ranges, and
 frame/cycle consistency before modifying the running system.
@@ -619,21 +629,40 @@ crates/
   gc-core/
     src/
       audio.rs        Wavetable, experimental noise, DAC and PCM generation
-      bios.rs         BIOS loading and identity
+      bios.rs         BIOS loading and identity, default ROM directory
       cart.rs         Cartridge validation, normalization, header parsing
+      colour_pack.rs  Colour packs applied through provenance tags
       crc32.rs        CRC-32 helper
       cpu/            SM8500 decode, execution, disassembly, tests
+      enhance.rs      Enhancement trait, hook context, registry, state sections
       memory.rs       Address map, MMU, ports, timers, DMA, input
-      patches.rs      Built-in per-cartridge ROM edits and display holds
+      patches.rs      Built-in per-cartridge ROM edits, display holds, enhancement ids
+      presentation.rs Frame ownership, BIOS menu signature, LCD palette
       regs.rs         On-chip register addresses and names
       savestate.rs    Versioned state serialization and validation
-      system.rs       Machine lifecycle, stepping, frame timing, rendering
+      system.rs       System (host layer) over Machine; stepping, timing, rendering
+  gc-enhance/
+    src/
+      bios_colour/    BIOS colour scenes, palettes, Solitaire table
+      lights_out.rs   Lights Out colour
+      sonic_jam/      Sonic Jam physics, high refresh, state section
+      detect.rs       Shared frame-recognition helpers
   gc-cli/
-    src/main.rs       CLI argument parsing and command implementations
+    src/
+      main.rs         Command list and dispatch
+      args.rs         Shared argument types and parsers
+      harness.rs      System setup and scripted input
+      fixture.rs      Cached boot fixtures for scenarios
+      cmd/            One module per subcommand (run, trace, check, smoke, ...)
   gc-desktop/
     src/
-      controls.rs     Input bindings and settings persistence
-      main.rs         Desktop frontend and debugger
+      main.rs         DesktopApp, construction, entry point
+      ui.rs, menus.rs Frame loop, toolbar and menus, debugger panel
+      session.rs      BIOS, cartridge slots, auto-launch, state slots
+      cart_panel.rs   Cartridge panel, patches, cheats
+      input.rs, controls.rs  Input bindings, controls window, stylus
+      memory_viewer/  Memory viewer window and heat map
+      tests/          App tests per feature
 docs/
   hardware.md         Concise hardware/map summary
   mame-compat.md      Compatibility choices and known divergences
