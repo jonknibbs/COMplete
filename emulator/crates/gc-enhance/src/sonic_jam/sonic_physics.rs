@@ -22,7 +22,9 @@ const ROLL_DECELERATION: i32 = DECELERATION / 4;
 const JUMP_SPEED: i32 = 19 * SCALE;
 const JUMP_RELEASE_SPEED: i32 = 10 * SCALE;
 const GRAVITY: i32 = 700;
-const WATER_GRAVITY: i32 = 350;
+/// Gravity while `$EE` bit 5 is set. The game adds 7 there instead of 8
+/// (`29:69DA` `dec $E4` before `69DC` `add $E4, #8`), so keep that ratio.
+const WATER_GRAVITY: i32 = GRAVITY * 7 / 8;
 /// `$E4` holds the vertical delta per loop biased by `1E`; the game keeps it
 /// within `00..=64`, so the delta ranges from -30 to +70 px/loop.
 const VERTICAL_BIAS: i32 = 0x1E;

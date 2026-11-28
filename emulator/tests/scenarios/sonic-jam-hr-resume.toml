@@ -4,28 +4,28 @@ press = ["0:right:580", "280:a:20", "380:a:20"]
 
 [[check]]
 frame = 1
-hash = "3A476839"
+hash = "9FA3E490"
 
 [[check]]
 frame = 10
-hash = "7CA79798"
+hash = "C116501A"
 
 [[check]]
 frame = 40
-hash = "61FDBB54"
+hash = "9FD6B7BD"
 
 [[check]]
 frame = 180
-hash = "0822C8E3"
+hash = "C266E8A7"
 
 [[check]]
 frame = 320
-hash = "66E8B902"
+hash = "0D6E3676"
 
 [[check]]
 frame = 460
-hash = "69479180"
+hash = "6FF4E5D0"
 
 [[check]]
 frame = 580
-hash = "2F9B75F9"
+hash = "E9A02CC1"

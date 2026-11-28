@@ -66,6 +66,11 @@ How the hooks behave:
   twice in `$DF` 07; both passes are the patch's, so a quick tap no longer
   falls back to the original jump.
 - **Fall speed.** Capped at the game's own `$E4` limit, `64`.
+- **`$EE` bit 5 tiles.** The airborne code first runs `29:69DA: dec $E4`
+  (gravity 7 instead of 8). The gravity hook covers `69DA` as well as `69DC`
+  so that `dec` cannot change `$E4` behind the patch. Otherwise the patch
+  reads it as a game-written speed and drops the jump, so a held jump only
+  reaches tap height. Gravity there is 7/8 of normal, as in the game.
 
 Version 7 states predate that ownership, so they load with the vertical state
 cleared.

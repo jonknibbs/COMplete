@@ -522,7 +522,13 @@ impl SonicJam {
             {
                 Some(SonicPhysicsHook::AirControl)
             }
-            0x69DC if owns_vertical && ctx.bus.ram[0xDF] != 0x24 => Some(SonicPhysicsHook::Gravity),
+            // `69DA: dec $E4` is the water branch (`$EE` bit 5) just before
+            // `69DC: add $E4, #8`. Hook both: the physics applies water gravity
+            // itself, and letting the `dec` run would change `$E4` behind its
+            // back, which reads as a game-written speed and drops the jump.
+            0x69DA | 0x69DC if owns_vertical && ctx.bus.ram[0xDF] != 0x24 => {
+                Some(SonicPhysicsHook::Gravity)
+            }
             // Spring launch stores (`29:73FB`, `7451`, `7459`, `7461`, `747C`,
             // `7810`): the same ROM velocity, raised under high refresh.
             0x73FB | 0x7451 | 0x7459 | 0x7461 | 0x747C | 0x7810 if self.high_refresh => {
