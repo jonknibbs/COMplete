@@ -290,3 +290,45 @@ fn fps_counter_averages_over_window() {
     counter.update(start + Duration::from_millis(1000));
     assert_eq!(counter.fps, 0.0, "no frames in the second window");
 }
+
+#[test]
+fn present_clock_filters_jitter_onto_the_refresh_grid() {
+    let start = Instant::now();
+    let refresh = 1.0 / 120.0;
+    let mut clock = PresentClock::new();
+    let mut seed = 12345u32;
+    let mut worst: f64 = 0.0;
+    for k in 0..600u32 {
+        // Deterministic jitter of up to ±2 ms around each refresh.
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        let jitter = ((seed >> 16) % 4001) as f64 / 1e6 - 0.002;
+        let ideal = k as f64 * refresh;
+        let filtered = clock.tick(start + Duration::from_secs_f64(0.01 + ideal + jitter));
+        if k >= 300 {
+            let offset = filtered.duration_since(start).as_secs_f64() - 0.01 - ideal;
+            worst = worst.max(offset.abs());
+        }
+    }
+    let interval = clock.interval().expect("locked onto the refresh grid");
+    assert!(
+        (interval.as_secs_f64() - refresh).abs() < 1e-4,
+        "{interval:?}"
+    );
+    assert!(
+        worst < 0.0008,
+        "filtered time strays {worst} s from the grid"
+    );
+}
+
+#[test]
+fn present_clock_unlocks_on_irregular_updates() {
+    let start = Instant::now();
+    let mut clock = PresentClock::new();
+    for k in 0..100u64 {
+        clock.tick(start + Duration::from_micros(k * 16_667));
+    }
+    assert!(clock.interval().is_some());
+    let late = start + Duration::from_millis(5000);
+    assert_eq!(clock.tick(late), late, "a long gap returns the raw time");
+    assert!(clock.interval().is_none());
+}

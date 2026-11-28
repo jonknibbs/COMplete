@@ -39,6 +39,70 @@ impl FpsCounter {
     }
 }
 
+/// Shortest and longest display refresh interval [`PresentClock`] will track.
+const PRESENT_INTERVAL_RANGE: (f64, f64) = (1.0 / 400.0, 1.0 / 20.0);
+
+/// Smooths the times at which vsync-paced updates arrive onto a regular
+/// refresh grid.
+///
+/// Updates arrive a millisecond or two either side of the display refresh, and
+/// on a 120 Hz display the 59.73 Hz frame deadlines sit close to a refresh
+/// boundary for long stretches; deciding against the raw clock then flips
+/// frames between one and three refreshes on screen (visible judder). Deciding
+/// against this filtered clock keeps the cadence steady while the long-term
+/// rate still follows real time. Irregular updates (paused, vsync off, window
+/// blocked) unlock it and it returns the raw time.
+pub(crate) struct PresentClock {
+    last: Option<Instant>,
+    interval: f64,
+    locked: bool,
+}
+
+impl PresentClock {
+    pub(crate) fn new() -> Self {
+        Self {
+            last: None,
+            interval: 1.0 / 60.0,
+            locked: false,
+        }
+    }
+
+    /// Records an update at `now` and returns its time snapped to the refresh grid.
+    pub(crate) fn tick(&mut self, now: Instant) -> Instant {
+        let (min, max) = PRESENT_INTERVAL_RANGE;
+        let Some(last) = self.last else {
+            self.last = Some(now);
+            return now;
+        };
+        let dt = if now >= last {
+            (now - last).as_secs_f64()
+        } else {
+            -(last - now).as_secs_f64()
+        };
+        let steps = (dt / self.interval).round();
+        let error = dt - steps * self.interval;
+        if (1.0..=4.0).contains(&steps) && error.abs() < 0.4 * self.interval {
+            self.interval = (self.interval + 0.002 * error / steps).clamp(min, max);
+            let filtered = last + Duration::from_secs_f64(steps * self.interval + 0.05 * error);
+            self.locked = true;
+            self.last = Some(filtered);
+            filtered
+        } else {
+            if dt > 0.0 {
+                self.interval = (0.8 * self.interval + 0.2 * dt).clamp(min, max);
+            }
+            self.locked = false;
+            self.last = Some(now);
+            now
+        }
+    }
+
+    /// The display refresh interval, while updates are arriving on a steady grid.
+    pub(crate) fn interval(&self) -> Option<Duration> {
+        self.locked.then(|| Duration::from_secs_f64(self.interval))
+    }
+}
+
 impl DesktopApp {
     pub(crate) fn add_breakpoint(&mut self) {
         let parsed = self
@@ -255,13 +319,20 @@ impl DesktopApp {
                 ctx.request_repaint();
             }
             // Fixed timestep: deadlines advance by one period so frame pacing
-            // does not depend on the display refresh rate.
+            // does not depend on the display refresh rate. A frame runs on the
+            // refresh nearest its deadline (up to half a refresh early),
+            // judged on the smoothed refresh clock so jitter cannot flip it.
             let period = Duration::from_secs_f64(1.0 / TARGET_FPS);
+            let present = self.present_clock.tick(Instant::now());
+            let lead = self
+                .present_clock
+                .interval()
+                .map_or(Duration::ZERO, |interval| (interval / 2).min(period / 2));
             let mut frames_run = 0;
             while self.running
                 && !self.fast_launching()
                 && frames_run < MAX_FRAMES_PER_UPDATE
-                && Instant::now() >= self.next_frame_at
+                && present + lead >= self.next_frame_at
             {
                 self.run_one_frame();
                 self.next_frame_at += period;
@@ -360,7 +431,10 @@ impl DesktopApp {
             ctx.request_repaint();
         }
         if self.running {
-            ctx.request_repaint_after(self.next_frame_at.saturating_duration_since(Instant::now()));
+            // Repaint every refresh and let vsync pace the loop: egui subtracts
+            // a predicted 1/60 s frame time from `request_repaint_after`, so a
+            // wait of under one emulated frame would round to zero anyway.
+            ctx.request_repaint();
         } else if self.emu_fps.fps > 0.0 {
             // Keep repainting until the paused readout has decayed to zero.
             ctx.request_repaint_after(FPS_WINDOW);
