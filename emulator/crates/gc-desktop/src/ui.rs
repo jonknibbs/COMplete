@@ -230,6 +230,7 @@ impl DesktopApp {
             load_key,
             touch_grid_key,
             colourize_key,
+            rewind_key,
         ) = ctx.input(|input| {
             let shortcuts_enabled = keyboard_enabled && input.focused;
             let shortcut =
@@ -244,6 +245,9 @@ impl DesktopApp {
                 shortcut(egui::Key::F9),
                 shortcut(egui::Key::F3),
                 shortcut(egui::Key::F7),
+                shortcuts_enabled
+                    && input.modifiers.is_none()
+                    && input.key_down(egui::Key::Backspace),
             )
         });
         if touch_grid_key {
@@ -263,6 +267,10 @@ impl DesktopApp {
         }
         if load_key {
             self.quick_load();
+            ctx.request_repaint();
+        }
+        self.update_rewind_hold(rewind_key, Instant::now());
+        if self.rewind_hold.is_some() {
             ctx.request_repaint();
         }
         if let Some(system) = &mut self.system {
@@ -298,6 +306,7 @@ impl DesktopApp {
             && let Some(system) = &mut self.system
         {
             system.reset();
+            self.rewind.clear();
             self.memory.heatmap.reset();
             ctx.request_repaint();
             if let Some(audio) = &self.audio {
@@ -331,6 +340,7 @@ impl DesktopApp {
                 .map_or(Duration::ZERO, |interval| (interval / 2).min(period / 2));
             let mut frames_run = 0;
             while self.running
+                && self.rewind_hold.is_none()
                 && !self.fast_launching()
                 && frames_run < MAX_FRAMES_PER_UPDATE
                 && present + lead >= self.next_frame_at
@@ -354,7 +364,8 @@ impl DesktopApp {
                         self.running
                             && !self.audio_muted
                             && self.cart_prompt.is_none()
-                            && !fast_launching,
+                            && !fast_launching
+                            && self.rewind_hold.is_none(),
                         self.audio_volume,
                     ) {
                         self.audio_error = Some(error);
@@ -419,6 +430,15 @@ impl DesktopApp {
                             ui.painter(),
                             response.rect,
                             self.hovered_touch_cell(ui.ctx()),
+                        );
+                    }
+                    if let Some(hold) = &self.rewind_hold {
+                        let frame = system.frame();
+                        rewind::paint_overlay(
+                            ui.painter(),
+                            response.rect,
+                            hold.start_frame.saturating_sub(frame) as f64 / TARGET_FPS,
+                            self.rewind.seconds_available(frame, TARGET_FPS),
                         );
                     }
                 } else {

@@ -7,6 +7,7 @@ mod input;
 mod memory_viewer;
 mod menus;
 mod options;
+mod rewind;
 mod session;
 mod settings;
 mod state_preview;
@@ -63,6 +64,10 @@ struct DesktopApp {
     state_slot: u8,
     state_preview: Option<(PathBuf, Result<Option<state_preview::Preview>, String>)>,
     state_preview_texture: Option<TextureHandle>,
+    /// Recent in-memory snapshots for rewinding.
+    rewind: rewind::RewindBuffer,
+    /// Set while the rewind key is held.
+    rewind_hold: Option<rewind::Hold>,
     settings: DesktopSettings,
     settings_path: Result<PathBuf, String>,
     settings_error: Option<String>,
@@ -197,6 +202,8 @@ impl DesktopApp {
             state_slot: 1,
             state_preview: None,
             state_preview_texture: None,
+            rewind: rewind::RewindBuffer::default(),
+            rewind_hold: None,
             settings,
             settings_path,
             settings_error,

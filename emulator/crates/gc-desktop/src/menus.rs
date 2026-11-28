@@ -429,6 +429,19 @@ impl DesktopApp {
                         self.quick_load();
                         ui.close_menu();
                     }
+                    let history = self.system.as_ref().map_or(0.0, |system| {
+                        self.rewind.seconds_available(system.frame(), TARGET_FPS)
+                    });
+                    if ui
+                        .add_enabled(
+                            self.rewind.len() > 0,
+                            egui::Button::new(format!("Rewind (hold Backspace) — {history:.0} s kept")),
+                        )
+                        .clicked()
+                    {
+                        self.rewind();
+                        ui.close_menu();
+                    }
                     ui.separator();
                     if ui.button("Save state as…").clicked() {
                         ui.close_menu();

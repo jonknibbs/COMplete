@@ -393,18 +393,95 @@ impl DesktopApp {
         let result = data.and_then(|data| system.load_state(&data));
         self.status = match result {
             Ok(()) => {
-                self.memory.heatmap.reset();
-                if let Some(audio) = &self.audio {
-                    self.audio_error = audio.clear().err();
-                }
-                self.cartridge_tap.cancel(system.input_mut());
-                self.auto_launch = None;
-                self.fast_launch = false;
-                self.next_frame_at = Instant::now();
-                format!("Loaded {label} at frame {}", system.frame())
+                self.rewind.clear();
+                self.state_restored();
+                format!(
+                    "Loaded {label} at frame {}",
+                    self.system.as_ref().unwrap().frame()
+                )
             }
             Err(error) => format!("Could not load {label}: {error}"),
         };
+    }
+
+    /// Resets what depends on the running machine after a state is loaded.
+    fn state_restored(&mut self) {
+        self.memory.heatmap.reset();
+        if let Some(audio) = &self.audio {
+            self.audio_error = audio.clear().err();
+        }
+        if let Some(system) = &mut self.system {
+            self.cartridge_tap.cancel(system.input_mut());
+        }
+        self.auto_launch = None;
+        self.fast_launch = false;
+        self.next_frame_at = Instant::now();
+    }
+
+    /// Steps back to the previous rewind snapshot.
+    pub(crate) fn rewind(&mut self) {
+        let Some(system) = &mut self.system else {
+            return;
+        };
+        let now = system.frame();
+        let Some(snapshot) = self.rewind.rewind(now) else {
+            self.status = "Nothing to rewind to yet".to_owned();
+            return;
+        };
+        let target = snapshot.frame;
+        // Keep the current buttons held: the snapshot's input is stale.
+        let input = *system.input_mut();
+        match system.load_state(&snapshot.state) {
+            Ok(()) => {
+                *system.input_mut() = input;
+                self.state_restored();
+                self.status = format!(
+                    "Rewound {:.1} s ({:.0} s of history left)",
+                    (now - target) as f64 / TARGET_FPS,
+                    self.rewind.seconds_available(target, TARGET_FPS)
+                );
+            }
+            Err(error) => {
+                self.rewind.clear();
+                self.status = format!("Could not rewind: {error}");
+            }
+        }
+    }
+
+    /// Rewinds continuously while `held`: one snapshot straight away, then
+    /// one every [`rewind::HOLD_STEP`]. Emulation waits until it is released.
+    pub(crate) fn update_rewind_hold(&mut self, held: bool, now: Instant) {
+        if !held {
+            if self.rewind_hold.take().is_some() {
+                self.next_frame_at = Instant::now();
+            }
+            return;
+        }
+        let Some(frame) = self.system.as_ref().map(System::frame) else {
+            return;
+        };
+        let hold = self.rewind_hold.get_or_insert(rewind::Hold {
+            start_frame: frame,
+            next_step: now,
+        });
+        if now >= hold.next_step {
+            hold.next_step = now + rewind::HOLD_STEP;
+            self.rewind();
+        }
+    }
+
+    /// Takes a rewind snapshot when one is due.
+    fn capture_rewind(&mut self) {
+        if self.fast_launching() {
+            return;
+        }
+        let Some(system) = &self.system else {
+            return;
+        };
+        let frame = system.frame();
+        if self.rewind.due(frame) {
+            self.rewind.push(frame, system.save_state());
+        }
     }
 
     pub(crate) fn save_state_dialog(&mut self) {
@@ -468,6 +545,7 @@ impl DesktopApp {
             }
         }
         self.system = Some(system);
+        self.rewind.clear();
         self.graphics.clear_capture();
         self.memory.heatmap.reset();
         self.cartridge_tap = CartridgeTap::default();
@@ -496,6 +574,7 @@ impl DesktopApp {
             return;
         };
         system.power_on();
+        self.rewind.clear();
         self.memory.heatmap.reset();
         self.cartridge_tap.cancel(system.input_mut());
         self.auto_launch =
@@ -602,6 +681,7 @@ impl DesktopApp {
                 }
                 None => {}
             }
+            self.capture_rewind();
         }
         match reason {
             StopReason::Done => {}

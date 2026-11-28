@@ -254,6 +254,7 @@ fn unavailable_key_reason(key: Key) -> Option<&'static str> {
         }
         Key::F6 | Key::F9 => Some("F6 and F9 are reserved for save states."),
         Key::F7 => Some("F7 is reserved for opening the Colourizer."),
+        Key::Backspace => Some("Backspace is reserved for rewinding."),
         Key::Copy | Key::Cut | Key::Paste => Some("Choose a physical keyboard key."),
         _ => None,
     }
@@ -461,6 +462,7 @@ mod tests {
             Key::F7,
             Key::F9,
             Key::F10,
+            Key::Backspace,
         ] {
             assert!(bindings.bind(Control::A, key).is_err());
             assert_eq!(bindings, before);

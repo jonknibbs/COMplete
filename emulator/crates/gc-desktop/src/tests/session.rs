@@ -732,3 +732,55 @@ fn boot_into_game_fast_forwards_into_the_cartridge() {
     );
     eprintln!("boot into game reached frame {}", system.frame());
 }
+
+#[test]
+fn holding_backspace_rewinds_continuously_with_an_overlay() {
+    let directory = test_directory("rewind");
+    let mut app = test_app(directory.join("controls.txt"));
+    for _ in 0..(rewind::SNAPSHOT_INTERVAL * 3 + 10) {
+        app.run_one_frame();
+    }
+    let frame = |app: &DesktopApp| app.system.as_ref().unwrap().frame();
+    let before = frame(&app);
+    assert_eq!(app.rewind.len(), 4, "one snapshot every interval");
+
+    // Pressing steps back at once, past the too-recent newest snapshot.
+    let ctx = egui::Context::default();
+    let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Backspace, true)]);
+    let first = frame(&app);
+    let interval = rewind::SNAPSHOT_INTERVAL;
+    assert!(
+        (interval..interval + 20).contains(&(before - first)),
+        "{before} -> {first}"
+    );
+    assert!(app.rewind_hold.is_some());
+    assert!(
+        output
+            .shapes
+            .iter()
+            .any(|shape| text_rect(&shape.shape, "REWIND  -2.2 s").is_some()),
+        "the overlay should show how far play went back"
+    );
+
+    // Still held: nothing more until the next step is due, then one more.
+    let _ = ui_frame(&ctx, &mut app, vec![]);
+    assert_eq!(frame(&app), first);
+    app.update_rewind_hold(true, Instant::now() + rewind::HOLD_STEP * 2);
+    assert_eq!(frame(&app), first - interval);
+
+    // Releasing ends the hold and the overlay.
+    let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Backspace, false)]);
+    assert!(app.rewind_hold.is_none());
+    assert!(
+        !output
+            .shapes
+            .iter()
+            .any(|shape| text_rect(&shape.shape, "REWIND  -2.2 s").is_some())
+    );
+
+    // Resetting the machine forgets the history.
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F2, true)]);
+    assert_eq!(app.rewind.len(), 0);
+    app.rewind();
+    assert_eq!(app.status, "Nothing to rewind to yet");
+}
