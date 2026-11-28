@@ -1,0 +1,8 @@
+description = "Centipede in play, from the centipede-play fixture: fire for a second and the screen keeps moving."
+fixture = "centipede-play"
+press = ["20:a:60"]
+
+[[check]]
+frame = 100
+not_blank = true
+moving = 30

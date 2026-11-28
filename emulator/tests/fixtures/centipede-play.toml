@@ -1,0 +1,6 @@
+description = "Centipede with Quiz Wiz in slot 2, launched from the BIOS chooser and in play (end of centipede-two-cart, frame 3800)."
+cart = "Centipede (1999) (71-755).tgc"
+cart2 = "Quiz Wiz - Cyber Trivia (1997) (71-524).tgc"
+frames = 3800
+tap = ["1200:30:40:60", "1600:45:70:30"]
+press = ["2400:a:5", "2700:a:5", "3000:a:5", "3300:a:5", "3600:a:5"]

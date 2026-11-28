@@ -16,12 +16,13 @@ use toml_edit::DocumentMut;
 
 use crate::args::AnyResult;
 use crate::cmd::check::{Setup, parse_setup, reject_unknown, uint, workspace_root};
-use crate::harness::{apply_input, start_system};
+use crate::harness::{apply_input, start_system_with_carts};
 
 const KEYS: &[&str] = &[
     "description",
     "fixture",
     "cart",
+    "cart2",
     "load_state",
     "frames",
     "press",
@@ -94,7 +95,7 @@ pub fn prepare(roms: &Option<PathBuf>, name: &str) -> AnyResult<Setup> {
     let dir = workspace_root().join("target/fixtures");
     let cache = dir.join(format!("{name}-{key:08X}.gcs"));
     if !cache.exists() {
-        let (mut sys, start) = start_system(roms, &setup.cart, &setup.state)?;
+        let (mut sys, start) = start_system_with_carts(roms, [setup.cart.clone(), setup.cart2.clone()], &setup.state)?;
         while sys.frame() - start < frames {
             apply_input(&mut sys, start, &setup.press, &setup.tap);
             let reason = sys.run_frame();
