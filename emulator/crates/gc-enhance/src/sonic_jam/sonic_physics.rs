@@ -18,8 +18,8 @@ const MAX_SPEED: i32 = 15 * SCALE;
 const SPIN_DASH_SPEED: i32 = 30 * SCALE;
 const ROLL_FRICTION: i32 = FRICTION / 2;
 const ROLL_DECELERATION: i32 = DECELERATION / 4;
-/// Peaks at 74 px, a little above the original jump's 72.
-const JUMP_SPEED: i32 = 19 * SCALE;
+/// Peaks at about 78 px, a little above the original jump's 72.
+const JUMP_SPEED: i32 = 19 * SCALE + SCALE / 2;
 const JUMP_RELEASE_SPEED: i32 = 10 * SCALE;
 const GRAVITY: i32 = 700;
 /// Gravity while `$EE` bit 5 is set. The game adds 7 there instead of 8
@@ -789,7 +789,7 @@ mod tests {
         ram[EA] = 0x80 | RIGHT;
 
         start_jump(&mut state, &mut ram);
-        assert_eq!(i32::from(ram[E4]), VERTICAL_BIAS - JUMP_SPEED / SCALE);
+        assert_eq!(i32::from(ram[E4]), VERTICAL_BIAS + (-JUMP_SPEED).div_euclid(SCALE));
 
         update_vertical(&mut state, &mut ram);
         assert_eq!(state.vertical_velocity, -JUMP_SPEED + GRAVITY);
