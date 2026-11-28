@@ -278,6 +278,52 @@ fn sonic_jam_spin_dash_hooks_launch_once_and_preserve_momentum() {
     }
 }
 
+/// `$EE` bit 5 sends the airborne code through `29:69DA: dec $E4` before the
+/// gravity hook at `69DC`. The patch must keep owning its jump there; when it
+/// let the `dec` run, the changed `$E4` read as a game-written speed, the arc
+/// was dropped and a held jump only reached tap height.
+#[test]
+fn sonic_jam_physics_keeps_the_jump_on_ee_bit5_tiles() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let cart = Cart::load(&rom_dir().join("Sonic Jam (1998) (71-734).tgc")).unwrap();
+    for patch_id in ["sonic-jam/physics", "sonic-jam/high-refresh-movement"] {
+        let patch = gc_core::patches::find(patch_id).unwrap();
+        let mut system = System::new(bios.clone());
+        system.insert_cart(0, cart.with_patches(&[patch]).unwrap());
+        system.poke(regs::SYS, 0x40);
+        system.poke(regs::P3, 0x40);
+        system.poke(regs::MMU3, 0x29);
+        system.poke(regs::MMU4, 0x27);
+        system.bus_mut().ram[0xDF] = 0x07;
+        system.bus_mut().ram[0xEA] = 0x80;
+        system.bus_mut().ram[0xEE] = 0x20;
+        system.cpu_mut().pc = 0x68A0;
+        run_until_pc(&mut system, 0x68A3);
+        let launch = system.bus().ram[0xE4];
+        assert!(launch < 0x0E, "{patch_id}: patch did not launch: E4={launch:02X}");
+
+        // Jump released mid-rise on a bit-5 tile: one airborne gravity pass.
+        system.bus_mut().ram[0xDF] = 0x08;
+        system.bus_mut().ram[0xEA] = 0;
+        {
+            let (cpu, bus) = system.parts_mut();
+            cpu.write_word(bus, regs::SPH, 0x03F4);
+            cpu.write_word(bus, 0x03F4, 0x6000);
+        }
+        system.cpu_mut().pc = 0x69D2;
+        run_until_pc(&mut system, 0x6000);
+        let after = system.bus().ram[0xE4];
+        assert!(
+            // Capped by the patch: about 16. The game's own `dec; add #8`: 12.
+            after >= 0x14,
+            "{patch_id}: arc was handed back to the game (release cap not applied): \
+             E4 {launch:02X} -> {after:02X}"
+        );
+    }
+}
+
 fn run_until_pc(system: &mut System, target: u16) {
     for _ in 0..1000 {
         if system.cpu().pc == target {
