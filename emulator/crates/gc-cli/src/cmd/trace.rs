@@ -10,12 +10,15 @@ use gc_core::cpu::{decode, format_instr};
 use crate::args::{
     AnyResult, Press, StateArgs, Tap, parse_hex, parse_press, parse_range, parse_tap,
 };
-use crate::harness::{apply_input, finish_state, start_system};
+use crate::harness::{apply_input, finish_state, start_system_with_carts};
 
 #[derive(clap::Args)]
 pub struct TraceArgs {
     #[arg(long)]
     pub cart: Option<PathBuf>,
+    /// Cartridge for slot 2, as for `run`.
+    #[arg(long)]
+    pub cart2: Option<PathBuf>,
     /// Maximum number of steps to execute.
     #[arg(long, default_value_t = 100_000)]
     pub steps: u64,
@@ -56,6 +59,7 @@ pub struct TraceArgs {
 pub fn run(roms: &Option<PathBuf>, args: TraceArgs) -> AnyResult<()> {
     let TraceArgs {
         cart,
+        cart2,
         steps,
         skip,
         from_pc,
@@ -69,7 +73,7 @@ pub fn run(roms: &Option<PathBuf>, args: TraceArgs) -> AnyResult<()> {
         out,
         state,
     } = args;
-    let (mut sys, start) = start_system(roms, &cart, &state)?;
+    let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
     sys.set_write_watches(until_write);
     let breakpoints: Vec<u16> = breakpoints.iter().map(|&b| b as u16).collect();
     let mut w: Box<dyn Write> = match out {

@@ -164,6 +164,41 @@ pub static PATCHES: &[Patch] = &[
         runtime: false,
     },
     Patch {
+        id: "centipede/two-cart-input",
+        game: "Centipede",
+        name: "Fix freeze with a second cartridge",
+        description: "Centipede reads keys every frame through the BIOS key \
+            call (kernel function 2F) and relies on the BIOS's power-on input \
+            mode, in which that call returns at once when no key is waiting \
+            ($BD bit 2). With two cartridges inserted, the BIOS cartridge \
+            chooser switches to the waiting mode and never switches back, so \
+            the game halts on GET READY until a button is pressed. This makes \
+            the game's key-call wrapper (20:46D7) set $BD bit 2 before each \
+            call, through a 9-byte stub in unused bank-0 padding (20:5CB0). \
+            With only Centipede inserted, behaviour is unchanged.",
+        cart_crc: 0x1A04_1FF0,
+        cart_size: 0x4_0000,
+        default_enabled: true,
+        experimental: false,
+        rom_edits: &[
+            RomEdit {
+                // pushw rr6 / mov r7,... -> jmp $5CB0
+                offset: 0x06D7,
+                original: &[0x1E, 0x06, 0xC7],
+                patched: &[0x98, 0x5C, 0xB0],
+            },
+            RomEdit {
+                // bset $BD,#2 / pushw rr6 / mov r7,#$2F / jmp $20F1
+                offset: 0x1CB0,
+                original: &[0xFF; 9],
+                patched: &[0xAA, 0xBD, 0x1E, 0x06, 0xC7, 0x2F, 0x98, 0x20, 0xF1],
+            },
+        ],
+        display_holds: &[],
+        enhancement: None,
+        runtime: false,
+    },
+    Patch {
         id: "sonic-jam/physics",
         game: "Sonic Jam",
         name: "Momentum-based physics (prototype)",

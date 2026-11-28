@@ -157,25 +157,42 @@ impl DesktopApp {
             && self.cart_prompt.is_none()
             && !keyboard_was_focused
             && !ctx.wants_keyboard_input();
-        let (buttons, toggle_key, step_key, reset_key, save_key, load_key, touch_grid_key) = ctx
-            .input(|input| {
-                let shortcuts_enabled = keyboard_enabled && input.focused;
-                let shortcut =
-                    |key| shortcuts_enabled && controls::shortcut_pressed(&input.events, key);
-                (
-                    self.keyboard
-                        .update(input, keyboard_enabled, &self.bindings),
-                    shortcut(egui::Key::F5),
-                    shortcut(egui::Key::F10),
-                    shortcut(egui::Key::F2),
-                    shortcut(egui::Key::F6),
-                    shortcut(egui::Key::F9),
-                    shortcut(egui::Key::F3),
-                )
-            });
+        let (
+            buttons,
+            toggle_key,
+            step_key,
+            reset_key,
+            save_key,
+            load_key,
+            touch_grid_key,
+            colourize_key,
+        ) = ctx.input(|input| {
+            let shortcuts_enabled = keyboard_enabled && input.focused;
+            let shortcut =
+                |key| shortcuts_enabled && controls::shortcut_pressed(&input.events, key);
+            (
+                self.keyboard
+                    .update(input, keyboard_enabled, &self.bindings),
+                shortcut(egui::Key::F5),
+                shortcut(egui::Key::F10),
+                shortcut(egui::Key::F2),
+                shortcut(egui::Key::F6),
+                shortcut(egui::Key::F9),
+                shortcut(egui::Key::F3),
+                shortcut(egui::Key::F7),
+            )
+        });
         if touch_grid_key {
             self.settings.show_touch_grid = !self.settings.show_touch_grid;
             self.save_settings();
+        }
+        if colourize_key
+            && self
+                .system
+                .as_ref()
+                .is_some_and(|system| system.bus().carts.iter().any(Option::is_some))
+        {
+            self.colourizer.open(ctx);
         }
         if save_key {
             self.quick_save();
@@ -232,62 +249,26 @@ impl DesktopApp {
                 system.step();
                 ctx.request_repaint();
             }
-        } else if let Some(system) = &mut self.system {
+        } else if self.system.is_some() {
+            if self.fast_launching() {
+                self.run_fast_launch(FAST_LAUNCH_BUDGET);
+                ctx.request_repaint();
+            }
             // Fixed timestep: deadlines advance by one period so frame pacing
             // does not depend on the display refresh rate.
             let period = Duration::from_secs_f64(1.0 / TARGET_FPS);
             let mut frames_run = 0;
             while self.running
+                && !self.fast_launching()
                 && frames_run < MAX_FRAMES_PER_UPDATE
                 && Instant::now() >= self.next_frame_at
             {
-                self.cartridge_tap.apply(system.input_mut());
-                let previous_frame = system.frame();
-                let reason = system.run_frame();
-                self.emu_fps
-                    .record(system.frame().saturating_sub(previous_frame) as u32);
-                if system.frame() != previous_frame {
-                    if self.cartridge_tap.frame_completed(system.input_mut())
-                        && self.auto_launch.is_none()
-                    {
-                        self.status =
-                            "Cartridge selection sent; if still in the BIOS menu, try again"
-                                .to_owned();
-                    }
-                    let event = self
-                        .auto_launch
-                        .as_mut()
-                        .and_then(|auto| auto.frame_completed(system, &mut self.cartridge_tap));
-                    match event {
-                        Some(AutoLaunchEvent::Attempt(attempt)) => {
-                            self.status = format!(
-                                "Auto-launching the cartridge from the BIOS menu (attempt {attempt} of {AUTO_LAUNCH_ATTEMPTS})"
-                            );
-                        }
-                        Some(AutoLaunchEvent::Launched) => {
-                            self.auto_launch = None;
-                            self.status = "Cartridge launched".to_owned();
-                        }
-                        Some(AutoLaunchEvent::GaveUp) => {
-                            self.auto_launch = None;
-                            self.status =
-                                "Auto-launch did not start the cartridge; select Launch cart on the BIOS menu"
-                                    .to_owned();
-                        }
-                        None => {}
-                    }
-                }
-                match reason {
-                    StopReason::Done => {}
-                    reason => {
-                        self.running = false;
-                        self.status = format!("Execution stopped: {reason:?}");
-                    }
-                }
+                self.run_one_frame();
                 self.next_frame_at += period;
                 frames_run += 1;
             }
             let now = Instant::now();
+            let fast_launching = self.fast_launching();
             if let Some(system) = &mut self.system {
                 let dropped = system.audio_mut().take_dropped_samples();
                 if dropped != 0 {
@@ -298,7 +279,10 @@ impl DesktopApp {
                 if let Some(audio) = &self.audio {
                     if let Err(error) = audio.submit(
                         system.audio_mut().drain_speaker_samples(),
-                        self.running && !self.audio_muted && self.cart_prompt.is_none(),
+                        self.running
+                            && !self.audio_muted
+                            && self.cart_prompt.is_none()
+                            && !fast_launching,
                         self.audio_volume,
                     ) {
                         self.audio_error = Some(error);

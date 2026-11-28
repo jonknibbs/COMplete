@@ -3,7 +3,11 @@
 //!
 //! Painting a screen pixel assigns a ramp to the artwork pixel it was drawn
 //! from (or, optionally, to the routine that drew it), so the colour follows
-//! that artwork wherever the game draws it.
+//! that artwork wherever the game draws it. The sprite-sheet view
+//! ([`sheet`]) paints the artwork itself instead.
+
+mod frames;
+mod sheet;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -40,6 +44,27 @@ enum Tool {
     Pick,
 }
 
+/// What the Colourizer paints on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum View {
+    Screen,
+    Sheet,
+}
+
+/// Frame number and owner, pack revision, installed state, coverage and
+/// BIOS colour flags.
+type ScreenKey = (
+    u64,
+    gc_core::presentation::FrameOwner,
+    u64,
+    Option<(u64, bool)>,
+    bool,
+    bool,
+);
+
+/// Frame number and installed pack state.
+type CoverageKey = (u64, Option<(u64, bool)>);
+
 /// What the main window must do after the colourizer ran.
 #[derive(Default)]
 pub(crate) struct Outcome {
@@ -74,8 +99,15 @@ pub(crate) struct Colourizer {
     show_coverage: bool,
     zoom: f32,
     texture: Option<TextureHandle>,
+    /// What the screen texture was last built from.
+    screen_key: Option<ScreenKey>,
+    /// Coverage of the presented frame, by frame number and pack state.
+    coverage: Option<(CoverageKey, Option<gc_core::colour_pack::Coverage>)>,
     hover: Option<String>,
     message: Option<String>,
+    view: View,
+    sheet: sheet::Sheet,
+    frames: frames::Frames,
 }
 
 impl Default for Colourizer {
@@ -102,8 +134,13 @@ impl Default for Colourizer {
             show_coverage: false,
             zoom: 3.0,
             texture: None,
+            screen_key: None,
+            coverage: None,
             hover: None,
             message: None,
+            view: View::Screen,
+            sheet: sheet::Sheet::default(),
+            frames: frames::Frames::default(),
         }
     }
 }
@@ -129,6 +166,16 @@ impl Colourizer {
             ctx.send_viewport_cmd_to(viewport_id(), egui::ViewportCommand::Focus);
         }
         self.open = true;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
+    #[cfg(test)]
+    pub(crate) fn close(&mut self) {
+        self.open = false;
     }
 
     pub(crate) fn blocks_pointer(&self, ctx: &egui::Context) -> bool {
@@ -172,6 +219,10 @@ impl Colourizer {
             self.installed = Some(state);
         }
         system.set_colour_tracking(apply || self.open);
+        system.set_source_blit_log(self.open);
+        if self.open {
+            self.record_blits(system);
+        }
         if self.dirty && self.last_draft.elapsed() >= DRAFT_INTERVAL {
             self.write_draft();
         }
@@ -193,6 +244,7 @@ impl Colourizer {
         self.redo.clear();
         self.message = None;
         self.revision += 1;
+        self.frames.forget();
         let (Some((crc, size)), Some(settings_path)) = (key, settings_path) else {
             return;
         };
@@ -355,6 +407,7 @@ impl Colourizer {
         self.embedded_rect = embedded_rect;
         if !open {
             self.texture = None;
+            self.sheet.texture = None;
             self.write_draft();
             ctx.request_repaint();
         }
@@ -386,9 +439,18 @@ impl Colourizer {
                     self.writer_panel(ui, system);
                 });
             });
+        egui::SidePanel::right("colourizer-frames")
+            .resizable(true)
+            .default_width(300.0)
+            .show_inside(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| self.frames_panel(ui, system));
+            });
         egui::CentralPanel::default().show_inside(ui, |ui| {
             self.tool_bar(ui, system);
-            self.screen(ui, system, settings.bios_color);
+            match self.view {
+                View::Screen => self.screen(ui, system, settings.bios_color),
+                View::Sheet => self.sheet_view(ui, system),
+            }
         });
     }
 
@@ -665,6 +727,16 @@ impl Colourizer {
 
     fn tool_bar(&mut self, ui: &mut egui::Ui, system: &System) {
         ui.horizontal_wrapped(|ui| {
+            ui.label("Paint on:");
+            ui.selectable_value(&mut self.view, View::Screen, "Screen")
+                .on_hover_text("Paint what the game is showing");
+            ui.selectable_value(&mut self.view, View::Sheet, "Sprite sheet")
+                .on_hover_text("Paint the cartridge's artwork directly, bank by bank");
+        });
+        if self.view == View::Sheet {
+            self.sheet_controls(ui, system);
+        }
+        ui.horizontal_wrapped(|ui| {
             for (tool, label, hint) in [
                 (Tool::Brush, "Brush", "Paint the artwork under the cursor"),
                 (
@@ -691,9 +763,16 @@ impl Colourizer {
             for size in [1, 3, 5, 9] {
                 ui.selectable_value(&mut self.brush, size, size.to_string());
             }
-            ui.separator();
-            ui.label("Zoom");
-            ui.add(egui::Slider::new(&mut self.zoom, 1.0..=6.0).step_by(1.0));
+            ui.selectable_value(&mut self.brush, frames::SPRITE, "Sprite")
+                .on_hover_text(
+                    "Brush and Erase work on the whole sprite frame under the cursor; \
+                     its animation frames appear under Sprite frames",
+                );
+            if self.view == View::Screen {
+                ui.separator();
+                ui.label("Zoom");
+                ui.add(egui::Slider::new(&mut self.zoom, 1.0..=6.0).step_by(1.0));
+            }
         });
         ui.horizontal_wrapped(|ui| {
             ui.label("Paint shades:");
@@ -702,12 +781,25 @@ impl Colourizer {
                 ui.checkbox(&mut self.pens[pen], *name);
             }
             ui.separator();
-            ui.checkbox(&mut self.include_writers, "Paint CPU-drawn pixels")
-                .on_hover_text("Colours everything the drawing routine draws, e.g. all HUD text");
+            if self.view == View::Screen {
+                ui.checkbox(&mut self.include_writers, "Paint CPU-drawn pixels")
+                    .on_hover_text(
+                        "Colours everything the drawing routine draws, e.g. all HUD text",
+                    );
+            }
             ui.checkbox(&mut self.show_coverage, "Show uncoloured")
                 .on_hover_text("Magenta: known artwork not yet coloured. Grey: unknown origin.");
         });
-        if let Some(coverage) = system.colour_coverage() {
+        let key = (system.frame(), self.installed);
+        let coverage = match self.coverage {
+            Some((built, coverage)) if built == key => coverage,
+            _ => {
+                let coverage = system.colour_coverage();
+                self.coverage = Some((key, coverage));
+                coverage
+            }
+        };
+        if let Some(coverage) = coverage {
             let total = (SCREEN_WIDTH * SCREEN_HEIGHT) as f32 / 100.0;
             ui.label(format!(
                 "This frame: {:.0}% coloured, {:.0}% not yet coloured, {:.0}% unknown origin",
@@ -719,8 +811,26 @@ impl Colourizer {
     }
 
     fn screen(&mut self, ui: &mut egui::Ui, system: &mut System, bios_color: bool) {
+        // Rebuild the image only when the frame or what colours it changed.
+        let key = (
+            system.frame(),
+            system.frame_owner(),
+            self.revision,
+            self.installed,
+            self.show_coverage,
+            bios_color,
+        );
+        if self.texture.is_none() || self.screen_key != Some(key) {
+            self.screen_key = Some(key);
+            self.update_screen_texture(ui.ctx(), system, bios_color);
+        }
+        let texture = self.texture.as_ref().expect("screen texture was just made");
+        self.screen_view(ui, system, texture.id());
+    }
+
+    fn update_screen_texture(&mut self, ctx: &egui::Context, system: &System, bios_color: bool) {
         let mut rgba = system.framebuffer_rgba_with_bios_color(bios_color);
-        let probe = system.colour_probe();
+        let probe = system.origin_probe();
         if self.show_coverage
             && let Some(tags) = system.screen_tags()
         {
@@ -739,14 +849,19 @@ impl Colourizer {
             }
         }
         let image = ColorImage::from_rgba_unmultiplied([SCREEN_WIDTH, SCREEN_HEIGHT], &rgba);
-        let texture = self.texture.get_or_insert_with(|| {
-            ui.ctx()
-                .load_texture("colourizer-screen", image.clone(), TextureOptions::NEAREST)
-        });
-        texture.set(image, TextureOptions::NEAREST);
+        match &mut self.texture {
+            Some(texture) => texture.set(image, TextureOptions::NEAREST),
+            None => {
+                self.texture =
+                    Some(ctx.load_texture("colourizer-screen", image, TextureOptions::NEAREST));
+            }
+        }
+    }
+
+    fn screen_view(&mut self, ui: &mut egui::Ui, system: &mut System, texture: egui::TextureId) {
+        let probe = system.origin_probe();
         let size = Vec2::new(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32) * self.zoom;
-        let response =
-            ui.add(egui::Image::new((texture.id(), size)).sense(Sense::click_and_drag()));
+        let response = ui.add(egui::Image::new((texture, size)).sense(Sense::click_and_drag()));
         let to_pixel = |pos: egui::Pos2| -> Option<(usize, usize)> {
             let local = (pos - response.rect.min) / self.zoom;
             ((0.0..SCREEN_WIDTH as f32).contains(&local.x)
@@ -757,12 +872,33 @@ impl Colourizer {
             .hover_pos()
             .and_then(to_pixel)
             .map(|(x, y)| self.describe(system, &probe, x, y));
-        if let Some(pos) = response.hover_pos() {
+        let hovered_frame = (self.brush == frames::SPRITE)
+            .then(|| response.hover_pos().and_then(to_pixel))
+            .flatten()
+            .and_then(|(x, y)| self.frame_on_screen(system, x, y));
+        if let Some(cel) = hovered_frame {
+            let cels = self.frames.log.twins(&cel);
+            if let Some(bounds) = self.screen_bounds(system, &cels) {
+                ui.painter().rect_stroke(
+                    frames::screen_rect(response.rect.min, self.zoom, bounds),
+                    0.0,
+                    egui::Stroke::new(1.5_f32, Color32::YELLOW),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            if let Some(text) = &mut self.hover {
+                text.push_str(&format!(
+                    "; sprite frame {} ({} linked)",
+                    frames::describe_cel(&cel),
+                    self.frames.log.group(&cel).len()
+                ));
+            }
+        } else if let Some(pos) = response.hover_pos() {
             let half = (self.brush / 2) as f32 * self.zoom;
             let rect = egui::Rect::from_min_size(
                 response.rect.min + ((pos - response.rect.min) / self.zoom).floor() * self.zoom
                     - Vec2::splat(half),
-                Vec2::splat(self.brush as f32 * self.zoom),
+                Vec2::splat(self.brush.max(1) as f32 * self.zoom),
             );
             ui.painter().rect_stroke(
                 rect,
@@ -849,22 +985,49 @@ impl Colourizer {
             return;
         };
         let pens = system.framebuffer().to_vec();
+        if self.brush == frames::SPRITE && self.tool != Tool::Fill {
+            match self.frame_on_screen(system, x, y) {
+                Some(cel) => self.apply_sprite(system, cel, stroke_start),
+                None if stroke_start => {
+                    self.message = Some(
+                        "No sprite frame here yet: only artwork drawn while the Colourizer is \
+                         open is known"
+                            .to_owned(),
+                    )
+                }
+                None => {}
+            }
+            if self.tool != Tool::Pick {
+                return;
+            }
+        }
         if self.tool == Tool::Pick {
+            let tag = tags[y * SCREEN_WIDTH + x];
             if let Some(ramp) = self
                 .pack
                 .as_ref()
-                .and_then(|p| p.tag_ramp(tags[y * SCREEN_WIDTH + x], &system.bus().carts))
+                .and_then(|p| p.tag_ramp(tag, &system.bus().carts))
             {
                 self.active_ramp = ramp;
             }
+            // Remember where the artwork lives so the sheet view opens there.
+            if let Origin::Pixel {
+                source,
+                offset,
+                pixel,
+            } = system.origin_probe().origin(tag, &system.bus().carts)
+            {
+                self.sheet.jump_to(source, offset, pixel);
+            }
             return;
         }
+        let allowed = |i: usize| self.pens[usize::from(pens[i].min(4))];
         let pixels: Vec<usize> = match self.tool {
             Tool::Fill => {
                 if !stroke_start {
                     return;
                 }
-                self.flood(&pens, x, y)
+                flood(SCREEN_WIDTH, SCREEN_HEIGHT, y * SCREEN_WIDTH + x, allowed)
             }
             _ => {
                 let half = self.brush as isize / 2;
@@ -876,7 +1039,7 @@ impl Colourizer {
                             && (0..SCREEN_HEIGHT as isize).contains(&py)
                         {
                             let i = py as usize * SCREEN_WIDTH + px as usize;
-                            if self.pens[usize::from(pens[i].min(4))] {
+                            if allowed(i) {
                                 list.push(i);
                             }
                         }
@@ -889,27 +1052,44 @@ impl Colourizer {
             return;
         }
         let ramp = (self.tool != Tool::Erase).then_some(self.active_ramp);
-        if ramp.is_some()
-            && self
-                .pack
-                .as_ref()
-                .is_some_and(|p| p.ramp(self.active_ramp).is_none())
+        let carts = system.bus().carts.clone();
+        let include_writers = self.include_writers;
+        self.edit(system, stroke_start, ramp, |pack| {
+            let mut changed = false;
+            for i in pixels {
+                changed |= pack.paint_tag(tags[i], &carts, ramp, include_writers);
+            }
+            changed
+        });
+    }
+
+    /// Runs `paint` on the pack (created on first use) with `ramp`, or
+    /// erases with `None`, recording one undo step per stroke. `paint`
+    /// returns whether it changed anything.
+    fn edit(
+        &mut self,
+        system: &mut System,
+        stroke_start: bool,
+        ramp: Option<u8>,
+        paint: impl FnOnce(&mut ColourPack) -> bool,
+    ) {
+        if let Some(index) = ramp
+            && self.pack.as_ref().is_some_and(|p| p.ramp(index).is_none())
         {
             self.message = Some("Choose a colour first".to_owned());
             return;
         }
-        let snapshot = self.pack.clone();
-        let carts = system.bus().carts.clone();
-        let include_writers = self.include_writers;
+        // Only the first change of a stroke needs the state before it, and
+        // copying a large pack on every drag step is slow.
+        let new_step = !self.stroke_open || stroke_start;
+        let existed = self.pack.is_some();
+        let snapshot = if new_step { self.pack.clone() } else { None };
         let Some(pack) = self.pack_mut(system) else {
             return;
         };
-        let mut changed = false;
-        for i in pixels {
-            changed |= pack.paint_tag(tags[i], &carts, ramp, include_writers);
-        }
-        if changed || snapshot.is_none() {
-            if !self.stroke_open || stroke_start {
+        let changed = paint(pack);
+        if changed || !existed {
+            if new_step {
                 self.undo.push(snapshot);
                 if self.undo.len() > MAX_UNDO {
                     self.undo.remove(0);
@@ -921,46 +1101,45 @@ impl Colourizer {
         }
     }
 
-    /// Screen pixels 4-connected to `(x, y)` whose shade may be painted.
-    fn flood(&self, pens: &[u8], x: usize, y: usize) -> Vec<usize> {
-        let allowed = |i: usize| self.pens[usize::from(pens[i].min(4))];
-        let start = y * SCREEN_WIDTH + x;
-        if !allowed(start) {
-            return Vec::new();
-        }
-        let mut seen = vec![false; pens.len()];
-        let mut stack = vec![start];
-        let mut out = Vec::new();
-        seen[start] = true;
-        while let Some(i) = stack.pop() {
-            out.push(i);
-            let (px, py) = (i % SCREEN_WIDTH, i / SCREEN_WIDTH);
-            let mut visit = |j: usize| {
-                if !seen[j] && allowed(j) {
-                    seen[j] = true;
-                    stack.push(j);
-                }
-            };
-            if px > 0 {
-                visit(i - 1);
-            }
-            if px + 1 < SCREEN_WIDTH {
-                visit(i + 1);
-            }
-            if py > 0 {
-                visit(i - SCREEN_WIDTH);
-            }
-            if py + 1 < SCREEN_HEIGHT {
-                visit(i + SCREEN_WIDTH);
-            }
-        }
-        out
-    }
-
     /// Saves pending edits to the draft file, e.g. on exit.
     pub(crate) fn flush_draft(&mut self) {
         self.write_draft();
     }
+}
+
+/// Indices of a `width` x `height` grid 4-connected to `start` for which
+/// `allowed` holds (empty if `start` itself is not allowed).
+fn flood(width: usize, height: usize, start: usize, allowed: impl Fn(usize) -> bool) -> Vec<usize> {
+    if !allowed(start) {
+        return Vec::new();
+    }
+    let mut seen = vec![false; width * height];
+    let mut stack = vec![start];
+    let mut out = Vec::new();
+    seen[start] = true;
+    while let Some(i) = stack.pop() {
+        out.push(i);
+        let (px, py) = (i % width, i / width);
+        let mut visit = |j: usize| {
+            if !seen[j] && allowed(j) {
+                seen[j] = true;
+                stack.push(j);
+            }
+        };
+        if px > 0 {
+            visit(i - 1);
+        }
+        if px + 1 < width {
+            visit(i + 1);
+        }
+        if py > 0 {
+            visit(i - width);
+        }
+        if py + 1 < height {
+            visit(i + width);
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -989,6 +1168,7 @@ mod tests {
         system.insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
         system.bus_mut().carts[0].as_mut().unwrap().rom[0x40000] = 0x1B;
         system.set_colour_tracking(true);
+        system.set_source_blit_log(true);
         for (reg, value) in [
             (regs::P3, 0x40),
             (regs::DMBR, 0x10),
@@ -1104,5 +1284,106 @@ mod tests {
         colourizer.active_ramp = 5;
         colourizer.apply_tool(&mut system, 0, 2, true);
         assert_eq!(colourizer.active_ramp, 5);
+    }
+
+    #[test]
+    fn sprite_sheet_paints_the_artwork_the_screen_shows() {
+        let mut system = drawn_system();
+        // `drawn_system` only set the mirror the DMA read; the sheet shows
+        // the file image.
+        system.bus_mut().carts[0].as_mut().unwrap().rom[0] = 0x1B;
+        let mut colourizer = Colourizer {
+            open: true,
+            view: View::Sheet,
+            ..Default::default()
+        };
+        colourizer.sync(&mut system, &DesktopSettings::default(), None);
+
+        // Screen orientation: image (x, y) is sheet (y, x), so byte 0's
+        // pixels run down column 0, as on the screen.
+        assert_eq!(colourizer.sheet.locate(0, 2), (0, 2));
+        colourizer.sheet.rotate = false;
+        assert_eq!(colourizer.sheet.locate(2, 0), (0, 2));
+        colourizer.sheet.rotate = true;
+
+        // Pixel 0 (value 0, the lightest pen) is filtered out like on screen.
+        colourizer.apply_sheet_tool(&mut system, 0, 0, true);
+        assert!(colourizer.pack.is_none());
+        colourizer.apply_sheet_tool(&mut system, 0, 2, true);
+        let pack = colourizer.pack.as_ref().unwrap();
+        assert_eq!(pack.pixel_ramp(PackSource::Cart, 0, 2), Some(1));
+        let tag = system.screen_tags().unwrap()[2 * SCREEN_WIDTH];
+        assert_eq!(pack.tag_ramp(tag, &system.bus().carts), Some(1));
+
+        // Fill covers the connected drawn pixels of the sprite only.
+        colourizer.tool = Tool::Fill;
+        colourizer.active_ramp = 2;
+        colourizer.apply_sheet_tool(&mut system, 0, 1, true);
+        let pack = colourizer.pack.as_ref().unwrap();
+        assert_eq!(pack.painted_pixels(), 3);
+        assert_eq!(pack.pixel_ramp(PackSource::Cart, 0, 3), Some(2));
+        colourizer.undo(&mut system);
+        assert_eq!(colourizer.pack.as_ref().unwrap().painted_pixels(), 1);
+        let (_, drawn, painted) = colourizer.sheet_image(&system);
+        assert_eq!((drawn, painted), (3, 1));
+
+        // Picking on the screen opens the sheet at that artwork.
+        colourizer.sheet.bank = 1;
+        colourizer.tool = Tool::Pick;
+        colourizer.apply_tool(&mut system, 0, 3, true);
+        assert_eq!(colourizer.sheet.bank, 0);
+        assert_eq!(colourizer.sheet.marker, Some((PackSource::Cart, 0, 3)));
+    }
+
+    #[test]
+    fn sprite_brush_paints_whole_frames_and_groups_colour_by_shade() {
+        use gc_core::colour_pack::Cel;
+        let mut system = drawn_system();
+        // The frame values come from the file image, like the sheet's.
+        system.bus_mut().carts[0].as_mut().unwrap().rom[0] = 0x1B;
+        let mut colourizer = Colourizer {
+            open: true,
+            ..Default::default()
+        };
+        colourizer.sync(&mut system, &DesktopSettings::default(), None);
+        let frame = Cel {
+            source: PackSource::Cart,
+            start: 0,
+            width: 4,
+            height: 1,
+        };
+        assert_eq!(colourizer.frames.log.cels(), &[frame]);
+        assert_eq!(colourizer.frame_on_screen(&system, 0, 3), Some(frame));
+
+        // The Sprite brush paints every allowed shade of the frame: all but
+        // value 0, the lightest pen.
+        colourizer.brush = frames::SPRITE;
+        colourizer.apply_tool(&mut system, 0, 3, true);
+        assert_eq!(colourizer.pack.as_ref().unwrap().painted_pixels(), 3);
+        assert_eq!(colourizer.frames.selected, Some(frame));
+        colourizer.tool = Tool::Erase;
+        colourizer.apply_tool(&mut system, 0, 3, true);
+        assert_eq!(colourizer.pack.as_ref().unwrap().painted_pixels(), 0);
+
+        // Colouring a shade saves the frames as a group and paints that value.
+        let shown = colourizer.shown().unwrap();
+        assert_eq!((shown.saved, shown.cels.clone()), (None, vec![frame]));
+        colourizer.set_shade(&mut system, &shown, 2, Some(4));
+        let pack = colourizer.pack.as_ref().unwrap();
+        assert_eq!(pack.groups().len(), 1);
+        assert_eq!(pack.groups()[0].shades, [None, None, Some(4), None]);
+        assert_eq!(pack.pixel_ramp(PackSource::Cart, 0, 2), Some(4));
+        assert_eq!(pack.painted_pixels(), 1);
+        let shown = colourizer.shown().unwrap();
+        assert_eq!(shown.saved, Some(0));
+        colourizer.set_shade(&mut system, &shown, 2, None);
+        assert_eq!(colourizer.pack.as_ref().unwrap().painted_pixels(), 0);
+        colourizer.undo(&mut system);
+        let pack = colourizer.pack.as_ref().unwrap();
+        assert_eq!(pack.pixel_ramp(PackSource::Cart, 0, 2), Some(4));
+
+        // A saved group's frames are found again without the session log.
+        colourizer.frames.forget();
+        assert_eq!(colourizer.frame_on_screen(&system, 0, 3), Some(frame));
     }
 }

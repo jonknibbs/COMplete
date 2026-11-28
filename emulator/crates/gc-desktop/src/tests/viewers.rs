@@ -266,6 +266,11 @@ fn colourize_window_opens_for_a_cartridge_and_view_menu_toggles_packs() {
         .unwrap()
         .insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
     let before = app.system.as_ref().unwrap().save_state();
+    // F7 opens the Colourizer as well as the menu item.
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F7, true)]);
+    assert!(app.colourizer.is_open());
+    let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F7, false)]);
+    app.colourizer.close();
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_menu_item(&ctx, &mut app, &output, "Tools", "Colourize...");
     let output = ui_frame(&ctx, &mut app, vec![]);

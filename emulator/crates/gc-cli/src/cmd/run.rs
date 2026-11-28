@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gc_core::colour_pack::{self, ColourPack, Origin};
 use gc_core::crc32::crc32;
+use gc_core::sprite_frames::FrameLog;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{StopReason, System, png};
 
@@ -56,6 +57,11 @@ pub struct RunArgs {
     /// with its offset in the 16 KiB bank's 256x256 artwork sheet.
     #[arg(long, value_name = "X,Y", value_parser = parse_point)]
     pub origin_at: Vec<(usize, usize)>,
+    /// Print the sprite frames (cels) linked as one animation with the cel
+    /// drawn at the final frame's pixel X,Y (repeatable): the frames a
+    /// colour-pack group would hold.
+    #[arg(long, value_name = "X,Y", value_parser = parse_point)]
+    pub sprite_frames: Vec<(usize, usize)>,
     /// Append every frame's raw pen indices (200x160 bytes, 0-4, row-major) to FILE,
     /// for frame-accurate timing analysis.
     #[arg(long, value_name = "FILE")]
@@ -100,6 +106,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         tags,
         blit_log,
         origin_at,
+        sprite_frames,
         dump_frames,
         dump_from,
         audio,
@@ -127,9 +134,13 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
             "frame	source	offset	pixel	width	height	transparent	dest_x	dest_y	reverse_x	reverse_y"
         )?;
     }
-    if tags.is_some() || !origin_at.is_empty() {
+    if tags.is_some() || !origin_at.is_empty() || !sprite_frames.is_empty() {
         sys.set_colour_tracking(true);
     }
+    let mut frame_log = (!sprite_frames.is_empty()).then(|| {
+        sys.set_source_blit_log(true);
+        FrameLog::default()
+    });
     if let Some(path) = &colour_pack {
         let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let pack = ColourPack::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -179,6 +190,12 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
     while sys.frame() - start < frames {
         apply_input(&mut sys, start, &press, &tap);
         reason = sys.run_frame();
+        if let Some(log) = &mut frame_log {
+            let probe = sys.origin_probe();
+            for blit in sys.take_source_blits() {
+                log.record(&blit, &probe, &sys.bus().carts);
+            }
+        }
         if let Some(log) = &mut blit_log {
             write_blits(&sys, sys.frame() - start, log)?;
         }
@@ -233,6 +250,9 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         write_tags(&sys, &path)?;
     }
     print_origins(&sys, &origin_at);
+    if let Some(log) = &frame_log {
+        print_sprite_frames(&sys, log, &sprite_frames);
+    }
     if let Some(path) = sheet {
         let n = sys.frame() - start;
         if sheet_tiles.last().is_none_or(|(f, _)| *f != n) {
@@ -289,6 +309,53 @@ fn print_origins(sys: &System, points: &[(usize, usize)]) {
     }
 }
 
+/// Prints the animation each screen pixel's sprite frame belongs to.
+fn print_sprite_frames(sys: &System, log: &FrameLog, points: &[(usize, usize)]) {
+    let Some(tags) = sys.screen_tags() else {
+        return;
+    };
+    let probe = sys.colour_probe();
+    let describe = |cel: &colour_pack::Cel| {
+        format!(
+            "{:?} {:06X}.{} {}x{}",
+            cel.source,
+            cel.start / 4,
+            cel.start % 4,
+            cel.width,
+            cel.height
+        )
+        .to_lowercase()
+    };
+    println!("{} sprite frames seen", log.cels().len());
+    for &(x, y) in points {
+        let Some(i) = (x < SCREEN_WIDTH && y < SCREEN_HEIGHT).then_some(y * SCREEN_WIDTH + x) else {
+            continue;
+        };
+        let cel = match probe.origin(tags[i], &sys.bus().carts) {
+            Origin::Pixel {
+                source,
+                offset,
+                pixel,
+            } => log.cel_at(source, offset, pixel),
+            _ => None,
+        };
+        let Some(cel) = cel else {
+            println!("sprite ({x}, {y}): no ROM sprite frame here");
+            continue;
+        };
+        let group = log.group(&cel);
+        println!(
+            "sprite ({x}, {y}): {} in {} linked frames ({} twins)",
+            describe(&cel),
+            group.len(),
+            log.twins(&cel).len()
+        );
+        for frame in &group {
+            println!("  {}", describe(frame));
+        }
+    }
+}
+
 /// Appends the last completed frame's blits from ROM and extended RAM.
 fn write_blits(sys: &System, frame: u64, log: &mut impl Write) -> AnyResult<()> {
     use gc_core::graphics::DmaRegion;
@@ -335,7 +402,7 @@ fn write_tags(sys: &System, path: &Path) -> AnyResult<()> {
         png::encode_rgba(SCREEN_WIDTH, SCREEN_HEIGHT, &colour_pack::tags_rgba(tags)),
     )?;
     println!("wrote {}", path.display());
-    let probe = sys.colour_probe();
+    let probe = sys.origin_probe();
     let coverage = probe.coverage(tags, &sys.bus().carts);
     let total = tags.len() as f64 / 100.0;
     println!(

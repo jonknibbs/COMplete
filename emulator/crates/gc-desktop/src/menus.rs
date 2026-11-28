@@ -235,7 +235,10 @@ impl DesktopApp {
                         .as_ref()
                         .is_some_and(|system| system.bus().carts.iter().any(Option::is_some));
                     if ui
-                        .add_enabled(has_cart, egui::Button::new("Colourize..."))
+                        .add_enabled(
+                            has_cart,
+                            egui::Button::new("Colourize...").shortcut_text("F7"),
+                        )
                         .on_hover_text("Paint colours onto the game and save them for this cartridge")
                         .on_disabled_hover_text("Insert a cartridge to colourize it")
                         .clicked()
@@ -470,6 +473,16 @@ impl DesktopApp {
                     self.running = true;
                     self.next_frame_at = Instant::now();
                     self.status = "Selecting Cartridge on the BIOS menu".to_owned();
+                }
+                if ui
+                    .add_enabled(cart_loaded, egui::Button::new("Boot into game"))
+                    .on_hover_text(
+                        "Restart the console and skip straight past the BIOS boot and menu                          into the slot 1 cartridge",
+                    )
+                    .on_disabled_hover_text("Insert a cartridge into slot 1 to boot into it")
+                    .clicked()
+                {
+                    self.boot_into_game();
                 }
                 ui.add(
                     egui::Label::new(

@@ -269,8 +269,12 @@ full-game same-speed result is claimed.
 The spring regression executes the real `29:7440` ROM callback from the opening
 snapshot, testing its default and type-3 impulses with jump released. Both runs
 land at the original floor (Y=834), and a mid-arc save/load reproduces the sampled
-trajectory. Height must remain within 12 px and landing time within five vblanks
-of physics-only 2x:
+trajectory. Under high refresh, each spring launch store (`29:73FB`, `7451`,
+`7459`, `7461`, `747C`, `7810`) raises the ROM's upward `$E4` velocity by 10%
+(`SPRING_LAUNCH_BOOST`), so springs rise about a fifth higher and stay in the air
+about a tenth longer. The regression checks that boost (height +15% to +30%,
+arc time +0% to +20%) against physics-only 2x. The table below predates the
+boost and is kept as the unboosted baseline:
 
 | DMA | Spring | Reference rise / landing vblanks | High-refresh rise / landing vblanks |
 |---|---|---:|---:|

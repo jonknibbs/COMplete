@@ -1,0 +1,19 @@
+{
+  "env": {
+    "CLAUDE_CODE_SUBAGENT_MODEL": "haiku"
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/emulator/tools/quickcheck.sh\" --hook",
+            "timeout": 240,
+            "statusMessage": "quickcheck (build + check + smoke)"
+          }
+        ]
+      }
+    ]
+  }
+}

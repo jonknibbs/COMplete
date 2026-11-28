@@ -27,7 +27,6 @@ byte-identical with tracking on or off. Where the build differs from the design
 below, see [As built](#as-built). Not built yet:
 
 - the graphics-survey report;
-- painting in the ROM browser;
 - the **Colourize this...** button in the graphics viewer;
 - the "rebuilding" status message.
 
@@ -177,6 +176,14 @@ region cart 01C340 20 32 40
 - `writer <source> <byte offset> <ramp>` colours every pixel whose writer tag
   is that instruction. Example: `writer cart 004321 3` colours everything the
   routine at cart offset `0x4321` draws with ramp 3.
+- `group <name> <shades>` starts a sprite group: the frames of one object,
+  such as a character's animation. It is followed by one
+  `cel <source> <offset[.pixel]> <width> <height>` line per frame, a rectangle
+  in the 64-byte-per-row sheet layout. `shades` has 4 characters, one per
+  source value 0-3: a ramp index or `.`. The editor uses them to colour every
+  frame by shade. Groups are editing data: what is drawn still comes from the
+  regions, so a pack without groups looks the same. Example:
+  `group sonic .17.` then `cel cart 0C3231.1 40 39`.
 - On load, regions are compiled into a sparse lookup from source pixel to ramp,
   for example a sorted list of byte ranges with dense per-pixel arrays.
   Overlapping regions: later lines win, and the loader warns.
@@ -357,6 +364,13 @@ These points differ from the design above.
   rather than in a ROM browser. Each painted screen pixel assigns the ramp to
   the source pixel its tag names, or, with **Paint CPU-drawn pixels**, to its
   writer routine. The colour then follows that artwork everywhere it is drawn.
+- **Sprite sheets:** **Paint on: Sprite sheet** shows the cartridge or kernel
+  one 16 KiB bank at a time as a 256x256 sheet (64 bytes per row), turned to
+  screen orientation by default. The same tools, shade filter and undo paint
+  source pixels directly, so artwork the game has not drawn yet can be
+  coloured. **Pick** on the screen opens the sheet at that pixel and outlines
+  it. **Dim what's off screen** highlights the artwork the current frame
+  shows. This replaces the separate ROM-browser editor in section 5.
 - **Editor tools:**
   - Brush (sizes 1-9), flood Fill, Erase and Pick.
   - Shade filters choose which LCD pens a stroke may touch. By default the
@@ -364,6 +378,30 @@ These points differ from the design above.
   - Undo and redo work per stroke.
   - **Show uncoloured** overlays known-but-uncoloured pixels (magenta) and
     unknown pixels (grey).
+- **Sprite frames:** while the Colourizer is open, every ROM blit is logged
+  (`System::set_source_blit_log`). [`sprite_frames.rs`](../crates/gc-core/src/sprite_frames.rs)
+  turns each blit into a *cel*, the source rectangle it read. Cels are then
+  linked into animations:
+  - **twins:** consecutive blits that draw two different cels to the same
+    place at the same size. Sonic Jam draws each pose from two banks
+    0x4000 apart.
+  - **animation:** a new cel drawn where the same routine last drew a
+    similar-sized cel, overlapping it by at least half.
+  - **clipped draws:** a draw clipped by the screen edge is folded into its
+    whole frame.
+
+  Brush size **Sprite** makes Brush and Erase work on the whole frame under
+  the cursor, twins included, on the screen or the sheet. The **Sprite
+  frames** panel shows every linked frame. From there you can:
+  - paint or erase all of them;
+  - save them as a `group`;
+  - add frames seen later;
+  - colour by shade: a ramp per source value, applied to every frame.
+
+  **Outline sprite frames** boxes the seen cels on the sheet.
+  `gc-cli run --sprite-frames X,Y` prints the linked frames for a screen
+  pixel. In Sonic Jam it finds Sonic's 26 frames (standing, running, turning
+  and the spin ball) after a short run.
 - **Offsets:** pack offsets are positions in the cartridge *file*, with mirrors
   folded (`Cart::file_offset`), so a pack does not depend on how the image is
   mirrored in the 2 MiB cartridge space. Packs match the cartridge's original

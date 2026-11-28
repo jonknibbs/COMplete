@@ -253,6 +253,7 @@ fn unavailable_key_reason(key: Key) -> Option<&'static str> {
             Some("F2, F3, F5 and F10 are reserved for the debugger.")
         }
         Key::F6 | Key::F9 => Some("F6 and F9 are reserved for save states."),
+        Key::F7 => Some("F7 is reserved for opening the Colourizer."),
         Key::Copy | Key::Cut | Key::Paste => Some("Choose a physical keyboard key."),
         _ => None,
     }
@@ -457,6 +458,7 @@ mod tests {
             Key::F3,
             Key::F5,
             Key::F6,
+            Key::F7,
             Key::F9,
             Key::F10,
         ] {

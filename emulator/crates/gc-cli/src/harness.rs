@@ -49,7 +49,7 @@ pub fn start_system_with_carts(
         let setup = fixture::prepare(dir, name)?;
         let mut fixed = setup.state;
         fixed.save_state = state.save_state.clone();
-        return start_system_with_carts(dir, [setup.cart, None], &fixed);
+        return start_system_with_carts(dir, [setup.cart, setup.cart2], &fixed);
     }
     let mut sys = System::new(load_bios(dir)?);
     sys.set_overclock(state.overclock);

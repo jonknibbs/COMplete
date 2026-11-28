@@ -155,6 +155,8 @@ enum SonicPhysicsHook {
     Ground,
     SpinDash,
     BoostSpinDashLaunch,
+    /// A spring's `mov $E4, #imm` store, with its original immediate.
+    SpringLaunch(u8),
     /// Death sequence (`23:7EBD`): start of the rise (`true`) or fall.
     DeathStart(bool),
     /// Death sequence step and loop check for the rise (`true`) or fall.
@@ -192,6 +194,7 @@ impl SonicPhysicsHook {
             | Self::SpinDash
             | Self::Roll
             | Self::Jump
+            | Self::SpringLaunch(_)
             | Self::AirControl
             | Self::LoopSpeedCheck
             | Self::LoopRun
@@ -202,6 +205,16 @@ impl SonicPhysicsHook {
             | Self::DeathCheck(_)
             | Self::SkipClock(_) => 0xFF,
         }
+    }
+}
+
+/// The immediate of the spring launch store at `pc` (`mov $E4, #imm`).
+fn spring_launch_immediate(pc: u16) -> u8 {
+    match pc {
+        0x73FB => 0xE8,
+        0x7451 => 0xC6,
+        0x7461 => 0x9C,
+        _ => 0xE2,
     }
 }
 
@@ -510,6 +523,11 @@ impl SonicJam {
                 Some(SonicPhysicsHook::AirControl)
             }
             0x69DC if owns_vertical && ctx.bus.ram[0xDF] != 0x24 => Some(SonicPhysicsHook::Gravity),
+            // Spring launch stores (`29:73FB`, `7451`, `7459`, `7461`, `747C`,
+            // `7810`): the same ROM velocity, raised under high refresh.
+            0x73FB | 0x7451 | 0x7459 | 0x7461 | 0x747C | 0x7810 if self.high_refresh => {
+                Some(SonicPhysicsHook::SpringLaunch(spring_launch_immediate(pc)))
+            }
             _ => None,
         }
     }
@@ -587,6 +605,10 @@ impl Enhancement for SonicJam {
                 cpu.set_r(2, sonic_physics::boost_spin_dash_launch(r2));
                 cpu.pc = cpu.pc.wrapping_add(1);
             }
+            SonicPhysicsHook::SpringLaunch(value) => {
+                cpu.pc = cpu.pc.wrapping_add(3);
+                bus.ram[0xE4] = sonic_physics::boost_spring_launch(value);
+            }
             SonicPhysicsHook::SpinDash => {
                 // After the ROM copies the launch direction to
                 // facing, preserve its sound setup and launch once.
@@ -612,9 +634,11 @@ impl Enhancement for SonicJam {
                 // The launch animation spans several substeps;
                 // repeated launch calls must not restart the arc.
                 if !high_refresh || !sonic_physics::owns_vertical(physics, &bus.ram) {
-                    sonic_physics::start_jump(physics, &mut bus.ram);
                     if high_refresh {
+                        sonic_physics::start_boosted_jump(physics, &mut bus.ram);
                         timing.vertical_fraction = 0;
+                    } else {
+                        sonic_physics::start_jump(physics, &mut bus.ram);
                     }
                 }
             }

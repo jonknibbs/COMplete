@@ -1,0 +1,11 @@
+description = "Centipede with Quiz Wiz in slot 2: launch via the BIOS cartridge chooser and reach moving gameplay. Without the centipede/two-cart-input patch the game halts on GET READY waiting for a key."
+cart = "Centipede (1999) (71-755).tgc"
+cart2 = "Quiz Wiz - Cyber Trivia (1997) (71-524).tgc"
+tap = ["1200:30:40:60", "1600:45:70:30"]   # Cartridge icon, then Centipede in the chooser
+press = ["2400:a:5", "2700:a:5", "3000:a:5", "3300:a:5", "3600:a:5"]
+
+[[check]]
+frame = 3800  # in play (no input since 3605)
+not_blank = true
+moving = 10
+hash = "8B4A9637"

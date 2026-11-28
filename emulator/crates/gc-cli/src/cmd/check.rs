@@ -17,12 +17,13 @@ use crate::QUIET;
 use crate::args::{
     AnyResult, PatchArgs, Press, StateArgs, Tap, parse_overclock, parse_press, parse_tap,
 };
-use crate::harness::{apply_input, rom_dir, start_system};
+use crate::harness::{apply_input, rom_dir, start_system_with_carts};
 
 const TOP_KEYS: &[&str] = &[
     "description",
     "fixture",
     "cart",
+    "cart2",
     "load_state",
     "frames",
     "press",
@@ -39,6 +40,7 @@ const TOP_KEYS: &[&str] = &[
 /// Keys that configure the machine itself; a fixture supplies these.
 const MACHINE_KEYS: &[&str] = &[
     "cart",
+    "cart2",
     "load_state",
     "patches",
     "no_patches",
@@ -235,6 +237,7 @@ fn parse_check(t: &Table) -> AnyResult<Check> {
 /// How a scenario or fixture starts: machine configuration plus scripted input.
 pub(crate) struct Setup {
     pub cart: Option<PathBuf>,
+    pub cart2: Option<PathBuf>,
     pub state: StateArgs,
     pub press: Vec<Press>,
     pub tap: Vec<Tap>,
@@ -258,20 +261,23 @@ pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> A
         state.fixture = Some(name.to_owned());
         return Ok(Setup {
             cart: None,
+            cart2: None,
             state,
             press,
             tap,
         });
     }
-    let cart = top
-        .get("cart")
-        .map(|i| {
-            i.as_str()
-                .map(|c| rom_dir(roms).map(|d| d.join(c)))
-                .ok_or("`cart` must be a string")
-        })
-        .transpose()?
-        .transpose()?;
+    let rom = |key: &str| -> AnyResult<Option<PathBuf>> {
+        top.get(key)
+            .map(|i| {
+                i.as_str()
+                    .ok_or_else(|| format!("`{key}` must be a string").into())
+                    .and_then(|c| rom_dir(roms).map(|d| d.join(c)))
+            })
+            .transpose()
+    };
+    let cart = rom("cart")?;
+    let cart2 = rom("cart2")?;
     let state = StateArgs {
         load_state: top
             .get("load_state")
@@ -290,6 +296,7 @@ pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> A
     };
     Ok(Setup {
         cart,
+        cart2,
         state,
         press,
         tap,
@@ -329,13 +336,14 @@ fn run_one(
 
     let Setup {
         cart,
+        cart2,
         state,
         press,
         tap,
     } = parse_setup(roms, top, base)?;
     let bios_color = flag(top, "bios_color")?;
 
-    let (mut sys, start) = start_system(roms, &cart, &state)?;
+    let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
     let mut last_crc = crc32(&sys.framebuffer()[..]);
     let mut last_change = 0u64;
     let mut hashes: Vec<Option<(u32, u32)>> = vec![None; checks.len()];

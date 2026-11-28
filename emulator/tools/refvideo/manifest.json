@@ -141,6 +141,9 @@
     },
     {"file": "sonic-jam-sonic-3-full.mp4", "url": "https://www.youtube.com/watch?v=eGkzJWG7Lfc", "source": "silverwings21 - Sonic Jam - Game Com - (Sonic 3) - Walkthrough (Actual Hardware) (YouTube, yt-dlp)", "content": "",
       "keyframes": []
+    },
+    {"file": "centipede.mp4", "url": "https://www.youtube.com/watch?v=8vnzhZdYEIw", "source": "Retro Games Archive - Centipede - Tiger Game.com - Archive Gameplay 🎮 (YouTube, yt-dlp)", "content": "Centipede gameplay", "section": [0.0, 180.0],
+      "keyframes": []
     }
   ]
 }

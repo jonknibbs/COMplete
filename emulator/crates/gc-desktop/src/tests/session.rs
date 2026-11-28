@@ -676,3 +676,52 @@ fn cartridge_tap_enters_real_cartridge_code() {
         }
     }
 }
+
+#[test]
+fn boot_into_game_needs_a_slot_1_cartridge() {
+    let mut app = test_app(test_directory("boot-into-game-empty").join("controls.txt"));
+    app.boot_into_game();
+    assert!(!app.fast_launching());
+    assert!(!app.running);
+    assert!(app.status.contains("slot 1"), "{}", app.status);
+}
+
+/// With the real BIOS and Sonic Jam available, Boot into game reaches the
+/// cartridge's own code without any paced frames.
+#[test]
+fn boot_into_game_fast_forwards_into_the_cartridge() {
+    let Some(dir) = gc_core::bios::default_rom_dir() else {
+        return;
+    };
+    let cart_path = dir.join("Sonic Jam (1998) (71-734).tgc");
+    let (Ok(bios), Ok(rom)) = (Bios::find_in_dir(&dir), fs::read(&cart_path)) else {
+        return;
+    };
+    gc_enhance::install();
+    let mut app = DesktopApp::with_settings(
+        Some(System::new(bios)),
+        "Test machine".to_owned(),
+        Ok(test_directory("boot-into-game").join("controls.txt")),
+    );
+    app.running = false;
+    app.system
+        .as_mut()
+        .unwrap()
+        .insert_cart(0, Cart::from_bytes(&rom).unwrap());
+    app.boot_into_game();
+    assert!(app.fast_launching() && app.running);
+    for _ in 0..400 {
+        if !app.fast_launching() {
+            break;
+        }
+        app.run_fast_launch(Duration::from_millis(25));
+    }
+    assert!(!app.fast_launching(), "{}", app.status);
+    assert_eq!(app.status, "Cartridge launched");
+    let system = app.system.as_ref().unwrap();
+    assert!(
+        system.frame() > AUTO_LAUNCH_FRAME,
+        "frame {}",
+        system.frame()
+    );
+}

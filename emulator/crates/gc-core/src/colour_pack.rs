@@ -105,6 +105,85 @@ pub enum Origin {
     OtherCart,
 }
 
+/// Pixels per row of the artwork sheet: one [`SAVE_STRIDE`]-byte row.
+pub const SHEET_ROW: usize = SAVE_STRIDE * 4;
+
+/// One sprite frame: a rectangle of source artwork in the sheet layout DMA
+/// reads ROM in (64 bytes, 256 pixels, per row). `start` is the top-left
+/// pixel, `offset * 4 + pixel`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Cel {
+    pub source: PackSource,
+    pub start: usize,
+    /// Pixels along a sheet row; the cel never wraps to the next row.
+    pub width: u16,
+    /// Sheet rows.
+    pub height: u16,
+}
+
+impl Cel {
+    pub fn area(&self) -> usize {
+        usize::from(self.width) * usize::from(self.height)
+    }
+
+    /// Source pixel at column `x`, row `y` of the cel, as (byte, pixel).
+    pub fn pixel_at(&self, x: usize, y: usize) -> (usize, u8) {
+        let p = self.start + y * SHEET_ROW + x;
+        (p / 4, (p % 4) as u8)
+    }
+
+    /// Every source pixel of the cel, row by row, as (byte, pixel).
+    pub fn pixels(&self) -> impl Iterator<Item = (usize, u8)> + '_ {
+        (0..usize::from(self.height))
+            .flat_map(move |y| (0..usize::from(self.width)).map(move |x| self.pixel_at(x, y)))
+    }
+
+    pub fn contains(&self, source: PackSource, offset: usize, pixel: u8) -> bool {
+        let p = offset * 4 + usize::from(pixel);
+        if source != self.source || p < self.start {
+            return false;
+        }
+        let row = p / SHEET_ROW - self.start / SHEET_ROW;
+        let column = (p % SHEET_ROW).wrapping_sub(self.start % SHEET_ROW);
+        row < usize::from(self.height) && column < usize::from(self.width)
+    }
+
+    /// Every pixel of `other` is in this cel (e.g. `other` is a clipped draw).
+    pub fn contains_cel(&self, other: &Cel) -> bool {
+        let (last_offset, last_pixel) = other.pixel_at(
+            usize::from(other.width) - 1,
+            usize::from(other.height) - 1,
+        );
+        self.contains(other.source, other.start / 4, (other.start % 4) as u8)
+            && self.contains(other.source, last_offset, last_pixel)
+    }
+
+    /// Non-empty, inside `size` source bytes and within one sheet row.
+    pub fn fits(&self, size: usize) -> bool {
+        self.width > 0
+            && self.height > 0
+            && self.start % SHEET_ROW + usize::from(self.width) <= SHEET_ROW
+            && self
+                .pixel_at(usize::from(self.width) - 1, usize::from(self.height) - 1)
+                .0
+                < size
+    }
+}
+
+/// Sprite frames that show one object (e.g. a character's animation), and
+/// optionally a ramp per source value 0-3 that colours all of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Group {
+    pub name: String,
+    pub shades: [Option<u8>; 4],
+    pub cels: Vec<Cel>,
+}
+
+/// Source value 0-3 of a pixel in `bytes`, MSB first.
+pub fn source_value(bytes: &[u8], offset: usize, pixel: u8) -> Option<u8> {
+    bytes.get(offset).map(|byte| (byte >> (6 - 2 * pixel)) & 3)
+}
+
 /// Share of a frame's pixels by colouring state.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Coverage {
@@ -125,6 +204,7 @@ pub struct ColourPack {
     pixels: HashMap<u32, u8>,
     /// Writer key (source bit | byte) to ramp.
     writers: HashMap<u32, u8>,
+    groups: Vec<Group>,
 }
 
 fn pixel_key(source: PackSource, offset: usize, pixel: u8) -> u32 {
@@ -164,12 +244,24 @@ impl ColourPack {
         }
     }
 
+    /// An empty pack for the same cartridge, for resolving tags cheaply.
+    pub fn probe(&self) -> Self {
+        Self {
+            cart_crc: self.cart_crc,
+            cart_size: self.cart_size,
+            ..Self::default()
+        }
+    }
+
     pub fn matches_cart(&self, cart: &Cart) -> bool {
         cart.original_crc == self.cart_crc && cart.file_size == self.cart_size
     }
 
     pub fn is_empty(&self) -> bool {
-        self.ramps.is_empty() && self.pixels.is_empty() && self.writers.is_empty()
+        self.ramps.is_empty()
+            && self.pixels.is_empty()
+            && self.writers.is_empty()
+            && self.groups.is_empty()
     }
 
     pub fn ramps(&self) -> impl Iterator<Item = (u8, &Ramp)> {
@@ -199,6 +291,76 @@ impl ColourPack {
         self.ramps.remove(&index);
         self.pixels.retain(|_, r| *r != index);
         self.writers.retain(|_, r| *r != index);
+        for group in &mut self.groups {
+            for shade in &mut group.shades {
+                if *shade == Some(index) {
+                    *shade = None;
+                }
+            }
+        }
+    }
+
+    pub fn groups(&self) -> &[Group] {
+        &self.groups
+    }
+
+    /// Sprite groups; groups without cels are not saved.
+    pub fn groups_mut(&mut self) -> &mut Vec<Group> {
+        &mut self.groups
+    }
+
+    /// Index of the group holding `cel`, if any.
+    pub fn group_of(&self, cel: &Cel) -> Option<usize> {
+        self.groups.iter().position(|g| g.cels.contains(cel))
+    }
+
+    /// Paints (`Some`) or erases (`None`) the pixels of `cel` whose source
+    /// value in `bytes` passes `allow`. Returns whether anything changed.
+    pub fn paint_cel(
+        &mut self,
+        cel: &Cel,
+        bytes: &[u8],
+        ramp: Option<u8>,
+        allow: impl Fn(u8) -> bool,
+    ) -> bool {
+        let mut changed = false;
+        for (offset, pixel) in cel.pixels() {
+            if source_value(bytes, offset, pixel).is_some_and(&allow) {
+                changed |= self.pixel_ramp(cel.source, offset, pixel) != ramp;
+                self.set_pixel(cel.source, offset, pixel, ramp);
+            }
+        }
+        changed
+    }
+
+    /// Colours `cel` by source value: a value with a ramp in `shades` gets
+    /// it; a value whose ramp in `old` is now none loses that ramp. Pixels
+    /// painted by hand with other ramps are kept. Returns whether anything
+    /// changed.
+    pub fn apply_shades(
+        &mut self,
+        cel: &Cel,
+        bytes: &[u8],
+        old: [Option<u8>; 4],
+        shades: [Option<u8>; 4],
+    ) -> bool {
+        let mut changed = false;
+        for (offset, pixel) in cel.pixels() {
+            let Some(value) = source_value(bytes, offset, pixel) else {
+                continue;
+            };
+            let current = self.pixel_ramp(cel.source, offset, pixel);
+            let new = match (shades[usize::from(value)], old[usize::from(value)]) {
+                (Some(ramp), _) => Some(ramp),
+                (None, Some(was)) if current == Some(was) => None,
+                _ => current,
+            };
+            if new != current {
+                self.set_pixel(cel.source, offset, pixel, new);
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Pixels and writer rules painted with each ramp.
@@ -247,6 +409,27 @@ impl ColourPack {
             .collect();
         rules.sort();
         rules
+    }
+
+    /// Pack source and file offset of ROM byte `index`, if it belongs to
+    /// this pack's cartridge or the kernel.
+    pub fn locate(
+        &self,
+        source: TagSource,
+        index: usize,
+        carts: &[Option<Cart>; 2],
+    ) -> Option<(PackSource, usize)> {
+        match source {
+            TagSource::Cart(slot) => {
+                let cart = carts.get(slot)?.as_ref()?;
+                if !self.matches_cart(cart) {
+                    return None;
+                }
+                Some((PackSource::Cart, cart.file_offset(index)?))
+            }
+            TagSource::Kernel => Some((PackSource::Kernel, index)),
+            TagSource::Internal => None,
+        }
     }
 
     /// Resolves a provenance tag against the inserted cartridges.
@@ -484,6 +667,60 @@ impl ColourPack {
                         }
                     }
                 }
+                "group" => {
+                    let [name, shades] = words[..] else {
+                        return Err(err("expected 'group <name> <4 shades>'"));
+                    };
+                    if shades.chars().count() != 4 {
+                        return Err(err("group shades are 4 characters, '.' or a ramp index"));
+                    }
+                    let mut group = Group {
+                        name: name.to_owned(),
+                        ..Group::default()
+                    };
+                    for (slot, c) in group.shades.iter_mut().zip(shades.chars()) {
+                        if c != '.' {
+                            *slot = Some(ramp_index(c).ok_or_else(|| {
+                                err(&format!("'{c}' is not '.' or a ramp index"))
+                            })?);
+                        }
+                    }
+                    pack.groups.push(group);
+                }
+                "cel" => {
+                    let [source, start, width, height] = words[..] else {
+                        return Err(err(
+                            "expected 'cel <source> <offset[.pixel]> <width> <height>'",
+                        ));
+                    };
+                    let source = PackSource::parse(source)
+                        .filter(|&s| s != PackSource::Internal)
+                        .ok_or_else(|| err("cel source must be cart or kernel"))?;
+                    let (offset, first) = match start.split_once('.') {
+                        Some((o, p)) => (o, p.parse::<usize>().ok().filter(|&p| p < 4)),
+                        None => (start, Some(0)),
+                    };
+                    let offset =
+                        usize::from_str_radix(offset, 16).map_err(|_| err("bad offset"))?;
+                    let first = first.ok_or_else(|| err("pixel after '.' must be 0-3"))?;
+                    let number = |text: &str| text.parse::<u16>().map_err(|_| err("bad number"));
+                    let cel = Cel {
+                        source,
+                        start: offset * 4 + first,
+                        width: number(width)?,
+                        height: number(height)?,
+                    };
+                    if !cel.fits(pack.source_size(source)) {
+                        return Err(err(
+                            "cel must be non-empty, inside the source and within one sheet row",
+                        ));
+                    }
+                    pack.groups
+                        .last_mut()
+                        .ok_or_else(|| err("'cel' must follow a 'group' line"))?
+                        .cels
+                        .push(cel);
+                }
                 "writer" => {
                     let [source, offset, ramp] = words[..] else {
                         return Err(err("expected 'writer <source> <offset> <ramp>'"));
@@ -510,6 +747,7 @@ impl ColourPack {
             .pixels
             .values()
             .chain(pack.writers.values())
+            .chain(pack.groups.iter().flat_map(|g| g.shades.iter().flatten()))
             .find(|r| !pack.ramps.contains_key(r))
         {
             return Err(format!("ramp '{}' is used but not defined", ramp_char(*r)));
@@ -517,7 +755,8 @@ impl ColourPack {
         Ok(pack)
     }
 
-    fn source_size(&self, source: PackSource) -> usize {
+    /// Bytes in `source` for this pack's cartridge.
+    pub fn source_size(&self, source: PackSource) -> usize {
         match source {
             PackSource::Cart => self.cart_size,
             PackSource::Kernel => KERNEL_SIZE,
@@ -538,12 +777,7 @@ impl ColourPack {
             out.push_str(&format!("name {}\n", self.name));
         }
         for (&index, ramp) in &self.ramps {
-            let name: String = ramp.name.split_whitespace().collect::<Vec<_>>().join("-");
-            let name = if name.is_empty() {
-                "ramp".to_owned()
-            } else {
-                name
-            };
+            let name = word(&ramp.name, "ramp");
             out.push_str(&format!("ramp {} {}", ramp_char(index), name));
             for [r, g, b] in ramp.colors {
                 out.push_str(&format!(" {r},{g},{b}"));
@@ -598,7 +832,42 @@ impl ColourPack {
                 ramp_char(ramp)
             ));
         }
+        for group in self.groups.iter().filter(|g| !g.cels.is_empty()) {
+            let shades: String = group
+                .shades
+                .iter()
+                .map(|s| s.map_or('.', ramp_char))
+                .collect();
+            out.push_str(&format!(
+                "group {} {shades}\n",
+                word(&group.name, "sprite")
+            ));
+            for cel in &group.cels {
+                let pixel = if cel.start.is_multiple_of(4) {
+                    String::new()
+                } else {
+                    format!(".{}", cel.start % 4)
+                };
+                out.push_str(&format!(
+                    "cel {} {:06X}{pixel} {} {}\n",
+                    cel.source.name(),
+                    cel.start / 4,
+                    cel.width,
+                    cel.height
+                ));
+            }
+        }
         out
+    }
+}
+
+/// `name` as one whitespace-free word, or `fallback` if it is empty.
+fn word(name: &str, fallback: &str) -> String {
+    let joined = name.split_whitespace().collect::<Vec<_>>().join("-");
+    if joined.is_empty() {
+        fallback.to_owned()
+    } else {
+        joined
     }
 }
 
@@ -705,6 +974,77 @@ mod tests {
         );
         assert!(text.contains("region cart 003000.2 64 1 1\n1\n"), "{text}");
         assert!(text.contains("writer cart 004321 a\n"), "{text}");
+    }
+
+    #[test]
+    fn sprite_groups_round_trip_and_colour_by_shade() {
+        let mut pack = sample();
+        let cel = |start, width, height| Cel {
+            source: PackSource::Cart,
+            start,
+            width,
+            height,
+        };
+        pack.groups_mut().push(Group {
+            name: "sonic run".into(),
+            shades: [None, Some(1), None, Some(36)],
+            cels: vec![cel(0x100 * 4 + 2, 3, 2), cel(0x8000 * 4, 40, 39)],
+        });
+        pack.groups_mut().push(Group::default());
+        let text = pack.to_text();
+        assert!(
+            text.contains("group sonic-run .1.a\ncel cart 000100.2 3 2\ncel cart 008000 40 39\n"),
+            "{text}"
+        );
+        let parsed = ColourPack::parse(&text).unwrap();
+        // The empty group is not saved; names lose their spaces.
+        assert_eq!(parsed.groups().len(), 1);
+        assert_eq!(parsed.groups()[0].name, "sonic-run");
+        assert_eq!(parsed.groups()[0].cels, pack.groups()[0].cels);
+        assert_eq!(parsed.group_of(&cel(0x8000 * 4, 40, 39)), Some(0));
+
+        // Byte 0x41 is values 1, 0, 0, 1; byte 0x42 is 3, 3, 2, 2.
+        let mut bytes = vec![0u8; 0x100];
+        bytes[0x41] = 0b01_00_00_01;
+        bytes[0x42] = 0b11_11_10_10;
+        let frame = cel(0x41 * 4, 8, 1);
+        let mut pack = ColourPack::default();
+        pack.set_pixel(PackSource::Cart, 0x42, 2, Some(9));
+        let shades = [None, Some(1), None, Some(2)];
+        assert!(pack.apply_shades(&frame, &bytes, [None; 4], shades));
+        let ramps: Vec<_> = frame
+            .pixels()
+            .map(|(o, p)| pack.pixel_ramp(PackSource::Cart, o, p))
+            .collect();
+        assert_eq!(
+            ramps,
+            [Some(1), None, None, Some(1), Some(2), Some(2), Some(9), None]
+        );
+        // Clearing value 1's ramp removes it; hand-painted pixels stay.
+        let cleared = [None, None, None, Some(2)];
+        assert!(pack.apply_shades(&frame, &bytes, shades, cleared));
+        assert!(!pack.apply_shades(&frame, &bytes, cleared, cleared));
+        assert_eq!(pack.painted_pixels(), 3);
+
+        // Removing a ramp clears it from group shades too.
+        let mut pack = parsed;
+        pack.remove_ramp(36);
+        assert_eq!(pack.groups()[0].shades, [None, Some(1), None, None]);
+    }
+
+    #[test]
+    fn group_errors_name_their_line() {
+        let head = "gc-colour-pack 1\ncart 1 8000\nramp 1 x 0,0,0 0,0,0 0,0,0 0,0,0 0,0,0\n";
+        for (rest, expected) in [
+            ("cel cart 0 1 1\n", "line 4: 'cel' must follow a 'group'"),
+            ("group g ..1\n", "line 4: group shades are 4"),
+            ("group g ...2\ncel cart 0 1 1\n", "ramp '2' is used but not defined"),
+            ("group g ...1\ncel cart 0.2 255 1\n", "line 5: cel must be"),
+            ("group g ...1\ncel cart 7FC0 1 2\n", "line 5: cel must be"),
+        ] {
+            let error = ColourPack::parse(&format!("{head}{rest}")).unwrap_err();
+            assert!(error.contains(expected), "{error:?} lacks {expected:?}");
+        }
     }
 
     #[test]

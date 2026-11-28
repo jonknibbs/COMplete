@@ -98,6 +98,33 @@ pub(crate) fn writer_tag(source: TagSource, offset: usize) -> u32 {
     }
 }
 
+/// Most blits kept between [`crate::System::take_source_blits`] calls.
+pub const MAX_LOGGED_BLITS: usize = 1 << 16;
+
+/// One DMA transfer that read cartridge or kernel ROM, for sprite-frame
+/// tools: which artwork rectangle was drawn, where, and by which routine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceBlit {
+    pub source: TagSource,
+    /// Index (in [`crate::Cart::rom`] or the kernel) of the 16 KiB bank read.
+    pub bank_base: usize,
+    /// First source pixel column (0-255) and row (0-255) in the bank.
+    pub x: u8,
+    pub y: u8,
+    pub width: u16,
+    pub height: u16,
+    /// Columns or rows were read right to left or bottom to top.
+    pub reverse_x: bool,
+    pub reverse_y: bool,
+    /// Destination is extended RAM rather than VRAM.
+    pub to_ext: bool,
+    /// Destination pixel column and row (in VRAM, screen y and x).
+    pub dest_x: u8,
+    pub dest_y: u8,
+    /// Writer tag of the instruction that started the transfer.
+    pub routine: u32,
+}
+
 /// Tag planes for VRAM, extended RAM and the presented screen.
 pub struct Provenance {
     /// `byte * 4 + pixel` for both VRAM pages.
@@ -107,6 +134,10 @@ pub struct Provenance {
     pub(crate) screen: Box<[u32]>,
     /// Tag for CPU writes made by the instruction now executing.
     pub(crate) writer: u32,
+    /// Writer tag of the instruction that last armed DMC.
+    pub(crate) dma_routine: u32,
+    /// ROM blits since the last take, while logging is on.
+    pub(crate) blits: Option<Vec<SourceBlit>>,
 }
 
 impl Default for Provenance {
@@ -116,6 +147,8 @@ impl Default for Provenance {
             ext: vec![TAG_UNKNOWN; EXT_RAM_SIZE * 4].into_boxed_slice(),
             screen: vec![TAG_UNKNOWN; SCREEN_WIDTH * SCREEN_HEIGHT].into_boxed_slice(),
             writer: TAG_UNKNOWN,
+            dma_routine: TAG_UNKNOWN,
+            blits: None,
         }
     }
 }
@@ -126,6 +159,19 @@ impl Provenance {
         self.ext.fill(TAG_UNKNOWN);
         self.screen.fill(TAG_UNKNOWN);
         self.writer = TAG_UNKNOWN;
+        self.dma_routine = TAG_UNKNOWN;
+        if let Some(blits) = &mut self.blits {
+            blits.clear();
+        }
+    }
+
+    #[inline]
+    pub(crate) fn log_blit(&mut self, blit: SourceBlit) {
+        if let Some(blits) = &mut self.blits
+            && blits.len() < MAX_LOGGED_BLITS
+        {
+            blits.push(blit);
+        }
     }
 
     /// Tags of the presented frame, row-major 200x160.

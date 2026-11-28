@@ -53,6 +53,7 @@ fn toolbar_wraps_without_hiding_controls_on_a_small_display() {
         "Step (F10)",
         "Reset (F2)",
         "Launch cart",
+        "Boot into game",
         &fps_text,
     ] {
         assert!(

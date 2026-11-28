@@ -546,9 +546,10 @@ Default Game.com-to-key mappings are:
 | Single-step | F10 |
 | Reset | F2 |
 | Save/load selected state slot | F6 / F9 |
+| Open the Colourizer | F7 |
 
 Bindings can be changed through the controls UI. Tab is reserved for interface
-navigation, F2/F5/F10 for debugger actions, and F6/F9 for save states. The app
+navigation, F2/F5/F10 for debugger actions, F6/F9 for save states, and F7 for the Colourizer. The app
 has nine per-game state slots and file-based save/load. Slot files are grouped
 by cartridge title and CRC under a `states` directory adjacent to the
 keyboard-settings location.

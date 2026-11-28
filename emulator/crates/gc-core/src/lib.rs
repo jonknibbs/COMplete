@@ -20,6 +20,7 @@ pub mod presentation;
 pub mod provenance;
 pub mod regs;
 pub mod savestate;
+pub mod sprite_frames;
 pub mod system;
 
 pub use bios::Bios;

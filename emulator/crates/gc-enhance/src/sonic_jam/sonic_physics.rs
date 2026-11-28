@@ -255,6 +255,17 @@ pub(crate) fn loop_speed_reached(ram: &[u8; RAM_SIZE]) -> bool {
 /// percent (its table launches at 20 of the 31 speed units).
 const SPIN_DASH_LAUNCH_BOOST: u32 = 120;
 
+/// Extra upward speed for the game's springs under high refresh, in percent of
+/// the ROM's launch velocity. Height grows with the square of speed, so 110%
+/// gives roughly a fifth more height.
+const SPRING_LAUNCH_BOOST: i32 = 110;
+
+/// Scales a spring's `$E4` launch velocity (signed, negative is upward).
+pub(crate) fn boost_spring_launch(value: u8) -> u8 {
+    let velocity = i32::from(value as i8) * SPRING_LAUNCH_BOOST / 100;
+    velocity as i8 as u8
+}
+
 /// Raises the speed bits (0-4) of a `$E1` launch value, keeping its flags.
 pub(crate) fn boost_spin_dash_launch(value: u8) -> u8 {
     let speed = u32::from(value & 0x1F) * SPIN_DASH_LAUNCH_BOOST / 100;
@@ -267,6 +278,18 @@ pub(crate) fn start_jump(state: &mut State, ram: &mut [u8; RAM_SIZE]) {
     state.vertical_velocity_remainder = 0;
     state.vertical_position_fraction = 0;
     state.vertical_initialized = true;
+    ram[E4] = encode_vertical(state.vertical_velocity);
+    state.vertical_last_emitted = ram[E4];
+}
+
+/// Extra launch speed for Sonic's jump under high refresh, in percent. Peak
+/// height grows with the square of speed, so 105% adds about a tenth.
+const HIGH_REFRESH_JUMP_BOOST: i32 = 105;
+
+/// `start_jump` with the high-refresh launch speed.
+pub(crate) fn start_boosted_jump(state: &mut State, ram: &mut [u8; RAM_SIZE]) {
+    start_jump(state, ram);
+    state.vertical_velocity = -(JUMP_SPEED * HIGH_REFRESH_JUMP_BOOST / 100);
     ram[E4] = encode_vertical(state.vertical_velocity);
     state.vertical_last_emitted = ram[E4];
 }
@@ -787,6 +810,22 @@ mod tests {
         assert_eq!(state.vertical_velocity, MAX_FALL_SPEED);
         assert_eq!(ram[E4], 0x64);
         assert!(owns_vertical(&state, &ram));
+    }
+
+    #[test]
+    fn boosted_jump_launches_faster_and_stays_owned() {
+        let mut state = State::default();
+        let mut ram = ram();
+        start_boosted_jump(&mut state, &mut ram);
+        assert_eq!(state.vertical_velocity, -(JUMP_SPEED * 105 / 100));
+        assert!(owns_vertical(&state, &ram));
+    }
+
+    #[test]
+    fn spring_launch_boost_raises_the_upward_speed() {
+        assert_eq!(boost_spring_launch(0xE2), 0xDF); // -30 -> -33
+        assert_eq!(boost_spring_launch(0xC6), 0xC1); // -58 -> -63
+        assert_eq!(boost_spring_launch(0xE8), 0xE6); // -24 -> -26
     }
 
     #[test]

@@ -76,6 +76,9 @@ struct DesktopApp {
     slot_files: [Option<(u32, PathBuf)>; 2],
     slot_warning: Option<String>,
     auto_launch: Option<AutoLaunch>,
+    /// Boot into game: run the BIOS boot and auto-launch unthrottled and
+    /// silent while `auto_launch` is armed.
+    fast_launch: bool,
     graphics: graphics_viewer::GraphicsViewer,
     colourizer: colourizer::Colourizer,
     memory: MemoryViewer,
@@ -203,6 +206,7 @@ impl DesktopApp {
             slot_files: [None, None],
             slot_warning: None,
             auto_launch: None,
+            fast_launch: false,
             graphics: graphics_viewer::GraphicsViewer::default(),
             colourizer: colourizer::Colourizer::default(),
             memory: MemoryViewer::default(),

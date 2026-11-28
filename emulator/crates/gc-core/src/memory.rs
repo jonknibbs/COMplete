@@ -350,6 +350,11 @@ impl GameComBus {
             trace.start_pc = None;
             trace.dmc_written = trace.in_cpu_step && data & 0x80 != 0;
         }
+        if addr == regs::DMC
+            && let Some(prov) = &mut self.provenance
+        {
+            prov.dma_routine = prov.writer;
+        }
         match addr {
             regs::MMU1..=regs::MMU4 => self.set_mmu((addr - regs::MMU1) as usize, data),
             regs::DMBR => data &= 0x7F,
@@ -554,6 +559,34 @@ impl GameComBus {
                     dest_y,
                 ),
             };
+
+        if TAGS && !skip {
+            let rom = match src {
+                Mem::Kernel(base) => Some((TagSource::Kernel, base)),
+                Mem::Cart(slot, base) => Some((TagSource::Cart(slot), base)),
+                _ => None,
+            };
+            let prov = self.provenance.as_deref_mut().expect("tracking enabled");
+            if let Some((source, bank_base)) = rom
+                && prov.blits.is_some()
+            {
+                let routine = prov.dma_routine;
+                prov.log_blit(crate::provenance::SourceBlit {
+                    source,
+                    bank_base,
+                    x: source_x,
+                    y: source_y as u8,
+                    width: block_width + 1,
+                    height: block_height + 1,
+                    reverse_x: adjust_x < 0,
+                    reverse_y: decrement_y,
+                    to_ext: matches!(dst, Mem::Ext),
+                    dest_x,
+                    dest_y: dest_y as u8,
+                    routine,
+                });
+            }
+        }
 
         let read = |bus: &Self, m: Mem, a: usize| -> u8 {
             match m {

@@ -686,6 +686,30 @@ impl System {
         self.machine.bus.provenance.is_some()
     }
 
+    /// Records every ROM blit for [`Self::take_source_blits`] while colour
+    /// tracking is on. Turning tracking off and on again stops the log.
+    pub fn set_source_blit_log(&mut self, enabled: bool) {
+        if let Some(prov) = &mut self.machine.bus.provenance {
+            match (enabled, prov.blits.is_some()) {
+                (true, false) => prov.blits = Some(Vec::new()),
+                (false, true) => prov.blits = None,
+                _ => {}
+            }
+        }
+    }
+
+    /// ROM blits logged since the last call, oldest first (at most
+    /// [`crate::provenance::MAX_LOGGED_BLITS`]).
+    pub fn take_source_blits(&mut self) -> Vec<crate::provenance::SourceBlit> {
+        self.machine
+            .bus
+            .provenance
+            .as_deref_mut()
+            .and_then(|p| p.blits.as_mut())
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
     /// Provenance tags of the presented frame, while tracking.
     pub fn screen_tags(&self) -> Option<&[u32]> {
         self.machine.bus.provenance.as_deref().map(|p| p.screen())
@@ -723,6 +747,25 @@ impl System {
         use crate::colour_pack::ColourPack;
         match &self.colour_pack {
             Some(pack) => pack.clone(),
+            None => self
+                .machine
+                .bus
+                .carts
+                .iter()
+                .flatten()
+                .next()
+                .map(ColourPack::for_cart)
+                .unwrap_or_default(),
+        }
+    }
+
+    /// An empty pack for the installed pack's cartridge (else the first
+    /// inserted one): resolves tags with [`crate::colour_pack::ColourPack::origin`]
+    /// without copying a large pack's colours, as [`Self::colour_probe`] does.
+    pub fn origin_probe(&self) -> crate::colour_pack::ColourPack {
+        use crate::colour_pack::ColourPack;
+        match &self.colour_pack {
+            Some(pack) => pack.probe(),
             None => self
                 .machine
                 .bus

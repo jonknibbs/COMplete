@@ -15,6 +15,10 @@ pub(crate) const AUTO_LAUNCH_ATTEMPTS: u8 = 3;
 
 pub(crate) const STATE_SLOTS: u8 = 9;
 
+/// Wall-clock time spent fast-forwarding per UI update during Boot into game,
+/// so the window stays responsive while the BIOS boot runs unthrottled.
+pub(crate) const FAST_LAUNCH_BUDGET: Duration = Duration::from_millis(25);
+
 #[derive(Default)]
 pub(crate) struct CartridgeTap {
     pub(crate) frames_left: u8,
@@ -490,7 +494,101 @@ impl DesktopApp {
         self.cartridge_tap.cancel(system.input_mut());
         self.auto_launch =
             (self.settings.auto_launch && system.bus().carts[0].is_some()).then(AutoLaunch::new);
+        self.fast_launch = false;
         self.next_frame_at = Instant::now();
+    }
+
+    /// Power-cycles and fast-forwards silently through the BIOS boot and the
+    /// Cartridge selection, so play starts at the slot 1 cartridge's own start.
+    pub(crate) fn boot_into_game(&mut self) {
+        if !self
+            .system
+            .as_ref()
+            .is_some_and(|system| system.bus().carts[0].is_some())
+        {
+            self.status = "Insert a cartridge into slot 1 to boot into it".to_owned();
+            return;
+        }
+        self.boot();
+        self.auto_launch = Some(AutoLaunch::new());
+        self.fast_launch = true;
+        self.running = true;
+        self.status = "Booting into the cartridge…".to_owned();
+    }
+
+    /// Whether Boot into game is still fast-forwarding.
+    pub(crate) fn fast_launching(&self) -> bool {
+        self.fast_launch && self.auto_launch.is_some()
+    }
+
+    /// Runs frames unthrottled for up to `budget` while Boot into game is in
+    /// progress; once the cartridge is running (or auto-launch gives up),
+    /// normal pacing resumes from now with a clean audio buffer.
+    pub(crate) fn run_fast_launch(&mut self, budget: Duration) {
+        let started = Instant::now();
+        while self.running && self.fast_launching() && started.elapsed() < budget {
+            self.run_one_frame();
+        }
+        if !self.fast_launching() {
+            self.fast_launch = false;
+            if let Some(system) = &mut self.system {
+                system.audio_mut().clear_samples();
+            }
+            if let Some(audio) = &self.audio {
+                self.audio_error = audio.clear().err();
+            }
+            self.next_frame_at = Instant::now();
+        }
+    }
+
+    /// Runs one emulated frame with the cartridge tap and auto-launch applied.
+    pub(crate) fn run_one_frame(&mut self) {
+        let Some(system) = &mut self.system else {
+            return;
+        };
+        self.cartridge_tap.apply(system.input_mut());
+        let previous_frame = system.frame();
+        let reason = system.run_frame();
+        self.emu_fps
+            .record(system.frame().saturating_sub(previous_frame) as u32);
+        if system.frame() != previous_frame {
+            if self.cartridge_tap.frame_completed(system.input_mut()) && self.auto_launch.is_none()
+            {
+                self.status =
+                    "Cartridge selection sent; if still in the BIOS menu, try again".to_owned();
+            }
+            let event = self
+                .auto_launch
+                .as_mut()
+                .and_then(|auto| auto.frame_completed(system, &mut self.cartridge_tap));
+            match event {
+                Some(AutoLaunchEvent::Attempt(attempt)) => {
+                    if !self.fast_launch {
+                        self.status = format!(
+                            "Auto-launching the cartridge from the BIOS menu (attempt {attempt} of {AUTO_LAUNCH_ATTEMPTS})"
+                        );
+                    }
+                }
+                Some(AutoLaunchEvent::Launched) => {
+                    self.auto_launch = None;
+                    self.status = "Cartridge launched".to_owned();
+                }
+                Some(AutoLaunchEvent::GaveUp) => {
+                    self.auto_launch = None;
+                    self.status =
+                        "Auto-launch did not start the cartridge; select Launch cart on the BIOS menu"
+                            .to_owned();
+                }
+                None => {}
+            }
+        }
+        match reason {
+            StopReason::Done => {}
+            reason => {
+                self.running = false;
+                self.status = format!("Execution stopped: {reason:?}");
+            }
+        }
     }
 
     /// Inserts the command-line or remembered cartridges, or asks for one.

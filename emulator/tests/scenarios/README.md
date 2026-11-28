@@ -16,6 +16,7 @@ A failing checkpoint writes `target/check/<scenario>_<frame>.png`.
 description = "What this covers."
 fixture = "sonic-jam-level1"           # start from tests/fixtures/<name>.toml (see below)
 cart = "Sonic Jam (1998) (71-734).tgc"  # in the ROM dir; omit for BIOS only
+cart2 = "Quiz Wiz - Cyber Trivia (1997) (71-524).tgc"  # slot 2 (optional)
 load_state = "states/x.gcs"            # relative to this file (optional)
 frames = 3400                          # default: the last check's frame
 press = ["2150:a:10"]                  # FRAME:BUTTON[:FRAMES], as `run --press`
@@ -41,10 +42,10 @@ moving = 10           # screen changed within the last 10 frames
 ## Fixtures
 
 A fixture is a named boot script in `tests/fixtures/<name>.toml`: the same
-setup keys as a scenario (`cart`, `press`, `tap`, `patches`, ..., or another
+setup keys as a scenario (`cart`, `cart2`, `press`, `tap`, `patches`, ..., or another
 `fixture` to build on) plus a required `frames`, and no checks. A scenario with
 `fixture = "<name>"` starts from the fixture's end state, so its frame numbers
-and input count from there; the machine keys (`cart`, `load_state`, `patches`,
+and input count from there; the machine keys (`cart`, `cart2`, `load_state`, `patches`,
 `no_patches`, `cheats`, `overclock`, `dma_timing`, `mame_irq`) then come from
 the fixture and may not be repeated.
 

@@ -1023,7 +1023,7 @@ mod tests {
     }
 
     #[test]
-    fn high_refresh_preserves_rom_spring_launches() {
+    fn high_refresh_raises_rom_spring_launches() {
         let Some((bios, original)) = sonic_rom_fixture() else {
             return;
         };
@@ -1056,7 +1056,15 @@ mod tests {
                     )
                     .unwrap();
                     assert_eq!(system.bus.ram[0xDF], 0x12);
-                    assert_eq!(system.bus.ram[0xE4], if spring == 3 { 0xE2 } else { 0xC6 });
+                    // High refresh boosts the ROM velocity by 10%
+                    // (`SPRING_LAUNCH_BOOST`): -30 -> -33, -58 -> -63.
+                    let launch = match (spring, speed) {
+                        (3, 800) => 0xDF,
+                        (3, _) => 0xE2,
+                        (_, 800) => 0xC1,
+                        _ => 0xC6,
+                    };
+                    assert_eq!(system.bus.ram[0xE4], launch);
                     let mut sample = player_sample(&system);
                     let start_y = sample.y;
                     let mut rise = 0;
@@ -1093,13 +1101,16 @@ mod tests {
                     runs.push((rise, landing.unwrap()));
                 }
                 assert!(runs[0].0 > 100, "ROM callback did not launch Sonic");
+                // Height scales with the square of the boosted speed (about
+                // 1.21x); arc time scales with the speed (about 1.1x).
                 assert!(
-                    runs[0].0.abs_diff(runs[1].0) <= 12,
-                    "spring launch height changed: {runs:?}"
+                    runs[1].0 * 100 >= runs[0].0 * 115 && runs[1].0 * 100 <= runs[0].0 * 130,
+                    "spring launch height not raised as expected: {runs:?}"
                 );
                 assert!(
-                    runs[0].1.0.abs_diff(runs[1].1.0) <= 5,
-                    "spring arc duration changed: {runs:?}"
+                    runs[1].1.0 * 100 >= runs[0].1.0 * 100
+                        && runs[1].1.0 * 100 <= runs[0].1.0 * 120,
+                    "spring arc duration not raised as expected: {runs:?}"
                 );
                 assert_eq!(
                     runs[0].1.1, runs[1].1.1,

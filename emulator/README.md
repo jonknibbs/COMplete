@@ -152,9 +152,12 @@ CLI uses the repository's `Roms` folder. Build once and call the binary directly
 
 ```powershell
 cargo build --release -q -p gc-cli
-.	argetelease\gc-cli.exe check                    # every scenario
-.	argetelease\gc-cli.exe check sonic-jam-level1   # one scenario
-.	argetelease\gc-cli.exe check --bless            # record current hashes
+.	arget
+elease\gc-cli.exe check                    # every scenario
+.	arget
+elease\gc-cli.exe check sonic-jam-level1   # one scenario
+.	arget
+elease\gc-cli.exe check --bless            # record current hashes
 ```
 
 **Scenarios.** Each file in [tests/scenarios](tests/scenarios/README.md) is one
@@ -215,7 +218,8 @@ native-resolution PNG and prints which frames it holds, row-major. It is the
 quickest way to find the frame numbers for new checkpoints or input scripts:
 
 ```powershell
-.	argetelease\gc-cli.exe run --cart "..\Roms\Sonic Jam (1998) (71-734).tgc" --frames 3400 `
+.	arget
+elease\gc-cli.exe run --cart "..\Roms\Sonic Jam (1998) (71-734).tgc" --frames 3400 `
   --tap 1200:30:40:60 --press 2150:a:10 --press 2450:a:10 --press 2650:a:10 `
   --press 3100:right:300 --sheet sonic.png --every 300
 ```
@@ -527,6 +531,11 @@ icon with the mouse for about a second. A brief click can be missed because
 the BIOS polls the touch grid infrequently; the A key alone is not a reliable
 way to launch a cartridge.
 
+To skip the BIOS entirely, select **Boot into game** on the toolbar. It
+restarts the console and fast-forwards silently through the BIOS boot and the
+Cartridge selection (about a second), then resumes at normal speed from the slot
+1 cartridge's own start.
+
 To see which stylus cell a pointer selects, choose **View → Show touch grid**
 or press **F3**. The overlay highlights the pointer cell and the cell currently
 being pressed, and does not change the emulated display.
@@ -549,12 +558,14 @@ Default controls:
 | Single-step | F10 |
 | Reset | F2 |
 | Save/load selected state slot | F6 / F9 |
+| Open the Colourizer | F7 |
 
 Select **System → Controls...** to view or change any Game.com button.
 Click its current key and press the replacement; Escape cancels. Assigning a
 key already in use swaps the two bindings. **Restore defaults** resets all
 bindings. Tab is reserved for interface navigation, and F2, F5, and F10 are
-reserved for debugger shortcuts; F6 and F9 are reserved for save states.
+reserved for debugger shortcuts; F6 and F9 are reserved for save states, and
+F7 opens the Colourizer.
 Bindings use single logical keys, not modifier keys or combinations.
 
 The **States** menu selects one of nine per-game slots. F6 saves to the
