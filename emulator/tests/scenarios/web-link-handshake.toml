@@ -1,0 +1,15 @@
+description = "Tiger Web Link: the link-port host sends the hello command (01, FE); the cart answers 02, FD over the UART and shows LINKING... ESTABLISHED."
+fixture = "web-link-linking"
+link_send = ["60:01 FE"]
+
+[[check]]
+frame = 59     # still waiting: the cart never speaks first
+link_sent = ""
+not_blank = true
+hash = "118DF9FD"
+
+[[check]]
+frame = 200
+link_sent = "02 FD"
+not_blank = true
+hash = "1292AADC"

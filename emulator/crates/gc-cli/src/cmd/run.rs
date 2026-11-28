@@ -11,9 +11,12 @@ use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{StopReason, System, png};
 
 use crate::args::{
-    AnyResult, Press, StateArgs, Tap, parse_hex, parse_point, parse_press, parse_tap,
+    AnyResult, LinkSend, Press, StateArgs, Tap, parse_hex, parse_link_send, parse_point, parse_press,
+    parse_tap,
 };
-use crate::harness::{apply_input, finish_state, is_png, start_system_with_carts, write_ppm};
+use crate::harness::{
+    apply_input, apply_link, finish_state, hex_bytes, is_png, start_system_with_carts, write_ppm,
+};
 
 #[derive(clap::Args)]
 pub struct RunArgs {
@@ -88,6 +91,10 @@ pub struct RunArgs {
     /// Scripted stylus tap `FRAME:X:Y[:FRAMES]` in 200x160 screen pixels.
     #[arg(long, value_parser = parse_tap)]
     pub tap: Vec<Tap>,
+    /// Bytes the link-port host sends to the console at a frame, `FRAME:HEX`
+    /// (repeatable), e.g. `120:01FE`. Bytes the console sends are printed.
+    #[arg(long = "link-send", value_parser = parse_link_send)]
+    pub link_send: Vec<LinkSend>,
     #[command(flatten)]
     pub state: StateArgs,
 }
@@ -113,6 +120,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         breakpoints,
         press,
         tap,
+        link_send,
         state,
     } = args;
     const MAX_SHEET_TILES: usize = 64;
@@ -189,6 +197,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
     let mut reason = StopReason::Done;
     while sys.frame() - start < frames {
         apply_input(&mut sys, start, &press, &tap);
+        apply_link(&mut sys, start, &link_send);
         reason = sys.run_frame();
         if let Some(log) = &mut frame_log {
             let probe = sys.origin_probe();
@@ -233,6 +242,10 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         sys.cpu().pc
     );
     println!("framebuffer crc32 {:08X}", crc32(&sys.framebuffer()[..]));
+    let sent = sys.bus().uart.sent();
+    if !sent.is_empty() || !link_send.is_empty() {
+        println!("link: console sent {} bytes: {}", sent.len(), hex_bytes(sent));
+    }
     if let Some(mut writer) = frame_dump {
         writer.flush()?;
         println!("wrote frames {}", dump_frames.as_ref().unwrap().display());

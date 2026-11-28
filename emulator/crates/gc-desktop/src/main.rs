@@ -1,4 +1,5 @@
 mod audio;
+mod battery;
 mod cart_panel;
 mod colourizer;
 mod controls;
@@ -12,6 +13,7 @@ mod session;
 mod settings;
 mod state_preview;
 mod ui;
+mod web_link_window;
 
 use cart_panel::*;
 use options::*;
@@ -88,6 +90,9 @@ struct DesktopApp {
     graphics: graphics_viewer::GraphicsViewer,
     colourizer: colourizer::Colourizer,
     memory: MemoryViewer,
+    web_link: web_link_window::WebLinkWindow,
+    /// The console's battery-backed RAM file.
+    battery: battery::BatteryRam,
 }
 
 impl DesktopApp {
@@ -154,6 +159,10 @@ impl DesktopApp {
             },
             Err(_) => (DesktopSettings::default(), None),
         };
+        let battery_path = bindings_path
+            .as_ref()
+            .map(|path| path.with_file_name(battery::FILE_NAME))
+            .map_err(|_| "No configuration directory was found; high scores last only for this session.".to_owned());
         let cheats_path = bindings_path
             .as_ref()
             .map(|path| path.with_file_name("cheats.txt"))
@@ -218,6 +227,8 @@ impl DesktopApp {
             fast_launch: false,
             graphics: graphics_viewer::GraphicsViewer::default(),
             colourizer: colourizer::Colourizer::default(),
+            web_link: web_link_window::WebLinkWindow::default(),
+            battery: battery::BatteryRam::new(battery_path),
             memory: MemoryViewer::default(),
         }
     }
@@ -257,6 +268,12 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<Option<PathBuf
 impl eframe::App for DesktopApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.update_ui(ctx);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(system) = &self.system {
+            self.battery.save(system);
+        }
     }
 }
 

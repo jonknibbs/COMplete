@@ -1,11 +1,13 @@
 //! Desktop app tests: shared harness helpers here, tests per feature.
 
+mod battery;
 mod cart_panel;
 mod input;
 mod options;
 mod session;
 mod ui;
 mod viewers;
+mod web_link;
 
 use super::*;
 

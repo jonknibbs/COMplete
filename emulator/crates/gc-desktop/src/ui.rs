@@ -191,6 +191,7 @@ impl DesktopApp {
         }
         let (memory, mut host) = self.memory_and_host();
         memory.show(ctx, &mut host);
+        self.web_link.show(ctx, self.system.as_ref());
         if ctx.input(|input| input.viewport().close_requested()) {
             self.colourizer.flush_draft();
         }
@@ -281,6 +282,7 @@ impl DesktopApp {
             || self.cart_prompt.is_some()
             || self.graphics.blocks_pointer(ctx)
             || self.colourizer.blocks_pointer(ctx)
+            || self.web_link.blocks_pointer(ctx)
         {
             if let Some(system) = &mut self.system {
                 system.input_mut().stylus = None;

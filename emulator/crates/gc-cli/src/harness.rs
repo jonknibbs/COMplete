@@ -168,6 +168,24 @@ pub fn apply_input(sys: &mut System, start: u64, press: &[Press], taps: &[Tap]) 
         });
 }
 
+/// Queues the link-port host's scripted bytes due at this frame (relative to
+/// `start`), to arrive at the console during the frame.
+pub fn apply_link(sys: &mut System, start: u64, sends: &[crate::args::LinkSend]) {
+    let f = sys.frame() - start;
+    for send in sends.iter().filter(|s| s.frame == f) {
+        sys.bus_mut().uart.send_to_console(&send.bytes);
+    }
+}
+
+/// Hex bytes separated by spaces.
+pub fn hex_bytes(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|b| format!("{b:02X}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 pub fn is_png(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("png"))

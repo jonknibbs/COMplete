@@ -142,6 +142,8 @@ pub struct GameComBus {
     pub selected_cart: Option<usize>,
     pub banks: [Bank; 4],
     pub timers: [Timer; 2],
+    /// Link-port UART; the host end is reached through it.
+    pub uart: crate::uart::Uart,
     pub input: InputState,
     /// Last P1/P2 key-matrix select written by the CPU.
     pub(crate) input_mux: u16,
@@ -170,6 +172,9 @@ pub struct GameComBus {
     /// Timer matches always set their IR bit (hardware latching) instead of
     /// only when the interrupt would be taken (MAME). Set by [`crate::System`].
     pub(crate) irq_latch: bool,
+    /// Power-on keeps extended RAM, as the console's battery does (see
+    /// [`crate::System::set_battery_ram`]).
+    pub(crate) battery_ram: bool,
     /// Prior values of general RAM (on-chip `0x80`-`0x3FF` and extended RAM)
     /// written while set (see [`Self::begin_undo`]), so an enhancement can
     /// undo a routine's state changes while keeping what it drew. Writes are
@@ -197,6 +202,7 @@ impl GameComBus {
                 offset: 0,
             }; 4],
             timers: [Timer::default(); 2],
+            uart: crate::uart::Uart::default(),
             input: InputState::default(),
             input_mux: 0,
             latched_input: InputState::default(),
@@ -212,6 +218,7 @@ impl GameComBus {
             dma_busy: 0,
             dma_cycles_per_kilopixel: 0,
             irq_latch: true,
+            battery_ram: false,
             undo_log: None,
             undo_paused: false,
             dma_shift: None,
@@ -227,8 +234,14 @@ impl GameComBus {
     pub fn power_on(&mut self) {
         self.ram = [0; RAM_SIZE];
         self.vram.fill(0);
-        self.ext_ram.fill(0);
+        if !self.battery_ram {
+            self.ext_ram.fill(0);
+        }
         self.timers = [Timer::default(); 2];
+        self.uart.reset();
+        // The transmitter is idle at reset; the CPU's reset write of 0x42 can
+        // then only set the storage bits 6-7 (see `Uart::write`).
+        self.ram[regs::URTS as usize] = crate::uart::URTS_TX_EMPTY;
         self.irq_requests = 0;
         self.clock_timer_period = None;
         self.clock_timer_count = 0;
@@ -358,6 +371,10 @@ impl GameComBus {
         match addr {
             regs::MMU1..=regs::MMU4 => self.set_mmu((addr - regs::MMU1) as usize, data),
             regs::DMBR => data &= 0x7F,
+            regs::URTT..=regs::URTC => {
+                let reload = self.timers[0].upcounter_max;
+                data = self.uart.write(&mut self.ram, reload, addr, data);
+            }
             regs::TM0D | regs::TM1D => {
                 self.timers[(addr == regs::TM1D) as usize].upcounter_max = data;
                 data = 0;
@@ -387,6 +404,10 @@ impl GameComBus {
 
     /// MAME `gamecom_update_timers`, called with the cycles of every step.
     pub fn tick_timers(&mut self, cycles: u32) {
+        let reload = self.timers[0].upcounter_max;
+        if self.uart.tick(&mut self.ram, reload, cycles).interrupt {
+            self.request_irq(Irq::Uart);
+        }
         for i in 0..2 {
             if !self.timers[i].enabled {
                 continue;
@@ -786,7 +807,11 @@ impl Bus for GameComBus {
         if matches!(addr, regs::P0 | regs::P1) && self.input != self.latched_input {
             self.handle_input_mux(self.input_mux);
         }
-        self.peek(addr)
+        let value = self.peek(addr);
+        if matches!(addr, regs::URTR | regs::URTS) {
+            crate::uart::Uart::read(&mut self.ram, addr);
+        }
+        value
     }
 
     fn peek(&self, addr: u16) -> u8 {

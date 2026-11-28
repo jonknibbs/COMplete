@@ -15,9 +15,10 @@ use toml_edit::{DocumentMut, Item, Table};
 
 use crate::QUIET;
 use crate::args::{
-    AnyResult, PatchArgs, Press, StateArgs, Tap, parse_overclock, parse_press, parse_tap,
+    AnyResult, PatchArgs, Press, StateArgs, Tap, parse_hex_bytes, parse_link_send, parse_overclock,
+    parse_press, parse_tap,
 };
-use crate::harness::{apply_input, rom_dir, start_system_with_carts};
+use crate::harness::{apply_input, apply_link, hex_bytes, rom_dir, start_system_with_carts};
 
 const TOP_KEYS: &[&str] = &[
     "description",
@@ -28,6 +29,7 @@ const TOP_KEYS: &[&str] = &[
     "frames",
     "press",
     "tap",
+    "link_send",
     "patches",
     "no_patches",
     "cheats",
@@ -49,7 +51,15 @@ const MACHINE_KEYS: &[&str] = &[
     "dma_timing",
     "mame_irq",
 ];
-const CHECK_KEYS: &[&str] = &["frame", "hash", "rgba_hash", "ram", "not_blank", "moving"];
+const CHECK_KEYS: &[&str] = &[
+    "frame",
+    "hash",
+    "rgba_hash",
+    "ram",
+    "not_blank",
+    "moving",
+    "link_sent",
+];
 
 /// Shows `path` relative to the workspace root when it lies inside it.
 fn short(path: &Path) -> String {
@@ -141,6 +151,8 @@ struct Check {
     ram: Vec<(u16, u8)>,
     not_blank: bool,
     moving: Option<u64>,
+    /// Every byte the console has sent over the link port so far.
+    link_sent: Option<Vec<u8>>,
 }
 
 struct Report {
@@ -231,6 +243,17 @@ fn parse_check(t: &Table) -> AnyResult<Check> {
             .collect::<AnyResult<_>>()?,
         not_blank: flag(t, "not_blank")?,
         moving: uint(t, "moving")?,
+        link_sent: t
+            .get("link_sent")
+            .map(|i| {
+                i.as_str()
+                    .ok_or("`link_sent` must be a string")
+                    .and_then(|s| match s.trim() {
+                        "" => Ok(Vec::new()),
+                        s => parse_hex_bytes(s).map_err(|_| "`link_sent` must be hex bytes"),
+                    })
+            })
+            .transpose()?,
     })
 }
 
@@ -342,6 +365,10 @@ fn run_one(
         tap,
     } = parse_setup(roms, top, base)?;
     let bios_color = flag(top, "bios_color")?;
+    let link_send = strings(top, "link_send")?
+        .iter()
+        .map(|s| parse_link_send(s))
+        .collect::<Result<Vec<_>, _>>()?;
 
     let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
     let mut last_crc = crc32(&sys.framebuffer()[..]);
@@ -350,6 +377,7 @@ fn run_one(
     let mut failures = Vec::new();
     while sys.frame() - start < frames {
         apply_input(&mut sys, start, &press, &tap);
+        apply_link(&mut sys, start, &link_send);
         let reason = sys.run_frame();
         let f = sys.frame() - start;
         let fb = &sys.framebuffer()[..];
@@ -383,6 +411,16 @@ fn run_one(
                 let got = sys.peek(a);
                 if got != v {
                     errs.push(format!("[{a:04X}]={got:02X} want {v:02X}"));
+                }
+            }
+            if let Some(want) = &ck.link_sent {
+                let sent = sys.bus().uart.sent();
+                if sent != &want[..] {
+                    errs.push(format!(
+                        "link sent [{}] want [{}]",
+                        hex_bytes(sent),
+                        hex_bytes(want)
+                    ));
                 }
             }
             if ck.not_blank && fb.iter().all(|&p| p == fb[0]) {

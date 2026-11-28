@@ -21,6 +21,7 @@ load_state = "states/x.gcs"            # relative to this file (optional)
 frames = 3400                          # default: the last check's frame
 press = ["2150:a:10"]                  # FRAME:BUTTON[:FRAMES], as `run --press`
 tap = ["1200:30:40:60"]                # FRAME:X:Y[:FRAMES], as `run --tap`
+link_send = ["60:01 FE"]               # FRAME:HEX bytes the link-port host sends, as `run --link-send`
 patches = []                           # patch ids to enable (`gc-cli patches`)
 no_patches = []                        # default-on patch ids to disable
 cheats = []
@@ -37,6 +38,7 @@ rgba_hash = "0"       # CRC32 of the presented RGBA frame, colour patches
 ram = ["E1=05"]       # CPU address = byte, hex
 not_blank = true      # screen is not a single pen
 moving = 10           # screen changed within the last 10 frames
+link_sent = "02 FD"   # every byte the console has sent on the link port so far ("" = none)
 ```
 
 ## Fixtures

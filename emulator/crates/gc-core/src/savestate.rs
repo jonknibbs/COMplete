@@ -411,6 +411,7 @@ impl System {
         bus.selected_cart = snap.selected_cart;
         bus.banks = snap.banks;
         bus.timers = snap.timers;
+        bus.uart.restore(&bus.ram);
         bus.input = snap.input;
         // Not saved: assume the select lines in RAM and that P0/P1 match `input`.
         bus.input_mux = bus.ram[crate::regs::P1 as usize] as u16

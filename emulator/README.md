@@ -382,6 +382,28 @@ successfully disables all cheats; a malformed file leaves the previous
 definitions and enabled cheats intact and shows an error. Cheats can change
 saved game data or game behavior, so use them with care.
 
+The console's 8 KiB of extended RAM is battery-backed: the BIOS keeps the
+high-score table, phone book and calendar there. The desktop app keeps it
+across power-cycles and between sessions in `battery-ram.bin` beside the
+settings file, saving it on power-cycles, every 10 seconds while it changes
+and at exit. When the BIOS finds its data at power-on it asks **DATA FOUND..
+PRESS A TO KEEP / PRESS B TO CLEAR**, as the real console does; auto-launch
+and Boot into game answer A. Loading a save state replaces the RAM with the
+state's. Delete the file for a cold start. The command-line tools always
+cold-boot, so their runs are repeatable.
+
+Select **Tools → Web Link PC...** to play the PC at the other end of the link
+cable for the Tiger Web Link cartridge. Start the cartridge and press Start so
+it shows LINKING..., then **Connect**. From the window you can send a text
+message (up to 75 characters, shown at the top of the Game.com screen), fetch
+the BIOS high-score records, save one to a 64-byte `.bin` file, and send a saved
+record back to replace the record with the same name. The window opens a hello
+by itself when the cartridge needs one. The traffic log shows every byte. The
+cable is unplugged while the window is closed and whenever the machine is reset,
+rewound or loaded from a state. The protocol is
+described in `crates/gc-core/src/web_link.rs`; `gc-cli run --link-send` sends
+raw bytes from the command line.
+
 Select **Tools → Graphics...** to open the graphics viewer in another window.
 The Game.com has no hardware sprite table: the viewer shows its two bitmap VRAM
 pages, raw memory images, and the DMA transfers games use to draw graphics.

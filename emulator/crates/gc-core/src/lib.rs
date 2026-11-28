@@ -22,6 +22,8 @@ pub mod regs;
 pub mod savestate;
 pub mod sprite_frames;
 pub mod system;
+pub mod uart;
+pub mod web_link;
 
 pub use bios::Bios;
 pub use cart::Cart;

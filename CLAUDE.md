@@ -23,7 +23,9 @@ cargo build --release -q -p gc-cli
   (format in its README.md). Do NOT write throwaway `examples/*_tmp.rs` programs.
 - To start deep in a game, use a fixture (`tests/fixtures/<name>.toml`, a boot script whose state is
   cached): `fixture = "<name>"` in a scenario, or `gc-cli run --fixture <name> ...`. Add a fixture
-  rather than repeating long boot input. Existing: `sonic-jam-level1`.
+  rather than repeating long boot input. Existing: `sonic-jam-level1`, `web-link-linking`.
+- The link-port UART has a scripted host: `run --link-send FRAME:HEX` queues bytes for the console and
+  prints what it sent; scenarios use `link_send` and the `link_sent` check.
 - A failing check writes `target/check/<scenario>_<frame>.png`; view that PNG only on failure.
 - To see what happens over a run, use one contact sheet instead of many screenshots or dumps:
   `gc-cli run --cart "../Roms/<cart>.tgc" --frames N --sheet out.png --every K [--press ..] [--tap ..]`.

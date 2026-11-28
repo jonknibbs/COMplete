@@ -153,6 +153,36 @@ pub fn parse_press(s: &str) -> Result<Press, String> {
     })
 }
 
+/// Bytes the link-port host sends at the start of a frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkSend {
+    pub frame: u64,
+    pub bytes: Vec<u8>,
+}
+
+/// Parses hex bytes, ignoring spaces: `"01 FE"` or `"01FE"`.
+pub fn parse_hex_bytes(s: &str) -> Result<Vec<u8>, String> {
+    let digits: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    if digits.is_empty() || !digits.len().is_multiple_of(2) {
+        return Err(format!("'{s}' is not whole hex bytes"));
+    }
+    (0..digits.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&digits[i..i + 2], 16).map_err(|_| format!("bad hex in '{s}'")))
+        .collect()
+}
+
+/// `FRAME:HEX`, e.g. `100:01FE` or `100:01 FE`.
+pub fn parse_link_send(s: &str) -> Result<LinkSend, String> {
+    let (frame, hex) = s
+        .split_once(':')
+        .ok_or(format!("'{s}' is not FRAME:HEX"))?;
+    Ok(LinkSend {
+        frame: frame.trim().parse().map_err(|_| format!("bad frame in '{s}'"))?,
+        bytes: parse_hex_bytes(hex)?,
+    })
+}
+
 pub fn parse_tap(s: &str) -> Result<Tap, String> {
     let mut it = s.split(':');
     let frame = it
@@ -278,6 +308,14 @@ mod tests {
         assert!(parse_tap("1:200:0").is_err());
         assert!(parse_tap("1:0:160").is_err());
         assert!(parse_tap("1:0:0:2:extra").is_err());
+    }
+
+    #[test]
+    fn parses_link_send() {
+        let send = parse_link_send("100:01 fe").unwrap();
+        assert_eq!((send.frame, send.bytes), (100, vec![0x01, 0xFE]));
+        assert!(parse_link_send("100:1").is_err());
+        assert!(parse_link_send("01FE").is_err());
     }
 
     #[test]

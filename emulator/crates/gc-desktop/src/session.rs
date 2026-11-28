@@ -71,12 +71,19 @@ pub(crate) enum AutoLaunchEvent {
     GaveUp,
 }
 
+/// Frames after a warm power-on during which auto-launch holds A to answer
+/// the BIOS "DATA FOUND.. PRESS A TO KEEP" prompt.
+pub(crate) const KEEP_DATA_FRAMES: std::ops::Range<u64> = 60..120;
+
 /// Runs the cartridge tap once the BIOS menu should be up, retrying until
 /// cartridge code is seen running.
 #[derive(Debug)]
 pub(crate) struct AutoLaunch {
     pub(crate) next_attempt_frame: u64,
     pub(crate) attempts: u8,
+    /// The boot is warm: answer the BIOS's keep-data prompt with A.
+    pub(crate) keep_data: bool,
+    keep_held: bool,
 }
 
 impl AutoLaunch {
@@ -84,7 +91,28 @@ impl AutoLaunch {
         Self {
             next_attempt_frame: AUTO_LAUNCH_FRAME,
             attempts: 0,
+            keep_data: false,
+            keep_held: false,
         }
+    }
+
+    /// Auto-launch for a machine that was just powered on.
+    pub(crate) fn for_boot(system: &System) -> Self {
+        Self {
+            keep_data: system.battery_ram() && system.battery_ram_signed(),
+            ..Self::new()
+        }
+    }
+
+    /// Holds A through [`KEEP_DATA_FRAMES`] on a warm boot, then lets go.
+    pub(crate) fn apply(&mut self, frame: u64, input: &mut InputState) {
+        let hold = self.keep_data && KEEP_DATA_FRAMES.contains(&frame);
+        if hold {
+            input.buttons |= gc_core::button::A;
+        } else if self.keep_held {
+            input.buttons &= !gc_core::button::A;
+        }
+        self.keep_held = hold;
     }
 
     pub(crate) fn frame_completed(
@@ -407,6 +435,7 @@ impl DesktopApp {
     /// Resets what depends on the running machine after a state is loaded.
     fn state_restored(&mut self) {
         self.memory.heatmap.reset();
+        self.web_link.unplug();
         if let Some(audio) = &self.audio {
             self.audio_error = audio.clear().err();
         }
@@ -523,6 +552,15 @@ impl DesktopApp {
             .map(|system| system.bus().carts.clone())
             .unwrap_or([None, None]);
         let mut system = System::new(bios);
+        // The console's RAM outlives a BIOS change, and the last session.
+        system.set_battery_ram(true);
+        let kept = match &self.system {
+            Some(previous) => Some(previous.bus().ext_ram.clone()),
+            None => self.battery.load(),
+        };
+        if let Some(ram) = kept {
+            system.bus_mut().ext_ram = ram;
+        }
         system.set_overclock(self.settings.overclock);
         system.set_dma_timing(self.settings.dma_timing);
         system.set_auto_power_off_disabled(self.settings.disable_auto_power_off);
@@ -563,6 +601,9 @@ impl DesktopApp {
             self.boot();
             self.running = true;
         }
+        if let Some(error) = &self.battery.error {
+            self.status = format!("{}; {error}", self.status);
+        }
     }
 
     /// Power-cycles the machine and arms auto-launch for a slot 1 cartridge.
@@ -573,12 +614,16 @@ impl DesktopApp {
         let Some(system) = &mut self.system else {
             return;
         };
+        // Switching off: what the batteries keep is saved first.
+        self.battery.save(system);
         system.power_on();
+        self.web_link.unplug();
         self.rewind.clear();
         self.memory.heatmap.reset();
         self.cartridge_tap.cancel(system.input_mut());
         self.auto_launch =
-            (self.settings.auto_launch && system.bus().carts[0].is_some()).then(AutoLaunch::new);
+            (self.settings.auto_launch && system.bus().carts[0].is_some())
+                .then(|| AutoLaunch::for_boot(system));
         self.fast_launch = false;
         self.next_frame_at = Instant::now();
     }
@@ -595,7 +640,7 @@ impl DesktopApp {
             return;
         }
         self.boot();
-        self.auto_launch = Some(AutoLaunch::new());
+        self.auto_launch = self.system.as_ref().map(AutoLaunch::for_boot);
         self.fast_launch = true;
         self.running = true;
         self.status = "Booting into the cartridge…".to_owned();
@@ -644,6 +689,10 @@ impl DesktopApp {
             return;
         };
         self.cartridge_tap.apply(system.input_mut());
+        if let Some(auto) = &mut self.auto_launch {
+            let frame = system.frame();
+            auto.apply(frame, system.input_mut());
+        }
         let previous_frame = system.frame();
         let reason = system.run_frame();
         self.emu_fps
@@ -680,6 +729,10 @@ impl DesktopApp {
                             .to_owned();
                 }
                 None => {}
+            }
+            self.web_link.frame_completed(system);
+            if system.frame() % battery::SAVE_EVERY_FRAMES == 0 {
+                self.battery.save(system);
             }
             self.capture_rewind();
         }

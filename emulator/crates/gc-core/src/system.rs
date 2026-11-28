@@ -13,6 +13,9 @@ use crate::regs;
 
 /// 11.0592 MHz crystal / 2.
 pub const CPU_HZ: u64 = 5_529_600;
+
+/// Where the BIOS signs extended RAM (AA AA AA AA) once it has initialised it.
+pub const BATTERY_SIGNATURE_ADDR: u16 = 0xF3FC;
 /// Refresh rate in micro-hertz (59.732155 Hz, as in MAME).
 pub const REFRESH_UHZ: u64 = 59_732_155;
 /// Stock CPU speed, as an overclock percentage.
@@ -446,6 +449,28 @@ impl System {
     /// promptly, as games such as Batman and Robin require. The overclock
     /// shortens the cost in proportion. Disabling it drops any outstanding
     /// cost. The setting survives resets and save-state loads.
+    /// Keep extended RAM (0xE000-0xFFFF) through power-on, as the console's
+    /// batteries keep it while it is switched off. The BIOS then finds its
+    /// signature (AA AA AA AA at 0xF3FC) and warm-boots, keeping the high-score
+    /// table, phone book and calendar; without it every power-on is a cold
+    /// boot that clears them. Off by default so headless runs are repeatable.
+    /// The setting survives resets and save-state loads.
+    pub fn set_battery_ram(&mut self, enabled: bool) {
+        self.machine.bus.battery_ram = enabled;
+    }
+
+    pub fn battery_ram(&self) -> bool {
+        self.machine.bus.battery_ram
+    }
+
+    /// Extended RAM carries the BIOS signature, so the next power-on with
+    /// battery RAM is a warm boot: the BIOS asks "DATA FOUND.. PRESS A TO KEEP
+    /// / PRESS B TO CLEAR" before its intro.
+    pub fn battery_ram_signed(&self) -> bool {
+        let at = (BATTERY_SIGNATURE_ADDR - 0xE000) as usize;
+        self.machine.bus.ext_ram[at..at + 4] == [0xAA; 4]
+    }
+
     pub fn set_dma_timing(&mut self, enabled: bool) {
         self.dma_timing = enabled;
         self.update_dma_cost();
@@ -1046,6 +1071,7 @@ impl System {
             let irq = match line {
                 1 => Irq::Dma,
                 2 => Irq::Tim0,
+                4 => Irq::Uart,
                 5 => Irq::Lcdc,
                 6 => Irq::Tim1,
                 7 => Irq::Ck,

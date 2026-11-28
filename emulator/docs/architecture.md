@@ -63,7 +63,9 @@ System (pub)                                  host-side, never saved
 ├── machine: Machine (crate-private)          everything a save state records
 │   ├── cpu: Cpu                              registers, PC, PS0/PS1, IRQ depth
 │   ├── bus: GameComBus                       RAM, VRAM, ext RAM, MMU, timers, DMA,
-│   │                                         input, audio, carts, BIOS
+│   │                                         input, audio, carts, BIOS, link-port
+│   │                                         UART (uart.rs; its in-flight bytes and
+│   │                                         host queues are not saved)
 │   ├── cycles, frame                         machine clock and vblank count
 │   ├── framebuffer                           200×160 pen indices (0–4)
 │   └── launch, frame_owner                   who drew the presented frame
@@ -80,6 +82,10 @@ System (pub)                                  host-side, never saved
 
 The split is internal: frontends see only `System`, so the layout can change
 without touching them.
+
+The far end of the link cable is a host-side peer that frontends drive between
+frames through `bus_mut().uart`: `web_link.rs` plays the PC for Tiger Web Link,
+and `gc-cli --link-send` queues raw bytes.
 
 ### 2.2 Public API
 
@@ -368,6 +374,8 @@ controls.rs        key bindings model and file format
 settings.rs        settings file
 memory_viewer/     MemoryViewer (own state) + heatmap.rs
 graphics_viewer.rs, colourizer.rs, audio.rs, state_preview.rs
+web_link_window.rs Tools > Web Link PC (drives gc_core::web_link over the UART)
+battery.rs         battery-backed extended RAM file (System::set_battery_ram)
 tests/             egui harness (mod.rs) + one file per feature
 ```
 

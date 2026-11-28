@@ -249,6 +249,17 @@ impl DesktopApp {
                         ui.close_menu();
                         self.colourizer.open(ctx);
                     }
+                    if ui
+                        .add_enabled(self.system.is_some(), egui::Button::new("Web Link PC..."))
+                        .on_hover_text(
+                            "Play the PC at the other end of the link cable for Tiger Web Link",
+                        )
+                        .on_disabled_hover_text("Load a BIOS to use the link cable")
+                        .clicked()
+                    {
+                        ui.close_menu();
+                        self.web_link.open = true;
+                    }
                 });
                 ui.menu_button("Cartridge", |ui| {
                     for slot in 0..2 {
