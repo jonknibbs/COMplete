@@ -13,6 +13,7 @@ mod session;
 mod settings;
 mod state_preview;
 mod ui;
+mod modem_window;
 mod web_link_window;
 
 use cart_panel::*;
@@ -91,6 +92,7 @@ struct DesktopApp {
     colourizer: colourizer::Colourizer,
     memory: MemoryViewer,
     web_link: web_link_window::WebLinkWindow,
+    modem: modem_window::ModemWindow,
     /// The console's battery-backed RAM file.
     battery: battery::BatteryRam,
 }
@@ -228,6 +230,7 @@ impl DesktopApp {
             graphics: graphics_viewer::GraphicsViewer::default(),
             colourizer: colourizer::Colourizer::default(),
             web_link: web_link_window::WebLinkWindow::default(),
+            modem: modem_window::ModemWindow::default(),
             battery: battery::BatteryRam::new(battery_path),
             memory: MemoryViewer::default(),
         }

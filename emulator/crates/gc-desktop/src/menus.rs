@@ -258,7 +258,21 @@ impl DesktopApp {
                         .clicked()
                     {
                         ui.close_menu();
+                        // One device on the link cable at a time.
+                        self.modem.close();
                         self.web_link.open = true;
+                    }
+                    if ui
+                        .add_enabled(self.system.is_some(), egui::Button::new("Modem..."))
+                        .on_hover_text(
+                            "Plug a modem into the link port for Game.com Internet; a mock online service answers every number",
+                        )
+                        .on_disabled_hover_text("Load a BIOS to use the link cable")
+                        .clicked()
+                    {
+                        ui.close_menu();
+                        self.web_link.close();
+                        self.modem.open = true;
                     }
                 });
                 ui.menu_button("Cartridge", |ui| {

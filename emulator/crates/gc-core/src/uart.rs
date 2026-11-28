@@ -62,6 +62,12 @@ impl Uart {
         self.incoming.len()
     }
 
+    /// Takes the bytes queued for the console that it has not received yet.
+    #[cfg(test)]
+    pub(crate) fn take_incoming(&mut self) -> Vec<u8> {
+        self.incoming.drain(..).collect()
+    }
+
     /// Takes the bytes the console has transmitted since the last call.
     pub fn take_sent(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.outgoing)

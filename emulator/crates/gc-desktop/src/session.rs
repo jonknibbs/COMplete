@@ -436,6 +436,7 @@ impl DesktopApp {
     fn state_restored(&mut self) {
         self.memory.heatmap.reset();
         self.web_link.unplug();
+        self.modem.unplug();
         if let Some(audio) = &self.audio {
             self.audio_error = audio.clear().err();
         }
@@ -618,6 +619,7 @@ impl DesktopApp {
         self.battery.save(system);
         system.power_on();
         self.web_link.unplug();
+        self.modem.unplug();
         self.rewind.clear();
         self.memory.heatmap.reset();
         self.cartridge_tap.cancel(system.input_mut());
@@ -730,7 +732,11 @@ impl DesktopApp {
                 }
                 None => {}
             }
-            self.web_link.frame_completed(system);
+            if self.modem.open {
+                self.modem.frame_completed(system);
+            } else {
+                self.web_link.frame_completed(system);
+            }
             if system.frame() % battery::SAVE_EVERY_FRAMES == 0 {
                 self.battery.save(system);
             }

@@ -177,6 +177,45 @@ pub fn apply_link(sys: &mut System, start: u64, sends: &[crate::args::LinkSend])
     }
 }
 
+/// A Hayes modem on the link port with the mock online service behind it,
+/// for the Game.com Internet cartridge. It keeps every byte the console sent,
+/// since it takes them from the UART.
+#[derive(Default)]
+pub struct ModemHost {
+    pub modem: gc_core::modem::Modem,
+    pub service: gc_core::online_service::MockService,
+    pub sent: Vec<u8>,
+}
+
+impl ModemHost {
+    /// Exchanges bytes after an emulated frame.
+    pub fn frame_completed(&mut self, sys: &mut System) {
+        let uart = &mut sys.bus_mut().uart;
+        let from_console = uart.take_sent();
+        self.sent.extend_from_slice(&from_console);
+        self.modem.frame(&from_console, uart, &mut self.service);
+    }
+
+    /// The modem's commands and result codes, one per line.
+    pub fn summary(&self) -> String {
+        use gc_core::modem::LogEntry;
+        self.modem
+            .log()
+            .filter_map(|entry| match entry {
+                LogEntry::Command(c) => Some(format!("modem: > {c}")),
+                LogEntry::Result(r) => Some(format!("modem: < {r}")),
+                _ => None,
+            })
+            .chain(std::iter::once(format!(
+                "modem: {}",
+                self.modem.line().describe()
+            )))
+            .collect::<Vec<_>>()
+            .join("
+")
+    }
+}
+
 /// Hex bytes separated by spaces.
 pub fn hex_bytes(bytes: &[u8]) -> String {
     bytes

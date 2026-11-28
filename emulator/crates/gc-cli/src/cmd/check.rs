@@ -18,7 +18,9 @@ use crate::args::{
     AnyResult, PatchArgs, Press, StateArgs, Tap, parse_hex_bytes, parse_link_send, parse_overclock,
     parse_press, parse_tap,
 };
-use crate::harness::{apply_input, apply_link, hex_bytes, rom_dir, start_system_with_carts};
+use crate::harness::{
+    ModemHost, apply_input, apply_link, hex_bytes, rom_dir, start_system_with_carts,
+};
 
 const TOP_KEYS: &[&str] = &[
     "description",
@@ -30,6 +32,7 @@ const TOP_KEYS: &[&str] = &[
     "press",
     "tap",
     "link_send",
+    "modem",
     "patches",
     "no_patches",
     "cheats",
@@ -369,6 +372,7 @@ fn run_one(
         .iter()
         .map(|s| parse_link_send(s))
         .collect::<Result<Vec<_>, _>>()?;
+    let mut modem = flag(top, "modem")?.then(ModemHost::default);
 
     let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
     let mut last_crc = crc32(&sys.framebuffer()[..]);
@@ -379,6 +383,9 @@ fn run_one(
         apply_input(&mut sys, start, &press, &tap);
         apply_link(&mut sys, start, &link_send);
         let reason = sys.run_frame();
+        if let Some(modem) = &mut modem {
+            modem.frame_completed(&mut sys);
+        }
         let f = sys.frame() - start;
         let fb = &sys.framebuffer()[..];
         let c = crc32(fb);
@@ -414,7 +421,10 @@ fn run_one(
                 }
             }
             if let Some(want) = &ck.link_sent {
-                let sent = sys.bus().uart.sent();
+                let sent = match &modem {
+                    Some(modem) => &modem.sent[..],
+                    None => sys.bus().uart.sent(),
+                };
                 if sent != &want[..] {
                     errs.push(format!(
                         "link sent [{}] want [{}]",

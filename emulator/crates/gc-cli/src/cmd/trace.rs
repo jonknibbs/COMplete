@@ -8,9 +8,10 @@ use gc_core::System;
 use gc_core::cpu::{decode, format_instr};
 
 use crate::args::{
-    AnyResult, Press, StateArgs, Tap, parse_hex, parse_press, parse_range, parse_tap,
+    AnyResult, LinkSend, Press, StateArgs, Tap, parse_hex, parse_link_send, parse_press, parse_range,
+    parse_tap,
 };
-use crate::harness::{apply_input, finish_state, start_system_with_carts};
+use crate::harness::{apply_input, apply_link, finish_state, start_system_with_carts};
 
 #[derive(clap::Args)]
 pub struct TraceArgs {
@@ -49,6 +50,9 @@ pub struct TraceArgs {
     /// Scripted stylus taps, as for `run`.
     #[arg(long, value_parser = parse_tap)]
     pub tap: Vec<Tap>,
+    /// Bytes the link-port host sends at a frame, as for `run`.
+    #[arg(long = "link-send", value_parser = parse_link_send)]
+    pub link_send: Vec<LinkSend>,
     /// Write the trace to a file instead of stdout.
     #[arg(long, short)]
     pub out: Option<PathBuf>,
@@ -70,6 +74,7 @@ pub fn run(roms: &Option<PathBuf>, args: TraceArgs) -> AnyResult<()> {
         log_writes,
         press,
         tap,
+        link_send,
         out,
         state,
     } = args;
@@ -81,9 +86,14 @@ pub fn run(roms: &Option<PathBuf>, args: TraceArgs) -> AnyResult<()> {
         None => Box::new(BufWriter::new(io::stdout().lock())),
     };
     let mut started = from_pc.is_none();
+    let mut link_frame = None;
     for n in 0..steps {
         let cycles_before = sys.cycles();
         apply_input(&mut sys, start, &press, &tap);
+        if link_frame != Some(sys.frame()) {
+            link_frame = Some(sys.frame());
+            apply_link(&mut sys, start, &link_send);
+        }
         if !started && Some(sys.cpu().pc as u32) == from_pc {
             started = true;
         }

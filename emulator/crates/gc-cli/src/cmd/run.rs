@@ -15,6 +15,7 @@ use crate::args::{
     parse_tap,
 };
 use crate::harness::{
+    ModemHost,
     apply_input, apply_link, finish_state, hex_bytes, is_png, start_system_with_carts, write_ppm,
 };
 
@@ -95,6 +96,11 @@ pub struct RunArgs {
     /// (repeatable), e.g. `120:01FE`. Bytes the console sends are printed.
     #[arg(long = "link-send", value_parser = parse_link_send)]
     pub link_send: Vec<LinkSend>,
+    /// Plug a Hayes modem into the link port, with the mock online service
+    /// answering every number (for the Game.com Internet cartridge). Its
+    /// commands and result codes are printed.
+    #[arg(long)]
+    pub modem: bool,
     #[command(flatten)]
     pub state: StateArgs,
 }
@@ -121,8 +127,10 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         press,
         tap,
         link_send,
+        modem,
         state,
     } = args;
+    let mut modem = modem.then(ModemHost::default);
     const MAX_SHEET_TILES: usize = 64;
     let every = every.unwrap_or(frames / 16).max(1);
     let mut sheet_tiles: Vec<(u64, Vec<u8>)> = Vec::new();
@@ -199,6 +207,9 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         apply_input(&mut sys, start, &press, &tap);
         apply_link(&mut sys, start, &link_send);
         reason = sys.run_frame();
+        if let Some(modem) = &mut modem {
+            modem.frame_completed(&mut sys);
+        }
         if let Some(log) = &mut frame_log {
             let probe = sys.origin_probe();
             for blit in sys.take_source_blits() {
@@ -242,9 +253,13 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         sys.cpu().pc
     );
     println!("framebuffer crc32 {:08X}", crc32(&sys.framebuffer()[..]));
-    let sent = sys.bus().uart.sent();
-    if !sent.is_empty() || !link_send.is_empty() {
-        println!("link: console sent {} bytes: {}", sent.len(), hex_bytes(sent));
+    if let Some(modem) = &modem {
+        println!("{}", modem.summary());
+    } else {
+        let sent = sys.bus().uart.sent();
+        if !sent.is_empty() || !link_send.is_empty() {
+            println!("link: console sent {} bytes: {}", sent.len(), hex_bytes(sent));
+        }
     }
     if let Some(mut writer) = frame_dump {
         writer.flush()?;

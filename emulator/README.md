@@ -404,6 +404,21 @@ rewound or loaded from a state. The protocol is
 described in `crates/gc-core/src/web_link.rs`; `gc-cli run --link-send` sends
 raw bytes from the command line.
 
+Select **Tools → Modem...** to plug a Hayes modem into the link port for the
+Game.com Internet cartridge. The cartridge is a dial-up terminal: it sends
+`atz` and `atdt<number>`, then shows an 80×24 ANSI terminal (about 32×18 of it
+at a time; the arrow buttons pan). Every number reaches a built-in mock online
+service: log in with any name and password, then read and send mail (sent mail
+gets an automatic reply), browse a few text web pages, read news, or log off.
+Nothing goes to the real internet. To dial, choose **Connect To Delphi**, enter
+any number and tap **Connect**. The window shows the line state, a log of the
+AT commands, results and text, and the mailbox, and can hang up. The modem and
+the Web Link PC share the cable, so opening one unplugs the other; the call
+drops when the machine is reset, rewound or loaded. From the command line,
+`gc-cli run --modem` (or `modem = true` in a scenario) attaches the same modem
+and service. The modem is in `crates/gc-core/src/modem.rs`, the service in
+`crates/gc-core/src/online_service.rs`.
+
 Select **Tools → Graphics...** to open the graphics viewer in another window.
 The Game.com has no hardware sprite table: the viewer shows its two bitmap VRAM
 pages, raw memory images, and the DMA transfers games use to draw graphics.

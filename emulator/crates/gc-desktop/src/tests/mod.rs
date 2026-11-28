@@ -3,6 +3,7 @@
 mod battery;
 mod cart_panel;
 mod input;
+mod modem;
 mod options;
 mod session;
 mod ui;

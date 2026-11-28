@@ -1,0 +1,5 @@
+description = "Game.com Internet launched from the BIOS menu, local access number 12 entered (keypad, then A), back on the Internet Terminal menu with Connect To Delphi selected."
+cart = "Game.com Internet (1997) (71-529).tgc"
+frames = 2900
+tap = ["1200:30:40:60", "2410:8:150:6", "2440:22:150:6"]
+press = ["1700:a:5", "2700:a:5"]
