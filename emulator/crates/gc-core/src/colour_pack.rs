@@ -193,6 +193,111 @@ pub struct Coverage {
     pub unknown: usize,
 }
 
+/// Painted source pixels, one byte per pixel (`offset * 4 + pixel`) holding
+/// a ramp index or 0, per [`PackSource`]. Dense so presentation costs one
+/// array read per screen pixel rather than a hash lookup into a table too
+/// big for the cache; a plane is allocated on its source's first paint.
+#[derive(Debug, Clone)]
+struct Paint {
+    planes: [Vec<u8>; 3],
+    /// Painted pixels per ramp index.
+    counts: [usize; MAX_RAMPS as usize + 1],
+}
+
+impl Default for Paint {
+    fn default() -> Self {
+        Self {
+            planes: Default::default(),
+            counts: [0; MAX_RAMPS as usize + 1],
+        }
+    }
+}
+
+impl Paint {
+    fn plane(source: PackSource) -> usize {
+        match source {
+            PackSource::Cart => 0,
+            PackSource::Kernel => 1,
+            PackSource::Internal => 2,
+        }
+    }
+
+    fn source(plane: usize) -> PackSource {
+        [PackSource::Cart, PackSource::Kernel, PackSource::Internal][plane]
+    }
+
+    #[inline]
+    fn get(&self, source: PackSource, pixel: usize) -> Option<u8> {
+        self.planes[Self::plane(source)]
+            .get(pixel)
+            .copied()
+            .filter(|&r| r != 0)
+    }
+
+    /// Paints or erases source pixel `pixel`; a new plane is sized for
+    /// `size` source bytes so it rarely grows again.
+    fn set(&mut self, source: PackSource, pixel: usize, ramp: Option<u8>, size: usize) {
+        let plane = &mut self.planes[Self::plane(source)];
+        let new = ramp.unwrap_or(0);
+        if pixel >= plane.len() {
+            if new == 0 {
+                return;
+            }
+            plane.resize((pixel + 1).max(size * 4), 0);
+        }
+        let old = std::mem::replace(&mut plane[pixel], new);
+        if old != 0 {
+            self.counts[usize::from(old)] -= 1;
+        }
+        if new != 0 {
+            self.counts[usize::from(new)] += 1;
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.counts.iter().sum()
+    }
+
+    fn erase(&mut self, ramp: u8) {
+        if self.counts[usize::from(ramp)] == 0 {
+            return;
+        }
+        for plane in &mut self.planes {
+            for r in plane.iter_mut().filter(|r| **r == ramp) {
+                *r = 0;
+            }
+        }
+        self.counts[usize::from(ramp)] = 0;
+    }
+
+    /// Every painted pixel as (source, `offset * 4 + pixel`, ramp), in order.
+    fn iter(&self) -> impl Iterator<Item = (PackSource, usize, u8)> + '_ {
+        self.planes.iter().enumerate().flat_map(|(i, plane)| {
+            plane
+                .iter()
+                .enumerate()
+                .filter(|&(_, &r)| r != 0)
+                .map(move |(p, &r)| (Self::source(i), p, r))
+        })
+    }
+
+    /// Ramp indices in use, each once.
+    fn used(&self) -> impl Iterator<Item = u8> + '_ {
+        (1..=MAX_RAMPS).filter(|&r| self.counts[usize::from(r)] != 0)
+    }
+}
+
+impl PartialEq for Paint {
+    /// Planes compare by content: unpainted tails of any length are equal.
+    fn eq(&self, other: &Self) -> bool {
+        self.counts == other.counts
+            && self.planes.iter().zip(&other.planes).all(|(a, b)| {
+                let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+                long[..short.len()] == short[..] && long[short.len()..].iter().all(|&r| r == 0)
+            })
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ColourPack {
     pub name: String,
@@ -200,15 +305,10 @@ pub struct ColourPack {
     pub cart_crc: u32,
     pub cart_size: usize,
     ramps: BTreeMap<u8, Ramp>,
-    /// Pixel key (source bit | byte << 2 | pixel) to ramp.
-    pixels: HashMap<u32, u8>,
+    pixels: Paint,
     /// Writer key (source bit | byte) to ramp.
     writers: HashMap<u32, u8>,
     groups: Vec<Group>,
-}
-
-fn pixel_key(source: PackSource, offset: usize, pixel: u8) -> u32 {
-    source.bit() | ((offset as u32) << 2) | u32::from(pixel & 3)
 }
 
 fn writer_key(source: PackSource, offset: usize) -> u32 {
@@ -259,7 +359,7 @@ impl ColourPack {
 
     pub fn is_empty(&self) -> bool {
         self.ramps.is_empty()
-            && self.pixels.is_empty()
+            && self.pixels.len() == 0
             && self.writers.is_empty()
             && self.groups.is_empty()
     }
@@ -289,7 +389,7 @@ impl ColourPack {
     /// Removes a ramp and everything painted with it.
     pub fn remove_ramp(&mut self, index: u8) {
         self.ramps.remove(&index);
-        self.pixels.retain(|_, r| *r != index);
+        self.pixels.erase(index);
         self.writers.retain(|_, r| *r != index);
         for group in &mut self.groups {
             for shade in &mut group.shades {
@@ -366,22 +466,20 @@ impl ColourPack {
     /// Pixels and writer rules painted with each ramp.
     pub fn ramp_usage(&self, index: u8) -> (usize, usize) {
         (
-            self.pixels.values().filter(|&&r| r == index).count(),
+            self.pixels.counts.get(usize::from(index)).copied().unwrap_or(0),
             self.writers.values().filter(|&&r| r == index).count(),
         )
     }
 
     pub fn pixel_ramp(&self, source: PackSource, offset: usize, pixel: u8) -> Option<u8> {
-        self.pixels.get(&pixel_key(source, offset, pixel)).copied()
+        self.pixels.get(source, offset * 4 + usize::from(pixel & 3))
     }
 
     /// Paints (`Some`) or erases (`None`) one source pixel.
     pub fn set_pixel(&mut self, source: PackSource, offset: usize, pixel: u8, ramp: Option<u8>) {
-        let key = pixel_key(source, offset, pixel);
-        match ramp {
-            Some(r) => self.pixels.insert(key, r),
-            None => self.pixels.remove(&key),
-        };
+        let size = self.source_size(source);
+        self.pixels
+            .set(source, offset * 4 + usize::from(pixel & 3), ramp, size);
     }
 
     pub fn painted_pixels(&self) -> usize {
@@ -532,23 +630,36 @@ impl ColourPack {
 
     /// Recolours `rgba` pixels whose tag has a ramp; others are untouched.
     pub fn apply(&self, rgba: &mut [u8], pens: &[u8], tags: &[u32], carts: &[Option<Cart>; 2]) {
+        let colours = self.ramp_table();
         let mut last_tag = u32::MAX;
-        let mut last_ramp: Option<&Ramp> = None;
-        for (i, (&tag, &pen)) in tags.iter().zip(pens).enumerate() {
+        let mut last_ramp: Option<&[Rgb; 5]> = None;
+        for ((&tag, &pen), out) in tags.iter().zip(pens).zip(rgba.as_chunks_mut::<4>().0) {
             if tag == crate::provenance::TAG_UNKNOWN {
                 continue;
             }
             if tag != last_tag {
                 last_tag = tag;
-                last_ramp = self.tag_ramp(tag, carts).and_then(|r| self.ramps.get(&r));
+                last_ramp = self
+                    .tag_ramp(tag, carts)
+                    .and_then(|r| colours[usize::from(r)]);
             }
-            if let (Some(ramp), Some(out)) = (last_ramp, rgba.get_mut(i * 4..i * 4 + 3)) {
-                out.copy_from_slice(&ramp.colors[usize::from(pen.min(4))]);
+            if let Some(ramp) = last_ramp {
+                out[..3].copy_from_slice(&ramp[usize::from(pen.min(4))]);
             }
         }
     }
 
+    /// Colours of each defined ramp, by index, for per-pixel lookups.
+    fn ramp_table(&self) -> [Option<&[Rgb; 5]>; MAX_RAMPS as usize + 1] {
+        let mut table = [None; MAX_RAMPS as usize + 1];
+        for (&index, ramp) in &self.ramps {
+            table[usize::from(index)] = Some(&ramp.colors);
+        }
+        table
+    }
+
     pub fn coverage(&self, tags: &[u32], carts: &[Option<Cart>; 2]) -> Coverage {
+        let colours = self.ramp_table();
         let mut coverage = Coverage::default();
         for &tag in tags {
             match self.origin(tag, carts) {
@@ -556,7 +667,7 @@ impl ColourPack {
                 origin
                     if self
                         .origin_ramp(origin)
-                        .is_some_and(|r| self.ramps.contains_key(&r)) =>
+                        .is_some_and(|r| colours[usize::from(r)].is_some()) =>
                 {
                     coverage.coloured += 1
                 }
@@ -661,9 +772,9 @@ impl ColourPack {
                                     source.name()
                                 ));
                             }
-                            let key = pixel_key(source, p / 4, (p % 4) as u8);
                             // Later regions win where they overlap.
-                            pack.pixels.insert(key, ramp);
+                            let size = pack.source_size(source);
+                            pack.pixels.set(source, p, Some(ramp), size);
                         }
                     }
                 }
@@ -745,12 +856,12 @@ impl ColourPack {
         }
         if let Some(r) = pack
             .pixels
-            .values()
-            .chain(pack.writers.values())
-            .chain(pack.groups.iter().flat_map(|g| g.shades.iter().flatten()))
+            .used()
+            .chain(pack.writers.values().copied())
+            .chain(pack.groups.iter().flat_map(|g| g.shades.iter().flatten().copied()))
             .find(|r| !pack.ramps.contains_key(r))
         {
-            return Err(format!("ramp '{}' is used but not defined", ramp_char(*r)));
+            return Err(format!("ramp '{}' is used but not defined", ramp_char(r)));
         }
         Ok(pack)
     }
@@ -786,9 +897,7 @@ impl ColourPack {
         }
         // Group painted pixels into runs of consecutive SAVE_STRIDE-byte rows.
         let mut rows: BTreeMap<(PackSource, usize), BTreeMap<usize, u8>> = BTreeMap::new();
-        for (&key, &ramp) in &self.pixels {
-            let source = PackSource::from_bit(key);
-            let pixel = (key & 0x3FFF_FFFF) as usize;
+        for (source, pixel, ramp) in self.pixels.iter() {
             let row = pixel / (SAVE_STRIDE * 4);
             rows.entry((source, row))
                 .or_default()
