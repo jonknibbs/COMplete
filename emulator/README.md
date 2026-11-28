@@ -317,6 +317,10 @@ screens and the first level of each game:
 - Angel Island (Sonic 3), Emerald Hill (Sonic 2) and Mushroom Hill
   (Sonic & Knuckles).
 
+`frogger.gcpack` (a first pass) gives Frogger's gameplay the 1981 arcade look,
+with a black road, navy river and purple verges. Its menus have navy backgrounds,
+and the title is coloured after the Parker Brothers box art.
+
 Packs are generated from `.spec` files with
 [tools/colourize](tools/colourize/README.md), which also explains how to
 colour more of a game. `gc-cli run --blit-log FILE` and `--origin-at X,Y`
