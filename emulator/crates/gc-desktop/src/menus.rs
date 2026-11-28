@@ -311,6 +311,7 @@ impl DesktopApp {
                         changed = true;
                         if !self.settings.auto_launch {
                             self.auto_launch = None;
+                            self.fast_launch = false;
                         }
                     }
                     if changed {
@@ -469,6 +470,7 @@ impl DesktopApp {
                     .clicked()
                 {
                     self.auto_launch = None;
+                    self.fast_launch = false;
                     self.cartridge_tap.start();
                     self.running = true;
                     self.next_frame_at = Instant::now();

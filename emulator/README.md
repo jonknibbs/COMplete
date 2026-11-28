@@ -532,9 +532,9 @@ the BIOS polls the touch grid infrequently; the A key alone is not a reliable
 way to launch a cartridge.
 
 To skip the BIOS entirely, select **Boot into game** on the toolbar. It
-restarts the console and fast-forwards silently through the BIOS boot and the
-Cartridge selection (about a second), then resumes at normal speed from the slot
-1 cartridge's own start.
+restarts the console and fast-forwards silently through the BIOS boot, the
+Cartridge selection and the BIOS cartridge animation (a second or two), then
+resumes at normal speed from the slot 1 cartridge's first frame.
 
 To see which stylus cell a pointer selects, choose **View → Show touch grid**
 or press **F3**. The overlay highlights the pointer cell and the cell currently

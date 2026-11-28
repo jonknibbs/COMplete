@@ -305,6 +305,7 @@ impl DesktopApp {
             }
             self.cartridge_tap.cancel(system.input_mut());
             self.auto_launch = None;
+            self.fast_launch = false;
             self.status = "Machine reset".to_owned();
         }
 

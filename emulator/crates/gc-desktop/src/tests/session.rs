@@ -1,6 +1,7 @@
 //! BIOS loading, cartridge slots, auto-launch and save-state slots.
 
 use super::*;
+use gc_core::presentation::FrameOwner;
 
 #[test]
 fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
@@ -710,18 +711,24 @@ fn boot_into_game_fast_forwards_into_the_cartridge() {
         .insert_cart(0, Cart::from_bytes(&rom).unwrap());
     app.boot_into_game();
     assert!(app.fast_launching() && app.running);
-    for _ in 0..400 {
+    for _ in 0..1000 {
         if !app.fast_launching() {
             break;
         }
         app.run_fast_launch(Duration::from_millis(25));
     }
     assert!(!app.fast_launching(), "{}", app.status);
-    assert_eq!(app.status, "Cartridge launched");
+    assert_eq!(app.status, "Booted into the cartridge");
     let system = app.system.as_ref().unwrap();
+    assert_eq!(system.frame_owner(), FrameOwner::Cartridge);
     assert!(
-        system.frame() > AUTO_LAUNCH_FRAME,
-        "frame {}",
+        system.frame() > AUTO_LAUNCH_FRAME + 200,
+        "stopped at frame {}, before the BIOS cartridge animation ends",
         system.frame()
     );
+    assert!(
+        app.auto_launch.is_none(),
+        "no further taps once in the game"
+    );
+    eprintln!("boot into game reached frame {}", system.frame());
 }

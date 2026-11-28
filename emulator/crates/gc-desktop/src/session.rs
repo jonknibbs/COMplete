@@ -2,6 +2,7 @@
 //! prompt, auto-launch from the BIOS menu, and save-state slots.
 
 use super::*;
+use gc_core::presentation::FrameOwner;
 
 pub(crate) const CARTRIDGE_TAP_FRAMES: u8 = 60;
 
@@ -18,6 +19,10 @@ pub(crate) const STATE_SLOTS: u8 = 9;
 /// Wall-clock time spent fast-forwarding per UI update during Boot into game,
 /// so the window stays responsive while the BIOS boot runs unthrottled.
 pub(crate) const FAST_LAUNCH_BUDGET: Duration = Duration::from_millis(25);
+
+/// Boot into game stops fast-forwarding by this frame even if no cartridge
+/// launch was seen, so a cart the BIOS will not start cannot spin forever.
+pub(crate) const FAST_LAUNCH_FRAME_LIMIT: u64 = 3600;
 
 #[derive(Default)]
 pub(crate) struct CartridgeTap {
@@ -394,6 +399,7 @@ impl DesktopApp {
                 }
                 self.cartridge_tap.cancel(system.input_mut());
                 self.auto_launch = None;
+                self.fast_launch = false;
                 self.next_frame_at = Instant::now();
                 format!("Loaded {label} at frame {}", system.frame())
             }
@@ -516,21 +522,33 @@ impl DesktopApp {
         self.status = "Booting into the cartridge…".to_owned();
     }
 
-    /// Whether Boot into game is still fast-forwarding.
+    /// Whether Boot into game is still fast-forwarding: until the BIOS has
+    /// jumped into the cartridge and the cartridge draws the frame. (Auto-launch
+    /// already counts the BIOS probing the cartridge as success, but the BIOS
+    /// still plays its own cartridge animation after that.)
     pub(crate) fn fast_launching(&self) -> bool {
-        self.fast_launch && self.auto_launch.is_some()
+        self.fast_launch
+            && self.system.as_ref().is_some_and(|system| {
+                system.frame_owner() != FrameOwner::Cartridge
+                    && system.frame() < FAST_LAUNCH_FRAME_LIMIT
+            })
     }
 
     /// Runs frames unthrottled for up to `budget` while Boot into game is in
-    /// progress; once the cartridge is running (or auto-launch gives up),
+    /// progress; once the cartridge has taken over (or auto-launch gives up),
     /// normal pacing resumes from now with a clean audio buffer.
     pub(crate) fn run_fast_launch(&mut self, budget: Duration) {
         let started = Instant::now();
         while self.running && self.fast_launching() && started.elapsed() < budget {
             self.run_one_frame();
         }
-        if !self.fast_launching() {
+        if self.fast_launch && !self.fast_launching() {
             self.fast_launch = false;
+            if let Some(system) = &self.system
+                && system.frame_owner() == FrameOwner::Cartridge
+            {
+                self.status = "Booted into the cartridge".to_owned();
+            }
             if let Some(system) = &mut self.system {
                 system.audio_mut().clear_samples();
             }
@@ -571,10 +589,13 @@ impl DesktopApp {
                 }
                 Some(AutoLaunchEvent::Launched) => {
                     self.auto_launch = None;
-                    self.status = "Cartridge launched".to_owned();
+                    if !self.fast_launch {
+                        self.status = "Cartridge launched".to_owned();
+                    }
                 }
                 Some(AutoLaunchEvent::GaveUp) => {
                     self.auto_launch = None;
+                    self.fast_launch = false;
                     self.status =
                         "Auto-launch did not start the cartridge; select Launch cart on the BIOS menu"
                             .to_owned();
