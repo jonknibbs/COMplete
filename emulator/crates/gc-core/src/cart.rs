@@ -294,6 +294,7 @@ mod tests {
             display_holds: &[],
             enhancement: None,
             runtime: false,
+            overclock: None,
         }));
 
         let patched = cart.with_patches(&[patch]).unwrap();

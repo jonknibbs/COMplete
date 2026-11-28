@@ -32,7 +32,7 @@ fn toolbar_controls_do_not_overlap_the_fps_monitor() {
 fn toolbar_wraps_without_hiding_controls_on_a_small_display() {
     let directory = test_directory("small-toolbar");
     let mut app = test_app(directory.join("controls.txt"));
-    app.settings.overclock = OVERCLOCK_MAX;
+    app.set_overclock(OVERCLOCK_MAX);
     app.audio_error = Some("Test audio failure".to_owned());
     let ctx = egui::Context::default();
     let output = ui_frame_at_size(&ctx, &mut app, vec![], Vec2::new(800.0, 400.0));

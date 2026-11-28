@@ -1,0 +1,14 @@
+description = "Frogger vblank gate: the frog hops across the road at one update per vblank (1.5x CPU set by the patch, DMA timing)."
+fixture = "frogger-gate-play"
+press = ["20:up:3", "50:up:3", "80:up:3"]
+
+[[check]]
+frame = 120
+hash = "275F5C4F"
+not_blank = true
+moving = 2
+
+[[check]]
+frame = 300
+hash = "E6B75201"
+moving = 2

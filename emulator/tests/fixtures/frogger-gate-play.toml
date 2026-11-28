@@ -1,0 +1,7 @@
+description = "Frogger with the vblank-gate patch and DMA timing, launched from the BIOS menu and on level 1 with the frog at the start."
+cart = "Frogger (1999) (71-756).tgc"
+frames = 3420
+tap = ["700:30:40:30"]
+press = ["1400:a:5", "1800:a:5", "2200:a:5", "2600:a:5", "3200:a:5"]
+patches = ["frogger/vblank-gate"]
+dma_timing = true

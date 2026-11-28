@@ -14,7 +14,7 @@ fn high_refresh_patch_overrides_speed_without_persisting_it() {
     app.set_overclock(250);
 
     app.set_patch(patch, true);
-    assert_eq!(app.effective_overclock(), 800);
+    assert_eq!(app.effective_overclock(), 600);
     assert_eq!(app.settings.overclock, 250);
     let saved = DesktopSettings::load(&path.with_file_name(settings::FILE_NAME)).unwrap();
     assert_eq!(saved.overclock, 250);
@@ -23,21 +23,21 @@ fn high_refresh_patch_overrides_speed_without_persisting_it() {
     let ctx = egui::Context::default();
     let size = Vec2::new(800.0, 400.0);
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
-    assert!(visible_text_position(&output, "System (8×)").is_some());
-    click_text_at_size(&ctx, &mut app, &output, "System (8×)", size);
+    assert!(visible_text_position(&output, "System (6×)").is_some());
+    click_text_at_size(&ctx, &mut app, &output, "System (6×)", size);
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
-    let output = hover_submenu_at_size(&ctx, &mut app, &output, "Speed (8×)", size);
+    let output = hover_submenu_at_size(&ctx, &mut app, &output, "Speed (6×)", size);
     assert!(
         visible_text_position(
             &output,
-            "High-refresh patch: CPU speed temporarily set to 8×."
+            "An enabled patch has set the CPU speed to 6×."
         )
         .is_some()
     );
     assert!(visible_text_position(&output, "Disable the patch to restore 2.5×.").is_some());
 
     app.install_bios(zero_bios(), None, "BIOS reloaded");
-    assert_eq!(app.effective_overclock(), 800);
+    assert_eq!(app.effective_overclock(), 600);
     app.set_patch(patch, false);
     assert_eq!(app.effective_overclock(), 250);
     app.set_patch(patch, true);

@@ -180,7 +180,7 @@ and size:
 | `lights-out/colour` | `lights-out/colour` |
 | `sonic-jam/physics` | `sonic-jam/physics` |
 | `sonic-jam/high-refresh-movement` | `sonic-jam/high-refresh` |
-| `lights-out/no-flicker`, `lights-out/fast-title`, `batman-and-robin/vblank-gate` | none (ROM edits or display holds only) |
+| `lights-out/no-flicker`, `lights-out/fast-title`, `batman-and-robin/vblank-gate`, `frogger/vblank-gate` | none (ROM edits or display holds only) |
 
 Frontends call `gc_enhance::install()` once at startup. That installs a
 `Registry`:

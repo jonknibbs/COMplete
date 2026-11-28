@@ -97,7 +97,7 @@ pub fn start_system_with_carts(
     }
     if sys.patch_overclock().is_some() {
         note!(
-            "CPU overclock {}% (high-refresh patch override)",
+            "CPU overclock {}% (set by an enabled patch)",
             sys.overclock()
         );
     } else if sys.overclock() != gc_core::system::OVERCLOCK_STOCK {

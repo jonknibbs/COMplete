@@ -150,7 +150,10 @@ impl DesktopApp {
                         },
                         |ui| {
                             if patch_overclock.is_some() {
-                                ui.label("High-refresh patch: CPU speed temporarily set to 8×.");
+                                ui.label(format!(
+                                    "An enabled patch has set the CPU speed to {}.",
+                                    overclock_label(overclock)
+                                ));
                                 ui.label(format!(
                                     "Disable the patch to restore {}.",
                                     overclock_label(self.settings.overclock)

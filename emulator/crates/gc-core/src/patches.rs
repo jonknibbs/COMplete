@@ -62,6 +62,9 @@ pub struct Patch {
     pub enhancement: Option<&'static str>,
     /// Its enhancement changes how the game runs, not only what is shown.
     pub runtime: bool,
+    /// CPU speed (overclock percentage) the patch needs, overriding the
+    /// configured speed while it is enabled.
+    pub overclock: Option<u32>,
 }
 
 impl Patch {
@@ -97,6 +100,7 @@ pub static PATCHES: &[Patch] = &[
         }],
         enhancement: None,
         runtime: false,
+        overclock: None,
     },
     Patch {
         id: "lights-out/colour",
@@ -113,6 +117,7 @@ pub static PATCHES: &[Patch] = &[
         display_holds: &[],
         enhancement: Some("lights-out/colour"),
         runtime: false,
+        overclock: None,
     },
     Patch {
         id: "lights-out/fast-title",
@@ -133,6 +138,7 @@ pub static PATCHES: &[Patch] = &[
         display_holds: &[],
         enhancement: None,
         runtime: false,
+        overclock: None,
     },
     Patch {
         id: "batman-and-robin/vblank-gate",
@@ -162,6 +168,7 @@ pub static PATCHES: &[Patch] = &[
         display_holds: &[],
         enhancement: None,
         runtime: false,
+        overclock: None,
     },
     Patch {
         id: "centipede/two-cart-input",
@@ -197,6 +204,45 @@ pub static PATCHES: &[Patch] = &[
         display_holds: &[],
         enhancement: None,
         runtime: false,
+        overclock: None,
+    },
+    Patch {
+        id: "frogger/vblank-gate",
+        game: "Frogger",
+        name: "60 fps update gate",
+        description: "Frogger has no frame limiter: the main loop (23:6019) \
+            runs one game update and page flip per pass as fast as the CPU \
+            allows, so play is uneven (with DMA timing some vblanks get two \
+            updates and others none) and about 1.6x too fast with instant \
+            DMA. This makes the loop's flip call (23:602F) first wait for the \
+            latched LCDC (vblank) request bit IR0.0, through an 8-byte stub \
+            in unused bank padding (23:7F00), so there is exactly one update \
+            per vblank (59.7/s). Runs the CPU at 1.5x while enabled so that \
+            every vblank gets an update; game speed then matches stock with \
+            DMA timing (about 58 updates/s). Experimental; see \
+            docs/frogger-design.md.",
+        cart_crc: 0x10E4_C5CD,
+        cart_size: 0x10_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[
+            RomEdit {
+                // main loop 23:602F: call $4553 (page flip) -> call $7F00
+                offset: 0x04602F,
+                original: &[0x49, 0x45, 0x53],
+                patched: &[0x49, 0x7F, 0x00],
+            },
+            RomEdit {
+                // bbc IR0,#0,$7F00 / bclr IR0,#0 / jmp $4553
+                offset: 0x047F00,
+                original: &[0xFF; 8],
+                patched: &[0x80, 0x12, 0xFD, 0xA0, 0x12, 0x98, 0x45, 0x53],
+            },
+        ],
+        display_holds: &[],
+        enhancement: None,
+        runtime: false,
+        overclock: Some(150),
     },
     Patch {
         id: "sonic-jam/physics",
@@ -217,6 +263,7 @@ pub static PATCHES: &[Patch] = &[
         display_holds: &[],
         enhancement: Some("sonic-jam/physics"),
         runtime: true,
+        overclock: None,
     },
     Patch {
         id: "sonic-jam/high-refresh-movement",
@@ -240,6 +287,7 @@ pub static PATCHES: &[Patch] = &[
         display_holds: &[],
         enhancement: Some("sonic-jam/high-refresh"),
         runtime: true,
+        overclock: None,
     },
 ];
 
@@ -458,6 +506,7 @@ mod tests {
             display_holds: &[],
             enhancement: None,
             runtime: false,
+            overclock: None,
         })
     }
 

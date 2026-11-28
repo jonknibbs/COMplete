@@ -330,9 +330,22 @@ impl System {
     }
 
     /// Temporary CPU speed required by an active enhancement (such as Sonic
-    /// Jam high refresh), overriding the configured speed.
+    /// Jam high refresh) or an inserted cart's patch (such as the Frogger
+    /// vblank gate), overriding the configured speed.
     pub fn patch_overclock(&self) -> Option<u32> {
-        self.enhancements.iter().find_map(|e| e.overclock())
+        self.enhancements
+            .iter()
+            .find_map(|e| e.overclock())
+            .or_else(|| {
+                self.machine
+                    .bus
+                    .carts
+                    .iter()
+                    .flatten()
+                    .flat_map(|cart| cart.patches.iter())
+                    .find_map(|patch| patch.overclock)
+            })
+            .map(|percent| percent.clamp(OVERCLOCK_MIN, OVERCLOCK_MAX))
     }
 
     /// Replace enabled cheats, rejecting conflicting writes to the same byte.
