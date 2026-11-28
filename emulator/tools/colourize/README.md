@@ -73,5 +73,9 @@ Paint those from coordinates read off the bank instead.
   Hill's slope. A spec can give such artwork only one colour.
 - **Opaque blits:** these draw zero pixels too. Mark objects drawn that way
   `opaque`, or their background pixels stay in LCD colours.
+- **Hollow sprites:** some games draw sprites as outlines whose inside is
+  pixel value 0, the same as the ground around them (Frogger's cars). Mark
+  those `solid`: the enclosed zeros take the sprite's ramp and the ground
+  around it keeps the ramp painted underneath (paint the ground `opaque` first).
 - **Kernel artwork:** the kernel (external BIOS) holds shared artwork such as
   Sonic Jam's full-screen clear. Use `fill` for such areas.

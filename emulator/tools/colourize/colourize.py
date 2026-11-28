@@ -16,9 +16,11 @@ Spec format (UTF-8 text, `#` comments):
     cart <CRC32> <size hex>             as in a pack
     name <text>
     ramp <index> <name> <5 x r,g,b>     as in a pack
-    paint <ramp> <source> <banks> <x0> <y0> <x1> <y1> [opaque]
+    paint <ramp> <source> <banks> <x0> <y0> <x1> <y1> [opaque|solid]
         Colours the non-zero pixels (all pixels with `opaque`) of a rectangle
         of 2bpp artwork in each listed 16 KiB bank (comma-separated hex).
+        `solid` also colours zero pixels enclosed by the artwork (not linked to
+        the rectangle's edge through zero pixels), e.g. a hollow car's body.
         Coordinates are in the bank's 256x256 artwork sheet (64 bytes per row).
         Later lines win where they overlap.
     fill <ramp> <source> <offset hex> <width> <height>
@@ -160,12 +162,13 @@ def parse_spec(path: Path):
             header.append(text)
         elif word == "paint":
             f = text.split()
-            if len(f) not in (8, 9):
-                sys.exit(f"{path}:{number}: paint <ramp> <source> <banks> <x0> <y0> <x1> <y1> [opaque]")
+            if len(f) not in (8, 9) or len(f) == 9 and f[8] not in ("opaque", "solid"):
+                sys.exit(f"{path}:{number}: paint <ramp> <source> <banks> <x0> <y0> <x1> <y1> [opaque|solid]")
             paints.append({
                 "kind": "paint", "ramp": f[1], "source": f[2],
                 "banks": [int(b, 16) for b in f[3].split(",")],
                 "rect": [int(v) for v in f[4:8]], "opaque": len(f) == 9 and f[8] == "opaque",
+                "solid": len(f) == 9 and f[8] == "solid",
             })
         elif word == "fill":
             f = text.split()
@@ -327,6 +330,21 @@ def ramp_char_ok(c):
     return len(c) == 1 and (c.isdigit() and c != "0" or c.isalpha())
 
 
+def outside(art: Artwork, bank: int, rect) -> set:
+    """Zero pixels of a rectangle linked to its edge through zero pixels."""
+    x0, y0, x1, y1 = rect
+    todo = [(x, y) for x in range(x0, x1) for y in (y0, y1 - 1)]
+    todo += [(x, y) for y in range(y0, y1) for x in (x0, x1 - 1)]
+    seen = set()
+    while todo:
+        x, y = todo.pop()
+        if (x, y) in seen or not (x0 <= x < x1 and y0 <= y < y1) or art.value(bank, x, y):
+            continue
+        seen.add((x, y))
+        todo += [(x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)]
+    return seen
+
+
 def cmd_build(args):
     art = {"cart": Artwork(Path(args.rom).read_bytes())}
     if args.kernel:
@@ -346,9 +364,11 @@ def cmd_build(args):
         x0, y0, x1, y1 = p["rect"]
         for bank in p["banks"]:
             rows = []
+            empty = outside(a, bank, p["rect"]) if p.get("solid") else None
             for y in range(y0, y1):
                 row = "".join(
-                    p["ramp"] if p["opaque"] or a.value(bank, x, y) else "."
+                    p["ramp"] if p["opaque"] or a.value(bank, x, y)
+                    or empty is not None and (x, y) not in empty else "."
                     for x in range(x0, x1))
                 rows.append(row.rstrip("."))
             if not any(rows):
