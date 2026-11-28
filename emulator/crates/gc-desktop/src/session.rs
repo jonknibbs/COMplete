@@ -821,6 +821,11 @@ impl DesktopApp {
         }
         self.slot_files[slot] = None;
         self.slot_warning = None;
+        // Slot 1 stays remembered as the startup cartridge; an ejected
+        // slot 2 cartridge stays out on the next launch.
+        if slot == 1 && self.settings.cart2.take().is_some() {
+            self.save_settings();
+        }
         self.boot();
         self.status = format!("Cartridge ejected from slot {}", slot + 1);
     }

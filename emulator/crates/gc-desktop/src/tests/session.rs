@@ -128,6 +128,28 @@ fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
 }
 
 #[test]
+fn ejecting_slot_2_is_remembered_across_launches() {
+    let directory = test_directory("eject-slot-2");
+    let (alpha, alpha_crc) = write_cart(&directory, "alpha.tgc", b"ALPHA    ", 0x11);
+    let (beta, _) = write_cart(&directory, "beta.tgc", b"BETA     ", 0x22);
+    let settings_file = directory.join(settings::FILE_NAME);
+    let mut app = launch(&directory, None);
+    app.choose_startup_cart(&alpha);
+    app.insert_cart_file(1, &beta).unwrap();
+
+    app.eject_cart(1);
+    assert_eq!(slot_crc(&app, 1), None);
+    let saved = DesktopSettings::load(&settings_file).unwrap();
+    assert_eq!(saved.cart2, None);
+    assert_eq!(saved.cart, Some(RememberedCart::new(&alpha, alpha_crc)));
+
+    let app = launch(&directory, None);
+    assert!(app.cart_prompt.is_none(), "{}", app.status);
+    assert_eq!(slot_crc(&app, 0), Some(alpha_crc));
+    assert_eq!(slot_crc(&app, 1), None);
+}
+
+#[test]
 fn startup_remembers_both_cartridge_slots() {
     let directory = test_directory("startup-both-slots");
     let (alpha, alpha_crc) = write_cart(&directory, "alpha.tgc", b"ALPHA    ", 0x11);
@@ -142,9 +164,6 @@ fn startup_remembers_both_cartridge_slots() {
     assert_eq!(saved.cart2, Some(RememberedCart::new(&beta, beta_crc)));
     assert_eq!(saved.recent[0].crc, beta_crc);
 
-    app.eject_cart(1);
-    assert_eq!(slot_crc(&app, 1), None);
-    assert_eq!(DesktopSettings::load(&settings_file).unwrap(), saved);
     let mut app = launch(&directory, None);
     assert!(app.cart_prompt.is_none(), "{}", app.status);
     assert!(app.running);
