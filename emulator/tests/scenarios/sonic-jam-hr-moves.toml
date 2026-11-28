@@ -4,23 +4,23 @@ press = ["30:down:90", "60:a:5", "80:a:5", "200:right:1100", "700:a:20", "1000:a
 
 [[check]]
 frame = 80
-hash = "13FB2ADE"
+hash = "CE10AE33"
 
 [[check]]
 frame = 100
-hash = "270A8693"
+hash = "37BC69A9"
 
 [[check]]
 frame = 180
-hash = "F4860DF6"
+hash = "E393516C"
 
 [[check]]
 frame = 300
-hash = "5B546F0D"
+hash = "789CEC82"
 
 [[check]]
 frame = 460
-hash = "32CDD498"
+hash = "BDFF923B"
 
 [[check]]
 frame = 620
@@ -28,28 +28,28 @@ hash = "8601FE64"
 
 [[check]]
 frame = 720
-hash = "496CAB48"
+hash = "02BA9834"
 
 [[check]]
 frame = 760
-hash = "9FD6B7BD"
+hash = "CEB99A41"
 
 [[check]]
 frame = 900
-hash = "C266E8A7"
+hash = "E3FECBE4"
 
 [[check]]
 frame = 1040
-hash = "0D6E3676"
+hash = "BF0EA668"
 
 [[check]]
 frame = 1100
-hash = "6D5D535C"
+hash = "BFC8183A"
 
 [[check]]
 frame = 1180
-hash = "6FF4E5D0"
+hash = "D32FF475"
 
 [[check]]
 frame = 1260
-hash = "D084E3A9"
+hash = "6ECEB8CB"

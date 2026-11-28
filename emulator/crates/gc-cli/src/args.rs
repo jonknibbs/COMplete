@@ -22,7 +22,7 @@ pub struct StateArgs {
     pub cheats: Vec<String>,
     /// Run the CPU faster than stock, keeping vblank, timers and sound at
     /// real time: a multiplier from 1 to 8, e.g. `2`, `1.5x` or `800%`.
-    /// The Sonic high-refresh patch temporarily overrides this to 8x.
+    /// The Sonic high-refresh patch temporarily overrides this to 6x.
     #[arg(long, value_name = "MULT", default_value = "1", value_parser = parse_overclock)]
     pub overclock: u32,
     /// Give DMA transfers an estimated hardware duration instead of

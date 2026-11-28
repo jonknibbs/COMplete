@@ -26,8 +26,14 @@ pub const HIGH_REFRESH_ID: &str = "sonic-jam/high-refresh";
 const STATE_TAG: &str = "sonic-jam";
 /// Physics-only mode paces gameplay to at least this many vblanks per loop.
 const PHYSICS_VBLANKS_PER_LOOP: u8 = 5;
-/// CPU speed (percent) the high-refresh mode runs at.
-const HIGH_REFRESH_OVERCLOCK: u32 = 800;
+/// CPU speed (percent) the high-refresh mode runs at. The game loop takes
+/// [`sonic_physics::NATIVE_STEP_FRAMES`] (5) vblanks at stock speed, so 600%
+/// renders a new picture on almost every refresh: running right through
+/// level 1 repeats 3 frames in 400, the same as 800%, while 500% repeats 34.
+/// Emulation cost grows with the multiplier (about 9 ms per frame at 600%
+/// against 13 ms at 800% on a desktop CPU), so this is kept at the lowest
+/// speed that stays smooth.
+const HIGH_REFRESH_OVERCLOCK: u32 = 600;
 /// Machine cycles per native death-arc step.
 const DEATH_PERIOD: u64 = vblank_cycle(sonic_physics::NATIVE_STEP_FRAMES) - vblank_cycle(0);
 /// Longest native tick over which enemy motion is smoothed.

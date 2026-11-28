@@ -423,7 +423,7 @@ mod tests {
     #[test]
     fn system_saves_and_restores_the_section() {
         let mut system = sonic_system();
-        assert_eq!(system.overclock(), 800);
+        assert_eq!(system.overclock(), super::super::HIGH_REFRESH_OVERCLOCK);
         let state = system.save_state();
         let mut saved = sample();
         saved.last_paced_frame = Some(system.frame());
