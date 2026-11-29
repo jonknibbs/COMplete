@@ -16,7 +16,7 @@ use toml_edit::DocumentMut;
 
 use crate::args::AnyResult;
 use crate::cmd::check::{Setup, parse_setup, reject_unknown, uint, workspace_root};
-use crate::harness::{apply_input, start_system_with_carts};
+use crate::harness::{ScriptedTyping, apply_input, start_system_with_carts};
 
 const KEYS: &[&str] = &[
     "description",
@@ -27,6 +27,7 @@ const KEYS: &[&str] = &[
     "frames",
     "press",
     "tap",
+    "type",
     "patches",
     "no_patches",
     "cheats",
@@ -96,8 +97,10 @@ pub fn prepare(roms: &Option<PathBuf>, name: &str) -> AnyResult<Setup> {
     let cache = dir.join(format!("{name}-{key:08X}.gcs"));
     if !cache.exists() {
         let (mut sys, start) = start_system_with_carts(roms, [setup.cart.clone(), setup.cart2.clone()], &setup.state)?;
+        let mut typing = ScriptedTyping::new(&sys, std::mem::take(&mut setup.typing))?;
         while sys.frame() - start < frames {
             apply_input(&mut sys, start, &setup.press, &setup.tap);
+            typing.apply(&mut sys, start);
             let reason = sys.run_frame();
             if reason != StopReason::Done {
                 return Err(format!(
@@ -129,5 +132,6 @@ pub fn prepare(roms: &Option<PathBuf>, name: &str) -> AnyResult<Setup> {
     base.state.load_state = Some(cache);
     base.press.clear();
     base.tap.clear();
+    base.typing.clear();
     Ok(base)
 }

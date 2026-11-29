@@ -254,6 +254,7 @@ fn unavailable_key_reason(key: Key) -> Option<&'static str> {
         }
         Key::F6 | Key::F9 => Some("F6 and F9 are reserved for save states."),
         Key::F7 => Some("F7 is reserved for opening the Colourizer."),
+        Key::F8 => Some("F8 is reserved for keyboard typing."),
         Key::Backspace => Some("Backspace is reserved for rewinding."),
         Key::Copy | Key::Cut | Key::Paste => Some("Choose a physical keyboard key."),
         _ => None,
@@ -314,6 +315,9 @@ pub(crate) fn shortcut_pressed(events: &[Event], key: Key) -> bool {
 #[derive(Default)]
 pub(crate) struct KeyboardState {
     held: BTreeMap<Key, Key>,
+    /// Keyboard typing is on: keys that produce text type on the cart's
+    /// on-screen keyboard instead of pressing buttons.
+    pub(crate) typing: bool,
 }
 
 impl KeyboardState {
@@ -354,7 +358,11 @@ impl KeyboardState {
 
         Control::ALL
             .into_iter()
-            .filter(|&control| self.held.values().any(|&key| key == bindings.key(control)))
+            .filter(|&control| {
+                let key = bindings.key(control);
+                !(self.typing && crate::typing::is_typing_key(key))
+                    && self.held.values().any(|&held| held == key)
+            })
             .fold(0, |buttons, control| buttons | control.mask())
     }
 }
@@ -574,6 +582,30 @@ mod tests {
             &[key_event(Key::F5, true, false, egui::Modifiers::CTRL)],
             Key::F5
         ));
+    }
+
+    #[test]
+    fn typing_mode_keeps_text_keys_off_the_buttons() {
+        let bindings = KeyBindings::default();
+        let mut keyboard = KeyboardState {
+            typing: true,
+            ..Default::default()
+        };
+        let none = egui::Modifiers::NONE;
+        let press = input(
+            vec![
+                key_event(Key::ArrowLeft, true, false, none),
+                key_event(Key::Z, true, false, none),
+                key_event(Key::Enter, true, false, none),
+            ],
+            true,
+        );
+        assert_eq!(keyboard.update(&press, true, &bindings), button::LEFT);
+        keyboard.typing = false;
+        assert_eq!(
+            keyboard.update(&input(vec![], true), true, &bindings),
+            button::LEFT | button::A | button::MENU
+        );
     }
 
     #[test]

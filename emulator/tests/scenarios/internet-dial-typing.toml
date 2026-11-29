@@ -1,0 +1,10 @@
+description = "Game.com Internet: a local access number typed on the Connect To Delphi keypad through the keyboard profile, with a Backspace."
+cart = "Game.com Internet (1997) (71-529).tgc"
+tap = ["1200:30:40:60"]           # launch the cart from the BIOS menu
+press = ["1700:a:5"]              # Connect To Delphi: the number keypad
+type = ['2400:9\b12']
+
+[[check]]
+frame = 2500   # "12" in the number field
+not_blank = true
+hash = "BE317F43"

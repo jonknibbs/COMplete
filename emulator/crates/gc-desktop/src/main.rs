@@ -12,6 +12,7 @@ mod rewind;
 mod session;
 mod settings;
 mod state_preview;
+mod typing;
 mod ui;
 mod modem_window;
 mod web_link_window;
@@ -60,6 +61,7 @@ struct DesktopApp {
     bindings_path: Result<PathBuf, String>,
     bindings_error: Option<String>,
     keyboard: KeyboardState,
+    typing: typing::Typing,
     controls_open: bool,
     rebinding: Option<Control>,
     controls_notice: String,
@@ -206,6 +208,7 @@ impl DesktopApp {
             bindings_path,
             bindings_error,
             keyboard: KeyboardState::default(),
+            typing: typing::Typing::default(),
             controls_open: false,
             rebinding: None,
             controls_notice: String::new(),

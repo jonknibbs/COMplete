@@ -196,6 +196,22 @@ impl System {
         &mut self.machine.bus.input
     }
 
+    /// Lets a typist press its next on-screen key, judging the keyboard
+    /// from the last completed frame. Call after setting the user's input.
+    pub fn step_typist(&mut self, typist: &mut crate::typing::Typist) {
+        typist.step(&self.machine.framebuffer[..], &mut self.machine.bus.input);
+    }
+
+    /// The keyboard profile for the first inserted cart that has one.
+    pub fn typing_profile(&self) -> Option<&'static crate::typing::Profile> {
+        self.machine
+            .bus
+            .carts
+            .iter()
+            .flatten()
+            .find_map(|cart| crate::typing::profile_for(cart.original_crc, cart.file_size))
+    }
+
     /// Side-effect-free read of the CPU's view of `addr` (register file
     /// included).
     pub fn peek(&self, addr: u16) -> u8 {

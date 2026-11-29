@@ -168,6 +168,49 @@ pub fn apply_input(sys: &mut System, start: u64, press: &[Press], taps: &[Tap]) 
         });
 }
 
+/// Scripted typing on the inserted cart's on-screen keyboard.
+pub struct ScriptedTyping {
+    typist: Option<gc_core::typing::Typist>,
+    texts: Vec<crate::args::TypeText>,
+    /// Notices about text that could not be typed, as `@FRAME message`.
+    pub notices: Vec<String>,
+}
+
+impl ScriptedTyping {
+    pub fn new(sys: &System, texts: Vec<crate::args::TypeText>) -> AnyResult<Self> {
+        let typist = if texts.is_empty() {
+            None
+        } else {
+            let profile = sys
+                .typing_profile()
+                .ok_or("typing needs a cart with an on-screen keyboard profile")?;
+            Some(gc_core::typing::Typist::new(profile))
+        };
+        Ok(Self {
+            typist,
+            texts,
+            notices: Vec::new(),
+        })
+    }
+
+    /// Queues text due at this frame (relative to `start`) and presses the
+    /// next key. Call after [`apply_input`].
+    pub fn apply(&mut self, sys: &mut System, start: u64) {
+        let Some(typist) = &mut self.typist else {
+            return;
+        };
+        let f = sys.frame() - start;
+        for t in self.texts.iter().filter(|t| t.frame == f) {
+            typist.push_str(&t.text);
+        }
+        sys.step_typist(typist);
+        for n in typist.take_notices() {
+            note!("typing @{f}: {n}");
+            self.notices.push(format!("@{f} {n}"));
+        }
+    }
+}
+
 /// Queues the link-port host's scripted bytes due at this frame (relative to
 /// `start`), to arrive at the console during the frame.
 pub fn apply_link(sys: &mut System, start: u64, sends: &[crate::args::LinkSend]) {

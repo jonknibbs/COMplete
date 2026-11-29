@@ -211,6 +211,18 @@ impl DesktopApp {
                 .response
                 .on_hover_text("System settings; ! indicates an audio error");
                 ui.menu_button("Tools", |ui| {
+                    let mut typing = self.settings.keyboard_typing;
+                    if ui
+                        .checkbox(&mut typing, "Keyboard typing (F8)")
+                        .on_hover_text(
+                            "Type on the cartridge's on-screen keyboard with the PC keyboard; \
+                             the keyboard opens itself when needed. Arrow keys still move.",
+                        )
+                        .changed()
+                    {
+                        self.toggle_keyboard_typing();
+                    }
+                    ui.separator();
                     if ui
                         .add_enabled(self.system.is_some(), egui::Button::new("Memory..."))
                         .on_disabled_hover_text("Load a BIOS to inspect memory")

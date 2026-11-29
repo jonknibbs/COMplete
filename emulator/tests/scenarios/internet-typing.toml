@@ -1,0 +1,19 @@
+description = "Game.com Internet: text typed through its on-screen keyboard profile. The typist opens the keyboard with Ky, uses CAP for capitals and the Sy page for symbols, and Enter closes it again; then the user logs in."
+fixture = "internet-menu"
+modem = true
+press = ["20:a:5"]                # Connect To Delphi
+tap = ["200:126:54:4"]            # Connect: dials the saved number
+type = [
+    '1110:Ab~1 (x)\n',            # username: caps lock on and off, symbols page, space
+    '1700:\n',                    # empty password
+]
+
+[[check]]
+frame = 1690   # the username was sent character by character, then CR
+link_sent = "61 74 7A 0D 61 74 64 74 31 32 0D 41 62 7E 31 20 28 78 29 0D"
+not_blank = true
+
+[[check]]
+frame = 1800   # logged in: the service's menu after the empty password
+not_blank = true
+hash = "300FA516"

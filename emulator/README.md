@@ -596,6 +596,23 @@ To see which stylus cell a pointer selects, choose **View → Show touch grid**
 or press **F3**. The overlay highlights the pointer cell and the cell currently
 being pressed, and does not change the emulated display.
 
+### Keyboard typing
+
+Carts with an on-screen keyboard can be typed on with the PC keyboard. Press
+**F8** or choose **Tools → Keyboard typing**; the status bar shows **⌨ Typing**
+while it is on. Typed and pasted text is entered by tapping the cart's own
+keys: the keyboard is opened, switched to capitals or symbols, and closed as
+needed, about four characters a second (text queues while it catches up).
+While typing is on, keys that produce text (including Enter, Space and
+Backspace) no longer press console buttons and Backspace does not rewind; the
+arrow keys and function keys work as usual. A character the cart has no key
+for is skipped with a note in the status bar.
+
+Supported so far: **Game.com Internet** (the terminal keyboard, with
+caps lock and the symbols page, and the phone number keypad). Profiles live in
+`crates/gc-core/src/typing/profiles.rs`; `gc-cli run --probe X,Y,W,H` prints the
+screen-region CRCs they use to recognise each keyboard.
+
 The toolbar includes an FPS monitor. **Emu** is the number of
 emulated Game.com frames per second (target 59.73, also shown as a percentage)
 and **UI** is the number of window repaints per second. Both values are
@@ -610,6 +627,7 @@ Default controls:
 | Menu / Pause / Sound / Power | Enter / Space / M / P |
 | Stylus | Hold left mouse button on the screen |
 | Show touch grid | F3 |
+| Keyboard typing on/off | F8 |
 | Run or pause | F5 |
 | Single-step | F10 |
 | Reset | F2 |

@@ -15,11 +15,12 @@ use toml_edit::{DocumentMut, Item, Table};
 
 use crate::QUIET;
 use crate::args::{
-    AnyResult, PatchArgs, Press, StateArgs, Tap, parse_hex_bytes, parse_link_send, parse_overclock,
-    parse_press, parse_tap,
+    AnyResult, PatchArgs, Press, StateArgs, Tap, TypeText, parse_hex_bytes, parse_link_send,
+    parse_overclock, parse_press, parse_tap, parse_type,
 };
 use crate::harness::{
-    ModemHost, apply_input, apply_link, hex_bytes, rom_dir, start_system_with_carts,
+    ModemHost, ScriptedTyping, apply_input, apply_link, hex_bytes, rom_dir,
+    start_system_with_carts,
 };
 
 const TOP_KEYS: &[&str] = &[
@@ -31,6 +32,7 @@ const TOP_KEYS: &[&str] = &[
     "frames",
     "press",
     "tap",
+    "type",
     "link_send",
     "modem",
     "patches",
@@ -267,6 +269,7 @@ pub(crate) struct Setup {
     pub state: StateArgs,
     pub press: Vec<Press>,
     pub tap: Vec<Tap>,
+    pub typing: Vec<TypeText>,
 }
 
 pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> AnyResult<Setup> {
@@ -277,6 +280,10 @@ pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> A
     let tap = strings(top, "tap")?
         .iter()
         .map(|s| parse_tap(s))
+        .collect::<Result<Vec<_>, _>>()?;
+    let typing = strings(top, "type")?
+        .iter()
+        .map(|s| parse_type(s))
         .collect::<Result<Vec<_>, _>>()?;
     if let Some(item) = top.get("fixture") {
         let name = item.as_str().ok_or("`fixture` must be a string")?;
@@ -291,6 +298,7 @@ pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> A
             state,
             press,
             tap,
+            typing,
         });
     }
     let rom = |key: &str| -> AnyResult<Option<PathBuf>> {
@@ -326,6 +334,7 @@ pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> A
         state,
         press,
         tap,
+        typing,
     })
 }
 
@@ -366,6 +375,7 @@ fn run_one(
         state,
         press,
         tap,
+        typing,
     } = parse_setup(roms, top, base)?;
     let bios_color = flag(top, "bios_color")?;
     let link_send = strings(top, "link_send")?
@@ -375,12 +385,14 @@ fn run_one(
     let mut modem = flag(top, "modem")?.then(ModemHost::default);
 
     let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
+    let mut typing = ScriptedTyping::new(&sys, typing)?;
     let mut last_crc = crc32(&sys.framebuffer()[..]);
     let mut last_change = 0u64;
     let mut hashes: Vec<Option<(u32, u32)>> = vec![None; checks.len()];
     let mut failures = Vec::new();
     while sys.frame() - start < frames {
         apply_input(&mut sys, start, &press, &tap);
+        typing.apply(&mut sys, start);
         apply_link(&mut sys, start, &link_send);
         let reason = sys.run_frame();
         if let Some(modem) = &mut modem {
@@ -449,6 +461,7 @@ fn run_one(
             }
         }
     }
+    failures.extend(typing.notices.iter().map(|n| format!("typing {n}")));
     for (ck, h) in checks.iter().zip(&hashes) {
         if h.is_none() && failures.is_empty() {
             failures.push(format!("@{} not reached", ck.frame));

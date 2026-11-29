@@ -76,6 +76,8 @@ pub(crate) struct DesktopSettings {
     pub auto_load: bool,
     pub auto_launch: bool,
     pub show_touch_grid: bool,
+    /// Type on the cart's on-screen keyboard with the PC keyboard (F8).
+    pub keyboard_typing: bool,
     pub bios_color: bool,
     pub disable_auto_power_off: bool,
     /// Patch ids switched away from their built-in default. Ids of patches
@@ -111,6 +113,7 @@ impl Default for DesktopSettings {
             auto_load: true,
             auto_launch: false,
             show_touch_grid: false,
+            keyboard_typing: false,
             bios_color: false,
             disable_auto_power_off: false,
             patches: BTreeMap::new(),
@@ -249,6 +252,7 @@ impl DesktopSettings {
                 "auto_load" => settings.auto_load = flag(value)?,
                 "auto_launch" => settings.auto_launch = flag(value)?,
                 "show_touch_grid" => settings.show_touch_grid = flag(value)?,
+                "keyboard_typing" => settings.keyboard_typing = flag(value)?,
                 "bios_color" => settings.bios_color = flag(value)?,
                 "disable_auto_power_off" => settings.disable_auto_power_off = flag(value)?,
                 "dma_timing" => settings.dma_timing = flag(value)?,
@@ -332,6 +336,9 @@ impl DesktopSettings {
         out.push_str(&format!("auto_load={}\n", self.auto_load));
         out.push_str(&format!("auto_launch={}\n", self.auto_launch));
         out.push_str(&format!("show_touch_grid={}\n", self.show_touch_grid));
+        if self.keyboard_typing {
+            out.push_str("keyboard_typing=true\n");
+        }
         if self.bios_color {
             out.push_str("bios_color=true\n");
         }
@@ -488,6 +495,7 @@ mod tests {
             auto_load: false,
             auto_launch: true,
             show_touch_grid: true,
+            keyboard_typing: true,
             bios_color: true,
             disable_auto_power_off: true,
             patches: BTreeMap::from([

@@ -21,6 +21,8 @@ load_state = "states/x.gcs"            # relative to this file (optional)
 frames = 3400                          # default: the last check's frame
 press = ["2150:a:10"]                  # FRAME:BUTTON[:FRAMES], as `run --press`
 tap = ["1200:30:40:60"]                # FRAME:X:Y[:FRAMES], as `run --tap`
+type = ['1110:Hi\n']                   # FRAME:TEXT on the cart's on-screen keyboard, as `run --type`
+                                       # (\n Enter, \b Backspace, \t Tab; text that cannot be typed fails)
 link_send = ["60:01 FE"]               # FRAME:HEX bytes the link-port host sends, as `run --link-send`
 patches = []                           # patch ids to enable (`gc-cli patches`)
 no_patches = []                        # default-on patch ids to disable

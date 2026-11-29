@@ -695,8 +695,12 @@ impl DesktopApp {
             let frame = system.frame();
             auto.apply(frame, system.input_mut());
         }
+        let user_stylus = self.typing.before_frame(system);
         let previous_frame = system.frame();
         let reason = system.run_frame();
+        // The typist's key is held one frame at a time; the user's own
+        // stylus (set once per UI update) carries on to the next frame.
+        system.input_mut().stylus = user_stylus;
         self.emu_fps
             .record(system.frame().saturating_sub(previous_frame) as u32);
         if system.frame() != previous_frame {

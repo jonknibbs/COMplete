@@ -223,6 +223,10 @@ impl DesktopApp {
             && self.cart_prompt.is_none()
             && !keyboard_was_focused
             && !ctx.wants_keyboard_input();
+        self.typing
+            .sync(self.settings.keyboard_typing, self.system.as_ref());
+        let typing = self.typing.active();
+        self.keyboard.typing = typing;
         let (
             buttons,
             toggle_key,
@@ -233,10 +237,14 @@ impl DesktopApp {
             touch_grid_key,
             colourize_key,
             rewind_key,
+            typing_key,
         ) = ctx.input(|input| {
             let shortcuts_enabled = keyboard_enabled && input.focused;
             let shortcut =
                 |key| shortcuts_enabled && controls::shortcut_pressed(&input.events, key);
+            if shortcuts_enabled {
+                self.typing.collect(input);
+            }
             (
                 self.keyboard
                     .update(input, keyboard_enabled, &self.bindings),
@@ -248,10 +256,15 @@ impl DesktopApp {
                 shortcut(egui::Key::F3),
                 shortcut(egui::Key::F7),
                 shortcuts_enabled
+                    && !typing
                     && input.modifiers.is_none()
                     && input.key_down(egui::Key::Backspace),
+                shortcut(egui::Key::F8),
             )
         });
+        if typing_key {
+            self.toggle_keyboard_typing();
+        }
         if touch_grid_key {
             self.settings.show_touch_grid = !self.settings.show_touch_grid;
             self.save_settings();
@@ -392,8 +405,14 @@ impl DesktopApp {
         self.ui_fps.update(now);
         self.emu_fps.update(now);
 
+        if let Some(notice) = self.typing.take_notices().pop() {
+            self.status = format!("Keyboard typing: {notice}");
+        }
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.label(&self.status);
+            ui.horizontal(|ui| {
+                ui.label(&self.status);
+                self.show_typing_badge(ui);
+            });
             for error in [&self.bindings_error, &self.settings_error]
                 .into_iter()
                 .flatten()

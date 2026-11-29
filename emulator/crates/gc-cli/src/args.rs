@@ -112,6 +112,55 @@ pub struct Tap {
     pub frames: u64,
 }
 
+/// Text typed on the cart's on-screen keyboard from a frame on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TypeText {
+    pub frame: u64,
+    pub text: String,
+}
+
+/// `FRAME:TEXT`; TEXT may use `\n` (Enter), `\t`, `\b` (Backspace) and `\\`.
+pub fn parse_type(s: &str) -> Result<TypeText, String> {
+    let (frame, raw) = s
+        .split_once(':')
+        .ok_or(format!("'{s}' is not FRAME:TEXT"))?;
+    let frame = frame
+        .trim()
+        .parse()
+        .map_err(|_| format!("bad frame in '{s}'"))?;
+    let mut text = String::new();
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            text.push(c);
+            continue;
+        }
+        text.push(match chars.next() {
+            Some('n') => '\n',
+            Some('t') => '\t',
+            Some('b') => '\x08',
+            Some('\\') => '\\',
+            other => return Err(format!("unknown escape \\{} in '{s}'", other.unwrap_or(' '))),
+        });
+    }
+    Ok(TypeText { frame, text })
+}
+
+/// `X,Y,W,H` screen rectangle.
+pub fn parse_rect(s: &str) -> Result<(u8, u8, u8, u8), String> {
+    let v: Vec<usize> = s
+        .split(',')
+        .map(|n| n.trim().parse().map_err(|_| format!("bad number in '{s}'")))
+        .collect::<Result<_, _>>()?;
+    let [x, y, w, h] = v[..] else {
+        return Err(format!("'{s}' is not X,Y,W,H"));
+    };
+    if w == 0 || h == 0 || x + w > SCREEN_WIDTH || y + h > SCREEN_HEIGHT {
+        return Err(format!("'{s}' is not inside {SCREEN_WIDTH}x{SCREEN_HEIGHT}"));
+    }
+    Ok((x as u8, y as u8, w as u8, h as u8))
+}
+
 pub fn button_from_name(name: &str) -> Option<u16> {
     use gc_core::button::*;
     Some(match name.to_ascii_lowercase().as_str() {

@@ -1,0 +1,165 @@
+//! Keyboard typing: text typed on the PC keyboard is entered through the
+//! cartridge's on-screen keyboard (see `gc_core::typing`).
+
+use eframe::egui::{self, Event, Key};
+use gc_core::System;
+use gc_core::typing::Typist;
+
+/// Characters queued beyond this are dropped, so a long paste cannot keep
+/// the stylus busy for minutes.
+const MAX_QUEUE: usize = 256;
+
+#[derive(Default)]
+pub(crate) struct Typing {
+    typist: Option<Typist>,
+}
+
+impl Typing {
+    /// Keeps the typist in step with the inserted cart. Returns the profile
+    /// name, or `None` if typing is off or the cart has no keyboard profile.
+    pub(crate) fn sync(&mut self, enabled: bool, system: Option<&System>) -> Option<&'static str> {
+        let profile = system
+            .filter(|_| enabled)
+            .and_then(System::typing_profile);
+        match (profile, &self.typist) {
+            (None, _) => self.typist = None,
+            (Some(p), Some(t)) if std::ptr::eq(p, t.profile()) => {}
+            (Some(p), _) => self.typist = Some(Typist::new(p)),
+        }
+        profile.map(|p| p.name)
+    }
+
+    pub(crate) fn active(&self) -> bool {
+        self.typist.is_some()
+    }
+
+    /// Characters still to type.
+    pub(crate) fn pending(&self) -> usize {
+        self.typist.as_ref().map_or(0, Typist::pending)
+    }
+
+    /// Queues the text this UI update typed or pasted.
+    pub(crate) fn collect(&mut self, input: &egui::InputState) {
+        let Some(typist) = &mut self.typist else {
+            return;
+        };
+        for event in &input.events {
+            let text = match event {
+                Event::Text(text) | Event::Paste(text) => text.as_str(),
+                Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if !modifiers.ctrl && !modifiers.alt && !modifiers.mac_cmd => match key {
+                    Key::Enter => "\n",
+                    Key::Backspace => "\x08",
+                    Key::Tab => "\t",
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            for ch in text.chars() {
+                if typist.pending() < MAX_QUEUE {
+                    typist.push(ch);
+                }
+            }
+        }
+    }
+
+    /// Presses the next key, if one is due. Call just before each emulated
+    /// frame; returns the user's own stylus so it can be restored afterwards.
+    pub(crate) fn before_frame(&mut self, system: &mut System) -> Option<(u8, u8)> {
+        let user = system.input_mut().stylus;
+        if let Some(typist) = &mut self.typist {
+            system.step_typist(typist);
+        }
+        user
+    }
+
+    /// Messages about text that could not be typed.
+    pub(crate) fn take_notices(&mut self) -> Vec<String> {
+        self.typist
+            .as_mut()
+            .map(Typist::take_notices)
+            .unwrap_or_default()
+    }
+}
+
+impl crate::DesktopApp {
+    /// F8 and Tools > Keyboard typing.
+    pub(crate) fn toggle_keyboard_typing(&mut self) {
+        self.settings.keyboard_typing = !self.settings.keyboard_typing;
+        self.save_settings();
+        let profile = self
+            .typing
+            .sync(self.settings.keyboard_typing, self.system.as_ref());
+        self.status = match (self.settings.keyboard_typing, profile) {
+            (false, _) => "Keyboard typing off".to_owned(),
+            (true, Some(name)) => format!(
+                "Keyboard typing on: keys type on the {name} on-screen keyboard (arrows still \
+                 move; F8 to stop)"
+            ),
+            (true, None) => {
+                "Keyboard typing on, but this cartridge has no on-screen keyboard profile"
+                    .to_owned()
+            }
+        };
+    }
+
+    /// A status-bar label while keyboard typing is switched on.
+    pub(crate) fn show_typing_badge(&self, ui: &mut egui::Ui) {
+        if !self.settings.keyboard_typing {
+            return;
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if self.typing.active() {
+                let pending = self.typing.pending();
+                let text = if pending > 0 {
+                    format!("⌨ Typing ({pending} queued)")
+                } else {
+                    "⌨ Typing".to_owned()
+                };
+                ui.colored_label(egui::Color32::LIGHT_GREEN, text)
+                    .on_hover_text("Keys type on the cartridge's on-screen keyboard. F8 to stop.");
+            } else {
+                ui.weak("⌨ Typing (no keyboard for this cart)").on_hover_text(
+                    "This cartridge has no on-screen keyboard profile, so keys drive the \
+                     buttons as usual.",
+                );
+            }
+        });
+    }
+}
+
+/// Keys that produce text, which go to the cart's keyboard while typing is
+/// on instead of driving console buttons. Arrows, function keys and the
+/// like keep working as buttons and shortcuts.
+pub(crate) fn is_typing_key(key: Key) -> bool {
+    !matches!(
+        key,
+        Key::ArrowUp
+            | Key::ArrowDown
+            | Key::ArrowLeft
+            | Key::ArrowRight
+            | Key::Escape
+            | Key::Insert
+            | Key::Delete
+            | Key::Home
+            | Key::End
+            | Key::PageUp
+            | Key::PageDown
+            | Key::F1
+            | Key::F2
+            | Key::F3
+            | Key::F4
+            | Key::F5
+            | Key::F6
+            | Key::F7
+            | Key::F8
+            | Key::F9
+            | Key::F10
+            | Key::F11
+            | Key::F12
+    )
+}

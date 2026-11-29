@@ -30,6 +30,10 @@ cargo build --release -q -p gc-cli
   prints what it sent; scenarios use `link_send` and the `link_sent` check. `run --modem` /
   `modem = true` attach a Hayes modem with the mock online service (Game.com Internet cart).
   In Git Bash, build link bytes that contain CR with Python, not `$(printf ...)`: the CRs get lost.
+- To enter text on a cart's on-screen keyboard, use `run --type 'FRAME:text\n'` / scenario `type`
+  instead of tap lists (needs a profile in `gc-core/src/typing/profiles.rs`). New profile: find each
+  cell's key by tapping it (watch `modem: console sent` or the screen), then get detection CRCs with
+  `run --probe X,Y,W,H`.
 - A failing check writes `target/check/<scenario>_<frame>.png`; view that PNG only on failure.
 - To see what happens over a run, use one contact sheet instead of many screenshots or dumps:
   `gc-cli run --cart "../Roms/<cart>.tgc" --frames N --sheet out.png --every K [--press ..] [--tap ..]`.

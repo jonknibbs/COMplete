@@ -11,11 +11,11 @@ use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{StopReason, System, png};
 
 use crate::args::{
-    AnyResult, LinkSend, Press, StateArgs, Tap, parse_hex, parse_link_send, parse_point, parse_press,
-    parse_tap,
+    AnyResult, LinkSend, Press, StateArgs, Tap, TypeText, parse_hex, parse_link_send, parse_point,
+    parse_press, parse_rect, parse_tap, parse_type,
 };
 use crate::harness::{
-    ModemHost,
+    ModemHost, ScriptedTyping,
     apply_input, apply_link, finish_state, hex_bytes, is_png, start_system_with_carts, write_ppm,
 };
 
@@ -92,6 +92,14 @@ pub struct RunArgs {
     /// Scripted stylus tap `FRAME:X:Y[:FRAMES]` in 200x160 screen pixels.
     #[arg(long, value_parser = parse_tap)]
     pub tap: Vec<Tap>,
+    /// Type `FRAME:TEXT` on the cart's on-screen keyboard (repeatable),
+    /// opening it if needed; `\n` is Enter, `\b` Backspace, `\t` Tab.
+    #[arg(long = "type", value_parser = parse_type)]
+    pub type_text: Vec<TypeText>,
+    /// Print the CRC-32 of the final frame's pens in rectangle `X,Y,W,H`
+    /// (repeatable): the value a keyboard profile probe matches.
+    #[arg(long, value_name = "X,Y,W,H", value_parser = parse_rect)]
+    pub probe: Vec<(u8, u8, u8, u8)>,
     /// Bytes the link-port host sends to the console at a frame, `FRAME:HEX`
     /// (repeatable), e.g. `120:01FE`. Bytes the console sends are printed.
     #[arg(long = "link-send", value_parser = parse_link_send)]
@@ -126,6 +134,8 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         breakpoints,
         press,
         tap,
+        type_text,
+        probe,
         link_send,
         modem,
         state,
@@ -202,9 +212,11 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         .transpose()?;
     sys.audio_mut().set_capture(recording.is_some());
     sys.set_breakpoints(breakpoints.iter().map(|&b| b as u16).collect());
+    let mut typing = ScriptedTyping::new(&sys, type_text)?;
     let mut reason = StopReason::Done;
     while sys.frame() - start < frames {
         apply_input(&mut sys, start, &press, &tap);
+        typing.apply(&mut sys, start);
         apply_link(&mut sys, start, &link_send);
         reason = sys.run_frame();
         if let Some(modem) = &mut modem {
@@ -253,8 +265,17 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         sys.cpu().pc
     );
     println!("framebuffer crc32 {:08X}", crc32(&sys.framebuffer()[..]));
+    for (x, y, w, h) in probe {
+        let crc = gc_core::typing::region_crc(&sys.framebuffer()[..], x, y, w, h).unwrap_or(0);
+        println!("probe {x},{y},{w},{h} crc32 {crc:08X}");
+    }
     if let Some(modem) = &modem {
         println!("{}", modem.summary());
+        println!(
+            "modem: console sent {} bytes: {}",
+            modem.sent.len(),
+            hex_bytes(&modem.sent)
+        );
     } else {
         let sent = sys.bus().uart.sent();
         if !sent.is_empty() || !link_send.is_empty() {
