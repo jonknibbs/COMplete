@@ -160,6 +160,9 @@ pub struct GameComBus {
     /// Also buffer every matching write, for instruction-level profilers.
     pub log_all_writes: bool,
     pub write_hits: Vec<WatchHit>,
+    /// When set, every CPU read (fetches included) of kernel ROM through the
+    /// bank windows appends its kernel offset, for BIOS data-usage tools.
+    pub kernel_reads: Option<Vec<u32>>,
     pub(crate) graphics_trace: Option<GraphicsTrace>,
     /// Host-only colour provenance; allocated only while tracking.
     pub(crate) provenance: Option<Box<Provenance>>,
@@ -213,6 +216,7 @@ impl GameComBus {
             watch_hit: None,
             log_all_writes: false,
             write_hits: Vec::new(),
+            kernel_reads: None,
             graphics_trace: None,
             provenance: None,
             dma_busy: 0,
@@ -808,6 +812,14 @@ impl Bus for GameComBus {
             self.handle_input_mux(self.input_mux);
         }
         let value = self.peek(addr);
+        if let Some(log) = &mut self.kernel_reads
+            && (0x2000..=0x9FFF).contains(&addr)
+        {
+            let bank = self.banks[((addr - 0x2000) >> 13) as usize];
+            if bank.source == BankSource::Kernel {
+                log.push(bank.offset + (addr & 0x1FFF) as u32);
+            }
+        }
         if matches!(addr, regs::URTR | regs::URTS) {
             crate::uart::Uart::read(&mut self.ram, addr);
         }

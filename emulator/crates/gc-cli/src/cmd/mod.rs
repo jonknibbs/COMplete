@@ -2,6 +2,7 @@
 
 pub mod audio_profile;
 pub mod check;
+pub mod coverage;
 pub mod disasm;
 pub mod dump;
 pub mod info;

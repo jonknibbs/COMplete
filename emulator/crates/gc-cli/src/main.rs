@@ -105,6 +105,8 @@ enum Cmd {
     Dump(cmd::dump::DumpArgs),
     /// Record selected on-chip RAM at each display-page flip.
     RamTrace(cmd::ram_trace::RamTraceArgs),
+    /// Report which kernel (external BIOS) code runs and how carts enter and leave it.
+    Coverage(cmd::coverage::CoverageArgs),
 }
 
 fn main() -> ExitCode {
@@ -137,6 +139,7 @@ fn run(cli: Cli) -> AnyResult<()> {
         Cmd::Trace(args) => cmd::trace::run(roms, args),
         Cmd::Dump(args) => cmd::dump::run(roms, args),
         Cmd::RamTrace(args) => cmd::ram_trace::run(roms, args),
+        Cmd::Coverage(args) => cmd::coverage::run(roms, args),
         Cmd::Check {
             scenarios,
             bless,
