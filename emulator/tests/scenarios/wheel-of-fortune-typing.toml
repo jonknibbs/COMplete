@@ -1,0 +1,9 @@
+description = "Wheel of Fortune: an answer typed on the puzzle keyboard through the keyboard profile after SOLVE; lower case folds to capitals and the board skips the word gap."
+fixture = "wheel-of-fortune-board"
+tap = ["10:150:104:6"]            # SOLVE
+type = ['60:new york']
+
+[[check]]
+frame = 300   # NEW YORK on the board
+not_blank = true
+hash = "4A4D2DF5"

@@ -22,8 +22,9 @@ mod profiles;
 
 pub use profiles::PROFILES;
 
-/// Frames to wait for a keyboard to appear before dropping queued text.
-pub const STALL_FRAMES: u32 = 120;
+/// Frames to wait for a keyboard to appear before dropping queued text
+/// (long enough for a Wheel of Fortune spin).
+pub const STALL_FRAMES: u32 = 600;
 /// Screen changes allowed while looking for one character.
 const MAX_HOPS: u32 = 6;
 /// Marks a cell that types nothing in [`Screen::rows`].
@@ -107,6 +108,12 @@ pub struct Profile {
     /// Frames to wait after a key that changes screen (opening the keyboard,
     /// caps lock, symbols) before looking at the screen again.
     pub settle_frames: u32,
+    /// Frames a screen must show unchanged before typing on it, so a
+    /// keyboard that has just appeared is ready for input.
+    pub stable_frames: u32,
+    /// Characters dropped without a notice, e.g. spaces where the cart
+    /// skips word gaps by itself.
+    pub ignored: &'static str,
     pub screens: &'static [Screen],
 }
 
@@ -123,6 +130,16 @@ impl Profile {
     /// Whether any screen can type `ch`.
     pub fn can_type(&self, ch: char) -> bool {
         self.screens.iter().any(|s| s.cell_for(ch).is_some())
+    }
+
+    /// `ch`, or its other case when only that has a key (carts with
+    /// capitals only); `None` when neither can be typed.
+    pub fn typeable(&self, ch: char) -> Option<char> {
+        if self.can_type(ch) {
+            return Some(ch);
+        }
+        let other = other_case(ch)?;
+        self.can_type(other).then_some(other)
     }
 
     /// The first tap on the shortest way from `from` to a screen that types `ch`.
@@ -173,6 +190,9 @@ pub struct Typist {
     queue: VecDeque<char>,
     phase: Phase,
     waited: u32,
+    /// The screen detected on recent frames and for how many in a row.
+    seen: Option<&'static str>,
+    steady: u32,
     hops: u32,
     notices: Vec<String>,
 }
@@ -184,6 +204,8 @@ impl Typist {
             queue: VecDeque::new(),
             phase: Phase::Ready,
             waited: 0,
+            seen: None,
+            steady: 0,
             hops: 0,
             notices: Vec::new(),
         }
@@ -235,6 +257,18 @@ impl Typist {
     /// Call before each emulated frame, after the user's own input is set:
     /// holds the stylus on the next key when one is due.
     pub fn step(&mut self, framebuffer: &[u8], input: &mut InputState) {
+        let detected = if self.queue.is_empty() {
+            None
+        } else {
+            self.profile.detect(framebuffer)
+        };
+        let name = detected.map(|s| s.name);
+        if name == self.seen {
+            self.steady = self.steady.saturating_add(1);
+        } else {
+            self.seen = name;
+            self.steady = 1;
+        }
         match self.phase {
             Phase::Press { .. } => return self.hold(input),
             Phase::Gap { left } => {
@@ -247,20 +281,25 @@ impl Typist {
             }
             Phase::Ready => {}
         }
-        let Some(&ch) = self.queue.front() else {
+        let Some(&queued) = self.queue.front() else {
             return;
         };
         if input.stylus.is_some() {
             // The user is touching the screen; wait until they let go.
             return;
         }
-        if !self.profile.can_type(ch) {
+        let Some(ch) = self.profile.typeable(queued) else {
             self.queue.pop_front();
-            self.notices
-                .push(format!("{} has no key for {}", self.profile.name, describe(ch)));
+            if !self.profile.ignored.contains(queued) {
+                self.notices.push(format!(
+                    "{} has no key for {}",
+                    self.profile.name,
+                    describe(queued)
+                ));
+            }
             return;
-        }
-        let Some(screen) = self.profile.detect(framebuffer) else {
+        };
+        let Some(screen) = detected else {
             self.waited += 1;
             if self.waited >= STALL_FRAMES {
                 self.notices.push(format!(
@@ -272,11 +311,23 @@ impl Typist {
             return;
         };
         self.waited = 0;
+        if self.steady < self.profile.stable_frames {
+            return;
+        }
+        let reachable =
+            |c: char| screen.cell_for(c).is_some() || self.profile.route(screen, c).is_some();
+        // With no way to the exact key from here, the other case will do
+        // (a keyboard with capitals only, next to one with both).
+        let ch = match other_case(ch) {
+            Some(other) if !reachable(ch) && reachable(other) => other,
+            _ => ch,
+        };
+        let route = self.profile.route(screen, ch);
         if let Some(cell) = screen.cell_for(ch) {
             self.queue.pop_front();
             self.hops = 0;
             self.press(cell, self.profile.gap_frames, input);
-        } else if let Some(cell) = self.profile.route(screen, ch)
+        } else if let Some(cell) = route
             && self.hops < MAX_HOPS
         {
             self.hops += 1;
@@ -316,6 +367,16 @@ impl Typist {
             Phase::Gap { left: gap.max(1) }
         };
     }
+}
+
+/// The other case of a letter, if it has one.
+fn other_case(ch: char) -> Option<char> {
+    let other = if ch.is_lowercase() {
+        ch.to_uppercase().next()?
+    } else {
+        ch.to_lowercase().next()?
+    };
+    (other != ch).then_some(other)
 }
 
 /// A character for messages: printable ones quoted, the rest named.

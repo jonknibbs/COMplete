@@ -51,6 +51,8 @@ fn test_profile() -> &'static Profile {
         press_frames: 2,
         gap_frames: 3,
         settle_frames: 3,
+        stable_frames: 1,
+        ignored: " ",
         screens,
     }))
 }
@@ -71,7 +73,10 @@ fn shipped_profiles_are_valid() {
     for profile in PROFILES {
         validate(profile).unwrap();
         assert!(
-            profile.screens.iter().all(|s| s.detect.iter().all(|p| p.crc != 0)),
+            profile
+                .screens
+                .iter()
+                .all(|s| s.detect.iter().all(|p| p.crc != 0)),
             "{} has probes without a CRC",
             profile.name
         );
@@ -132,6 +137,42 @@ fn drops_characters_without_a_key() {
 }
 
 #[test]
+fn waits_for_a_new_screen_to_hold_still() {
+    let profile: &'static Profile = Box::leak(Box::new(Profile {
+        stable_frames: 3,
+        ..*test_profile()
+    }));
+    let mut typist = Typist::new(profile);
+    typist.push('a');
+    assert_eq!(run(&mut typist, &blank(), 2), [None, None]);
+    assert_eq!(run(&mut typist, &marked(0), 3), [None, None, Some((0, 5))]);
+}
+
+#[test]
+fn uses_the_other_case_here_when_no_screen_has_the_exact_key_in_reach() {
+    // "shut" has only Enter; "open" (unreachable from a capitals-only
+    // screen in real carts) is modelled by typing 'A' on "open" itself.
+    let mut typist = Typist::new(test_profile());
+    typist.push('B');
+    assert_eq!(run(&mut typist, &marked(0), 1), [Some((1, 5))]);
+}
+
+#[test]
+fn folds_case_when_only_the_other_case_has_a_key() {
+    let mut typist = Typist::new(test_profile());
+    typist.push_str("A");
+    assert_eq!(run(&mut typist, &marked(0), 1), [Some((0, 5))]);
+}
+
+#[test]
+fn drops_ignored_characters_quietly() {
+    let mut typist = Typist::new(test_profile());
+    typist.push_str(" a");
+    assert_eq!(run(&mut typist, &marked(0), 2), [None, Some((0, 5))]);
+    assert!(typist.take_notices().is_empty());
+}
+
+#[test]
 fn gives_up_when_no_keyboard_shows() {
     let mut typist = Typist::new(test_profile());
     typist.push_str("ab");
@@ -148,7 +189,10 @@ fn stops_switching_screens_after_too_many_hops() {
     typist.push('a');
     let frames = (MAX_HOPS as usize + 1) * 5;
     let presses = run(&mut typist, &marked(1), frames);
-    assert_eq!(presses.iter().filter(|p| p.is_some()).count(), MAX_HOPS as usize * 2);
+    assert_eq!(
+        presses.iter().filter(|p| p.is_some()).count(),
+        MAX_HOPS as usize * 2
+    );
     assert_eq!(typist.pending(), 0);
     assert_eq!(typist.take_notices().len(), 1);
 }

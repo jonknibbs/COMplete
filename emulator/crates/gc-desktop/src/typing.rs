@@ -18,9 +18,7 @@ impl Typing {
     /// Keeps the typist in step with the inserted cart. Returns the profile
     /// name, or `None` if typing is off or the cart has no keyboard profile.
     pub(crate) fn sync(&mut self, enabled: bool, system: Option<&System>) -> Option<&'static str> {
-        let profile = system
-            .filter(|_| enabled)
-            .and_then(System::typing_profile);
+        let profile = system.filter(|_| enabled).and_then(System::typing_profile);
         match (profile, &self.typist) {
             (None, _) => self.typist = None,
             (Some(p), Some(t)) if std::ptr::eq(p, t.profile()) => {}
@@ -123,10 +121,11 @@ impl crate::DesktopApp {
                 ui.colored_label(egui::Color32::LIGHT_GREEN, text)
                     .on_hover_text("Keys type on the cartridge's on-screen keyboard. F8 to stop.");
             } else {
-                ui.weak("⌨ Typing (no keyboard for this cart)").on_hover_text(
-                    "This cartridge has no on-screen keyboard profile, so keys drive the \
+                ui.weak("⌨ Typing (no keyboard for this cart)")
+                    .on_hover_text(
+                        "This cartridge has no on-screen keyboard profile, so keys drive the \
                      buttons as usual.",
-                );
+                    );
             }
         });
     }

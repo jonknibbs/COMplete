@@ -1,0 +1,9 @@
+description = "Jeopardy!: typing during a clue buzzes in, then the answer is typed in capitals with the numbers page and Backspace, and Enter submits it."
+fixture = "jeopardy-board"
+tap = ["20:15:36:6", "120:100:150:6"]      # RIVERS $100, OK
+type = ['240:the ganges 12-3\b\b\b\b\b, "x" & it.\n']
+
+[[check]]
+frame = 1900   # WHAT IS THE GANGES, "X" & IT.? and the verdict
+not_blank = true
+hash = "69D7F8D3"

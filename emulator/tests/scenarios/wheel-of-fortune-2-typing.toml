@@ -1,0 +1,9 @@
+description = "Wheel of Fortune 2: a letter typed while the wheel spins waits for the keyboard to come back, then guesses."
+fixture = "wheel-of-fortune-2-board"
+tap = ["10:25:104:6"]             # SPIN
+type = ['30:t']
+
+[[check]]
+frame = 420   # T guessed (not in the puzzle) once the wheel stops
+not_blank = true
+hash = "54A92FDB"

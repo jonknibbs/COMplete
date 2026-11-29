@@ -602,14 +602,25 @@ Carts with an on-screen keyboard can be typed on with the PC keyboard. Press
 **F8** or choose **Tools → Keyboard typing**; the status bar shows **⌨ Typing**
 while it is on. Typed and pasted text is entered by tapping the cart's own
 keys: the keyboard is opened, switched to capitals or symbols, and closed as
-needed, about four characters a second (text queues while it catches up).
+needed, two to four characters a second depending on the cart (text queues
+while it catches up).
 While typing is on, keys that produce text (including Enter, Space and
 Backspace) no longer press console buttons and Backspace does not rewind; the
 arrow keys and function keys work as usual. A character the cart has no key
 for is skipped with a note in the status bar.
 
-Supported so far: **Game.com Internet** (the terminal keyboard, with
-caps lock and the symbols page, and the phone number keypad). Profiles live in
+Supported so far:
+
+- **Game.com Internet**: the terminal keyboard (with caps lock and the
+  symbols page) and the phone number keypad.
+- **Wheel of Fortune** and **Wheel of Fortune 2**: letter guesses and solving
+  on the puzzle board (lower case types capitals; spaces are skipped, as the
+  board does). Text typed while the wheel spins waits for it to stop.
+- **Jeopardy!**: the sign-in name and answers. Typing during a clue buzzes in;
+  answers are typed in capitals (the game ignores case) and the game adds
+  "What is" and the "?" itself.
+
+Profiles live in
 `crates/gc-core/src/typing/profiles.rs`; `gc-cli run --probe X,Y,W,H` prints the
 screen-region CRCs they use to recognise each keyboard.
 

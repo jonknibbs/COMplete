@@ -1,0 +1,9 @@
+description = "Jeopardy!: a name typed on the sign-in keyboard through the keyboard profile, with a Backspace and END."
+fixture = "jeopardy-menu"
+tap = ["30:100:105:6", "200:100:150:6"]   # JEOPARDY!, then OK on SELECT PLAYER
+type = ['420:Jox\bn\n']
+
+[[check]]
+frame = 1000   # "Jon" on the first podium
+not_blank = true
+hash = "C1D955C8"

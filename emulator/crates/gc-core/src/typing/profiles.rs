@@ -9,7 +9,7 @@ const fn probe(x: u8, y: u8, w: u8, h: u8, crc: u32) -> Probe {
     Probe { x, y, w, h, crc }
 }
 
-pub static PROFILES: &[Profile] = &[INTERNET];
+pub static PROFILES: &[Profile] = &[INTERNET, WHEEL_OF_FORTUNE, WHEEL_OF_FORTUNE_2, JEOPARDY];
 
 // Game.com Internet (71-529): the terminal's keyboard, opened with Ky in the
 // bar along the bottom. Keys are 1/12 of the screen wide, so one key in each
@@ -33,6 +33,8 @@ const INTERNET: Profile = Profile {
     press_frames: 6,
     gap_frames: 8,
     settle_frames: 32,
+    stable_frames: 4,
+    ignored: "",
     screens: &[
         Screen {
             name: "upper case",
@@ -44,10 +46,7 @@ const INTERNET: Profile = Profile {
                 (8, "ZXCVBNM?,./\t\t"),
                 INTERNET_BAR_KEYS,
             ],
-            links: &[
-                ("lower case", INTERNET_CAP),
-                ("symbols", INTERNET_SY),
-            ],
+            links: &[("lower case", INTERNET_CAP), ("symbols", INTERNET_SY)],
         },
         Screen {
             name: "lower case",
@@ -59,10 +58,7 @@ const INTERNET: Profile = Profile {
                 (8, "zxcvbnm?,./\t\t"),
                 INTERNET_BAR_KEYS,
             ],
-            links: &[
-                ("upper case", INTERNET_CAP),
-                ("symbols", INTERNET_SY),
-            ],
+            links: &[("upper case", INTERNET_CAP), ("symbols", INTERNET_SY)],
         },
         Screen {
             name: "symbols",
@@ -86,11 +82,100 @@ const INTERNET: Profile = Profile {
         Screen {
             name: "dial keypad",
             detect: &[probe(0, 145, 48, 14, 0x4F19_C857)],
+            rows: &[(5, "\0\0\0\0\0\0\0\0\0\0\n"), (9, "1234567890\x08\x08\x08")],
+            links: &[],
+        },
+    ],
+};
+
+// Wheel of Fortune (71-523) and Wheel of Fortune 2 (71-527): the puzzle
+// board's keyboard, always on screen below SPIN/BUY/SOLVE (or the solve
+// timer); hidden while the wheel spins. Letters guess after a spin or fill
+// the board when solving; capitals only, and the board skips word gaps
+// itself. CLEAR (cells 7-8 of the bottom row) wipes the whole answer, so it
+// is not Backspace. PUZZLE/ENTER spans cells 9-12.
+const WHEEL_SCREENS: &[Screen] = &[Screen {
+    name: "puzzle board",
+    detect: &[probe(132, 145, 66, 14, 0xEDA6_4154)],
+    rows: &[(7, "QWERTYUIOP"), (8, "ASDFGHJKL"), (9, "ZXCVBNM\0\0\n")],
+    links: &[],
+}];
+
+const WHEEL_OF_FORTUNE: Profile = Profile {
+    name: "Wheel of Fortune",
+    cart_crc: 0x0483_47A0,
+    cart_size: 0x80000,
+    press_frames: 6,
+    gap_frames: 8,
+    settle_frames: 32,
+    stable_frames: 4,
+    ignored: " ",
+    screens: WHEEL_SCREENS,
+};
+
+const WHEEL_OF_FORTUNE_2: Profile = Profile {
+    name: "Wheel of Fortune 2",
+    cart_crc: 0xB91E_2E32,
+    ..WHEEL_OF_FORTUNE
+};
+
+// Jeopardy! (71-726). Sign-in: an 8x7 block of letters (A-Z then a-z) with
+// <- and END; names stop at five letters. Answers: after BUZZ-IN (typing on a
+// clue taps it), a QWERTY keyboard that starts in capitals. CAP toggles lower
+// case but nothing on screen shows which is on, so the profile only types
+// capitals (answers are not case sensitive); # swaps in digits and
+// & " ' , . - (KY goes back). The game writes "WHAT IS" and the closing "?"
+// itself, so a typed "?" is dropped. Some keys stay lit after a press, so
+// the answer pages are told apart by regions no key covers: the ENTER label
+// and, on the numbers page, the blank strip above the digits.
+const JEOPARDY_NUMBERS: (u8, u8) = (9, 8);
+const JEOPARDY_ENTER: Probe = probe(150, 147, 44, 10, 0x38A5_75B2);
+
+const JEOPARDY: Profile = Profile {
+    name: "Jeopardy!",
+    cart_crc: 0x8C51_2912,
+    cart_size: 0x100000,
+    press_frames: 10,
+    gap_frames: 16,
+    settle_frames: 32,
+    stable_frames: 4,
+    ignored: "?",
+    screens: &[
+        Screen {
+            name: "sign in",
+            detect: &[probe(30, 4, 140, 12, 0x65DE_68FE)],
             rows: &[
-                (5, "\0\0\0\0\0\0\0\0\0\0\n"),
-                (9, "1234567890\x08\x08\x08"),
+                (2, "ABCDEFGH"),
+                (3, "IJKLMNOP"),
+                (4, "QRSTUVWX"),
+                (5, "YZabcdef"),
+                (6, "ghijklmn"),
+                (7, "opqrstuv"),
+                (8, "wxyz\x08\x08\n\n"),
             ],
             links: &[],
+        },
+        Screen {
+            name: "answer numbers",
+            detect: &[JEOPARDY_ENTER, probe(0, 113, 200, 14, 0x8246_4856)],
+            rows: &[(8, "1234567890   "), (9, "&\"',.-\0\0\x08\0\n\n\n")],
+            links: &[("answer capitals", (6, 9))],
+        },
+        Screen {
+            name: "answer capitals",
+            detect: &[JEOPARDY_ENTER],
+            rows: &[
+                (7, "QWERTYUIOP   "),
+                (8, "ASDFGHJKL\0\x08\x08\x08"),
+                (9, "\0\0ZXCVBNM\n\n\n\n"),
+            ],
+            links: &[("answer numbers", JEOPARDY_NUMBERS)],
+        },
+        Screen {
+            name: "clue",
+            detect: &[probe(64, 113, 72, 14, 0x4741_CF42)],
+            rows: &[],
+            links: &[("answer capitals", (6, 7))],
         },
     ],
 };
