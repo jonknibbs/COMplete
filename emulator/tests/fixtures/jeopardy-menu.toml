@@ -1,0 +1,4 @@
+description = "Jeopardy! launched from the BIOS menu, on its JEOPARDY!/OPTIONS menu."
+cart = "Jeopardy! (1998) (71-726).tgc"
+frames = 2200
+tap = ["700:30:40:30"]

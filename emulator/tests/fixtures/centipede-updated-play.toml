@@ -1,0 +1,4 @@
+description = "Centipede in UPDATED graphics mode (toggled on the main menu), in play just after GET READY."
+fixture = "centipede-menu"
+frames = 800
+press = ["20:up:4", "60:up:4", "100:up:4", "140:up:4", "180:up:4", "230:a:4", "280:down:4", "320:down:4", "360:down:4", "400:down:4", "440:down:4", "500:a:5", "620:a:5"]

@@ -24,7 +24,8 @@ cargo build --release -q -p gc-cli
 - To start deep in a game, use a fixture (`tests/fixtures/<name>.toml`, a boot script whose state is
   cached): `fixture = "<name>"` in a scenario, or `gc-cli run --fixture <name> ...`. Add a fixture
   rather than repeating long boot input. Existing: `sonic-jam-level1`, `web-link-linking`,
-  `internet-menu`.
+  `internet-menu`, `centipede-menu` (and `-classic-play`, `-updated-play`),
+  `wheel-of-fortune-menu`/`-board`, `jeopardy-menu`/`-board`, `quiz-wiz-menu`/`-question`.
 - The link-port UART has a scripted host: `run --link-send FRAME:HEX` queues bytes for the console and
   prints what it sent; scenarios use `link_send` and the `link_sent` check. `run --modem` /
   `modem = true` attach a Hayes modem with the mock online service (Game.com Internet cart).

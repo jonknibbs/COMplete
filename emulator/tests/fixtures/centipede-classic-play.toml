@@ -1,0 +1,4 @@
+description = "Centipede in CLASSIC graphics mode, in play just after GET READY."
+fixture = "centipede-menu"
+frames = 300
+press = ["20:a:5", "140:a:5"]

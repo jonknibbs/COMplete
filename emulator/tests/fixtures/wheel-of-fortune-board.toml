@@ -1,0 +1,4 @@
+description = "Wheel of Fortune, one contestant, on the first puzzle board with the SPIN/BUY/SOLVE keyboard."
+fixture = "wheel-of-fortune-menu"
+frames = 600
+tap = ["20:30:112:10", "200:95:125:10"]

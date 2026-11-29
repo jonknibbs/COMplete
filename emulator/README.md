@@ -321,6 +321,21 @@ screens and the first level of each game:
 with a black road, navy river and purple verges. Its menus have navy backgrounds,
 and the title is coloured after the Parker Brothers box art.
 
+These packs are also first passes:
+
+- `centipede.gcpack` gives both the CLASSIC and UPDATED graphics modes the
+  colours of the arcade's first wave: a black field, green mushrooms with red
+  trim, a green centipede with red eyes, and red score text. The menus are
+  black with a blue frame.
+- `wheel-of-fortune.gcpack` and `wheel-of-fortune-2.gcpack` follow the late-1990s
+  TV set. They have a purple stage, green and white puzzle-board tiles, a
+  coloured wheel, and wedges in their own colours (black BANKRUPT, white
+  LOSE A TURN).
+- `jeopardy.gcpack` has royal-blue monitors with gold dollar values and white
+  clue text, a navy backdrop and a blue-and-white logo.
+- `quiz-wiz.gcpack` has a purple "cyber" look, with the book collage in
+  pop-art colours.
+
 Packs are generated from `.spec` files with
 [tools/colourize](tools/colourize/README.md), which also explains how to
 colour more of a game. `gc-cli run --blit-log FILE` and `--origin-at X,Y`
