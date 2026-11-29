@@ -564,6 +564,9 @@ impl DesktopApp {
         }
         system.set_overclock(self.settings.overclock);
         system.set_dma_timing(self.settings.dma_timing);
+        system
+            .audio_mut()
+            .set_smooth_sample_starts(self.settings.smooth_sample_starts);
         system.set_auto_power_off_disabled(self.settings.disable_auto_power_off);
         let cheats = self
             .cheats

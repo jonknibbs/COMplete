@@ -132,7 +132,14 @@ time rather than host execution speed. Recording includes BIOS audio and stops
 at the requested frame or debugger stop. Without this option the CLI does not
 buffer audio. WAV capture also works after loading a state, including a partial
 first sample. This is useful for comparing timing patches without needing an
-audio device.
+audio device. Add `--audio-speaker` to record what the desktop app plays instead
+of the raw mixer PCM: the de-popped speaker signal after AC coupling.
+
+Many digitised sounds start far from the DAC's resting level (the boot jingle
+jumps from centre to full scale in two samples), so they pop, as on hardware.
+The desktop's Audio -> Smooth sample starts option (on by default) fades each
+sample start in over 3 ms. It changes only host playback, never machine state.
+`--hard-sample-starts` turns it off for `--audio-speaker` recordings.
 
 `audio-profile --cart FILE` observes sound-register writes and reports channel
 activity, time-constant and attenuation ranges, direct-DAC value diversity, and

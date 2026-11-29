@@ -27,6 +27,12 @@ const QUEUE_LIMIT: usize = SAMPLE_RATE as usize / 10;
 /// ramp steps. Measured ramps step every 24-255 CPU cycles; sample streams
 /// write no faster than every 626 cycles.
 const RAMP_STEP_SPAN: u64 = 256 * 2 * SAMPLE_RATE as u64;
+/// A DAC that has held one value this long (8192 CPU cycles, ~1.5 ms, about
+/// 12 periods of an 8 kHz stream) has stopped playing; its next change starts
+/// a sample.
+const SAMPLE_IDLE_SPAN: u64 = 8192 * 2 * SAMPLE_RATE as u64;
+/// Output samples over which a sample start fades in (3 ms).
+const START_FADE_SAMPLES: u32 = SAMPLE_RATE * 3 / 1000;
 /// Output samples for the speaker offset to decay by a factor of e (~85 ms).
 const SPEAKER_OFFSET_DECAY: i64 = 4096;
 const SPEAKER_FRACTION_BITS: u32 = 16;
@@ -56,7 +62,11 @@ impl Default for AudioState {
 /// the raw mix plus an offset that absorbs direct-DAC mode switches and
 /// fast SGDA ramps, then relaxes slowly back to zero. This removes the clicks
 /// those transitions would otherwise produce without altering sample content.
-#[derive(Default)]
+///
+/// Optionally (on by default) it also fades in sample starts. Many samples
+/// begin far from the DAC's resting centre (the boot jingle's first bytes go
+/// 128 -> 213 -> 255), which pops on hardware too; the fade eases the speaker
+/// from its previous level to the sample over a few milliseconds.
 struct Speaker {
     /// Offset from the raw level, in mixer level units with fraction bits.
     offset: i64,
@@ -66,10 +76,38 @@ struct Speaker {
     level: i64,
     dac: u8,
     since_dac_change: u64,
+    smooth_starts: bool,
+    /// The last DAC event was a mode switch or ramp step, so the next content
+    /// change starts a sample even if it comes quickly.
+    armed: bool,
+    /// A sample started during the current output sample.
+    start_pending: bool,
+    fade_left: u32,
+    fade_from: i32,
+    last_output: i32,
+}
+
+impl Default for Speaker {
+    fn default() -> Self {
+        Self {
+            offset: 0,
+            bias: 0,
+            direct: false,
+            level: 0,
+            dac: 0,
+            since_dac_change: 0,
+            smooth_starts: true,
+            armed: false,
+            start_pending: false,
+            fade_left: 0,
+            fade_from: 0,
+            last_output: 0,
+        }
+    }
 }
 
 impl Speaker {
-    fn new(direct: bool, dac: u8) -> Self {
+    fn new(direct: bool, dac: u8, smooth_starts: bool) -> Self {
         Self {
             direct,
             level: if direct {
@@ -78,7 +116,8 @@ impl Speaker {
                 0
             },
             dac,
-            since_dac_change: RAMP_STEP_SPAN,
+            since_dac_change: SAMPLE_IDLE_SPAN,
+            smooth_starts,
             ..Self::default()
         }
     }
@@ -88,11 +127,16 @@ impl Speaker {
             self.offset += (self.level - level) << SPEAKER_FRACTION_BITS;
             self.direct = direct;
             self.since_dac_change = 0;
+            self.armed = true;
         } else if direct && dac != self.dac {
             let delta = i64::from(dac) - i64::from(self.dac);
-            if delta.abs() == 1 && self.since_dac_change < RAMP_STEP_SPAN {
+            let ramp_step = delta.abs() == 1 && self.since_dac_change < RAMP_STEP_SPAN;
+            if ramp_step {
                 self.offset -= (delta * 2) << SPEAKER_FRACTION_BITS;
+            } else if self.armed || self.since_dac_change >= SAMPLE_IDLE_SPAN {
+                self.start_pending = true;
             }
+            self.armed = ramp_step;
             self.since_dac_change = 0;
         }
         self.dac = dac;
@@ -109,7 +153,41 @@ impl Speaker {
         let sample = scaled * 32767 / ((256 * MASTER_HZ as i128) << SPEAKER_FRACTION_BITS);
         self.bias = 0;
         self.offset -= self.offset / SPEAKER_OFFSET_DECAY;
-        sample as i32
+        let mut sample = sample as i32;
+        if std::mem::take(&mut self.start_pending) && self.smooth_starts {
+            self.fade_from = self.last_output;
+            self.fade_left = START_FADE_SAMPLES;
+        }
+        if self.fade_left > 0 {
+            let done = i64::from(START_FADE_SAMPLES - self.fade_left + 1);
+            let from = i64::from(self.fade_from);
+            sample =
+                (from + (i64::from(sample) - from) * done / i64::from(START_FADE_SAMPLES)) as i32;
+            self.fade_left -= 1;
+        }
+        self.last_output = sample;
+        sample
+    }
+}
+
+/// The host's AC coupling: a one-pole high-pass (about 80 Hz) that turns the
+/// speaker signal into playable PCM, removing the DC level of direct-DAC
+/// playback.
+#[derive(Clone, Default)]
+pub struct SpeakerFilter {
+    previous_input: f32,
+    previous_output: f32,
+}
+
+impl SpeakerFilter {
+    const COEFFICIENT: f32 = 0.989_583;
+
+    pub fn process(&mut self, sample: i32) -> f32 {
+        let input = sample as f32;
+        let output = Self::COEFFICIENT * (self.previous_output + (input - self.previous_input));
+        self.previous_input = input;
+        self.previous_output = output;
+        output
     }
 }
 
@@ -146,6 +224,19 @@ impl Audio {
         self.dropped = 0;
     }
 
+    /// Fade in direct-DAC sample starts in the speaker signal (default on).
+    /// Raw PCM and machine state are unaffected.
+    pub fn set_smooth_sample_starts(&mut self, enabled: bool) {
+        self.speaker.smooth_starts = enabled;
+        if !enabled {
+            self.speaker.fade_left = 0;
+        }
+    }
+
+    pub fn smooth_sample_starts(&self) -> bool {
+        self.speaker.smooth_starts
+    }
+
     /// Samples lost because a consumer did not drain the bounded output queue.
     pub fn take_dropped_samples(&mut self) -> u64 {
         std::mem::take(&mut self.dropped)
@@ -153,14 +244,14 @@ impl Audio {
 
     pub(crate) fn reset(&mut self) {
         self.state = AudioState::default();
-        self.speaker = Speaker::default();
+        self.speaker = Speaker::new(false, 0, self.speaker.smooth_starts);
         self.clear_samples();
     }
 
     pub(crate) fn restore(&mut self, state: AudioState, control: u8, dac: u8) {
         // Version 2 states do not store the host-only speaker offset; assume
         // a settled speaker in the restored mode.
-        self.speaker = Speaker::new(control & 0x8f == 0x88, dac);
+        self.speaker = Speaker::new(control & 0x8f == 0x88, dac, self.speaker.smooth_starts);
         self.state = state;
         self.clear_samples();
     }
@@ -350,6 +441,7 @@ mod tests {
         let mut ram = [0; RAM_SIZE];
         let mut audio = Audio::default();
         audio.set_capture(true);
+        audio.set_smooth_sample_starts(false);
         ram[regs::SGC as usize] = 0x88;
         audio.tick(100, &ram);
         for value in 1..=128 {
@@ -404,6 +496,7 @@ mod tests {
         let mut ram = [0; RAM_SIZE];
         let mut audio = Audio::default();
         audio.set_capture(true);
+        audio.set_smooth_sample_starts(false);
         ram[regs::SGC as usize] = 0x88;
         ram[regs::SGDA as usize] = 128;
         audio.tick(832, &ram);
@@ -411,6 +504,64 @@ mod tests {
         audio.tick(2304, &ram);
         let (_, speaker) = *audio.samples.back().unwrap();
         assert_eq!(speaker, 255);
+    }
+
+    /// Parks the DAC at centre, then plays an 8 kHz stream that starts at
+    /// full scale (like the boot jingle), stops, and starts again.
+    fn sample_start_speaker(smooth: bool) -> (Vec<i32>, usize, usize) {
+        let mut ram = [0; RAM_SIZE];
+        let mut audio = Audio::default();
+        audio.set_capture(true);
+        audio.set_smooth_sample_starts(smooth);
+        ram[regs::SGC as usize] = 0x88;
+        ram[regs::SGDA as usize] = 128;
+        audio.tick(20_000, &ram);
+        let mut starts = Vec::new();
+        for _ in 0..2 {
+            starts.push(audio.samples.len());
+            for i in 0..100 {
+                ram[regs::SGDA as usize] = [213, 255, 240, 200][i % 4];
+                audio.tick(691, &ram);
+            }
+            ram[regs::SGDA as usize] = 128;
+            audio.tick(20_000, &ram);
+        }
+        let speaker = audio.drain_speaker_samples().collect();
+        (speaker, starts[0], starts[1])
+    }
+
+    #[test]
+    fn smooth_sample_starts_fade_in_then_match_the_unsmoothed_signal() {
+        let (hard, first, second) = sample_start_speaker(false);
+        let (smooth, ..) = sample_start_speaker(true);
+        let fade = START_FADE_SAMPLES as usize;
+        for start in [first, second] {
+            let window = start.saturating_sub(4)..start + fade / 8;
+            assert!(
+                max_step(&hard[window.clone()]) > 8_000,
+                "start pops unsmoothed"
+            );
+            assert!(
+                max_step(&smooth[window.clone()]) < 3_000,
+                "{:?}",
+                &smooth[window]
+            );
+            assert_eq!(
+                smooth[start + fade + 2..start + 700],
+                hard[start + fade + 2..start + 700]
+            );
+        }
+        assert_eq!(smooth[..first], hard[..first]);
+    }
+
+    #[test]
+    fn smooth_sample_starts_leave_mid_stream_content_alone() {
+        let (hard, first, _) = sample_start_speaker(false);
+        let (smooth, ..) = sample_start_speaker(true);
+        // The stream holds at full scale for more than the idle span only
+        // between samples, so nothing after the first fade is touched.
+        let after = first + START_FADE_SAMPLES as usize + 2;
+        assert_eq!(smooth[after..first + 600], hard[after..first + 600]);
     }
 
     #[test]

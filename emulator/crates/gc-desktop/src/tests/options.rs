@@ -92,6 +92,44 @@ fn overclock_setting_applies_and_persists_across_bios_loads() {
 }
 
 #[test]
+fn smooth_sample_starts_default_on_and_persist_across_bios_loads() {
+    let directory = test_directory("smooth-starts");
+    let path = directory.join("controls.txt");
+    let mut app = test_app(path.clone());
+    let smooth = |app: &mut DesktopApp| {
+        app.system
+            .as_mut()
+            .unwrap()
+            .audio_mut()
+            .smooth_sample_starts()
+    };
+    assert!(smooth(&mut app));
+
+    app.set_smooth_sample_starts(false);
+    assert!(!smooth(&mut app));
+    assert_eq!(app.status, "Smooth sample starts off");
+    let settings_path = path.with_file_name(settings::FILE_NAME);
+    assert!(
+        !DesktopSettings::load(&settings_path)
+            .unwrap()
+            .smooth_sample_starts
+    );
+    app.install_bios(zero_bios(), None, "BIOS reloaded");
+    assert!(!smooth(&mut app));
+    let mut reopened = test_app(path.clone());
+    assert!(!smooth(&mut reopened));
+
+    app.set_smooth_sample_starts(true);
+    assert!(smooth(&mut app));
+    assert!(
+        DesktopSettings::load(&settings_path)
+            .unwrap()
+            .smooth_sample_starts
+    );
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn dma_timing_defaults_on_and_persists_across_bios_loads() {
     let directory = test_directory("dma-timing");
     let path = directory.join("controls.txt");

@@ -52,6 +52,21 @@ impl DesktopApp {
         self.status = format!("DMA timing {}", if enabled { "on" } else { "off" });
     }
 
+    /// Switches sample-start smoothing on the running machine and remembers it.
+    pub(crate) fn set_smooth_sample_starts(&mut self, enabled: bool) {
+        if let Some(system) = &mut self.system {
+            system.audio_mut().set_smooth_sample_starts(enabled);
+        }
+        if self.settings.smooth_sample_starts != enabled {
+            self.settings.smooth_sample_starts = enabled;
+            self.save_settings();
+        }
+        self.status = format!(
+            "Smooth sample starts {}",
+            if enabled { "on" } else { "off" }
+        );
+    }
+
     pub(crate) fn set_auto_power_off_disabled(&mut self, disabled: bool) {
         if let Some(system) = &mut self.system {
             system.set_auto_power_off_disabled(disabled);

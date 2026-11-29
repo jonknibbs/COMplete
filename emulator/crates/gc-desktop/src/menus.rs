@@ -133,6 +133,17 @@ impl DesktopApp {
                             ui.add(
                                 egui::Slider::new(&mut self.audio_volume, 0.0..=1.0).text("Volume"),
                             );
+                            let mut smooth = self.settings.smooth_sample_starts;
+                            if ui
+                                .checkbox(&mut smooth, "Smooth sample starts")
+                                .on_hover_text(
+                                    "Fade in digitised sounds over 3 ms. Many start far \
+                                     from silence and pop, as they do on hardware.",
+                                )
+                                .changed()
+                            {
+                                self.set_smooth_sample_starts(smooth);
+                            }
                             ui.label("SG2 noise is experimental (unverified feedback circuit).");
                             if let Some(error) = &self.audio_error {
                                 ui.colored_label(egui::Color32::YELLOW, error);

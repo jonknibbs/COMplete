@@ -2,26 +2,9 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, mpsc};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use gc_core::audio::SAMPLE_RATE;
+use gc_core::audio::{SAMPLE_RATE, SpeakerFilter};
 
 const CAPACITY: usize = SAMPLE_RATE as usize / 10;
-const HIGH_PASS_COEFFICIENT: f32 = 0.989_583;
-
-#[derive(Default)]
-struct SpeakerFilter {
-    previous_input: f32,
-    previous_output: f32,
-}
-
-impl SpeakerFilter {
-    fn process(&mut self, sample: i32) -> f32 {
-        let input = sample as f32;
-        let output = HIGH_PASS_COEFFICIENT * (self.previous_output + (input - self.previous_input));
-        self.previous_input = input;
-        self.previous_output = output;
-        output
-    }
-}
 
 #[derive(Default)]
 struct Queue {

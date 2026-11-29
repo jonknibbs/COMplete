@@ -185,6 +185,9 @@ impl DesktopApp {
         if let Some(system) = &mut system {
             system.set_overclock(settings.overclock);
             system.set_dma_timing(settings.dma_timing);
+            system
+                .audio_mut()
+                .set_smooth_sample_starts(settings.smooth_sample_starts);
             system.set_auto_power_off_disabled(settings.disable_auto_power_off);
         }
         Self {

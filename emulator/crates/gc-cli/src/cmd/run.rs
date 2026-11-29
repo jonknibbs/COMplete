@@ -81,6 +81,14 @@ pub struct RunArgs {
     /// Record emulated audio as a 48 kHz mono PCM WAV (experimental SG2 noise).
     #[arg(long, value_name = "FILE")]
     pub audio: Option<PathBuf>,
+    /// Make --audio record what the desktop app plays (the speaker model and
+    /// AC coupling) instead of the raw mixer PCM.
+    #[arg(long, requires = "audio")]
+    pub audio_speaker: bool,
+    /// With --audio-speaker, leave sample starts unsmoothed (they pop, as on
+    /// hardware).
+    #[arg(long, requires = "audio_speaker")]
+    pub hard_sample_starts: bool,
     /// Stop when this PC is reached (hex, repeatable).
     #[arg(long = "break", value_parser = parse_hex)]
     pub breakpoints: Vec<u32>,
@@ -131,6 +139,8 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         dump_frames,
         dump_from,
         audio,
+        audio_speaker,
+        hard_sample_starts,
         breakpoints,
         press,
         tap,
@@ -211,6 +221,8 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         })
         .transpose()?;
     sys.audio_mut().set_capture(recording.is_some());
+    sys.audio_mut().set_smooth_sample_starts(!hard_sample_starts);
+    let mut speaker_filter = gc_core::audio::SpeakerFilter::default();
     sys.set_breakpoints(breakpoints.iter().map(|&b| b as u16).collect());
     let mut typing = ScriptedTyping::new(&sys, type_text)?;
     let mut reason = StopReason::Done;
@@ -245,8 +257,15 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
             if dropped != 0 {
                 return Err(format!("Audio capture overrun: dropped {dropped} samples").into());
             }
-            for sample in sys.audio_mut().drain_samples() {
-                writer.write_sample(sample)?;
+            if audio_speaker {
+                for sample in sys.audio_mut().drain_speaker_samples() {
+                    let pcm = speaker_filter.process(sample).clamp(-32768.0, 32767.0);
+                    writer.write_sample(pcm as i16)?;
+                }
+            } else {
+                for sample in sys.audio_mut().drain_samples() {
+                    writer.write_sample(sample)?;
+                }
             }
         }
         if reason != StopReason::Done {
