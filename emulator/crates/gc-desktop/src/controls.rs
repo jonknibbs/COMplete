@@ -394,11 +394,33 @@ pub(crate) fn settings_path() -> Result<PathBuf, String> {
         .ok_or("No configuration directory was found; keyboard controls cannot be saved.")?;
 
     #[cfg(any(target_os = "windows", target_os = "macos"))]
-    let app_dir = "Game.com Emulator";
+    let (app_dir, old_app_dir) = ("Game.comPLETE", "Game.com Emulator");
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let app_dir = "gamecom-emulator";
+    let (app_dir, old_app_dir) = ("gamecomplete", "gamecom-emulator");
 
-    Ok(base.join(app_dir).join("controls.txt"))
+    Ok(migrate_app_dir(&base, old_app_dir, app_dir).join("controls.txt"))
+}
+
+/// Moves the settings folder from the emulator's old name to its new one the
+/// first time it starts after the rename. If the move fails, the old folder is
+/// used as is so no settings are lost.
+fn migrate_app_dir(base: &std::path::Path, old_name: &str, new_name: &str) -> PathBuf {
+    let new_dir = base.join(new_name);
+    let old_dir = base.join(old_name);
+    if new_dir.exists() || !old_dir.is_dir() {
+        return new_dir;
+    }
+    match std::fs::rename(&old_dir, &new_dir) {
+        Ok(()) => new_dir,
+        Err(error) => {
+            eprintln!(
+                "could not move settings from {} to {}: {error}; using the old folder",
+                old_dir.display(),
+                new_dir.display()
+            );
+            old_dir
+        }
+    }
 }
 
 #[cfg(test)]
@@ -507,6 +529,44 @@ mod tests {
         ] {
             assert!(KeyBindings::parse(&invalid).is_err(), "{invalid}");
         }
+    }
+
+    #[test]
+    fn old_settings_folder_is_moved_to_the_new_name_once() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base = std::env::temp_dir().join(format!(
+            "gamecom-migrate-test-{}-{unique}",
+            std::process::id()
+        ));
+
+        // Nothing to migrate: the new folder is returned without creating it.
+        assert_eq!(migrate_app_dir(&base, "old", "new"), base.join("new"));
+        assert!(!base.join("new").exists());
+
+        // The old folder and its files move to the new name.
+        std::fs::create_dir_all(base.join("old")).unwrap();
+        std::fs::write(base.join("old").join("controls.txt"), "a=q").unwrap();
+        assert_eq!(migrate_app_dir(&base, "old", "new"), base.join("new"));
+        assert!(!base.join("old").exists());
+        assert_eq!(
+            std::fs::read_to_string(base.join("new").join("controls.txt")).unwrap(),
+            "a=q"
+        );
+
+        // A new folder that already exists is never replaced by an old one.
+        std::fs::create_dir_all(base.join("old")).unwrap();
+        std::fs::write(base.join("old").join("controls.txt"), "stale").unwrap();
+        assert_eq!(migrate_app_dir(&base, "old", "new"), base.join("new"));
+        assert_eq!(
+            std::fs::read_to_string(base.join("new").join("controls.txt")).unwrap(),
+            "a=q"
+        );
+        assert!(base.join("old").exists());
+
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

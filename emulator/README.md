@@ -1,4 +1,4 @@
-# Game.com emulator
+# Game.comPLETE
 
 A Rust emulator for the Tiger Game.com and its Sharp SM8521 CPU. The current
 goal is instruction-level compatibility with MAME so CPU traces can be compared.
@@ -372,7 +372,7 @@ each time the app opens. The CLI enables built-in cheats with
 ...), and `gc-cli cheats [CART]` lists them.
 
 To add definitions, create `cheats.txt` in the configuration directory shown
-in **Cartridge → Cheats** (on Windows, `%APPDATA%\Game.com Emulator\cheats.txt`).
+in **Cartridge → Cheats** (on Windows, `%APPDATA%\Game.comPLETE\cheats.txt`).
 Its definitions are listed after the built-in ones and cannot reuse a built-in id.
 Add one line per byte, then choose **Reload cheats**. Lines beginning with `#`
 are comments. The format is:
@@ -687,11 +687,12 @@ framebuffer and machine state while keeping the current pause/run and debugger
 settings.
 
 Changes are saved immediately and restored on the next launch. On Windows,
-the settings file is `%APPDATA%\Game.com Emulator\controls.txt`; on macOS it
-is `~/Library/Application Support/Game.com Emulator/controls.txt`; on Linux
-it is `$XDG_CONFIG_HOME/gamecom-emulator/controls.txt`, or
-`~/.config/gamecom-emulator/controls.txt` if `XDG_CONFIG_HOME` is unset or
-not absolute.
+the settings file is `%APPDATA%\Game.comPLETE\controls.txt`; on macOS it
+is `~/Library/Application Support/Game.comPLETE/controls.txt`; on Linux
+it is `$XDG_CONFIG_HOME/gamecomplete/controls.txt`, or
+`~/.config/gamecomplete/controls.txt` if `XDG_CONFIG_HOME` is unset or
+not absolute. A settings folder from before the rename (`Game.com Emulator`,
+or `gamecom-emulator` on Linux) is moved to the new name on first launch.
 The BIOS paths, remembered cartridges (path and CRC32 per slot), recent cartridges, and
 cartridge settings are stored in `desktop.txt` in the same directory. Both
 files are written to a temporary file first, so a failed write keeps the

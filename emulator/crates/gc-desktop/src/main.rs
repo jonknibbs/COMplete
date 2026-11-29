@@ -302,7 +302,7 @@ fn main() -> eframe::Result<()> {
         ..Default::default()
     };
     eframe::run_native(
-        "Game.com Emulator",
+        "Game.comPLETE",
         options,
         Box::new(|cc| Ok(Box::new(DesktopApp::new(cc, command_line_cart)))),
     )

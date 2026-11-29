@@ -1,4 +1,4 @@
-# Game.com Recomp
+# Game.comPLETE
 
 Rust emulator workspace in `emulator/`; ROMs and BIOS in `Roms/` (used by default, no `--roms` needed).
 

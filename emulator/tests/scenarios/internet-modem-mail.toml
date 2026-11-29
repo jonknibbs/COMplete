@@ -17,7 +17,7 @@ tap = [
 frame = 1100   # connected: modem echo, CONNECT, the service's banner and Username prompt
 link_sent = "61 74 7A 0D 61 74 64 74 31 32 0D"
 not_blank = true
-hash = "6CA5935D"
+hash = "131645A1"
 
 [[check]]
 frame = 1450   # the mail list, after logging in as "a"

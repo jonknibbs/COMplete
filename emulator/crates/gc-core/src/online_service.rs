@@ -103,7 +103,7 @@ const PAGES: &[Page] = &[
     Page {
         address: "about",
         title: "ABOUT",
-        body: "This service is a mock written for Game.com Recomp, so the \
+        body: "This service is a mock written for Game.comPLETE, so the \
                Internet cartridge has somewhere to call. It answers any number \
                and accepts any name and password.",
         links: &[("Home", "home")],
@@ -203,7 +203,7 @@ impl Remote for MockService {
         // No clear: the modem's CONNECT stays on screen above the banner.
         self.line("");
         self.title("MOCK ONLINE SERVICE");
-        self.line("Emulated by Game.com Recomp");
+        self.line("Emulated by Game.comPLETE");
         self.line(&format!("Number dialled: {number}"));
         self.line("");
         self.line("Any name and password work.");
