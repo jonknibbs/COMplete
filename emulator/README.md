@@ -619,6 +619,16 @@ Supported so far:
 - **Jeopardy!**: the sign-in name and answers. Typing during a clue buzzes in;
   answers are typed in capitals (the game ignores case) and the game adds
   "What is" and the "?" itself.
+- **Quiz Wiz**: A-D pick an answer and Enter confirms it.
+- **BIOS Phone Book** (while editing a record, after NEW or EDIT) with caps
+  lock and the shift key for symbols; Enter moves to the next line.
+- **BIOS Calculator**: digits, `. + - * / % =` (also `x` and Enter), and
+  `c` for C/AC.
+
+No on-screen keyboard was found in the other carts' setup and menu screens
+(Monopoly, Scrabble and Tiger Casino use touch menus; high scores are kept by
+the BIOS without names; Tiger Web Link's text comes from the PC). Scrabble's
+blank-tile letter picker has not been checked.
 
 Profiles live in
 `crates/gc-core/src/typing/profiles.rs`; `gc-cli run --probe X,Y,W,H` prints the

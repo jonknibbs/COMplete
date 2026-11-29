@@ -1,0 +1,8 @@
+description = "BIOS Phone Book: a new record typed through the BIOS keyboard profile, using caps lock (lower case), the one-shot shift (symbols) and the next-line key."
+tap = ["700:100:40:30", "1100:192:136:6"]   # Phone Book, then NEW
+type = ['1250:Jon Smith\n555-1234!\nA@b.c (x)?']
+
+[[check]]
+frame = 3000   # the three lines of the record
+not_blank = true
+hash = "C5F76F8F"

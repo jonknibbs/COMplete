@@ -158,6 +158,31 @@ fn uses_the_other_case_here_when_no_screen_has_the_exact_key_in_reach() {
 }
 
 #[test]
+fn types_on_whichever_profile_is_showing() {
+    static MARK_PAD: std::sync::LazyLock<[Probe; 1]> = std::sync::LazyLock::new(|| [marker(2)]);
+    let screens: &'static [Screen] = Box::leak(Box::new([Screen {
+        name: "pad",
+        detect: &MARK_PAD[..],
+        rows: &[(4, "\0\0x")],
+        links: &[],
+    }]));
+    let pad: &'static Profile = Box::leak(Box::new(Profile {
+        name: "Pad",
+        screens,
+        ..*test_profile()
+    }));
+    let mut typist = Typist::with_profiles(vec![test_profile(), pad]);
+    typist.push_str("x");
+    assert_eq!(run(&mut typist, &marked(2), 1), [Some((2, 4))]);
+    typist.push_str("a");
+    // The rest of the x press and its gap, then a on the other profile.
+    let x = Some((2, 4));
+    let a = Some((0, 5));
+    assert_eq!(run(&mut typist, &marked(0), 6), [x, None, None, None, a, a]);
+    assert!(typist.take_notices().is_empty());
+}
+
+#[test]
 fn folds_case_when_only_the_other_case_has_a_key() {
     let mut typist = Typist::new(test_profile());
     typist.push_str("A");

@@ -181,10 +181,18 @@ impl ScriptedTyping {
         let typist = if texts.is_empty() {
             None
         } else {
-            let profile = sys
-                .typing_profile()
-                .ok_or("typing needs a cart with an on-screen keyboard profile")?;
-            Some(gc_core::typing::Typist::new(profile))
+            // The BIOS apps' keyboards too, whoever owns the screen at the
+            // start: a scripted run may type in the BIOS before or after a cart.
+            let mut profiles = sys.typing_profiles();
+            for bios in gc_core::typing::bios_profiles() {
+                if !profiles.iter().any(|p| std::ptr::eq(*p, bios)) {
+                    profiles.push(bios);
+                }
+            }
+            if profiles.is_empty() {
+                return Err("typing needs a cart or BIOS app with an on-screen keyboard profile".into());
+            }
+            Some(gc_core::typing::Typist::with_profiles(profiles))
         };
         Ok(Self {
             typist,

@@ -15,16 +15,27 @@ pub(crate) struct Typing {
 }
 
 impl Typing {
-    /// Keeps the typist in step with the inserted cart. Returns the profile
-    /// name, or `None` if typing is off or the cart has no keyboard profile.
-    pub(crate) fn sync(&mut self, enabled: bool, system: Option<&System>) -> Option<&'static str> {
-        let profile = system.filter(|_| enabled).and_then(System::typing_profile);
-        match (profile, &self.typist) {
-            (None, _) => self.typist = None,
-            (Some(p), Some(t)) if std::ptr::eq(p, t.profile()) => {}
-            (Some(p), _) => self.typist = Some(Typist::new(p)),
+    /// Keeps the typist in step with the inserted cart and whether the BIOS
+    /// or the cart owns the screen. Returns the keyboards' names, or `None`
+    /// if typing is off or nothing on screen has a keyboard profile.
+    pub(crate) fn sync(&mut self, enabled: bool, system: Option<&System>) -> Option<String> {
+        let profiles = system
+            .filter(|_| enabled)
+            .map(System::typing_profiles)
+            .unwrap_or_default();
+        let same = |t: &Typist| {
+            t.profiles().len() == profiles.len()
+                && t.profiles().iter().zip(&profiles).all(|(a, b)| std::ptr::eq(*a, *b))
+        };
+        if profiles.is_empty() {
+            self.typist = None;
+            return None;
         }
-        profile.map(|p| p.name)
+        let names = profiles.iter().map(|p| p.name).collect::<Vec<_>>().join(" / ");
+        if !self.typist.as_ref().is_some_and(same) {
+            self.typist = Some(Typist::with_profiles(profiles));
+        }
+        Some(names)
     }
 
     pub(crate) fn active(&self) -> bool {

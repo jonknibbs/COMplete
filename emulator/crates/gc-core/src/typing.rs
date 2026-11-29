@@ -94,11 +94,12 @@ impl Screen {
     }
 }
 
-/// A cartridge's on-screen keyboards.
+/// A cartridge's (or the BIOS's) on-screen keyboards.
 #[derive(Debug)]
 pub struct Profile {
     pub name: &'static str,
-    /// CRC-32 and size of the unpatched cartridge file.
+    /// CRC-32 and size of the unpatched cartridge file; size 0 marks the
+    /// BIOS's own apps.
     pub cart_crc: u32,
     pub cart_size: usize,
     /// Frames the stylus holds a key.
@@ -173,7 +174,12 @@ impl Profile {
 pub fn profile_for(cart_crc: u32, cart_size: usize) -> Option<&'static Profile> {
     PROFILES
         .iter()
-        .find(|p| p.cart_crc == cart_crc && p.cart_size == cart_size)
+        .find(|p| p.cart_size != 0 && p.cart_crc == cart_crc && p.cart_size == cart_size)
+}
+
+/// Profiles for the BIOS's own apps (Phone Book, Calculator).
+pub fn bios_profiles() -> impl Iterator<Item = &'static Profile> {
+    PROFILES.iter().filter(|p| p.cart_size == 0)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,15 +189,17 @@ enum Phase {
     Gap { left: u32 },
 }
 
-/// Types queued text on a cartridge's on-screen keyboard.
+/// Types queued text on whichever profile's keyboard is showing.
 #[derive(Debug)]
 pub struct Typist {
-    profile: &'static Profile,
+    profiles: Vec<&'static Profile>,
+    /// The profile of the keyboard typed on last; its timing applies.
+    current: &'static Profile,
     queue: VecDeque<char>,
     phase: Phase,
     waited: u32,
     /// The screen detected on recent frames and for how many in a row.
-    seen: Option<&'static str>,
+    seen: Option<(&'static str, &'static str)>,
     steady: u32,
     hops: u32,
     notices: Vec<String>,
@@ -199,8 +207,16 @@ pub struct Typist {
 
 impl Typist {
     pub fn new(profile: &'static Profile) -> Self {
+        Self::with_profiles(vec![profile])
+    }
+
+    /// A typist for several profiles (a cart's and the BIOS's), tried in
+    /// order. Panics if `profiles` is empty.
+    pub fn with_profiles(profiles: Vec<&'static Profile>) -> Self {
+        let current = profiles[0];
         Self {
-            profile,
+            profiles,
+            current,
             queue: VecDeque::new(),
             phase: Phase::Ready,
             waited: 0,
@@ -211,8 +227,23 @@ impl Typist {
         }
     }
 
-    pub fn profile(&self) -> &'static Profile {
-        self.profile
+    pub fn profiles(&self) -> &[&'static Profile] {
+        &self.profiles
+    }
+
+    /// The keyboard showing, if any, and its profile.
+    fn detect(&self, framebuffer: &[u8]) -> Option<(&'static Profile, &'static Screen)> {
+        self.profiles
+            .iter()
+            .find_map(|&p| Some((p, p.detect(framebuffer)?)))
+    }
+
+    fn names(&self) -> String {
+        self.profiles
+            .iter()
+            .map(|p| p.name)
+            .collect::<Vec<_>>()
+            .join(" / ")
     }
 
     /// Queues text; `\r` and `\r\n` count as Enter.
@@ -260,9 +291,9 @@ impl Typist {
         let detected = if self.queue.is_empty() {
             None
         } else {
-            self.profile.detect(framebuffer)
+            self.detect(framebuffer)
         };
-        let name = detected.map(|s| s.name);
+        let name = detected.map(|(p, s)| (p.name, s.name));
         if name == self.seen {
             self.steady = self.steady.saturating_add(1);
         } else {
@@ -288,18 +319,18 @@ impl Typist {
             // The user is touching the screen; wait until they let go.
             return;
         }
-        let Some(ch) = self.profile.typeable(queued) else {
+        if !self.profiles.iter().any(|p| p.typeable(queued).is_some()) {
             self.queue.pop_front();
-            if !self.profile.ignored.contains(queued) {
+            if !self.profiles.iter().any(|p| p.ignored.contains(queued)) {
                 self.notices.push(format!(
                     "{} has no key for {}",
-                    self.profile.name,
+                    self.names(),
                     describe(queued)
                 ));
             }
             return;
-        };
-        let Some(screen) = detected else {
+        }
+        let Some((profile, screen)) = detected else {
             self.waited += 1;
             if self.waited >= STALL_FRAMES {
                 self.notices.push(format!(
@@ -311,27 +342,38 @@ impl Typist {
             return;
         };
         self.waited = 0;
-        if self.steady < self.profile.stable_frames {
+        self.current = profile;
+        if self.steady < profile.stable_frames {
             return;
         }
-        let reachable =
-            |c: char| screen.cell_for(c).is_some() || self.profile.route(screen, c).is_some();
+        let Some(ch) = profile.typeable(queued) else {
+            self.queue.pop_front();
+            if !profile.ignored.contains(queued) {
+                self.notices.push(format!(
+                    "the {} keyboard has no key for {}",
+                    screen.name,
+                    describe(queued)
+                ));
+            }
+            return;
+        };
+        let reachable = |c: char| screen.cell_for(c).is_some() || profile.route(screen, c).is_some();
         // With no way to the exact key from here, the other case will do
         // (a keyboard with capitals only, next to one with both).
         let ch = match other_case(ch) {
             Some(other) if !reachable(ch) && reachable(other) => other,
             _ => ch,
         };
-        let route = self.profile.route(screen, ch);
+        let route = profile.route(screen, ch);
         if let Some(cell) = screen.cell_for(ch) {
             self.queue.pop_front();
             self.hops = 0;
-            self.press(cell, self.profile.gap_frames, input);
+            self.press(cell, profile.gap_frames, input);
         } else if let Some(cell) = route
             && self.hops < MAX_HOPS
         {
             self.hops += 1;
-            self.press(cell, self.profile.settle_frames, input);
+            self.press(cell, profile.settle_frames, input);
         } else {
             self.queue.pop_front();
             self.hops = 0;
@@ -346,7 +388,7 @@ impl Typist {
     fn press(&mut self, cell: Cell, gap: u32, input: &mut InputState) {
         self.phase = Phase::Press {
             cell,
-            left: self.profile.press_frames.max(1),
+            left: self.current.press_frames.max(1),
             gap,
         };
         self.hold(input);

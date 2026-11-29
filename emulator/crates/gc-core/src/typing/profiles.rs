@@ -9,7 +9,15 @@ const fn probe(x: u8, y: u8, w: u8, h: u8, crc: u32) -> Probe {
     Probe { x, y, w, h, crc }
 }
 
-pub static PROFILES: &[Profile] = &[INTERNET, WHEEL_OF_FORTUNE, WHEEL_OF_FORTUNE_2, JEOPARDY];
+pub static PROFILES: &[Profile] = &[
+    INTERNET,
+    WHEEL_OF_FORTUNE,
+    WHEEL_OF_FORTUNE_2,
+    JEOPARDY,
+    QUIZ_WIZ,
+    BIOS_PHONE_BOOK,
+    BIOS_CALCULATOR,
+];
 
 // Game.com Internet (71-529): the terminal's keyboard, opened with Ky in the
 // bar along the bottom. Keys are 1/12 of the screen wide, so one key in each
@@ -178,4 +186,113 @@ const JEOPARDY: Profile = Profile {
             links: &[("answer capitals", (6, 7))],
         },
     ],
+};
+
+// Quiz Wiz (71-524): the answer bar under each question. A-D pick an answer
+// (the answer is highlighted) and ENTER confirms it; ENTER is ignored for
+// about 40 frames after a pick, hence the long gap.
+const QUIZ_WIZ: Profile = Profile {
+    name: "Quiz Wiz",
+    cart_crc: 0x0E01_8F6A,
+    cart_size: 0x100000,
+    press_frames: 10,
+    gap_frames: 40,
+    settle_frames: 32,
+    stable_frames: 4,
+    ignored: "",
+    screens: &[Screen {
+        name: "answer bar",
+        detect: &[probe(140, 147, 55, 10, 0x7D94_69B5)],
+        rows: &[(9, "ABCD\0\n\n\n")],
+        links: &[],
+    }],
+};
+
+// BIOS Phone Book, while a record is being edited (after NEW or EDIT): the
+// same 12-key Tiger layout as the Internet cart. Typing starts in capitals;
+// CAP is a caps lock and stays lit while on. The arrow key at the start of
+// the bottom row is a one-shot shift for the symbols on the number and
+// punctuation keys; it stays lit until the next key. The key at the end of
+// the bottom row moves to the next line.
+const PHONE_BOOK_SAVE: Probe = probe(170, 147, 28, 10, 0x10B2_F90F);
+const PHONE_BOOK_CAP: (u8, u8) = (11, 6);
+const PHONE_BOOK_SHIFT: (u8, u8) = (0, 8);
+
+const BIOS_PHONE_BOOK: Profile = Profile {
+    name: "Phone Book",
+    cart_crc: 0,
+    cart_size: 0,
+    press_frames: 10,
+    gap_frames: 16,
+    settle_frames: 32,
+    stable_frames: 4,
+    ignored: "",
+    screens: &[
+        Screen {
+            name: "phone book shift",
+            detect: &[PHONE_BOOK_SAVE, probe(0, 129, 15, 14, 0xA38D_9580)],
+            rows: &[
+                (5, "!@#$%^&*()_"),
+                (6, "\0\0\0\0\0\0\0\0\0\0+"),
+                (7, "\0\0\0\0\0\0\0\0\0:\""),
+                (8, "\0\0\0\0\0\0\0\0<>?"),
+            ],
+            links: &[("phone book capitals", PHONE_BOOK_SHIFT)],
+        },
+        Screen {
+            name: "phone book capitals",
+            detect: &[PHONE_BOOK_SAVE, probe(184, 97, 15, 14, 0x81D5_8DCA)],
+            rows: &[
+                (5, "1234567890-\x08\x08"),
+                (6, "QWERTYUIOP="),
+                (7, "ASDFGHJKL;'  "),
+                (8, "\0ZXCVBNM,./\n\n"),
+            ],
+            links: &[
+                ("phone book lower case", PHONE_BOOK_CAP),
+                ("phone book shift", PHONE_BOOK_SHIFT),
+            ],
+        },
+        Screen {
+            name: "phone book lower case",
+            detect: &[PHONE_BOOK_SAVE, probe(184, 97, 15, 14, 0x70FE_19F4)],
+            rows: &[
+                (5, "1234567890-\x08\x08"),
+                (6, "qwertyuiop="),
+                (7, "asdfghjkl;'  "),
+                (8, "\0zxcvbnm,./\n\n"),
+            ],
+            links: &[
+                ("phone book capitals", PHONE_BOOK_CAP),
+                ("phone book shift", PHONE_BOOK_SHIFT),
+            ],
+        },
+    ],
+};
+
+// BIOS Calculator: a 5x5 keypad whose keys each cover two cells. "c" is
+// C/AC, Enter is "=", and "*" or "x" multiply.
+const BIOS_CALCULATOR: Profile = Profile {
+    name: "Calculator",
+    cart_crc: 0,
+    cart_size: 0,
+    press_frames: 10,
+    gap_frames: 16,
+    settle_frames: 32,
+    stable_frames: 4,
+    ignored: " ",
+    screens: &[Screen {
+        name: "calculator",
+        detect: &[probe(20, 64, 60, 10, 0x2AB2_A8B0)],
+        rows: &[
+            (5, "\0\0\0778899//"),
+            (6, "\0%\0445566**"),
+            (7, "\0\0\0112233--"),
+            (8, concat!("\0c\0", "00..==++")),
+            // Second characters for the same keys.
+            (6, "\0\0\0\0\0\0\0\0\0x"),
+            (8, "\0\0\0\0\0\0\0\n"),
+        ],
+        links: &[],
+    }],
 };

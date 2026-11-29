@@ -1,0 +1,8 @@
+description = "BIOS Calculator: a sum typed through the BIOS keyboard profile (no cartridge): 1.5*4= then C and 9/4 with Enter for =."
+tap = ["700:30:110:30"]           # Calculator on the BIOS menu
+type = ['1100:1.5*4=c9/4\n']
+
+[[check]]
+frame = 1700   # 2.25 on the display
+not_blank = true
+hash = "238E1D8F"

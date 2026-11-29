@@ -1,0 +1,8 @@
+description = "Quiz Wiz: an answer picked with a typed letter (lower case folds to the C key) and confirmed with Enter."
+fixture = "quiz-wiz-question"
+type = ['10:c\n']
+
+[[check]]
+frame = 260   # SCORE 1/1 after the right answer
+not_blank = true
+hash = "D5FA2551"

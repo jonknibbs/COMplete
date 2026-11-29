@@ -202,14 +202,21 @@ impl System {
         typist.step(&self.machine.framebuffer[..], &mut self.machine.bus.input);
     }
 
-    /// The keyboard profile for the first inserted cart that has one.
-    pub fn typing_profile(&self) -> Option<&'static crate::typing::Profile> {
-        self.machine
+    /// Keyboard profiles that may be on screen: the inserted carts', then the
+    /// BIOS apps' until a cartridge has taken over the display.
+    pub fn typing_profiles(&self) -> Vec<&'static crate::typing::Profile> {
+        let carts = self
+            .machine
             .bus
             .carts
             .iter()
             .flatten()
-            .find_map(|cart| crate::typing::profile_for(cart.original_crc, cart.file_size))
+            .filter_map(|cart| crate::typing::profile_for(cart.original_crc, cart.file_size));
+        let bios = (self.frame_owner() != crate::presentation::FrameOwner::Cartridge)
+            .then(crate::typing::bios_profiles)
+            .into_iter()
+            .flatten();
+        carts.chain(bios).collect()
     }
 
     /// Side-effect-free read of the CPU's view of `addr` (register file
