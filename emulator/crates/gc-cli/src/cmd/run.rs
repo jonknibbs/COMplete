@@ -70,14 +70,14 @@ pub struct RunArgs {
     /// for frame-accurate timing analysis.
     #[arg(long, value_name = "FILE")]
     pub dump_frames: Option<PathBuf>,
-    /// First frame (counted like --frames) written by --dump-frames.
-    #[arg(
-        long,
-        value_name = "FRAME",
-        default_value_t = 0,
-        requires = "dump_frames"
-    )]
+    /// First frame (counted like --frames) written by --dump-frames and --record.
+    #[arg(long, value_name = "FRAME", default_value_t = 0)]
     pub dump_from: u64,
+    /// Append every displayed frame after --dump-from as raw 200x160 RGBA
+    /// (128,000 bytes per frame, with BIOS colour and colour packs applied),
+    /// for encoding gameplay video, e.g. with ffmpeg `-f rawvideo -pix_fmt rgba`.
+    #[arg(long, value_name = "FILE")]
+    pub record: Option<PathBuf>,
     /// Record emulated audio as a 48 kHz mono PCM WAV (experimental SG2 noise).
     #[arg(long, value_name = "FILE")]
     pub audio: Option<PathBuf>,
@@ -138,6 +138,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         sprite_frames,
         dump_frames,
         dump_from,
+        record,
         audio,
         audio_speaker,
         hard_sample_starts,
@@ -206,6 +207,10 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         .as_ref()
         .map(|path| File::create(path).map(BufWriter::new))
         .transpose()?;
+    let mut video = record
+        .as_ref()
+        .map(|path| File::create(path).map(BufWriter::new))
+        .transpose()?;
     let mut recording = audio
         .as_ref()
         .map(|path| {
@@ -247,6 +252,11 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
             && sys.frame() - start > dump_from
         {
             writer.write_all(&sys.framebuffer()[..])?;
+        }
+        if let Some(writer) = &mut video
+            && sys.frame() - start > dump_from
+        {
+            writer.write_all(&sys.framebuffer_rgba_with_bios_color(bios_color))?;
         }
         let n = sys.frame() - start;
         if sheet.is_some() && n % every == 0 && sheet_tiles.len() < MAX_SHEET_TILES {
@@ -300,6 +310,10 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         if !sent.is_empty() || !link_send.is_empty() {
             println!("link: console sent {} bytes: {}", sent.len(), hex_bytes(sent));
         }
+    }
+    if let Some(mut writer) = video {
+        writer.flush()?;
+        println!("wrote video {}", record.as_ref().unwrap().display());
     }
     if let Some(mut writer) = frame_dump {
         writer.flush()?;

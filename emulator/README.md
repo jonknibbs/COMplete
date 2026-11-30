@@ -109,7 +109,9 @@ affects presentation only and does not change emulation; the setting is not
 saved in states. See [docs/bios-colour-plan.md](docs/bios-colour-plan.md).
 `run --dump-frames FILE [--dump-from N]` appends every frame's
 raw 200×160 pen buffer (32,000 bytes per frame) after frame N, for frame-exact
-timing comparisons with `tools/refvideo`. Both `run` and `trace` accept `--load-state FILE` and
+timing comparisons with `tools/refvideo`. `run --record FILE` writes the displayed frames
+(after `--dump-from`) as raw 200×160 RGBA, with BIOS colour and colour packs
+applied, for encoding video: `ffmpeg -f rawvideo -pix_fmt rgba -s 200x160 -r 59.732155 -i FILE`. Both `run` and `trace` accept `--load-state FILE` and
 `--save-state FILE`; the BIOS and cartridge images (including their slots)
 must match the state. State files contain no ROM data. `run --frames N` counts
 vblank boundaries after the starting state, so the first frame can be partial.
