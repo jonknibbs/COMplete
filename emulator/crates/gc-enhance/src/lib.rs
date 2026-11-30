@@ -5,6 +5,7 @@
 //! requested by a cartridge patch that names their id. Frontends call
 //! [`install`] once at startup so `System` can build them.
 
+pub mod batman;
 pub mod bios_colour;
 pub mod detect;
 pub mod lights_out;
@@ -15,6 +16,7 @@ use gc_core::enhance::{Enhancement, Registry, Request};
 /// Every enhancement id this crate can build.
 pub const IDS: &[&str] = &[
     bios_colour::ID,
+    batman::ID,
     lights_out::ID,
     sonic_jam::PHYSICS_ID,
     sonic_jam::HIGH_REFRESH_ID,
@@ -30,6 +32,7 @@ pub fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
     match request.id {
         bios_colour::ID => Some(Box::new(bios_colour::BiosColour)),
         lights_out::ID => Some(Box::new(lights_out::LightsOutColour)),
+        batman::ID => Some(Box::new(batman::BatmanHighRefresh::new(slot))),
         sonic_jam::PHYSICS_ID if request.requested.contains(&sonic_jam::HIGH_REFRESH_ID) => None,
         sonic_jam::PHYSICS_ID => Some(Box::new(sonic_jam::SonicJam::new(false, slot))),
         sonic_jam::HIGH_REFRESH_ID => Some(Box::new(sonic_jam::SonicJam::new(true, slot))),

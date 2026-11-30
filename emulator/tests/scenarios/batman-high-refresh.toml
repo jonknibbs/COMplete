@@ -1,0 +1,19 @@
+description = "Batman and Robin high refresh: walking and fighting in level 1 draws a new picture on (almost) every vblank between the game's ~21 updates/s."
+fixture = "batman-hr-level1"
+press = ["0:right:120", "130:b:4", "160:b:4", "190:b:4", "220:b:4", "250:right:200", "300:b:4", "340:b:4", "380:a:4", "460:left:60"]
+
+[[check]]
+frame = 100
+hash = "7980B948"
+not_blank = true
+moving = 2
+
+[[check]]
+frame = 400
+hash = "912C4754"
+moving = 2
+
+[[check]]
+frame = 600
+hash = "08E42971"
+not_blank = true

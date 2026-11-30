@@ -1180,23 +1180,17 @@ fn lights_out_colour_patch_colours_every_verified_cart_screen() {
 
 const BATMAN: &str = "Batman and Robin (1997) (71-709).tgc";
 
-/// Boots Batman and Robin (optionally with the vblank-gate patch and with DMA
-/// timing) and follows the documented route to gameplay: Cartridge icon, A
-/// three times, Start.
-fn batman_route(patched: bool, dma_timing: bool) -> Option<System> {
+/// Boots Batman and Robin (optionally with DMA timing) and follows the
+/// documented route to gameplay: Cartridge icon, A three times, Start.
+fn batman_route(dma_timing: bool) -> Option<System> {
     let bios = known_bios()?;
     let path = rom_dir().join(BATMAN);
     if !path.exists() {
         eprintln!("skipping Batman regression; missing {}", path.display());
         return None;
     }
-    let mut cart = gc_core::Cart::load(&path).unwrap();
+    let cart = gc_core::Cart::load(&path).unwrap();
     assert_eq!(cart.original_crc, 0xB336_E530);
-    if patched {
-        let patch = gc_core::patches::find("batman-and-robin/vblank-gate").unwrap();
-        cart = cart.with_patches(&[patch]).unwrap();
-        assert_eq!(cart.file_crc, 0x780F_0679);
-    }
     let mut system = System::new(bios);
     system.insert_cart(0, cart);
     system.set_dma_timing(dma_timing);
@@ -1219,8 +1213,8 @@ fn batman_route(patched: bool, dma_timing: bool) -> Option<System> {
     Some(system)
 }
 
-fn batman_gameplay(patched: bool) -> Option<System> {
-    batman_route(patched, false)
+fn batman_gameplay() -> Option<System> {
+    batman_route(false)
 }
 
 #[test]
@@ -1229,7 +1223,7 @@ fn batman_hero_select_survives_timed_dma() {
     // hero-select PCM sound then starved the game tick, which re-entered on
     // the same register bank, walked through internal RAM and corrupted the
     // kernel key-queue pointer; the misread key code 0x88 powered off.
-    let Some(mut system) = batman_route(false, true) else {
+    let Some(mut system) = batman_route(true) else {
         return;
     };
     let lives = system.bus().ram[0x2C1];
@@ -1264,30 +1258,70 @@ fn page_flips(system: &mut System, frames: usize) -> usize {
 }
 
 #[test]
-fn batman_vblank_gate_locks_updates_to_vblank() {
-    let Some(mut system) = batman_gameplay(true) else {
+fn batman_high_refresh_keeps_game_speed() {
+    let Some(stock) = batman_route(true) else {
         return;
     };
-    assert_eq!(crc32(&system.framebuffer()[..]), 0x2321_3EE6);
-
-    // With a 1.5x CPU, every vblank shows a new game update.
-    system.set_overclock(150);
-    let flipped = page_flips(&mut system, 120);
-    assert!(flipped >= 119, "only {flipped} of 120 vblanks flipped");
-
-    // Timed DMA needs a 2.5x CPU for the same.
-    system.set_dma_timing(true);
-    system.set_overclock(250);
-    let flipped = page_flips(&mut system, 120);
+    let start = stock.save_state();
+    let cart = gc_core::Cart::load(&rom_dir().join(BATMAN)).unwrap();
+    let patch = gc_core::patches::find("batman-and-robin/high-refresh").unwrap();
+    // (game updates, Batman X, page flips, distinct frames) over 120 vblanks
+    // walking right from the same state.
+    let run = |patched: bool| {
+        let mut system = System::new(known_bios().unwrap());
+        let patches = if patched { vec![patch] } else { vec![] };
+        system.insert_cart(0, cart.with_patches(&patches).unwrap());
+        system.set_dma_timing(true);
+        system.load_state(&start).unwrap();
+        system.bus_mut().input.buttons = gc_core::button::RIGHT;
+        let (mut updates, mut flips, mut distinct) = (0, 0, 0);
+        let mut counter = system.bus().ram[0x288];
+        let mut page = system.bus().reg(regs::LCDC) & 0x40;
+        let mut frame = crc32(&system.framebuffer()[..]);
+        for _ in 0..120 {
+            assert_eq!(system.run_frame(), StopReason::Done);
+            updates += usize::from(system.bus().ram[0x288] != counter);
+            counter = system.bus().ram[0x288];
+            let now = system.bus().reg(regs::LCDC) & 0x40;
+            flips += usize::from(now != page);
+            page = now;
+            let crc = crc32(&system.framebuffer()[..]);
+            distinct += usize::from(crc != frame);
+            frame = crc;
+        }
+        let x = u16::from_be_bytes([system.bus().ram[0x2B0], system.bus().ram[0x2B1]]);
+        (updates, x, flips, distinct)
+    };
+    let (stock_updates, stock_x, stock_flips, stock_distinct) = run(false);
+    let (updates, x, flips, distinct) = run(true);
+    assert_eq!(system_overclock_of(patch), 600);
     assert!(
-        flipped >= 119,
-        "only {flipped} of 120 timed-DMA vblanks flipped"
+        updates.abs_diff(stock_updates) <= 1,
+        "updates {updates} vs stock {stock_updates}"
     );
+    // The display lags one update (2 px); RAM may hold a drawn position.
+    assert!(x.abs_diff(stock_x) <= 2, "X {x:04X} vs stock {stock_x:04X}");
+    assert!(stock_flips < 50, "stock flipped {stock_flips} times");
+    // Measured 111: a vblank that flips twice (an extra render just before
+    // an update's) leaves the page bit where it was, though the picture is new.
+    assert!(flips >= 105, "only {flips} of 120 vblanks flipped");
+    assert!(
+        distinct >= stock_distinct + 25,
+        "{distinct} distinct frames vs stock {stock_distinct}"
+    );
+}
+
+/// CPU speed an enabled patch's enhancement sets.
+fn system_overclock_of(patch: &'static gc_core::patches::Patch) -> u32 {
+    let mut system = System::new(known_bios().unwrap());
+    let cart = gc_core::Cart::load(&rom_dir().join(BATMAN)).unwrap();
+    system.insert_cart(0, cart.with_patches(&[patch]).unwrap());
+    system.overclock()
 }
 
 #[test]
 fn batman_matches_hardware_update_rate() {
-    let Some(mut system) = batman_gameplay(false) else {
+    let Some(mut system) = batman_gameplay() else {
         return;
     };
     // A hardware recording of a scrolling scene with an enemy shows about 20
@@ -1340,7 +1374,7 @@ fn batman_matches_hardware_update_rate() {
 }
 #[test]
 fn batman_cheats_keep_health_and_lives() {
-    let Some(mut system) = batman_gameplay(false) else {
+    let Some(mut system) = batman_gameplay() else {
         return;
     };
     const HEALTH: usize = 0x02C0;

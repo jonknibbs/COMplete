@@ -83,6 +83,14 @@ boost (twice normal running speed), with gentler rolling friction instead
 of the original animation's short nudge. See
 [docs/sonic-jam-performance-plan.md](docs/sonic-jam-performance-plan.md).
 
+Batman and Robin's experimental `batman-and-robin/high-refresh` patch
+(`--patch batman-and-robin/high-refresh`) works the same way at 6× CPU. Game
+logic keeps the game's own rate of about 21 updates per second. The renderer
+also runs on the vblanks in between, with the camera, Batman and enemy
+positions interpolated, so motion is drawn at about 60 fps at the original
+game speed. The picture lags the game by one update. See
+[docs/batman-and-robin-design.md](docs/batman-and-robin-design.md).
+
 `run` and `trace` accept `--overclock MULT` (`2`, `1.5x`, or `250%`, from 1×
 to 8×). It speeds up only the CPU; vblank, timers, and sound stay at real
 time. Every command that starts a machine also accepts `--dma-timing`, which

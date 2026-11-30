@@ -294,8 +294,7 @@ supported rate.
 ### Phase 2 — Loop pacing
 
 - Implement fixed `N`-vblank pacing at the flip service. As a ROM patch, wait
-  on the latched LCDC request bit in the way `batman-and-robin/vblank-gate`
-  does. Alternatively, add an emulator pacing hook first.
+  on the latched LCDC request bit in the way `frogger/vblank-gate` does. Alternatively, add an emulator pacing hook first.
 - Verify with `--overclock` and `--dma-timing`: loop lengths should be
   constant across busy and quiet scenes.
 

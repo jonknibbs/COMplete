@@ -12,7 +12,7 @@ use crate::harness::{apply_input, finish_state, start_system_with_carts};
 #[derive(clap::Args)]
 pub struct RamTraceArgs {
     #[arg(long)]
-    pub cart: PathBuf,
+    pub cart: Option<PathBuf>,
     #[arg(long)]
     pub cart2: Option<PathBuf>,
     /// Maximum number of vblanks to run, counted from the start or loaded state.
@@ -49,7 +49,7 @@ pub fn run(roms: &Option<PathBuf>, args: RamTraceArgs) -> AnyResult<()> {
         return Err("--frames must be greater than zero".into());
     }
     let addresses = parse_ram_addresses(&addresses)?;
-    let (mut sys, start) = start_system_with_carts(roms, [Some(cart), cart2], &state)?;
+    let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
     let mut writer = BufWriter::new(File::create(&out)?);
     write_ram_trace_header(&mut writer, &addresses)?;
     let mut old_page = sys.bus().reg(regs::LCDC) & 0x40;

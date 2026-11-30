@@ -1,0 +1,7 @@
+description = "Batman and Robin with the high-refresh patch (6x CPU, DMA timing): booted through the documented menu route into level 1 stage 1."
+cart = "Batman and Robin (1997) (71-709).tgc"
+frames = 3700
+tap = ["1200:30:40:60", "3300:82:135:60"]
+press = ["2100:a:60", "2800:a:60", "3000:a:60"]
+patches = ["batman-and-robin/high-refresh"]
+dma_timing = true
