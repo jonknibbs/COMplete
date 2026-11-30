@@ -41,6 +41,9 @@ cargo build --release -q -p gc-cli
 - Prefer `--screenshot x.png`, `dump`, `ram-trace` with tight ranges over full `trace` output;
   when a trace is needed, write it with `-o` and grep it rather than printing it.
 - Pipe cargo output through `tail`/`grep` and build with `-q`.
+- To see where a game spends CPU time: `gc-cli profile --cart X.tgc|--fixture F --frames N
+  [--skip N] [--top N] [--folded out.folded]` (routines by self/inclusive cycles, named syscalls,
+  interrupts, hot instructions). Loads `<cart>.sym` from `gcs asm` automatically; `--symbols` adds more.
 
 ## Real-hardware reference videos (keep it token-cheap)
 

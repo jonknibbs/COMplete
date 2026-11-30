@@ -107,6 +107,8 @@ enum Cmd {
     RamTrace(cmd::ram_trace::RamTraceArgs),
     /// Report which kernel (external BIOS) code runs and how carts enter and leave it.
     Coverage(cmd::coverage::CoverageArgs),
+    /// Profile where the emulated CPU spends its cycles (routines, interrupts, hot spots).
+    Profile(cmd::profile::ProfileArgs),
 }
 
 fn main() -> ExitCode {
@@ -140,6 +142,7 @@ fn run(cli: Cli) -> AnyResult<()> {
         Cmd::Dump(args) => cmd::dump::run(roms, args),
         Cmd::RamTrace(args) => cmd::ram_trace::run(roms, args),
         Cmd::Coverage(args) => cmd::coverage::run(roms, args),
+        Cmd::Profile(args) => cmd::profile::run(roms, args),
         Cmd::Check {
             scenarios,
             bless,

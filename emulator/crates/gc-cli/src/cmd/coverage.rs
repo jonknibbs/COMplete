@@ -23,7 +23,7 @@ use crate::harness::{apply_input, finish_state, start_system_with_carts};
 const KERNEL_SIZE: usize = 0x40000;
 /// Kernel offset of the system-call gate (`jmp $3D90` at CPU $20F1); the
 /// call number is in r7.
-const SYSCALL_GATE: u32 = 0x040F1;
+pub(crate) const SYSCALL_GATE: u32 = 0x040F1;
 
 #[derive(clap::Args)]
 pub struct CoverageArgs {
@@ -62,8 +62,8 @@ pub struct CoverageArgs {
 }
 
 /// Where an instruction's bytes come from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Loc {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Loc {
     Ram(u16),
     Internal(u16),
     Kernel(u32),
@@ -71,7 +71,7 @@ enum Loc {
 }
 
 impl Loc {
-    fn of(banks: &[Bank; 4], pc: u16) -> Loc {
+    pub(crate) fn of(banks: &[Bank; 4], pc: u16) -> Loc {
         match pc {
             0x1000..=0x1FFF => Loc::Internal(pc),
             0x2000..=0x9FFF => {
@@ -86,7 +86,7 @@ impl Loc {
         }
     }
 
-    fn label(self) -> String {
+    pub(crate) fn label(self) -> String {
         match self {
             Loc::Ram(a) => format!("ram:{a:04X}"),
             Loc::Internal(a) => format!("int:{a:04X}"),

@@ -6,6 +6,7 @@ pub mod coverage;
 pub mod disasm;
 pub mod dump;
 pub mod info;
+pub mod profile;
 pub mod ram_trace;
 pub mod run;
 pub mod smoke;
