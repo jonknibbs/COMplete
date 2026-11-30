@@ -9,7 +9,7 @@
           {
             "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR/emulator/tools/quickcheck.sh\" --hook",
-            "timeout": 240,
+            "timeout": 600,
             "statusMessage": "quickcheck (build + check + smoke)"
           }
         ]

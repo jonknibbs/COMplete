@@ -4,6 +4,12 @@
 #   tools/quickcheck.sh --force  always run
 #   tools/quickcheck.sh --hook   as --changed, but report failures on stderr with
 #                                exit 2 (Claude Code Stop-hook convention)
+#
+# Only one run at a time: a second run waits for the first (up to $QUICKCHECK_WAIT
+# seconds, default 150), then quietly skips. A run that is killed (hook timeout)
+# stops its gc-cli child and does not count as checked. If gc-cli.exe is in use by
+# something else, the run is skipped and retried next time instead of reported as
+# a build failure.
 set -u
 cd "$(dirname "$0")/.." || exit 1
 
@@ -13,30 +19,83 @@ case "${1:-}" in
   --force) force=1 ;;
 esac
 
+mkdir -p target
 stamp=target/.quickcheck-stamp
-if [ "$force" = 0 ] && [ -f "$stamp" ] &&
-   [ -z "$(find crates tests Cargo.toml -newer "$stamp" \( -name '*.rs' -o -name '*.toml' -o -name '*.tsv' \) -print -quit 2>/dev/null)" ]; then
-  exit 0
-fi
-mkdir -p target && touch "$stamp"   # stamp first so edits made during the run trigger the next one
+start=target/.quickcheck-start
+lock=target/.quickcheck-lock
+
+changed() {
+  [ "$force" = 1 ] || [ ! -f "$stamp" ] ||
+    [ -n "$(find crates tests Cargo.toml -newer "$stamp" \( -name '*.rs' -o -name '*.toml' -o -name '*.tsv' \) -print -quit 2>/dev/null)" ]
+}
+changed || exit 0
+
+# --- one run at a time -------------------------------------------------------
+child=""
+cleanup() {
+  [ -n "$child" ] && kill "$child" 2>/dev/null
+  [ "$(cat "$lock/pid" 2>/dev/null)" = "$$" ] && rm -rf "$lock"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
+waited=0
+until mkdir "$lock" 2>/dev/null; do
+  owner=$(cat "$lock/pid" 2>/dev/null)
+  if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+    # Stale: its owner was killed. Stop the gc-cli/cargo it left running.
+    orphan=$(cat "$lock/child" 2>/dev/null)
+    [ -n "$orphan" ] && kill "$orphan" 2>/dev/null && sleep 1
+    rm -rf "$lock"
+    continue
+  fi
+  if [ "$waited" -ge "${QUICKCHECK_WAIT:-150}" ]; then
+    exit 0                    # still busy; the next run will check
+  fi
+  sleep 2; waited=$((waited + 2))
+done
+echo $$ > "$lock/pid"
+changed || exit 0             # the run we waited for may have covered it
+
+# Edits made during the run are newer than this and trigger the next run; the
+# stamp only takes this time once the run completes.
+touch "$start"
+
+# Runs a command in the background so a killed run can stop it; its output is
+# left in $out.
+out=target/.quickcheck-out
+run() {
+  "$@" > "$out" 2>&1 &
+  child=$!
+  echo "$child" > "$lock/child"
+  wait "$child"; local status=$?
+  child=""
+  rm -f "$lock/child"
+  return $status
+}
 
 report=""
-build=$(cargo build --release -q -p gc-cli 2>&1)
-if [ $? -ne 0 ]; then
+run cargo build --release -q -p gc-cli; status=$?
+build=$(cat "$out")
+if [ $status -ne 0 ]; then
+  if printf '%s\n' "$build" | grep -q 'failed to remove file.*gc-cli.exe'; then
+    exit 0                    # binary in use (a gc-cli still running); retry next time
+  fi
   report="BUILD FAILED:
 $(printf '%s\n' "$build" | grep -E '^(error|  -->)' | head -20)"
 else
-  check=$(./target/release/gc-cli.exe check 2>&1)
+  run ./target/release/gc-cli.exe check; check=$(cat "$out")
   fails=$(printf '%s\n' "$check" | grep -E '^(FAIL|ERR )')
   [ -n "$fails" ] && report="CHECK FAILURES (PNGs in target/check/):
 $fails"
-  smoke=$(./target/release/gc-cli.exe smoke 2>&1)
+  run ./target/release/gc-cli.exe smoke; smoke=$(cat "$out")
   if ! printf '%s\n' "$smoke" | grep -q ', 0 changed vs baseline'; then
     report="${report:+$report
 }SMOKE CHANGES (inspect with: gc-cli smoke --sheet x.png):
 $(printf '%s\n' "$smoke" | head -25)"
   fi
 fi
+mv -f "$start" "$stamp"       # keeps the start time
 
 [ -z "$report" ] && exit 0
 if [ "$mode" = hook ]; then

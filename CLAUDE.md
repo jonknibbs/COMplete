@@ -15,7 +15,9 @@ cargo build --release -q -p gc-cli
 
 - Quickest full check: `tools/quickcheck.sh` (build + check + smoke; prints nothing on success,
   skips if no sources changed; `--force` to rerun). A Stop hook runs it automatically at the end of
-  each turn and reports failures back, so don't re-run check/smoke just to confirm a pass.
+  each turn and reports failures back, so don't re-run check/smoke just to confirm a pass. Runs are
+  serialized by a lock (`target/.quickcheck-lock`); if `gc-cli.exe` is busy, the run skips and retries
+  next turn instead of reporting a build failure.
 - After CPU, timing, memory or video changes, run `gc-cli smoke` (all carts, ~15 s): it prints
   only carts that changed vs `tests/smoke-baseline.tsv`. Investigate with `smoke --sheet x.png`;
   `smoke --bless` only once the change is confirmed intended.
