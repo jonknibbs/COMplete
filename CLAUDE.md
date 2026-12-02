@@ -75,6 +75,18 @@ runs is real. `smoke` says *which* carts changed; a profile says *why*. Use it a
 - **Changes to the profiler, or to `System::step`**: run `cargo test -p gc-core --test profiler`.
   It checks that profiling leaves emulation byte-identical and that every cycle is charged to a routine.
 
+## When to use agents
+
+Use these project agents (`.claude/agents/`) without being asked in these cases:
+
+- quickcheck/smoke reports changed carts after a core change: run **smoke-triage** before blessing.
+- A CPU or peripheral behaviour is in doubt: run **mame-parity**, one question per run (several can
+  run in parallel).
+- After a feature lands and is committed: run **plan-keeper** to update PLAN.md and the docs.
+- Starting enhancement work on a game with no `emulator/docs/<game>-design.md`: run **game-analyst** first.
+
+**cart-surveyor** and **hw-reference** run only when the user asks.
+
 ## Real-hardware reference videos (keep it token-cheap)
 
 Videos are in `reference/` (git-ignored); the tool is `emulator/tools/refvideo/refvideo.py` (docs:
