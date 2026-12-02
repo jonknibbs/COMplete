@@ -193,6 +193,7 @@ impl DesktopApp {
         memory.show(ctx, &mut host);
         self.web_link.show(ctx, self.system.as_ref());
         self.modem.show(ctx, self.system.as_ref());
+        self.cpu.show(ctx, self.system.as_ref());
         if ctx.input(|input| input.viewport().close_requested()) {
             self.colourizer.flush_draft();
         }
@@ -298,6 +299,7 @@ impl DesktopApp {
             || self.colourizer.blocks_pointer(ctx)
             || self.web_link.blocks_pointer(ctx)
             || self.modem.blocks_pointer(ctx)
+            || self.cpu.blocks_pointer(ctx)
         {
             if let Some(system) = &mut self.system {
                 system.input_mut().stylus = None;
@@ -384,6 +386,7 @@ impl DesktopApp {
                             && !fast_launching
                             && self.rewind_hold.is_none(),
                         self.audio_volume,
+                        self.settings.audio_profile,
                     ) {
                         self.audio_error = Some(error);
                     }

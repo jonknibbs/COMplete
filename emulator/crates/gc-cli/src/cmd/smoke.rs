@@ -53,7 +53,7 @@ fn baseline_path() -> PathBuf {
 }
 
 /// Every distinct cartridge in the ROM dir (BIOS images and duplicate dumps skipped).
-fn carts(dir: &Path) -> AnyResult<Vec<(String, PathBuf)>> {
+pub fn carts(dir: &Path) -> AnyResult<Vec<(String, PathBuf)>> {
     let mut paths: Vec<PathBuf> = fs::read_dir(dir)?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| {

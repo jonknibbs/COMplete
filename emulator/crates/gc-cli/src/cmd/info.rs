@@ -48,6 +48,18 @@ pub fn info(cart: &Path) -> AnyResult<()> {
     for p in c.available_patches() {
         println!("patch     {}{}", p.id, patch_tags(p));
     }
+    match c.compat() {
+        Some(e) => {
+            println!("compat    {} (pacing: {})", e.title, e.pacing.label());
+            if let Some(percent) = e.overclock {
+                println!("speed     {percent}% recommended");
+            }
+            for note in e.notes {
+                println!("note      {note}");
+            }
+        }
+        None => println!("compat    not in the database"),
+    }
     Ok(())
 }
 

@@ -16,14 +16,12 @@ use std::path::PathBuf;
 use gc_core::System;
 use gc_core::cpu::format_instr;
 use gc_core::memory::{Bank, BankSource};
+use gc_core::profiler::{Loc, SYSCALL_GATE};
 
 use crate::args::{AnyResult, Press, StateArgs, Tap, parse_press, parse_tap};
 use crate::harness::{apply_input, finish_state, start_system_with_carts};
 
 const KERNEL_SIZE: usize = 0x40000;
-/// Kernel offset of the system-call gate (`jmp $3D90` at CPU $20F1); the
-/// call number is in r7.
-pub(crate) const SYSCALL_GATE: u32 = 0x040F1;
 
 #[derive(clap::Args)]
 pub struct CoverageArgs {
@@ -59,50 +57,6 @@ pub struct CoverageArgs {
     pub out: Option<PathBuf>,
     #[command(flatten)]
     pub state: StateArgs,
-}
-
-/// Where an instruction's bytes come from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) enum Loc {
-    Ram(u16),
-    Internal(u16),
-    Kernel(u32),
-    Cart(usize, u32),
-}
-
-impl Loc {
-    pub(crate) fn of(banks: &[Bank; 4], pc: u16) -> Loc {
-        match pc {
-            0x1000..=0x1FFF => Loc::Internal(pc),
-            0x2000..=0x9FFF => {
-                let bank = banks[usize::from((pc - 0x2000) >> 13)];
-                let off = bank.offset + u32::from(pc & 0x1FFF);
-                match bank.source {
-                    BankSource::Kernel => Loc::Kernel(off),
-                    BankSource::Cart(slot) => Loc::Cart(slot, off),
-                }
-            }
-            _ => Loc::Ram(pc),
-        }
-    }
-
-    pub(crate) fn label(self) -> String {
-        match self {
-            Loc::Ram(a) => format!("ram:{a:04X}"),
-            Loc::Internal(a) => format!("int:{a:04X}"),
-            Loc::Kernel(o) => format!("k:{o:05X}"),
-            Loc::Cart(s, o) => format!("cart{}:{o:06X}", s + 1),
-        }
-    }
-
-    fn is_kernel(self) -> bool {
-        matches!(self, Loc::Kernel(_))
-    }
-
-    /// Code that belongs to the BIOS: kernel or internal ROM.
-    fn is_bios(self) -> bool {
-        matches!(self, Loc::Kernel(_) | Loc::Internal(_))
-    }
 }
 
 #[derive(Default)]

@@ -144,6 +144,18 @@ impl DesktopApp {
                             {
                                 self.set_smooth_sample_starts(smooth);
                             }
+                            ui.separator();
+                            ui.label("Output");
+                            for profile in gc_core::audio_output::OutputProfile::ALL {
+                                if ui
+                                    .radio(self.settings.audio_profile == profile, profile.label())
+                                    .on_hover_text(profile.description())
+                                    .clicked()
+                                {
+                                    self.set_audio_profile(profile);
+                                }
+                            }
+                            ui.separator();
                             ui.label("SG2 noise is experimental (unverified feedback circuit).");
                             if let Some(error) = &self.audio_error {
                                 ui.colored_label(egui::Color32::YELLOW, error);
@@ -190,6 +202,9 @@ impl DesktopApp {
                                 .changed()
                             {
                                 self.set_overclock((multiplier * 100.0).round() as u32);
+                            }
+                            if let Some(warning) = self.overclock_warning() {
+                                ui.colored_label(egui::Color32::YELLOW, warning);
                             }
                             if ui
                                 .add_enabled(
@@ -271,6 +286,15 @@ impl DesktopApp {
                     {
                         ui.close_menu();
                         self.colourizer.open(ctx);
+                    }
+                    if ui
+                        .add_enabled(self.system.is_some(), egui::Button::new("CPU Profiler..."))
+                        .on_hover_text("Live view of where the emulated CPU spends its time")
+                        .on_disabled_hover_text("Load a BIOS to profile the CPU")
+                        .clicked()
+                    {
+                        ui.close_menu();
+                        self.cpu.open = true;
                     }
                     if ui
                         .add_enabled(self.system.is_some(), egui::Button::new("Web Link PC..."))

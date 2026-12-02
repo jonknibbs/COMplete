@@ -38,6 +38,24 @@ impl DesktopApp {
             self.save_settings();
         }
         self.status = format!("CPU speed {}", overclock_label(self.effective_overclock()));
+        if let Some(warning) = self.overclock_warning() {
+            self.status = format!("{}: {warning}", self.status);
+        }
+    }
+
+    /// The compatibility database's warning for the inserted cartridges at
+    /// the configured CPU speed (none while a patch sets the speed).
+    pub(crate) fn overclock_warning(&self) -> Option<String> {
+        let system = self.system.as_ref()?;
+        if system.patch_overclock().is_some() {
+            return None;
+        }
+        system
+            .bus()
+            .carts
+            .iter()
+            .flatten()
+            .find_map(|cart| cart.compat()?.overclock_warning(system.overclock()))
     }
 
     /// Switches DMA timing on the running machine and remembers it.
@@ -65,6 +83,16 @@ impl DesktopApp {
             "Smooth sample starts {}",
             if enabled { "on" } else { "off" }
         );
+    }
+
+    /// Chooses the playback output stage and remembers it. Only what the host
+    /// plays changes; the emulated machine is untouched.
+    pub(crate) fn set_audio_profile(&mut self, profile: gc_core::audio_output::OutputProfile) {
+        if self.settings.audio_profile != profile {
+            self.settings.audio_profile = profile;
+            self.save_settings();
+        }
+        self.status = format!("Audio output: {}", profile.label());
     }
 
     pub(crate) fn set_auto_power_off_disabled(&mut self, disabled: bool) {

@@ -150,6 +150,8 @@ pub struct System {
     /// Whether any enhancement uses the CPU-step hooks, and which.
     cpu_hooks: bool,
     cpu_hook_indices: Vec<usize>,
+    /// Host-only CPU profiler, while profiling is on; not machine state.
+    profiler: Option<Box<crate::profiler::Profiler>>,
 }
 
 /// Progress of the BIOS cartridge launch, used only for presentation.
@@ -344,6 +346,7 @@ impl System {
             enhancement_keys: Vec::new(),
             cpu_hooks: false,
             cpu_hook_indices: Vec::new(),
+            profiler: None,
         };
         s.power_on();
         s.refresh_enhancements();
@@ -707,6 +710,7 @@ impl System {
         self.machine.frame_owner = FrameOwner::Bios;
         self.clear_graphics_trace(false);
         self.clear_provenance();
+        self.profiler_lost_stack();
     }
 
     /// Warm reset (RAM contents survive), as MAME's soft reset.
@@ -718,6 +722,7 @@ impl System {
         // The presented frame keeps its owner until the BIOS draws.
         self.machine.launch = LaunchState::Bios;
         self.clear_graphics_trace(true);
+        self.profiler_lost_stack();
     }
 
     /// Enable or disable host-only DMA and VRAM-write diagnostics.
@@ -868,8 +873,103 @@ impl System {
         }
     }
 
+    /// Starts (with empty counts) or stops the CPU profiler.
+    pub fn set_profiling(&mut self, enabled: bool) {
+        if !enabled {
+            self.profiler = None;
+        } else if self.profiler.is_none() {
+            self.profiler = Some(Box::default());
+        }
+    }
+
+    pub fn profiler(&self) -> Option<&crate::profiler::Profiler> {
+        self.profiler.as_deref()
+    }
+
+    pub fn profiler_mut(&mut self) -> Option<&mut crate::profiler::Profiler> {
+        self.profiler.as_deref_mut()
+    }
+
+    /// The machine jumped (reset or state load): the profiler's call stack is stale.
+    pub(crate) fn profiler_lost_stack(&mut self) {
+        if let Some(profiler) = &mut self.profiler {
+            profiler.reset_stack();
+        }
+    }
+
+    /// Decodes the instruction at `pc` as it is mapped under `banks`, such
+    /// as banks a profiler recorded.
+    pub fn decode_with_banks(&mut self, pc: u16, banks: [crate::memory::Bank; 4]) -> crate::cpu::Instr {
+        if self.machine.bus.banks == banks {
+            return self.machine.cpu.decode_at(&self.machine.bus, pc);
+        }
+        let saved = std::mem::replace(&mut self.machine.bus.banks, banks);
+        let instr = self.machine.cpu.decode_at(&self.machine.bus, pc);
+        self.machine.bus.banks = saved;
+        instr
+    }
+
     /// Executes one CPU step, servicing DMA, timers and peripheral IRQs.
     pub fn step(&mut self) -> StepInfo {
+        if self.profiler.is_some() {
+            return self.step_profiled();
+        }
+        self.step_plain()
+    }
+
+    /// One step with its cycles charged to the profiler.
+    fn step_profiled(&mut self) -> StepInfo {
+        use crate::profiler::{Loc, Step};
+        let banks = self.machine.bus.banks;
+        let ram = &self.machine.bus.ram;
+        let sp_low = u16::from(ram[regs::SPL as usize]);
+        let sp_before = if self.machine.cpu.sp16() {
+            sp_low | u16::from(ram[regs::SPH as usize]) << 8
+        } else {
+            sp_low
+        };
+        let (cycles, frame) = (self.machine.cycles, self.machine.frame);
+        let info = self.step_plain();
+        let cpu = &self.machine.cpu;
+        let mut step = Step {
+            cycles: self.machine.cycles - cycles,
+            halted: info.halted,
+            irq: None,
+            at: None,
+            sp: cpu.sp,
+            call: None,
+            r7: cpu.r(7),
+        };
+        // Interrupt entry pushes PC and PS1, then the handler's first
+        // instruction runs in the same step.
+        if info.halted {
+            if let Some(vector) = info.took_interrupt {
+                let handler = Loc::of(&self.machine.bus.banks, cpu.pc);
+                step.irq = Some((vector, handler, sp_before.wrapping_sub(3)));
+            }
+        } else {
+            let pc = cpu.last_pc;
+            let loc = Loc::of(&banks, pc);
+            step.at = Some((loc, pc, banks));
+            if let Some(vector) = info.took_interrupt {
+                step.irq = Some((vector, loc, sp_before.wrapping_sub(3)));
+            }
+            let flow = self.decode_with_banks(pc, banks).flow();
+            if matches!(flow, crate::cpu::Flow::Call(_) | crate::cpu::Flow::CallIndirect) {
+                step.call = Some(Loc::of(&self.machine.bus.banks, self.machine.cpu.pc));
+            }
+        }
+        let new_frame = self.machine.frame != frame;
+        if let Some(profiler) = &mut self.profiler {
+            profiler.record(&step);
+            if new_frame {
+                profiler.end_frame();
+            }
+        }
+        info
+    }
+
+    fn step_plain(&mut self) -> StepInfo {
         if !self.cheats.is_empty() {
             self.apply_cheats();
         }

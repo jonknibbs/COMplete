@@ -1,6 +1,9 @@
 # Game.comPLETE
 
 Rust emulator workspace in `emulator/`; ROMs and BIOS in `Roms/` (used by default, no `--roms` needed).
+The homebrew studio (assembler, ROM packer, engine, editor) is a separate repo in
+`../Game.com development tooling`; it uses `gc-core` from here as a path dependency, so keep
+`gc_core::cpu::{decode, disasm, format_instr}` public.
 
 ## Testing games (keep it token-cheap)
 
@@ -49,6 +52,24 @@ cargo build --release -q -p gc-cli
 - To see where a game spends CPU time: `gc-cli profile --cart X.tgc|--fixture F --frames N
   [--skip N] [--top N] [--folded out.folded]` (routines by self/inclusive cycles, named syscalls,
   interrupts, hot instructions). Loads `<cart>.sym` from `gcs asm` automatically; `--symbols` adds more.
+  The desktop has the same view live under Tools > CPU Profiler.
+
+### Profiling when testing changes
+
+The profile is deterministic (same state and input, same report), so any difference between two
+runs is real. `smoke` says *which* carts changed; a profile says *why*. Use it as follows:
+
+- **Core changes** (CPU, timing, DMA, interrupts, overclock): before changing anything, save a
+  baseline on a fixture the change affects: `profile --fixture F --frames 300 --top 10 -o before.txt`.
+  Rerun after the change and `diff` the two files instead of printing both. Shifts in running,
+  interrupt or halted share, or in a routine's share, show whether timing moved where intended and
+  nowhere else. Do this before blessing a smoke change.
+- **Enhancements and patches** that hook, skip or replace game code: compare profiles to confirm
+  the targeted routine's calls and cycles changed as planned and no other routines moved.
+- **Homebrew features**: check the frame budget (running per frame, frames that never halted) and
+  that new routines appear by their `.sym` names at the expected cost.
+- **Changes to the profiler, or to `System::step`**: run `cargo test -p gc-core --test profiler`.
+  It checks that profiling leaves emulation byte-identical and that every cycle is charged to a routine.
 
 ## Real-hardware reference videos (keep it token-cheap)
 

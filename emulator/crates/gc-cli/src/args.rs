@@ -50,6 +50,7 @@ impl StateArgs {
             patches: PatchArgs {
                 enable: Vec::new(),
                 disable: Vec::new(),
+                files: Vec::new(),
             },
             cheats: Vec::new(),
             overclock: gc_core::system::OVERCLOCK_STOCK,
@@ -95,6 +96,11 @@ pub struct PatchArgs {
     /// Disable a patch that is on by default (repeatable).
     #[arg(long = "no-patch", value_name = "ID")]
     pub disable: Vec<String>,
+    /// Apply an IPS or BPS patch file to the --cart image in memory
+    /// (repeatable, applied in order). The result is a separate image with
+    /// its own CRC32; built-in patches for the original no longer apply.
+    #[arg(long = "patch-file", value_name = "FILE")]
+    pub files: Vec<std::path::PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug)]

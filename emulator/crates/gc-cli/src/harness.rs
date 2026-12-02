@@ -39,6 +39,7 @@ pub fn start_system_with_carts(
         if carts.iter().any(Option::is_some)
             || !state.patches.enable.is_empty()
             || !state.patches.disable.is_empty()
+            || !state.patches.files.is_empty()
             || !state.cheats.is_empty()
         {
             return Err(format!(
@@ -66,7 +67,16 @@ pub fn start_system_with_carts(
     let mut used = Vec::new();
     for (slot, path) in carts.iter().enumerate() {
         if let Some(path) = path {
-            let mut cart = Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let mut cart = if slot == 0 && !state.patches.files.is_empty() {
+                let mut data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                for file in &state.patches.files {
+                    data = gc_core::softpatch::apply_file(file, &data)?;
+                    note!("patch file {} applied to {}", file.display(), path.display());
+                }
+                Cart::from_bytes(&data).map_err(|e| format!("{} (patched): {e}", path.display()))?
+            } else {
+                Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?
+            };
             let chosen: Vec<_> = cart
                 .available_patches()
                 .filter(|p| {
@@ -102,6 +112,11 @@ pub fn start_system_with_carts(
         );
     } else if sys.overclock() != gc_core::system::OVERCLOCK_STOCK {
         note!("CPU overclock {}%", sys.overclock());
+        for cart in sys.bus().carts.iter().flatten() {
+            if let Some(warning) = cart.compat().and_then(|e| e.overclock_warning(sys.overclock())) {
+                note!("warning: {warning}");
+            }
+        }
     }
     let cheats = gc_core::cheats::resolve(&state.cheats)?;
     for cheat in &cheats {

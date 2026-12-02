@@ -3,6 +3,7 @@ mod battery;
 mod cart_panel;
 mod colourizer;
 mod controls;
+mod cpu_window;
 mod graphics_viewer;
 mod input;
 mod memory_viewer;
@@ -95,6 +96,7 @@ struct DesktopApp {
     memory: MemoryViewer,
     web_link: web_link_window::WebLinkWindow,
     modem: modem_window::ModemWindow,
+    cpu: cpu_window::CpuWindow,
     /// The console's battery-backed RAM file.
     battery: battery::BatteryRam,
 }
@@ -237,6 +239,7 @@ impl DesktopApp {
             colourizer: colourizer::Colourizer::default(),
             web_link: web_link_window::WebLinkWindow::default(),
             modem: modem_window::ModemWindow::default(),
+            cpu: cpu_window::CpuWindow::default(),
             battery: battery::BatteryRam::new(battery_path),
             memory: MemoryViewer::default(),
         }

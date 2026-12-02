@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gc_core::Cart;
+use gc_core::audio_output::OutputProfile;
 use gc_core::patches::Patch;
 use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK};
 
@@ -91,6 +92,8 @@ pub(crate) struct DesktopSettings {
     /// Fade in direct-DAC sample starts, which otherwise pop as on hardware
     /// (see `Audio::set_smooth_sample_starts`).
     pub smooth_sample_starts: bool,
+    /// Host output stage for playback (see `gc_core::audio_output`).
+    pub audio_profile: OutputProfile,
     /// Global switch for colour packs (View -> Colour Packs).
     pub colour_packs: bool,
     /// Per-cartridge (original CRC32) deviations from the default pack
@@ -123,6 +126,7 @@ impl Default for DesktopSettings {
             overclock: OVERCLOCK_STOCK,
             dma_timing: true,
             smooth_sample_starts: true,
+            audio_profile: OutputProfile::Accurate,
             colour_packs: true,
             colour_pack_choices: BTreeMap::new(),
         }
@@ -261,6 +265,11 @@ impl DesktopSettings {
                 "disable_auto_power_off" => settings.disable_auto_power_off = flag(value)?,
                 "dma_timing" => settings.dma_timing = flag(value)?,
                 "smooth_sample_starts" => settings.smooth_sample_starts = flag(value)?,
+                "audio_profile" => {
+                    settings.audio_profile = OutputProfile::parse(value.trim()).ok_or_else(|| {
+                        format!("line {line_no} must be accurate, speaker or clean")
+                    })?;
+                }
                 "colour_packs" => settings.colour_packs = flag(value)?,
                 "colour_pack" => {
                     let (crc, choice) = value
@@ -353,6 +362,9 @@ impl DesktopSettings {
         out.push_str(&format!("dma_timing={}\n", self.dma_timing));
         if !self.smooth_sample_starts {
             out.push_str("smooth_sample_starts=false\n");
+        }
+        if self.audio_profile != OutputProfile::Accurate {
+            out.push_str(&format!("audio_profile={}\n", self.audio_profile.id()));
         }
         if !self.colour_packs {
             out.push_str("colour_packs=false\n");
@@ -513,6 +525,7 @@ mod tests {
             overclock: 275,
             dma_timing: false,
             smooth_sample_starts: false,
+            audio_profile: OutputProfile::Speaker,
             ..Default::default()
         };
         for index in 0..MAX_RECENT + 2 {
@@ -627,6 +640,10 @@ mod tests {
                 .unwrap()
                 .smooth_sample_starts
         );
+        assert_eq!(
+            DesktopSettings::parse("version=1\n").unwrap().audio_profile,
+            OutputProfile::Accurate
+        );
         assert_eq!(DesktopSettings::parse("version=1\n").unwrap().cart2, None);
         for (contents, error) in [
             ("auto_load=true\n", "missing settings version"),
@@ -647,6 +664,7 @@ mod tests {
             ("version=1\noverclock=2x\n", "percentage from 100 to 800"),
             ("version=1\ndma_timing=on\n", "true or false"),
             ("version=1\nsmooth_sample_starts=on\n", "true or false"),
+            ("version=1\naudio_profile=loud\n", "accurate, speaker or clean"),
             ("version=1\nbios_color=on\n", "true or false"),
             ("version=1\ndisable_auto_power_off=on\n", "true or false"),
         ] {

@@ -2,7 +2,8 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, mpsc};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use gc_core::audio::{SAMPLE_RATE, SpeakerFilter};
+use gc_core::audio::SAMPLE_RATE;
+use gc_core::audio_output::{OutputProfile, OutputStage};
 
 const CAPACITY: usize = SAMPLE_RATE as usize / 10;
 
@@ -12,7 +13,7 @@ struct Queue {
     active: bool,
     volume: f32,
     played: u64,
-    filter: SpeakerFilter,
+    stage: OutputStage,
 }
 
 impl Queue {
@@ -20,7 +21,7 @@ impl Queue {
         if self.active {
             if let Some(sample) = self.samples.pop_front() {
                 self.played += 1;
-                return (self.filter.process(sample) * self.volume) as i16;
+                return (self.stage.process(sample) * self.volume).clamp(-32768.0, 32767.0) as i16;
             }
         }
         0
@@ -75,7 +76,7 @@ impl AudioOutput {
             .lock()
             .map_err(|e| format!("Audio queue lock failed: {e}"))?;
         queue.samples.clear();
-        queue.filter = SpeakerFilter::default();
+        queue.stage = OutputStage::new(queue.stage.profile());
         Ok(())
     }
 
@@ -84,6 +85,7 @@ impl AudioOutput {
         samples: impl Iterator<Item = i32>,
         active: bool,
         volume: f32,
+        profile: OutputProfile,
     ) -> Result<(), String> {
         let mut queue = self
             .queue
@@ -91,9 +93,12 @@ impl AudioOutput {
             .map_err(|e| format!("Audio queue lock failed: {e}"))?;
         queue.active = active;
         queue.volume = volume;
+        if queue.stage.profile() != profile {
+            queue.stage = OutputStage::new(profile);
+        }
         if !active {
             queue.samples.clear();
-            queue.filter = SpeakerFilter::default();
+            queue.stage = OutputStage::new(profile);
             return Ok(());
         }
         let mut dropped = 0;
@@ -159,7 +164,7 @@ mod tests {
 
     #[test]
     fn speaker_filter_removes_dc_without_clipping_before_filtering() {
-        let mut filter = SpeakerFilter::default();
+        let mut filter = gc_core::audio::SpeakerFilter::default();
         assert!(filter.process(65_279) > 60_000.0);
         let mut output = 0.0;
         for _ in 0..SAMPLE_RATE / 10 {
@@ -190,7 +195,7 @@ mod tests {
     fn device_consumes_pcm() {
         let output = AudioOutput::new().unwrap();
         output
-            .submit(std::iter::repeat_n(0, 2400), true, 0.5)
+            .submit(std::iter::repeat_n(0, 2400), true, 0.5, OutputProfile::Accurate)
             .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(output.error().is_none());

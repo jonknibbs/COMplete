@@ -5,10 +5,12 @@
 //! layered on top and are always optional.
 
 pub mod audio;
+pub mod audio_output;
 pub mod bios;
 pub mod cart;
 pub mod cheats;
 pub mod colour_pack;
+pub mod compat;
 pub mod cpu;
 pub mod crc32;
 pub mod enhance;
@@ -19,9 +21,11 @@ pub mod online_service;
 pub mod patches;
 pub mod png;
 pub mod presentation;
+pub mod profiler;
 pub mod provenance;
 pub mod regs;
 pub mod savestate;
+pub mod softpatch;
 pub mod sprite_frames;
 pub mod system;
 pub mod typing;

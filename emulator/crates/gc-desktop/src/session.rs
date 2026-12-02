@@ -744,6 +744,8 @@ impl DesktopApp {
             } else {
                 self.web_link.frame_completed(system);
             }
+            let cart = self.slot_files[0].as_ref().map(|(_, path)| path.as_path());
+            self.cpu.frame_completed(system, cart);
             if system.frame() % battery::SAVE_EVERY_FRAMES == 0 {
                 self.battery.save(system);
             }
@@ -793,6 +795,7 @@ impl DesktopApp {
             return;
         }
         let mut descriptions = Vec::new();
+        let mut notes = Vec::new();
         for (slot, cart) in carts.into_iter().enumerate() {
             if let Some((cart, path)) = cart {
                 descriptions.push(format!(
@@ -801,7 +804,7 @@ impl DesktopApp {
                     path.display(),
                     slot + 1
                 ));
-                self.put_cart(slot, cart, &path);
+                notes.extend(self.put_cart(slot, cart, &path));
             }
         }
         self.boot();
@@ -811,6 +814,9 @@ impl DesktopApp {
         } else {
             format!("Loaded the last cartridges: {}", descriptions.join("; "))
         };
+        for note in notes {
+            self.status = format!("{}; {note}", self.status);
+        }
     }
 
     /// Holds the BIOS until the prompt is answered.
@@ -822,13 +828,18 @@ impl DesktopApp {
         self.cart_prompt = Some(CartPrompt { message });
     }
 
-    pub(crate) fn put_cart(&mut self, slot: usize, cart: Cart, path: &Path) {
+    /// Inserts `cart`, loaded from `path`, after applying a patch file found
+    /// next to it (see [`soft_patch`]) and the enabled built-in patches.
+    /// Returns a note about the patch file, if there is one.
+    pub(crate) fn put_cart(&mut self, slot: usize, cart: Cart, path: &Path) -> Option<String> {
+        let (cart, note) = soft_patch(cart, path);
         let cart = self.with_enabled_patches(cart);
         if let Some(system) = &mut self.system {
             self.slot_files[slot] = Some((cart.file_crc, absolute(path)));
             system.insert_cart(slot, cart);
             self.slot_warning = None;
         }
+        note
     }
 
     /// Loads a cartridge file into `slot` and power-cycles. Both slots remember
@@ -841,7 +852,7 @@ impl DesktopApp {
             .map_err(|error| format!("Could not load {}: {error}", path.display()))?;
         let remembered = RememberedCart::new(path, cart.file_crc);
         let title = cart.title().to_owned();
-        self.put_cart(slot, cart, path);
+        let note = self.put_cart(slot, cart, path);
         if slot == 0 {
             self.settings.remember_cart(remembered);
         } else {
@@ -860,6 +871,9 @@ impl DesktopApp {
             ),
             _ => format!("Loaded {title} into slot {}", slot + 1),
         };
+        if let Some(note) = note {
+            self.status = format!("{}; {note}", self.status);
+        }
         Ok(())
     }
 
@@ -972,5 +986,26 @@ impl DesktopApp {
             Ok((bios, paths)) => self.install_bios(bios, Some(paths), "BIOS loaded; machine reset"),
             Err(error) => self.status = error,
         }
+    }
+}
+
+/// Applies `<cart>.bps` or `<cart>.ips`, when one sits next to the cartridge
+/// file, to the image in memory. The file on disk is not changed. On failure
+/// the unpatched cartridge is kept and the note says why.
+pub(crate) fn soft_patch(cart: Cart, path: &Path) -> (Cart, Option<String>) {
+    let Some(file) = gc_core::softpatch::sibling(path) else {
+        return (cart, None);
+    };
+    let name = file
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let patched = gc_core::softpatch::apply_file(&file, cart.file_bytes())
+        .and_then(|data| Cart::from_bytes(&data).map_err(|e| e.to_string()));
+    match patched {
+        Ok(patched) => {
+            let note = format!("applied patch file {name} (CRC32 {:08X})", patched.file_crc);
+            (patched, Some(note))
+        }
+        Err(error) => (cart, Some(format!("patch file {name} not applied: {error}"))),
     }
 }

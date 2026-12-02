@@ -321,6 +321,7 @@ pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> A
         patches: PatchArgs {
             enable: strings(top, "patches")?,
             disable: strings(top, "no_patches")?,
+            files: Vec::new(),
         },
         cheats: strings(top, "cheats")?,
         overclock: parse_overclock(top.get("overclock").and_then(Item::as_str).unwrap_or("1"))?,

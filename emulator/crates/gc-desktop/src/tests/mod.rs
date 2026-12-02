@@ -2,6 +2,7 @@
 
 mod battery;
 mod cart_panel;
+mod cpu;
 mod input;
 mod modem;
 mod options;

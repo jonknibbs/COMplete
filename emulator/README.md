@@ -151,6 +151,19 @@ The desktop's Audio -> Smooth sample starts option (on by default) fades each
 sample start in over 3 ms. It changes only host playback, never machine state.
 `--hard-sample-starts` turns it off for `--audio-speaker` recordings.
 
+The desktop's Audio -> Output choice is a host output stage after the
+emulator. It never changes machine state, save states or the raw mixer PCM:
+
+- **Accurate** (default): the speaker signal with only DC removed. Loud mixes
+  clip, as before.
+- **Speaker**: an uncalibrated approximation of the console's small speaker
+  (high-pass near 400 Hz, low-pass near 5 kHz), then a soft limiter.
+- **Clean**: a gentle 10 kHz low-pass to soften step edges, then a soft
+  limiter, so peaks round off instead of clipping.
+
+`--audio-output accurate|speaker|clean` selects the same stage for
+`--audio-speaker` recordings.
+
 `audio-profile --cart FILE` observes sound-register writes and reports channel
 activity, time-constant and attenuation ranges, direct-DAC value diversity, and
 SGDA write intervals and the most frequent writer locations. For each writer it

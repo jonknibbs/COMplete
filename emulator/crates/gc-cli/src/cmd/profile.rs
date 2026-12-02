@@ -1,37 +1,22 @@
-//! `profile`: where the emulated CPU spends its time.
-//!
-//! Every step's machine cycles (including DMA contention) are charged to the
-//! routine running at the time. Routines are found with a shadow call stack:
-//! a `call`/`cals` pushes a frame for its target, an interrupt pushes a frame
-//! for its vector, and a frame is dropped once SP rises above the value it
-//! had just after the push (a `ret`, `iret`, or code that pops its return
-//! address). Code reaching the system-call gate gets a `sysNN` frame named by
-//! r7. Halted cycles are idle time and are charged to `(halt)` under the
-//! routine that halted.
-//!
-//! Code is keyed by where its bytes live (see `coverage`), so banked code is
-//! told apart. Symbols come from `--symbols` files and from a `.sym` file
-//! beside the cart (the homebrew studio writes one).
+//! `profile`: where the emulated CPU spends its time, reported from
+//! [`gc_core::profiler`] (see there for how cycles are attributed).
 
-use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io::{self, BufWriter, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gc_core::System;
-use gc_core::cpu::{Flow, Instr, disasm};
-use gc_core::memory::Bank;
+use gc_core::cpu::disasm;
+use gc_core::regs;
+use gc_core::system::REFRESH_UHZ;
+use gc_core::profiler::{Key, Profiler, Symbols};
 
-use super::coverage::{Loc, SYSCALL_GATE};
 use crate::args::{AnyResult, Press, StateArgs, Tap, parse_press, parse_tap};
-use crate::harness::{apply_input, finish_state, start_system_with_carts};
-
-/// Deeper than any real program; past this the stack is assumed lost.
-const MAX_DEPTH: usize = 512;
-/// An SP rise this far above a frame's SP is a stack switch, not a return.
-const DISCONTINUITY: u16 = 0x40;
-const SPL: usize = 0x1D;
-const SPH: usize = 0x1C;
+use crate::QUIET;
+use crate::harness::{apply_input, finish_state, rom_dir, start_system_with_carts};
 
 #[derive(clap::Args)]
 pub struct ProfileArgs {
@@ -39,10 +24,10 @@ pub struct ProfileArgs {
     pub cart: Option<PathBuf>,
     #[arg(long)]
     pub cart2: Option<PathBuf>,
-    /// Vblanks to run, counted from the start or loaded state.
+    /// Vblanks to profile, after any skipped ones.
     #[arg(long, default_value_t = 600)]
     pub frames: u64,
-    /// Start counting after this many vblanks (skip boot and menus).
+    /// Run this many vblanks first without counting (skip boot and menus).
     #[arg(long, default_value_t = 0)]
     pub skip: u64,
     /// Scripted input, as for `run`.
@@ -66,450 +51,138 @@ pub struct ProfileArgs {
     /// Write the report here instead of stdout.
     #[arg(long, short)]
     pub out: Option<PathBuf>,
+    /// Profile every cartridge in the ROM dir (with `smoke`'s default input
+    /// unless --press/--tap are given) and print one summary row each.
+    /// `--skip` defaults to 2400 here, past the BIOS menu and title screens.
+    #[arg(long, conflicts_with_all = ["cart", "cart2", "folded"])]
+    pub all_carts: bool,
     #[command(flatten)]
     pub state: StateArgs,
 }
 
-/// What a call-tree node stands for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum Key {
-    /// Code running with no known caller.
-    Top,
-    Halt,
-    Func(Loc),
-    Syscall(u8),
-    /// Vector address and handler location.
-    Irq(u16, Loc),
-}
-
-struct Node {
-    key: Key,
-    parent: usize,
-    self_cycles: u64,
-    calls: u64,
-}
-
-struct Frame {
-    node: usize,
-    /// SP just after the frame's push; SP above this means it returned.
-    sp: u16,
-}
-
-/// What one CPU step did, as the profiler needs it.
+/// LCD page flips (LCDC bit 6 differing between vblanks): one per game update in games that
+/// double-buffer.
 #[derive(Default)]
-struct Step {
-    cycles: u64,
-    halted: bool,
-    /// Interrupt taken: vector, handler location, SP after the entry push.
-    irq: Option<(u16, Loc, u16)>,
-    /// Location of the executed instruction.
-    at: Option<Loc>,
-    /// SP after the step.
-    sp: u16,
-    /// A call was executed to this location.
-    call: Option<Loc>,
-    /// r7, for naming system calls.
-    r7: u8,
+pub struct Flips {
+    /// Counted vblanks between consecutive flips.
+    pub gaps: Vec<u64>,
+    pub count: u64,
+    last: Option<u64>,
 }
 
-#[derive(Default)]
-struct Hot {
-    cycles: u64,
-    count: u64,
-    pc: u16,
-    banks: Option<[Bank; 4]>,
-    /// Node that most recently ran it, for naming its routine.
-    node: usize,
+impl Flips {
+    fn note(&mut self, frame: u64) {
+        self.count += 1;
+        if let Some(prev) = self.last {
+            self.gaps.push(frame - prev);
+        }
+        self.last = Some(frame);
+    }
+
+    /// Flips per second at the LCD refresh rate.
+    pub fn rate(&self, frames: u64) -> f64 {
+        self.count as f64 * REFRESH_UHZ as f64 / 1e6 / frames.max(1) as f64
+    }
+
+    /// The most common number of vblanks per update (the game's pacing).
+    pub fn pace(&self) -> Option<u64> {
+        let mut hist = std::collections::BTreeMap::<u64, usize>::new();
+        for &g in &self.gaps {
+            *hist.entry(g).or_default() += 1;
+        }
+        hist.into_iter()
+            .max_by_key(|&(g, n)| (n, std::cmp::Reverse(g)))
+            .map(|(g, _)| g)
+    }
+
+    /// Updates that took longer than the game's usual pace (dropped frames).
+    pub fn late(&self) -> usize {
+        self.pace()
+            .map_or(0, |p| self.gaps.iter().filter(|&&g| g > p).count())
+    }
+
+    /// `1:40 2:250 3:9 4+:2`: counts of vblanks per update.
+    fn histogram(&self) -> String {
+        let mut buckets = [0usize; 4];
+        for &g in &self.gaps {
+            buckets[(g.clamp(1, 4) - 1) as usize] += 1;
+        }
+        ["1", "2", "3", "4+"]
+            .iter()
+            .zip(buckets)
+            .filter(|(_, n)| *n > 0)
+            .map(|(l, n)| format!("{l}:{n}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
 }
 
-struct Profiler {
-    nodes: Vec<Node>,
-    children: HashMap<(usize, Key), usize>,
-    stack: Vec<Frame>,
-    hot: HashMap<Loc, Hot>,
-    idle: u64,
-    total: u64,
-    discontinuities: u64,
-    /// When false, only the shadow stack is kept (`--skip`).
-    counting: bool,
-}
-
-impl Profiler {
-    fn new() -> Self {
-        Profiler {
-            nodes: vec![Node { key: Key::Top, parent: 0, self_cycles: 0, calls: 0 }],
-            children: HashMap::new(),
-            stack: Vec::new(),
-            hot: HashMap::new(),
-            idle: 0,
-            total: 0,
-            discontinuities: 0,
-            counting: true,
+/// Runs `sys` for `skip + frames` vblanks with the profiler counting only the
+/// last `frames`, and returns the page flips seen while counting.
+fn profile_run(
+    sys: &mut System,
+    start: u64,
+    skip: u64,
+    frames: u64,
+    press: &[Press],
+    tap: &[Tap],
+) -> Flips {
+    sys.set_profiling(true);
+    let mut flips = Flips::default();
+    let mut page = sys.bus().reg(regs::LCDC) & 0x40;
+    while sys.frame() - start < skip + frames {
+        apply_input(sys, start, press, tap);
+        let counting = sys.frame() - start >= skip;
+        sys.profiler_mut().expect("profiling").set_counting(counting);
+        let frame = sys.frame();
+        sys.step();
+        if sys.frame() == frame {
+            continue;
         }
-    }
-
-    fn current(&self) -> usize {
-        self.stack.last().map_or(0, |f| f.node)
-    }
-
-    fn child(&mut self, parent: usize, key: Key) -> usize {
-        let next = self.nodes.len();
-        let id = *self.children.entry((parent, key)).or_insert(next);
-        if id == next {
-            self.nodes.push(Node { key, parent, self_cycles: 0, calls: 0 });
-        }
-        id
-    }
-
-    fn push(&mut self, key: Key, sp: u16) {
-        if self.stack.len() >= MAX_DEPTH {
-            self.stack.clear();
-            self.discontinuities += 1;
-        }
-        let node = self.child(self.current(), key);
-        if self.counting {
-            self.nodes[node].calls += 1;
-        }
-        self.stack.push(Frame { node, sp });
-    }
-
-    fn unwind(&mut self, sp: u16) {
-        while let Some(f) = self.stack.last() {
-            if f.sp >= sp {
-                break;
-            }
-            if sp - f.sp > DISCONTINUITY {
-                self.discontinuities += 1;
-            }
-            self.stack.pop();
-        }
-    }
-
-    fn record(&mut self, s: &Step) {
-        if let Some((vector, handler, sp)) = s.irq {
-            self.push(Key::Irq(vector, handler), sp);
-        }
-        let Some(at) = s.at.filter(|_| !s.halted) else {
-            if self.counting {
-                let node = self.child(self.current(), Key::Halt);
-                self.nodes[node].self_cycles += s.cycles;
-                self.idle += s.cycles;
-                self.total += s.cycles;
-            }
-            return;
-        };
-        if self.counting {
-            // A `ret` is charged to the routine it leaves.
-            let node = self.current();
-            self.nodes[node].self_cycles += s.cycles;
-            self.total += s.cycles;
-            let hot = self.hot.entry(at).or_default();
-            hot.cycles += s.cycles;
-            hot.count += 1;
-            hot.node = node;
-        }
-        self.unwind(s.sp);
-        if at == Loc::Kernel(SYSCALL_GATE) {
-            // A stub (`pushw rr6; mov r7,#n`) jumps here and the dispatcher
-            // pops rr6, so the call ends when its stub's caller is returned to.
-            self.push(Key::Syscall(s.r7), s.sp.wrapping_add(2));
-        } else if let Some(target) = s.call {
-            self.push(Key::Func(target), s.sp);
-        }
-    }
-
-    /// Per key: (self, inclusive) cycles and calls. Also cycles under interrupts.
-    fn totals(&self) -> (BTreeMap<Key, (u64, u64, u64)>, u64) {
-        let mut out: BTreeMap<Key, (u64, u64, u64)> = BTreeMap::new();
-        let mut in_irq = 0;
-        let mut path = Vec::new();
-        for (id, node) in self.nodes.iter().enumerate() {
-            let e = out.entry(node.key).or_default();
-            e.0 += node.self_cycles;
-            e.2 += node.calls;
-            if node.self_cycles == 0 {
-                continue;
-            }
-            self.path(id, &mut path);
-            if path.iter().any(|&n| matches!(self.nodes[n].key, Key::Irq(..))) {
-                in_irq += node.self_cycles;
-            }
-            let mut seen: Vec<Key> = Vec::with_capacity(path.len());
-            for &n in &path {
-                let k = self.nodes[n].key;
-                if !seen.contains(&k) {
-                    seen.push(k);
-                    out.entry(k).or_default().1 += node.self_cycles;
-                }
+        // Compare the page shown at each vblank: some games toggle the bit
+        // several times within a frame.
+        let now = sys.bus().reg(regs::LCDC) & 0x40;
+        if now != page {
+            page = now;
+            if counting {
+                flips.note(sys.frame() - start - skip);
             }
         }
-        (out, in_irq)
     }
-
-    /// Node ids from the outermost frame to `id` (the root only for itself).
-    fn path(&self, mut id: usize, out: &mut Vec<usize>) {
-        out.clear();
-        while id != 0 {
-            out.push(id);
-            id = self.nodes[id].parent;
-        }
-        if out.is_empty() {
-            out.push(0);
-        }
-        out.reverse();
-    }
-}
-
-/// Symbol names by location.
-#[derive(Default)]
-struct Symbols(BTreeMap<Loc, String>);
-
-impl Symbols {
-    fn load(&mut self, path: &Path) -> AnyResult<()> {
-        let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        for (i, line) in text.lines().enumerate() {
-            let line = line.split([';', '#']).next().unwrap_or("").trim();
-            if line.is_empty() {
-                continue;
-            }
-            let (loc, name) = line
-                .split_once(char::is_whitespace)
-                .ok_or_else(|| format!("{}:{}: expected `location name`", path.display(), i + 1))?;
-            match parse_loc(loc) {
-                Some(Some(loc)) => {
-                    self.0.insert(loc, name.trim().to_owned());
-                }
-                // A banked CPU address with no bank: nothing to attach it to.
-                Some(None) => {}
-                None => {
-                    return Err(format!("{}:{}: bad location '{loc}'", path.display(), i + 1).into());
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// `name`, `name+off` for the nearest symbol before it in the same
-    /// region, or the raw location.
-    fn name(&self, loc: Loc) -> String {
-        if let Some((&at, name)) = self.0.range(..=loc).next_back()
-            && same_region(at, loc)
-        {
-            let off = offset(loc) - offset(at);
-            return if off == 0 { name.clone() } else { format!("{name}+{off:X}") };
-        }
-        loc.label()
-    }
-
-    fn key(&self, key: Key) -> String {
-        match key {
-            Key::Top => "(top)".into(),
-            Key::Halt => "(halt)".into(),
-            Key::Func(loc) => self.name(loc),
-            Key::Syscall(n) => match syscall_name(n) {
-                Some(name) => format!("sys{n:02X}:{name}"),
-                None => format!("sys{n:02X}"),
-            },
-            Key::Irq(v, loc) => format!("irq:{v:04X}:{}", self.name(loc)),
-        }
-    }
-}
-
-/// Short names for the confirmed system calls (docs/bios-map.md section 5.1).
-fn syscall_name(n: u8) -> Option<&'static str> {
-    Some(match n {
-        0x00 => "gfx_init",
-        0x10 => "set_cursor",
-        0x11 => "set_text_window",
-        0x18 => "set_font",
-        0x19 => "set_text_attr",
-        0x1B => "fill_rows",
-        0x1D => "draw_image",
-        0x20 => "blit_page0",
-        0x22 => "blit_page1",
-        0x21 | 0x24 | 0x25 => "fill_rect",
-        0x23 | 0x2E => "blit_palette",
-        0x28 | 0x29 => "blit_mode",
-        0x2C => "set_transparency",
-        0x2D => "set_ink",
-        0x2F => "get_event",
-        0x30 => "set_event_mask",
-        0x31 => "timer_start",
-        0x32 => "timer_stop",
-        0x33 => "play_sample",
-        0x34 => "sound_control",
-        0x35 => "get_time",
-        0x36 => "get_date",
-        0x3C => "uart_init",
-        0x3D => "uart_open",
-        0x3F => "uart_send",
-        0x40 => "uart_receive",
-        0x43 | 0x46 => "far_read",
-        0x44 => "far_call",
-        0x45 => "map_bank",
-        0x47 => "far_copy",
-        0x4C => "high_score",
-        0x4E => "click",
-        0x4F => "test_busy",
-        0x50 => "timer_expired",
-        0x51 => "delay",
-        0x52 => "reset_power_off",
-        0x53 => "reset_palette",
-        0x54 => "show_page1",
-        0x55 => "show_page0",
-        0x56 => "dma_copy_ext",
-        0x57 => "flip_page",
-        0x5C => "raw_dma",
-        0x60 | 0x61 => "raw_blit",
-        0x6B => "draw_bios_background",
-        0x6E => "exit_to_bios",
-        0x6F => "set_irq_handler",
-        0x7A => "scan_keys",
-        0x7B => "read_buttons",
-        _ => return None,
-    })
-}
-
-fn offset(loc: Loc) -> u32 {
-    match loc {
-        Loc::Ram(a) | Loc::Internal(a) => u32::from(a),
-        Loc::Kernel(o) | Loc::Cart(_, o) => o,
-    }
-}
-
-fn same_region(a: Loc, b: Loc) -> bool {
-    match (a, b) {
-        (Loc::Cart(x, _), Loc::Cart(y, _)) => x == y,
-        _ => std::mem::discriminant(&a) == std::mem::discriminant(&b),
-    }
-}
-
-/// Parses a symbol location. `Some(None)` is a valid but banked CPU address.
-fn parse_loc(s: &str) -> Option<Option<Loc>> {
-    let (region, value) = s.split_once(':')?;
-    let hex = |v: &str| u32::from_str_radix(v.trim_start_matches('$'), 16).ok();
-    let v = hex(value)?;
-    let addr = || u16::try_from(v).ok();
-    Some(Some(match region {
-        "--" => {
-            let a = addr()?;
-            match a {
-                0x1000..=0x1FFF => Loc::Internal(a),
-                0x2000..=0x9FFF => return Some(None),
-                _ => Loc::Ram(a),
-            }
-        }
-        "ram" => Loc::Ram(addr()?),
-        "int" => Loc::Internal(addr()?),
-        "k" => Loc::Kernel(v),
-        "cart1" => Loc::Cart(0, v),
-        "cart2" => Loc::Cart(1, v),
-        bank => {
-            let b = u32::from(u8::from_str_radix(bank, 16).ok()?);
-            Loc::Cart(0, (b << 13) | (v & 0x1FFF))
-        }
-    }))
-}
-
-/// Current SP, read from the registers (the CPU's copy can be stale between steps).
-fn read_sp(sys: &System) -> u16 {
-    let ram = &sys.bus().ram;
-    let lo = u16::from(ram[SPL]);
-    if sys.cpu().sp16() { lo | (u16::from(ram[SPH]) << 8) } else { lo }
-}
-
-/// Decodes the instruction at `at` as it was mapped under `banks`.
-fn decode_under(sys: &mut System, at: u16, banks: [Bank; 4]) -> Instr {
-    if sys.bus().banks == banks {
-        return sys.cpu().decode_at(sys.bus(), at);
-    }
-    let saved = std::mem::replace(&mut sys.bus_mut().banks, banks);
-    let instr = sys.cpu().decode_at(sys.bus(), at);
-    sys.bus_mut().banks = saved;
-    instr
+    flips
 }
 
 pub fn run(roms: &Option<PathBuf>, args: ProfileArgs) -> AnyResult<()> {
-    let ProfileArgs { cart, cart2, frames, skip, press, tap, symbols, top, folded, out, state } =
-        args;
+    if args.all_carts {
+        return all_carts(roms, args);
+    }
+    let ProfileArgs {
+        cart, cart2, frames, skip, press, tap, symbols, top, folded, out, state, ..
+    } = args;
     let mut syms = Symbols::default();
     if let Some(sym) = cart.as_ref().map(|c| c.with_extension("sym"))
         && sym.is_file()
     {
-        syms.load(&sym)?;
+        syms.load_file(&sym)?;
     }
     for path in &symbols {
-        syms.load(path)?;
+        syms.load_file(path)?;
     }
     let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
-    let mut prof = Profiler::new();
-    // Per counted frame: (total, idle) cycles.
-    let mut per_frame: Vec<(u64, u64)> = Vec::new();
-    let mut frame_at = (sys.frame(), 0u64, 0u64);
-    while sys.frame() - start < skip + frames {
-        apply_input(&mut sys, start, &press, &tap);
-        let counting = sys.frame() - start >= skip;
-        let banks = sys.bus().banks;
-        let sp_before = read_sp(&sys);
-        let cycles_before = sys.cycles();
-        let info = sys.step();
-        let mut step = Step {
-            cycles: sys.cycles() - cycles_before,
-            halted: info.halted,
-            sp: sys.cpu().sp,
-            r7: sys.cpu().r(7),
-            ..Step::default()
-        };
-        if !info.halted {
-            let at = sys.cpu().last_pc;
-            let loc = Loc::of(&banks, at);
-            step.at = Some(loc);
-            if let Some(v) = info.took_interrupt {
-                // Entry pushes PC and PS1, then the handler's first instruction runs.
-                step.irq = Some((v, loc, sp_before.wrapping_sub(3)));
-            }
-            let instr = decode_under(&mut sys, at, banks);
-            if matches!(instr.flow(), Flow::Call(_) | Flow::CallIndirect) {
-                step.call = Some(Loc::of(&sys.bus().banks, sys.cpu().pc));
-            }
-            if counting {
-                let hot = prof.hot.entry(loc).or_default();
-                if hot.banks.is_none() {
-                    hot.pc = at;
-                    hot.banks = Some(banks);
-                }
-            }
-        } else if let Some(v) = info.took_interrupt {
-            let handler = Loc::of(&sys.bus().banks, sys.cpu().pc);
-            step.irq = Some((v, handler, sp_before.wrapping_sub(3)));
-        }
-        // While skipping, only the shadow stack is kept in step.
-        prof.counting = counting;
-        prof.record(&step);
-        if counting {
-            frame_at.1 += step.cycles;
-            if step.halted {
-                frame_at.2 += step.cycles;
-            }
-        }
-        if sys.frame() != frame_at.0 {
-            if counting && frame_at.1 > 0 {
-                per_frame.push((frame_at.1, frame_at.2));
-            }
-            frame_at = (sys.frame(), 0, 0);
-        }
-    }
+    let flips = profile_run(&mut sys, start, skip, frames, &press, &tap);
 
     let mut w: Box<dyn Write> = match &out {
         Some(p) => Box::new(BufWriter::new(fs::File::create(p)?)),
         None => Box::new(BufWriter::new(io::stdout().lock())),
     };
-    report(&mut w, &mut sys, &prof, &syms, &per_frame, top)?;
+    report(&mut w, &mut sys, &syms, top, &flips)?;
     w.flush()?;
     drop(w);
     if let Some(path) = folded {
         let mut f = BufWriter::new(fs::File::create(&path)?);
-        write_folded(&mut f, &prof, &syms)?;
+        for (stack, cycles) in sys.profiler().expect("profiling").folded(&syms) {
+            writeln!(f, "{stack} {cycles}")?;
+        }
         f.flush()?;
     }
     finish_state(&sys, &state)?;
@@ -519,195 +192,179 @@ pub fn run(roms: &Option<PathBuf>, args: ProfileArgs) -> AnyResult<()> {
 fn report(
     w: &mut dyn Write,
     sys: &mut System,
-    prof: &Profiler,
     syms: &Symbols,
-    per_frame: &[(u64, u64)],
     top: usize,
+    flips: &Flips,
 ) -> io::Result<()> {
-    let total = prof.total.max(1);
+    let prof: &Profiler = sys.profiler().expect("profiling");
+    let total = prof.total_cycles().max(1);
     let pct = |n: u64| 100.0 * n as f64 / total as f64;
-    let (keys, in_irq) = prof.totals();
+    let s = prof.frame_summary();
     writeln!(
         w,
         "# {} frames, {} cycles: running {:.1}%, halted {:.1}%, in interrupts {:.1}%",
-        per_frame.len(),
-        prof.total,
-        pct(prof.total - prof.idle),
-        pct(prof.idle),
-        pct(in_irq)
+        s.frames,
+        prof.total_cycles(),
+        pct(prof.total_cycles() - prof.idle_cycles()),
+        pct(prof.idle_cycles()),
+        pct(prof.irq_cycles())
     )?;
-    if !per_frame.is_empty() {
-        let load: Vec<f64> = per_frame
-            .iter()
-            .map(|&(t, i)| 100.0 * (t - i) as f64 / t.max(1) as f64)
-            .collect();
-        let avg = load.iter().sum::<f64>() / load.len() as f64;
-        let min = load.iter().copied().fold(f64::INFINITY, f64::min);
-        let max = load.iter().copied().fold(0.0, f64::max);
-        let full = per_frame.iter().filter(|&&(_, i)| i == 0).count();
+    writeln!(
+        w,
+        "# running per frame: avg {:.1}% min {:.1}% max {:.1}%; {} frames never halted\n\
+         # (a busy-wait loop counts as running: look for it in [hot])",
+        100.0 * s.avg,
+        100.0 * s.min,
+        100.0 * s.max,
+        s.never_halted
+    )?;
+    match flips.pace() {
+        Some(pace) => writeln!(
+            w,
+            "# page flips: {} ({:.1}/s); vblanks per update {} (usual {pace}, {} late)",
+            flips.count,
+            flips.rate(s.frames),
+            flips.histogram(),
+            flips.late()
+        )?,
+        None => writeln!(w, "# page flips: {}", flips.count)?,
+    }
+    if prof.discontinuities() > 0 {
+        writeln!(w, "# stack switches seen: {} (callers above them are lost)", prof.discontinuities())?;
+    }
+
+    let routines = prof.routines();
+    let mut rows: Vec<_> = routines.iter().collect();
+    rows.sort_by(|a, b| b.1.self_cycles.cmp(&a.1.self_cycles).then(b.1.incl_cycles.cmp(&a.1.incl_cycles)));
+    writeln!(w, "\n[self]  self%  incl%     calls  routine")?;
+    for (k, r) in rows.iter().take(top) {
         writeln!(
             w,
-            "# running per frame: avg {avg:.1}% min {min:.1}% max {max:.1}%; {full} frames never halted\n\
-             # (a busy-wait loop counts as running: look for it in [hot])"
+            "{:>13.1} {:>6.1} {:>9}  {}",
+            pct(r.self_cycles),
+            pct(r.incl_cycles),
+            r.calls,
+            syms.key(**k)
         )?;
     }
-    if prof.discontinuities > 0 {
-        writeln!(w, "# stack switches seen: {} (callers above them are lost)", prof.discontinuities)?;
-    }
-
-    let mut rows: Vec<(&Key, &(u64, u64, u64))> =
-        keys.iter().filter(|(_, v)| v.0 > 0 || v.1 > 0).collect();
-    rows.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(b.1.1.cmp(&a.1.1)));
-    writeln!(w, "\n[self]  self%  incl%     calls  routine")?;
-    for (k, (s, i, c)) in rows.iter().take(top) {
-        writeln!(w, "{:>13.1} {:>6.1} {:>9}  {}", pct(*s), pct(*i), c, syms.key(**k))?;
-    }
     rows.retain(|(k, _)| !matches!(k, Key::Top | Key::Halt));
-    rows.sort_by(|a, b| b.1.1.cmp(&a.1.1).then(b.1.0.cmp(&a.1.0)));
+    rows.sort_by(|a, b| b.1.incl_cycles.cmp(&a.1.incl_cycles).then(b.1.self_cycles.cmp(&a.1.self_cycles)));
     writeln!(w, "\n[inclusive]  incl%  self%     calls  routine")?;
-    for (k, (s, i, c)) in rows.iter().take(top) {
-        writeln!(w, "{:>18.1} {:>6.1} {:>9}  {}", pct(*i), pct(*s), c, syms.key(**k))?;
+    for (k, r) in rows.iter().take(top) {
+        writeln!(
+            w,
+            "{:>18.1} {:>6.1} {:>9}  {}",
+            pct(r.incl_cycles),
+            pct(r.self_cycles),
+            r.calls,
+            syms.key(**k)
+        )?;
     }
 
-    let mut hot: Vec<(&Loc, &Hot)> = prof.hot.iter().filter(|(_, h)| h.count > 0).collect();
-    hot.sort_by_key(|h| std::cmp::Reverse(h.1.cycles));
+    let mut hot: Vec<_> = prof.hot_spots().map(|(loc, h)| (loc, *h)).collect();
+    hot.sort_by_key(|(_, h)| std::cmp::Reverse(h.cycles));
+    hot.truncate(top);
     writeln!(w, "\n[hot]  cycles%     count  location             instruction           in")?;
-    for (loc, h) in hot.iter().take(top) {
-        let text = match h.banks {
-            Some(banks) => disasm(&decode_under(sys, h.pc, banks)),
-            None => String::new(),
-        };
+    for (loc, h) in hot {
+        let text = disasm(&sys.decode_with_banks(h.pc, h.banks));
+        // A symbol near the instruction, else the routine that ran it.
+        let name = syms.named(loc).unwrap_or_else(|| syms.key(h.routine));
         writeln!(
             w,
             "{:>13.1} {:>9}  {:<19} {:<21} {}",
-            pct(h.cycles),
+            100.0 * h.cycles as f64 / total as f64,
             h.count,
             format!("{} {:04X}", loc.label(), h.pc),
             text,
-            // A symbol near the instruction, else the routine that ran it.
-            match syms.name(**loc) {
-                raw if raw == loc.label() => syms.key(prof.nodes[h.node].key),
-                named => named,
-            },
+            name,
         )?;
     }
     Ok(())
 }
 
-fn write_folded(w: &mut dyn Write, prof: &Profiler, syms: &Symbols) -> io::Result<()> {
-    let mut path = Vec::new();
-    let mut lines: BTreeMap<String, u64> = BTreeMap::new();
-    for (id, node) in prof.nodes.iter().enumerate() {
-        if node.self_cycles == 0 {
-            continue;
+/// One row per cartridge: CPU load and frame pacing.
+fn all_carts(roms: &Option<PathBuf>, args: ProfileArgs) -> AnyResult<()> {
+    QUIET.store(true, Ordering::Relaxed);
+    let list = super::smoke::carts(rom_dir(roms)?)?;
+    let skip = if args.skip == 0 { 2400 } else { args.skip };
+    let (press, tap) = if args.press.is_empty() && args.tap.is_empty() {
+        super::smoke::default_input(skip + args.frames)
+    } else {
+        (args.press.clone(), args.tap.clone())
+    };
+    let jobs = std::thread::available_parallelism()
+        .map_or(4, |n| n.get())
+        .clamp(1, list.len().max(1));
+    let next = AtomicUsize::new(0);
+    let rows: Mutex<Vec<Option<String>>> = Mutex::new(vec![None; list.len()]);
+    std::thread::scope(|s| {
+        for _ in 0..jobs {
+            s.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some((name, path)) = list.get(i) else {
+                        break;
+                    };
+                    let row = cart_row(roms, path, &args.state, skip, args.frames, &press, &tap)
+                        .unwrap_or_else(|e| format!("{:<54}", format!("error: {e}")));
+                    rows.lock().unwrap()[i] = Some(format!("{row}  {name}"));
+                }
+            });
         }
-        prof.path(id, &mut path);
-        let names: Vec<String> = path
-            .iter()
-            .map(|&n| syms.key(prof.nodes[n].key).replace([';', ' '], "_"))
-            .collect();
-        *lines.entry(names.join(";")).or_default() += node.self_cycles;
+    });
+    let mut w: Box<dyn Write> = match &args.out {
+        Some(p) => Box::new(BufWriter::new(fs::File::create(p)?)),
+        None => Box::new(BufWriter::new(io::stdout().lock())),
+    };
+    writeln!(
+        w,
+        "# vblanks {}..{}; run% = CPU not halted (busy-waits count as running), \
+         full = frames that never halted, pace = usual vblanks per page flip, \
+         late = flips slower than pace",
+        skip,
+        skip + args.frames
+    )?;
+    writeln!(
+        w,
+        "{:>5} {:>5} {:>5} {:>6} {:>4} {:>4} {:<20}  cart",
+        "run%", "irq%", "full", "flip/s", "pace", "late", "top routine"
+    )?;
+    for row in rows.into_inner()?.into_iter().flatten() {
+        writeln!(w, "{row}")?;
     }
-    for (stack, cycles) in lines {
-        writeln!(w, "{stack} {cycles}")?;
-    }
+    w.flush()?;
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn exec(p: &mut Profiler, at: Loc, sp: u16, cycles: u64) {
-        p.record(&Step { cycles, at: Some(at), sp, ..Step::default() });
-    }
-
-    fn call(p: &mut Profiler, at: Loc, target: Loc, sp: u16) {
-        p.record(&Step { cycles: 10, at: Some(at), sp, call: Some(target), ..Step::default() });
-    }
-
-    const MAIN: Loc = Loc::Cart(0, 0x40100);
-    const F: Loc = Loc::Cart(0, 0x40200);
-    const G: Loc = Loc::Cart(0, 0x40300);
-
-    #[test]
-    fn calls_nest_and_unwind_on_sp() {
-        let mut p = Profiler::new();
-        exec(&mut p, MAIN, 0x100, 5);
-        call(&mut p, MAIN, F, 0xFE);
-        exec(&mut p, F, 0xFC, 20); // push inside f
-        call(&mut p, F, G, 0xFA);
-        exec(&mut p, G, 0xFA, 7);
-        exec(&mut p, G, 0xFC, 3); // ret from g
-        exec(&mut p, F, 0xFE, 1); // pop
-        exec(&mut p, F, 0x100, 2); // ret from f
-        exec(&mut p, MAIN, 0x100, 4);
-        let (t, _) = p.totals();
-        assert_eq!(t[&Key::Func(G)].0, 7 + 3);
-        assert_eq!(t[&Key::Func(F)], (20 + 10 + 1 + 2, 20 + 10 + 1 + 2 + 10, 1));
-        assert_eq!(t[&Key::Top].0, 5 + 10 + 4);
-        assert!(p.stack.is_empty());
-    }
-
-    #[test]
-    fn interrupts_nest_under_the_interrupted_routine_and_end_on_iret() {
-        let mut p = Profiler::new();
-        call(&mut p, MAIN, F, 0xFE);
-        let h = Loc::Kernel(0x1234);
-        p.record(&Step {
-            cycles: 30,
-            irq: Some((0xFFF0, h, 0xFB)),
-            at: Some(h),
-            sp: 0xFA,
-            ..Step::default()
-        });
-        exec(&mut p, h, 0xFE, 8); // iret
-        exec(&mut p, F, 0xFE, 2);
-        let (t, in_irq) = p.totals();
-        assert_eq!(t[&Key::Irq(0xFFF0, h)].0, 38);
-        assert_eq!(in_irq, 38);
-        assert_eq!(p.stack.len(), 1);
-        assert_eq!(t[&Key::Func(F)], (2, 40, 1));
-    }
-
-    #[test]
-    fn syscall_gate_is_named_by_r7_and_survives_the_dispatcher_pop() {
-        let mut p = Profiler::new();
-        let gate = Loc::Kernel(SYSCALL_GATE);
-        call(&mut p, MAIN, F, 0xFE); // call the stub
-        exec(&mut p, F, 0xFC, 2); // pushw rr6
-        p.record(&Step { cycles: 6, at: Some(gate), sp: 0xFC, r7: 0x1A, ..Step::default() });
-        exec(&mut p, Loc::Kernel(0x5D9E), 0xFE, 5); // dispatcher popw rr6
-        exec(&mut p, Loc::Kernel(0x5000), 0xFE, 40);
-        exec(&mut p, Loc::Kernel(0x5002), 0x100, 9); // ret to the stub's caller
-        let (t, _) = p.totals();
-        assert_eq!(t[&Key::Syscall(0x1A)], (54, 54, 1));
-        assert_eq!(t[&Key::Func(F)], (8, 62, 1));
-        assert!(p.stack.is_empty());
-    }
-
-    #[test]
-    fn halts_are_idle_under_the_current_routine() {
-        let mut p = Profiler::new();
-        call(&mut p, MAIN, F, 0xFE);
-        p.record(&Step { cycles: 100, halted: true, sp: 0xFE, ..Step::default() });
-        assert_eq!(p.idle, 100);
-        let halt = p.children[&(p.current(), Key::Halt)];
-        assert_eq!(p.nodes[halt].self_cycles, 100);
-    }
-
-    #[test]
-    fn symbol_locations_parse_and_name_offsets() {
-        assert_eq!(parse_loc("20:4010"), Some(Some(Loc::Cart(0, 0x40010))));
-        assert_eq!(parse_loc("21:6002"), Some(Some(Loc::Cart(0, 0x42002))));
-        assert_eq!(parse_loc("--:0300"), Some(Some(Loc::Ram(0x300))));
-        assert_eq!(parse_loc("--:4000"), Some(None));
-        assert_eq!(parse_loc("k:040F1"), Some(Some(Loc::Kernel(0x40F1))));
-        assert_eq!(parse_loc("nope"), None);
-        let mut s = Symbols::default();
-        s.0.insert(Loc::Cart(0, 0x40010), "main".into());
-        assert_eq!(s.name(Loc::Cart(0, 0x40010)), "main");
-        assert_eq!(s.name(Loc::Cart(0, 0x40014)), "main+4");
-        assert_eq!(s.name(Loc::Kernel(0x40014)), "k:40014");
-    }
+fn cart_row(
+    roms: &Option<PathBuf>,
+    path: &std::path::Path,
+    state: &StateArgs,
+    skip: u64,
+    frames: u64,
+    press: &[Press],
+    tap: &[Tap],
+) -> AnyResult<String> {
+    let (mut sys, start) = start_system_with_carts(roms, [Some(path.to_owned()), None], state)?;
+    let flips = profile_run(&mut sys, start, skip, frames, press, tap);
+    let prof = sys.profiler().expect("profiling");
+    let total = prof.total_cycles().max(1) as f64;
+    let s = prof.frame_summary();
+    let top = prof
+        .routines()
+        .into_iter()
+        .filter(|(k, _)| !matches!(k, Key::Top | Key::Halt))
+        .max_by_key(|(_, r)| r.self_cycles)
+        .map(|(k, _)| Symbols::default().key(k))
+        .unwrap_or_default();
+    Ok(format!(
+        "{:>5.1} {:>5.1} {:>5} {:>6.1} {:>4} {:>4} {:<20}",
+        100.0 * (prof.total_cycles() - prof.idle_cycles()) as f64 / total,
+        100.0 * prof.irq_cycles() as f64 / total,
+        s.never_halted,
+        flips.rate(s.frames),
+        flips.pace().map_or("-".into(), |p| p.to_string()),
+        flips.late(),
+        top
+    ))
 }

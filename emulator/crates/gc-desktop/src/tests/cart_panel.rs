@@ -209,3 +209,29 @@ fn cartridge_patch_submenu_still_applies_and_saves_choices() {
 
     fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn sibling_patch_file_is_applied_in_memory_only() {
+    let directory = test_directory("soft-patch");
+    let mut app = test_app(directory.join("controls.txt"));
+    let (cart, crc) = write_cart(&directory, "game.tgc", b"GAME     ", 0x33);
+    // IPS: write 0x99 at file offset 0x100.
+    let mut ips = b"PATCH".to_vec();
+    ips.extend_from_slice(&[0, 1, 0, 0, 1, 0x99]);
+    ips.extend_from_slice(b"EOF");
+    fs::write(directory.join("game.ips"), &ips).unwrap();
+    app.insert_cart_file(0, &cart).unwrap();
+    assert!(app.status.contains("applied patch file game.ips"), "{}", app.status);
+    let inserted = app.system.as_ref().unwrap().bus().carts[0].clone().unwrap();
+    assert_eq!(inserted.file_bytes()[0x100], 0x99);
+    assert_ne!(inserted.file_crc, crc);
+    // The file on disk and the remembered CRC are the unpatched image.
+    assert_eq!(fs::read(&cart).unwrap()[0x100], 0x33);
+    assert_eq!(app.settings.cart.as_ref().unwrap().crc, crc);
+
+    // A damaged patch leaves the cartridge unpatched and says why.
+    fs::write(directory.join("game.ips"), b"PATCH\x00").unwrap();
+    app.insert_cart_file(0, &cart).unwrap();
+    assert!(app.status.contains("not applied"), "{}", app.status);
+    assert_eq!(slot_crc(&app, 0), Some(crc));
+}

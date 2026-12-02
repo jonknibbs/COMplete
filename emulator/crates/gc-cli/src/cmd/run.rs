@@ -89,6 +89,10 @@ pub struct RunArgs {
     /// hardware).
     #[arg(long, requires = "audio_speaker")]
     pub hard_sample_starts: bool,
+    /// With --audio-speaker, the host output stage: accurate (default),
+    /// speaker or clean, as in the desktop Audio menu.
+    #[arg(long, requires = "audio_speaker", value_parser = parse_audio_output, default_value = "accurate")]
+    pub audio_output: gc_core::audio_output::OutputProfile,
     /// Stop when this PC is reached (hex, repeatable).
     #[arg(long = "break", value_parser = parse_hex)]
     pub breakpoints: Vec<u32>,
@@ -142,6 +146,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         audio,
         audio_speaker,
         hard_sample_starts,
+        audio_output,
         breakpoints,
         press,
         tap,
@@ -227,7 +232,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         .transpose()?;
     sys.audio_mut().set_capture(recording.is_some());
     sys.audio_mut().set_smooth_sample_starts(!hard_sample_starts);
-    let mut speaker_filter = gc_core::audio::SpeakerFilter::default();
+    let mut output_stage = gc_core::audio_output::OutputStage::new(audio_output);
     sys.set_breakpoints(breakpoints.iter().map(|&b| b as u16).collect());
     let mut typing = ScriptedTyping::new(&sys, type_text)?;
     let mut reason = StopReason::Done;
@@ -269,8 +274,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
             }
             if audio_speaker {
                 for sample in sys.audio_mut().drain_speaker_samples() {
-                    let pcm = speaker_filter.process(sample).clamp(-32768.0, 32767.0);
-                    writer.write_sample(pcm as i16)?;
+                    writer.write_sample(output_stage.process_i16(sample))?;
                 }
             } else {
                 for sample in sys.audio_mut().drain_samples() {
@@ -514,4 +518,9 @@ fn write_tags(sys: &System, path: &Path) -> AnyResult<()> {
         println!("  {n:>6}  {label}");
     }
     Ok(())
+}
+
+fn parse_audio_output(s: &str) -> Result<gc_core::audio_output::OutputProfile, String> {
+    gc_core::audio_output::OutputProfile::parse(s)
+        .ok_or_else(|| format!("unknown audio output '{s}' (accurate, speaker or clean)"))
 }

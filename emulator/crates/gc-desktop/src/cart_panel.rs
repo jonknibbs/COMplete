@@ -200,7 +200,21 @@ impl DesktopApp {
                         }
                         match cart {
                             Some(cart) => {
-                                ui.label(cart.title());
+                                let title = ui.label(cart.title());
+                                match cart.compat() {
+                                    Some(entry) => {
+                                        let mut text =
+                                            format!("Pacing: {}", entry.pacing.label());
+                                        for note in entry.notes {
+                                            text.push('\n');
+                                            text.push_str(note);
+                                        }
+                                        title.on_hover_text(text);
+                                    }
+                                    None => {
+                                        title.on_hover_text("Not in the compatibility database");
+                                    }
+                                }
                                 let file = self.slot_files[slot]
                                     .as_ref()
                                     .filter(|(crc, _)| *crc == cart.file_crc)

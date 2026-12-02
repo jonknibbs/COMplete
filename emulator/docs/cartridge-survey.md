@@ -209,3 +209,44 @@ The survey is not yet a real-hardware calibration. No source waveform has been
 compared against a line/headphone capture, and SG2 noise or the original
 speaker's frequency response remains unknown. Those checks are required before
 choosing filter coefficients or judging the clean/speaker output profiles.
+
+## CPU load and frame pacing (first pass)
+
+`gc-cli profile --all-carts --frames 600` profiles every distinct cartridge
+from a cold boot with the `smoke` default input (tap the cartridge at frame
+1200, then press A every 300 frames). It counts vblanks 2400-3000 and prints
+one row per cartridge. It reports a page flip when LCDC bit 6 differs from the
+previous vblank, which is one game update for games that double-buffer. A
+single cartridge's full report (`profile --cart X`) prints the same flip line
+with a histogram of vblanks per update.
+
+Almost every title shows 99-100% "running", because the BIOS and most games
+busy-wait (poll events or timers) instead of halting. The running share alone
+cannot tell idle from overloaded games. The flip rate does: repeating the run
+at `--overclock 2` shows which games are limited by the CPU.
+
+| Cartridge | flips/s 1x | usual pace 1x | flips/s 2x | Reading |
+|---|---:|---:|---:|---|
+| Batman and Robin | 35.6 | 1 | 30.2 | Different scenes at 1x and 2x; gameplay pacing is in `batman-and-robin-design.md` |
+| Centipede | 16.1 | 2 | 50.5 | CPU-bound |
+| Frogger | 15.8 | 2 | 40.5 | CPU-bound (see `frogger-design.md`) |
+| Monopoly | 27.4 | 2 | 45.1 | CPU-bound |
+| Mortal Kombat Trilogy | 20.7 | 2 | 20.0 | Paced at about 20 updates/s |
+| Resident Evil 2 | 17.7 | 3 | 17.7 | Paced (every third vblank) |
+| Scrabble | 6.0 | 7 | 6.0 | Paced |
+| Sonic Jam | 5.6 | 5 | 11.9 | CPU-bound (see `sonic-jam-design.md`) |
+| Tiger Casino | 10.2 | 6 | 10.2 | Paced |
+| Williams Arcade Classics | 16.1 | 3 | 14.8 | Mixed; see `williams-arcade-classics-design.md` |
+| CastleVania - Symphony of the Night | 11.2 | 4 | 7.5 | Different scenes; needs a fixed save state |
+
+Titles not listed showed no or very few page flips in this window (menus,
+static screens, or single-buffered drawing): Duke Nukem 3D, Fighters MegaMix,
+Game.com Internet, Henry, Indy 500, Jeopardy!, Lights Out, The Lost World,
+Quiz Wiz, Tiger Web Link, and both Wheel of Fortune titles.
+
+Limits: the cold-boot window reaches different scenes at different speeds, so
+rows that change scene between 1x and 2x are not comparable. Confirm a
+candidate by profiling from a fixture or save state at both speeds before
+writing a patch. A CPU-bound game that speeds up when overclocked also plays
+faster unless its movement is time-based, which is why overclocking needs the
+per-game database (PLAN item 16) to flag such titles.

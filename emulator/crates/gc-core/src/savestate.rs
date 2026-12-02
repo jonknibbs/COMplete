@@ -404,6 +404,7 @@ impl System {
         }
         self.machine.cpu = snap.cpu;
         self.machine.cpu.irq_latch = self.machine.bus.irq_latch;
+        self.profiler_lost_stack();
         let bus = &mut self.machine.bus;
         bus.ram = snap.ram;
         bus.vram = snap.vram;

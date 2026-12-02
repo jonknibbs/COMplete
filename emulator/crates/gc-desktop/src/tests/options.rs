@@ -130,6 +130,27 @@ fn smooth_sample_starts_default_on_and_persist_across_bios_loads() {
 }
 
 #[test]
+fn audio_profile_persists_without_touching_the_machine() {
+    use gc_core::audio_output::OutputProfile;
+    let directory = test_directory("audio-profile");
+    let path = directory.join("controls.txt");
+    let mut app = test_app(path.clone());
+    assert_eq!(app.settings.audio_profile, OutputProfile::Accurate);
+    let before = app.system.as_ref().unwrap().save_state();
+
+    app.set_audio_profile(OutputProfile::Clean);
+    assert_eq!(app.status, "Audio output: Clean");
+    let settings_path = path.with_file_name(settings::FILE_NAME);
+    assert_eq!(
+        DesktopSettings::load(&settings_path).unwrap().audio_profile,
+        OutputProfile::Clean
+    );
+    assert_eq!(app.system.as_ref().unwrap().save_state(), before);
+    assert_eq!(test_app(path).settings.audio_profile, OutputProfile::Clean);
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn dma_timing_defaults_on_and_persists_across_bios_loads() {
     let directory = test_directory("dma-timing");
     let path = directory.join("controls.txt");
