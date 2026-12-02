@@ -42,6 +42,10 @@ cargo build --release -q -p gc-cli
   instead of tap lists (needs a profile in `gc-core/src/typing/profiles.rs`). New profile: find each
   cell's key by tapping it (watch `modem: console sent` or the screen), then get detection CRCs with
   `run --probe X,Y,W,H`.
+- Subagents (`.claude/agents/`: smoke-triage, mame-parity, cart-surveyor, game-analyst, hw-reference,
+  plan-keeper) run gc-cli through `tools/agent-cli.sh <args>`, which runs a private copy of the
+  binary so it never blocks a build of `gc-cli.exe`. Use it too for any long run started in the
+  background. Agents write scratch output to `target/agents/<agent>/`, never bless and never commit.
 - A failing check writes `target/check/<scenario>_<frame>.png`; view that PNG only on failure.
 - To see what happens over a run, use one contact sheet instead of many screenshots or dumps:
   `gc-cli run --cart "../Roms/<cart>.tgc" --frames N --sheet out.png --every K [--press ..] [--tap ..]`.
