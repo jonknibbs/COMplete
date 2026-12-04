@@ -285,9 +285,9 @@ const BIOS_CALCULATOR: Profile = Profile {
         name: "calculator",
         detect: &[probe(20, 64, 60, 10, 0x2AB2_A8B0)],
         rows: &[
-            (5, "\0\0\0778899//"),
-            (6, "\0%\0445566**"),
-            (7, "\0\0\0112233--"),
+            (5, concat!("\0\0\0", "778899//")),
+            (6, concat!("\0%\0", "445566**")),
+            (7, concat!("\0\0\0", "112233--")),
             (8, concat!("\0c\0", "00..==++")),
             // Second characters for the same keys.
             (6, "\0\0\0\0\0\0\0\0\0x"),

@@ -256,18 +256,9 @@ impl Outcome {
             Outcome::NoReply => {
                 "No reply; is Tiger Web Link on its LINKING... screen?".into()
             }
-            Outcome::Unexpected(bytes) => format!("Unexpected reply {}", hex(bytes)),
+            Outcome::Unexpected(bytes) => format!("Unexpected reply {}", crate::hex::spaced(bytes)),
         }
     }
-}
-
-/// Bytes as spaced hex.
-pub fn hex(bytes: &[u8]) -> String {
-    bytes
-        .iter()
-        .map(|b| format!("{b:02X}"))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// A line of the traffic log.

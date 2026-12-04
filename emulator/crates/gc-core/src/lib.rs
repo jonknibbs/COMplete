@@ -15,6 +15,7 @@ pub mod cpu;
 pub mod crc32;
 pub mod enhance;
 pub mod graphics;
+pub mod hex;
 pub mod memory;
 pub mod modem;
 pub mod online_service;

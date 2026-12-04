@@ -18,11 +18,11 @@ struct Queue {
 
 impl Queue {
     fn next_sample(&mut self) -> i16 {
-        if self.active {
-            if let Some(sample) = self.samples.pop_front() {
-                self.played += 1;
-                return (self.stage.process(sample) * self.volume).clamp(-32768.0, 32767.0) as i16;
-            }
+        if self.active
+            && let Some(sample) = self.samples.pop_front()
+        {
+            self.played += 1;
+            return (self.stage.process(sample) * self.volume).clamp(-32768.0, 32767.0) as i16;
         }
         0
     }

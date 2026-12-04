@@ -4,7 +4,7 @@
 use eframe::egui;
 use gc_core::System;
 use gc_core::web_link::{
-    self, Command, LogEntry, MAX_NAME, MAX_TEXT, Outcome, RECORD_SIZE, Record, WebLinkPc,
+    Command, LogEntry, MAX_NAME, MAX_TEXT, Outcome, RECORD_SIZE, Record, WebLinkPc,
 };
 use std::path::Path;
 
@@ -354,11 +354,11 @@ fn file_stem(name: &str) -> String {
 fn short_hex(bytes: &[u8]) -> String {
     const SHOWN: usize = 16;
     if bytes.len() <= SHOWN {
-        web_link::hex(bytes)
+        gc_core::hex::spaced(bytes)
     } else {
         format!(
             "{} … ({} bytes)",
-            web_link::hex(&bytes[..SHOWN]),
+            gc_core::hex::spaced(&bytes[..SHOWN]),
             bytes.len()
         )
     }

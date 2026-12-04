@@ -18,9 +18,8 @@ Related research: [Sonic Jam design](sonic-jam-design.md) and
 
 ## Experiment
 
-The reproducible
-[`sonic_renderer_probe`](../crates/gc-core/examples/sonic_renderer_probe.rs)
-boots the known BIOS and Sonic cartridge, enters gameplay with scripted input,
+The `sonic_renderer_probe` example (removed on 2026-12-04; see the note
+below) boots the known BIOS and Sonic cartridge, enters gameplay with scripted input,
 holds Right, and captures the machine at a selected routine entry. The default
 entry is `20:4C64`; `--routine BANK:PC` selects another entry reached by the
 live game loop. It then:
@@ -41,7 +40,15 @@ independently from a verified render-only input structure. It checks slot 0,
 the supplied ROM revision (CRC32 `8B4A63F9`, size `0x200000`), and the known
 BIOS pair.
 
-Run from the `emulator` directory:
+> **Removed.** The probe compiled against core internals and had to be
+> ported with every core refactor, so it was deleted in step 1 of
+> [architecture-review.md](architecture-review.md). Its findings below stand.
+> To rerun it, check out a commit that still has it:
+> `git show 52457e1:emulator/crates/gc-core/examples/sonic_renderer_probe.rs`.
+> For routine costs today, use `gc-cli profile --fixture sonic-jam-level1`;
+> the `sonic-jam-hr-*` scenarios cover high-refresh behaviour.
+
+It was run from the `emulator` directory as:
 
 ```powershell
 cargo run --release -p gc-core --example sonic_renderer_probe -- '..\Roms' --samples 3

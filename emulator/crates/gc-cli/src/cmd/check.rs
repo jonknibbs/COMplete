@@ -19,7 +19,7 @@ use crate::args::{
     parse_overclock, parse_press, parse_tap, parse_type,
 };
 use crate::harness::{
-    ModemHost, ScriptedTyping, apply_input, apply_link, hex_bytes, rom_dir,
+    ModemHost, ScriptedTyping, apply_input, apply_link, rom_dir,
     start_system_with_carts,
 };
 
@@ -441,8 +441,8 @@ fn run_one(
                 if sent != &want[..] {
                     errs.push(format!(
                         "link sent [{}] want [{}]",
-                        hex_bytes(sent),
-                        hex_bytes(want)
+                        gc_core::hex::spaced(sent),
+                        gc_core::hex::spaced(want)
                     ));
                 }
             }

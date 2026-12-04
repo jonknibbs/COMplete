@@ -716,7 +716,6 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
     if version == 3 && dma_busy != 0 {
         irq_requests |= 1 << crate::cpu::Irq::Dma as u8;
     }
-    let mut cpu = cpu;
     cpu.irq_depth = if version >= 5 { r.u8()? } else { 0 };
 
     let cycles = r.u64()?;

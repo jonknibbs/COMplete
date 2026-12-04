@@ -321,13 +321,6 @@ pub enum PatchError {
 
 impl fmt::Display for PatchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let hex = |bytes: &[u8]| {
-            bytes
-                .iter()
-                .map(|b| format!("{b:02X}"))
-                .collect::<Vec<_>>()
-                .join(" ")
-        };
         match self {
             PatchError::Unknown(id) => write!(f, "unknown patch '{id}'"),
             PatchError::WrongCart {
@@ -357,8 +350,8 @@ impl fmt::Display for PatchError {
             } => write!(
                 f,
                 "patch '{id}' expected {} at offset {offset:X} but found {}; not applied",
-                hex(expected),
-                hex(found)
+                crate::hex::spaced(expected),
+                crate::hex::spaced(found)
             ),
             PatchError::Conflict {
                 first,

@@ -16,7 +16,7 @@ use crate::args::{
 };
 use crate::harness::{
     ModemHost, ScriptedTyping,
-    apply_input, apply_link, finish_state, hex_bytes, is_png, start_system_with_carts, write_ppm,
+    apply_input, apply_link, finish_state, is_png, start_system_with_carts, write_ppm,
 };
 
 #[derive(clap::Args)]
@@ -307,12 +307,12 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         println!(
             "modem: console sent {} bytes: {}",
             modem.sent.len(),
-            hex_bytes(&modem.sent)
+            gc_core::hex::spaced(&modem.sent)
         );
     } else {
         let sent = sys.bus().uart.sent();
         if !sent.is_empty() || !link_send.is_empty() {
-            println!("link: console sent {} bytes: {}", sent.len(), hex_bytes(sent));
+            println!("link: console sent {} bytes: {}", sent.len(), gc_core::hex::spaced(sent));
         }
     }
     if let Some(mut writer) = video {

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Quiet build + scenario check + smoke. Prints nothing when everything passes.
+# Quiet build + scenario check + smoke + workspace compile check (desktop and
+# all test code). Prints nothing when everything passes. Before a commit, run
+# tools/fullcheck.sh as well (unit tests and clippy).
 #   tools/quickcheck.sh          run if sources changed since the last run
 #   tools/quickcheck.sh --force  always run
 #   tools/quickcheck.sh --hook   as --changed, but report failures on stderr with
@@ -94,6 +96,14 @@ $fails"
 }SMOKE CHANGES (inspect with: gc-cli smoke --sheet x.png):
 $(printf '%s\n' "$smoke" | head -25)"
   fi
+fi
+# The desktop and every crate's test code must still compile. `check` writes no
+# executable, so an open desktop window cannot make it fail.
+run cargo check -q --workspace --all-targets; status=$?
+if [ $status -ne 0 ]; then
+  report="${report:+$report
+}WORKSPACE CHECK FAILED:
+$(grep -E '^(error|[[:space:]]*-->)' "$out" | head -20)"
 fi
 mv -f "$start" "$stamp"       # keeps the start time
 
