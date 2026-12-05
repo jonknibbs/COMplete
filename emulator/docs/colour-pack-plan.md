@@ -229,10 +229,9 @@ colour_pack 1C2D3E4F D:\packs\williams-alt.gcpack
   match the desktop.
 - **Precedence:**
   1. BIOS colour applies to BIOS-owned frames.
-  2. An active hand-coded cartridge effect (Lights Out) applies when its scene
-     is detected.
-  3. Otherwise the pack applies.
-  4. Anything left uses the LCD palette.
+  2. Otherwise the pack applies. (The hand-coded Lights Out effect that used
+     to sit here was removed on 2026-12-05; Lights Out uses its pack.)
+  3. Anything left uses the LCD palette.
 - The pack applies to whichever slot owns the presented frame, and only when
   that cartridge's CRC and size match the pack.
 - Toggling or editing a pack takes effect on the next presented frame without

@@ -8,8 +8,9 @@
 
 The emulator is a Rust workspace of four crates. `gc-core` models the Tiger
 Game.com hardware and knows nothing about individual games. `gc-enhance`
-holds every game-specific feature: BIOS colour, Lights Out colour and Sonic
-Jam's physics and high-refresh modes. These features plug into the core
+holds every game-specific feature: BIOS colour, Sonic Jam's physics and
+high-refresh modes, and Batman and Robin's high refresh. Cartridge colouring,
+Lights Out included, is a colour pack instead. These features plug into the core
 through one `Enhancement` trait. `gc-cli` and `gc-desktop` are frontends that
 drive `gc_core::System` through a narrow public API.
 
@@ -482,7 +483,7 @@ tests/             egui harness (mod.rs) + one file per feature
 
 | Check | Command | Covers |
 |---|---|---|
-| Scenarios | `gc-cli check` (10 scenarios) | BIOS boot and colour (intro, menu, Solitaire, launch carry-over), Lights Out start and colour, Sonic Jam boot and run, physics and high-refresh moves (spin dash, jumps, knockback, rings), resume from a mid-jump state |
+| Scenarios | `gc-cli check` (25 scenarios) | Among them: BIOS boot and colour (intro, menu, Solitaire, launch carry-over), Lights Out start and colour, Sonic Jam boot and run, physics and high-refresh moves (spin dash, jumps, knockback, rings), resume from a mid-jump state |
 | Smoke | `gc-cli smoke` | All 23 carts against `tests/smoke-baseline.tsv` |
 | Unit and integration tests | `cargo test --workspace` | Core 104 unit + 18 ROM integration tests, enhance 54, CLI 13, desktop 84 |
 | Quick check | `tools/quickcheck.sh` (Stop hook) | Build, check and smoke after source changes |

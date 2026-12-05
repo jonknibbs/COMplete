@@ -18,7 +18,7 @@ The workspace has four crates:
 | Crate | Role |
 |---|---|
 | `gc-core` | CPU interpreter, address bus, machine peripherals, video, input, save states, and the enhancement hook points |
-| `gc-enhance` | Optional per-game enhancements behind those hooks: BIOS colour, Lights Out colour, Sonic Jam physics and high refresh |
+| `gc-enhance` | Optional per-game enhancements behind those hooks: BIOS colour, Sonic Jam physics and high refresh, Batman and Robin high refresh |
 | `gc-cli` | ROM inspection, disassembly, headless execution, trace capture, scenario checks, and save-state inspection |
 | `gc-desktop` | Interactive eframe/egui frontend, controller input, and debugger UI |
 

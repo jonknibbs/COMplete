@@ -256,8 +256,9 @@ design and approve a compatible reconstruction or persistence scheme.
   while changing graphics. Reject or fall back for unverified combinations
   and report why until their assets have been checked.
 - Extend the shared presentation conversion rather than implementing separate
-  desktop and CLI palettes. BIOS, Lights Out and Sonic colours remain
-  independent. Preserve existing BIOS/Lights Out behaviour when Sonic is off;
+  desktop and CLI palettes. BIOS colour, the Lights Out pack and Sonic colours
+  remain independent. Preserve existing BIOS colour and Lights Out pack
+  behaviour when Sonic is off;
   if a Sonic rule and another enabled rule both match ambiguously, use the LCD
   palette rather than guessing or stacking treatments. Other verified games
   may still use their own enabled effects. `gc-cli run` currently accepts
