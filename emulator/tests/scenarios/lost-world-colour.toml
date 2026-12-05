@@ -1,0 +1,45 @@
+description = "The Lost World colour pack from boot: Jurassic Park logo, intro (jungle and T-rex in sepia on black), title menu, character select, vehicle select, the area card and the area 1 trail."
+cart = "Lost World, The - Jurassic Park (1997) (71-704).tgc"
+colour_pack = "../../colour-packs/lost-world.gcpack"
+tap = ["1200:30:40:60"]
+press = ["3300:a:10", "3600:a:10", "3900:a:10", "4100:a:10:150:2"]
+
+[[check]]
+frame = 2000  # red and gold Jurassic Park logo on black
+not_blank = true
+hash = "EA8A00F8"
+
+[[check]]
+frame = 2440  # T-rex eye emerging from the jungle, all sepia on black
+not_blank = true
+hash = "B39BAD4C"
+
+[[check]]
+frame = 2600  # T-rex roaring: brown and cream on black
+not_blank = true
+hash = "B6EE25B9"
+
+[[check]]
+frame = 3250  # title menu: logo, cream START / OPTIONS / PASSWORD on black
+not_blank = true
+hash = "F0348CA3"
+
+[[check]]
+frame = 3600  # character select: Harding and Tembo in brown panels, dark green grid
+not_blank = true
+hash = "89FC20D8"
+
+[[check]]
+frame = 3950  # vehicle select: olive Humvee on the dark green grid, no smudges
+not_blank = true
+hash = "DEC2E74C"
+
+[[check]]
+frame = 4300  # AREA 1 STEGOS card: cream stegosaurus outline on the dark green grid
+not_blank = true
+hash = "CEC59F99"
+
+[[check]]
+frame = 4500  # area 1 trail: blue sky, cream clouds, dark treeline, green grass, HUD
+not_blank = true
+hash = "4237B370"

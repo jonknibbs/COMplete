@@ -1,0 +1,14 @@
+description = "The Lost World colour pack in the area 1 nest: jungle canopy (gaps coloured as sky), trunks, earth ledge, stegosaurus and the HUD."
+fixture = "lost-world-nest1"
+colour_pack = "../../colour-packs/lost-world.gcpack"
+press = ["90:right:600", "790:a:10:60:15"]
+
+[[check]]
+frame = 590  # stegosaurus on the ledge under the canopy
+not_blank = true
+hash = "BBBB31A2"
+
+[[check]]
+frame = 1790  # Harding further into the nest
+not_blank = true
+hash = "C5F7B528"

@@ -1,0 +1,5 @@
+description = "The Lost World: Jurassic Park, Harding picked, area 1 (Stegosaurus) just started: trail scene with the HUD."
+cart = "Lost World, The - Jurassic Park (1997) (71-704).tgc"
+frames = 4450
+tap = ["1200:30:40:60"]
+press = ["3300:a:10", "3600:a:10", "3900:a:10", "4100:a:10:150:2"]
