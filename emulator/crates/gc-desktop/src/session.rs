@@ -569,6 +569,7 @@ impl DesktopApp {
             .audio_mut()
             .set_smooth_sample_starts(self.settings.smooth_sample_starts);
         system.set_auto_power_off_disabled(self.settings.disable_auto_power_off);
+        system.set_lcd_pens(self.settings.lcd_pens());
         let cheats = self
             .cheats
             .iter()

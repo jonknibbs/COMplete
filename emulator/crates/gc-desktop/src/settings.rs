@@ -12,6 +12,8 @@ use gc_core::patches::Patch;
 use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK};
 use gc_host::audio_output::OutputProfile;
 
+use crate::palettes::{self, Palette};
+
 pub(crate) const FILE_NAME: &str = "desktop.txt";
 pub(crate) const MAX_RECENT: usize = 8;
 
@@ -99,6 +101,10 @@ pub(crate) struct DesktopSettings {
     /// Per-cartridge (original CRC32) deviations from the default pack
     /// `colour-packs/<CRC>.gcpack`. Unknown CRCs are kept.
     pub colour_pack_choices: BTreeMap<u32, PackChoice>,
+    /// Name of the palette plain frames are shown in (View -> Palette).
+    pub palette: String,
+    /// Palettes the user made, in the order they were added.
+    pub custom_palettes: Vec<Palette>,
 }
 
 /// How a cartridge's colour pack differs from the default: turned off,
@@ -129,11 +135,18 @@ impl Default for DesktopSettings {
             audio_profile: OutputProfile::Accurate,
             colour_packs: true,
             colour_pack_choices: BTreeMap::new(),
+            palette: palettes::DEFAULT_NAME.to_owned(),
+            custom_palettes: Vec::new(),
         }
     }
 }
 
 impl DesktopSettings {
+    /// The colours of the chosen palette.
+    pub(crate) fn lcd_pens(&self) -> gc_core::presentation::LcdPens {
+        palettes::resolve(&self.palette, &self.custom_palettes)
+    }
+
     pub(crate) fn patch_enabled(&self, patch: &Patch) -> bool {
         self.patches
             .get(patch.id)
@@ -273,6 +286,31 @@ impl DesktopSettings {
                         })?;
                 }
                 "colour_packs" => settings.colour_packs = flag(value)?,
+                "palette" => {
+                    let name = value.trim();
+                    if name.is_empty() {
+                        return Err(format!("line {line_no} has an empty palette name"));
+                    }
+                    settings.palette = name.to_owned();
+                }
+                "custom_palette" => {
+                    let palette =
+                        Palette::parse(value).map_err(|error| format!("line {line_no} {error}"))?;
+                    if palettes::BUILT_IN
+                        .iter()
+                        .any(|(name, _)| *name == palette.name)
+                        || settings
+                            .custom_palettes
+                            .iter()
+                            .any(|p| p.name == palette.name)
+                    {
+                        return Err(format!(
+                            "line {line_no} reuses the palette name '{}'",
+                            palette.name
+                        ));
+                    }
+                    settings.custom_palettes.push(palette);
+                }
                 "colour_pack" => {
                     let (crc, choice) = value
                         .trim()
@@ -371,6 +409,15 @@ impl DesktopSettings {
         if !self.colour_packs {
             out.push_str("colour_packs=false\n");
         }
+        if self.palette != palettes::DEFAULT_NAME {
+            out.push_str(&format!("palette={}\n", one_line(&self.palette)));
+        }
+        for palette in &self.custom_palettes {
+            out.push_str(&format!(
+                "custom_palette={}\n",
+                one_line(&palette.serialize())
+            ));
+        }
         for (crc, choice) in &self.colour_pack_choices {
             let path = choice.path.as_deref().and_then(storable);
             let value = match (choice.off, path) {
@@ -418,6 +465,11 @@ fn path_value(value: &str, line_no: usize) -> Result<PathBuf, String> {
     } else {
         Ok(PathBuf::from(value))
     }
+}
+
+/// `text` with line breaks replaced, so it fits on one settings line.
+fn one_line(text: &str) -> String {
+    text.replace(['\n', '\r'], " ")
 }
 
 fn storable(path: &Path) -> Option<&str> {
@@ -528,6 +580,11 @@ mod tests {
             dma_timing: false,
             smooth_sample_starts: false,
             audio_profile: OutputProfile::Speaker,
+            palette: "My palette".to_owned(),
+            custom_palettes: vec![Palette {
+                name: "My palette".to_owned(),
+                pens: [[0x12, 0x34, 0x56]; 5],
+            }],
             ..Default::default()
         };
         for index in 0..MAX_RECENT + 2 {
@@ -672,6 +729,15 @@ mod tests {
             ),
             ("version=1\nbios_colour=on\n", "true or false"),
             ("version=1\ndisable_auto_power_off=on\n", "true or false"),
+            ("version=1\npalette= \n", "empty palette name"),
+            (
+                "version=1\ncustom_palette=000000 Short\n",
+                "exactly 5 colours",
+            ),
+            (
+                "version=1\ncustom_palette=000000,111111,222222,333333,444444 Amber\n",
+                "reuses the palette name",
+            ),
         ] {
             let result = DesktopSettings::parse(contents).unwrap_err();
             assert!(result.contains(error), "{contents:?}: {result}");

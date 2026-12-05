@@ -30,6 +30,8 @@ pub(crate) enum ToolbarRequest {
     LoadStateDialog,
     LaunchCart,
     BootIntoGame,
+    /// View > Palette chose another palette.
+    PaletteChanged,
 }
 
 pub(crate) type Requests = Vec<ToolbarRequest>;
@@ -77,6 +79,23 @@ impl DesktopApp {
             .changed()
         {
             requests.push(ToolbarRequest::SaveSettings);
+        }
+        let settings = &mut *self.settings;
+        let mut edit = false;
+        ui.menu_button("Palette", |ui| {
+            let (changed, open_editor) =
+                palettes::menu(ui, &mut settings.palette, &settings.custom_palettes);
+            if changed {
+                requests.push(ToolbarRequest::PaletteChanged);
+            }
+            edit = open_editor;
+        })
+        .response
+        .on_hover_text(
+            "Colours of the screen's shades where no colour pack or BIOS colour applies",
+        );
+        if edit {
+            self.palette_editor.open = true;
         }
         if self.settings.bios_colour {
             if self
@@ -675,6 +694,10 @@ impl DesktopApp {
                 self.status = "Selecting Cartridge on the BIOS menu".to_owned();
             }
             ToolbarRequest::BootIntoGame => self.boot_into_game(),
+            ToolbarRequest::PaletteChanged => {
+                self.apply_palette();
+                self.save_settings();
+            }
         }
     }
 }

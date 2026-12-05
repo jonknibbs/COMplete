@@ -263,7 +263,27 @@ impl DesktopApp {
         self.web_link.show(ctx, self.system.as_ref());
         self.modem.show(ctx, self.system.as_ref());
         self.debugger.cpu.show(ctx, self.system.as_ref());
+        self.show_palette_editor(ctx);
         self.show_colourizer(ctx)
+    }
+
+    /// The Palettes window. Colour drags apply at once and are saved when
+    /// the pointer is let go.
+    fn show_palette_editor(&mut self, ctx: &egui::Context) {
+        let settings = &mut *self.settings;
+        let change =
+            self.palette_editor
+                .show(ctx, &mut settings.palette, &mut settings.custom_palettes);
+        if change.changed {
+            self.apply_palette();
+            self.palette_editor.unsaved = true;
+        }
+        if self.palette_editor.unsaved
+            && !(change.live_only || ctx.input(|input| input.pointer.any_down()))
+        {
+            self.palette_editor.unsaved = false;
+            self.save_settings();
+        }
     }
 
     /// The Colourizer window. Returns whether it asked to toggle pause.
@@ -367,6 +387,7 @@ impl DesktopApp {
             || self.colourizer.blocks_pointer(ctx)
             || self.web_link.blocks_pointer(ctx)
             || self.modem.blocks_pointer(ctx)
+            || self.palette_editor.blocks_pointer(ctx)
             || self.debugger.cpu.blocks_pointer(ctx)
         {
             if let Some(system) = &mut self.system {

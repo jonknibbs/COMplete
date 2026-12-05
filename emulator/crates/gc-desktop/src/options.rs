@@ -22,6 +22,14 @@ impl DesktopApp {
         });
     }
 
+    /// Shows plain frames in the chosen palette.
+    pub(crate) fn apply_palette(&mut self) {
+        let pens = self.settings.lcd_pens();
+        if let Some(system) = &mut self.system {
+            system.set_lcd_pens(pens);
+        }
+    }
+
     pub(crate) fn effective_overclock(&self) -> u32 {
         self.system
             .as_ref()

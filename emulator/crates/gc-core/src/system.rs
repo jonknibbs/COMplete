@@ -1,12 +1,12 @@
 //! The whole machine: CPU + bus + frame timing + LCD rendering.
 
 use crate::bios::Bios;
+use crate::bus::{Bank, BankSource, GameComBus, InputState};
 use crate::cart::Cart;
 use crate::cheats::Cheat;
 use crate::cpu::{Cpu, Irq, StepInfo};
 use crate::enhance::{StepAction, StepCtx};
 use crate::graphics_trace::GraphicsTrace;
-use crate::bus::{Bank, BankSource, GameComBus, InputState};
 use crate::patches::MAX_HELD_FRAMES;
 use crate::presentation::FrameOwner;
 use crate::regs;
@@ -127,6 +127,9 @@ pub struct System {
     /// Host-only colouriser (a colour pack) applied to cartridge frames;
     /// not machine state.
     colouriser: Option<Box<dyn crate::presentation::Colouriser>>,
+    /// Colours of the five LCD pens in presented frames ([`PENS`] unless
+    /// changed with [`Self::set_lcd_pens`]); not machine state.
+    lcd_pens: crate::presentation::LcdPens,
     /// Builds the enhancements; [`Registry::NONE`](crate::enhance::Registry::NONE) unless
     /// given to [`Self::with_registry`].
     registry: crate::enhance::Registry,
@@ -191,7 +194,9 @@ impl System {
     /// The last completed frame together with the input the game will read,
     /// for host helpers that press keys by what is on screen (see
     /// `gc_host::typing`).
-    pub fn frame_and_input_mut(&mut self) -> (&[u8; SCREEN_WIDTH * SCREEN_HEIGHT], &mut InputState) {
+    pub fn frame_and_input_mut(
+        &mut self,
+    ) -> (&[u8; SCREEN_WIDTH * SCREEN_HEIGHT], &mut InputState) {
         (&self.machine.framebuffer, &mut self.machine.bus.input)
     }
 
@@ -280,7 +285,11 @@ impl System {
 
     /// Runs `f` with `banks` mapped in the bank windows, such as banks a
     /// tool recorded earlier, then puts the live mapping back.
-    pub fn with_banks<R>(&mut self, banks: [crate::bus::Bank; 4], f: impl FnOnce(&System) -> R) -> R {
+    pub fn with_banks<R>(
+        &mut self,
+        banks: [crate::bus::Bank; 4],
+        f: impl FnOnce(&System) -> R,
+    ) -> R {
         let saved = std::mem::replace(&mut self.machine.bus.banks, banks);
         let result = f(self);
         self.machine.bus.banks = saved;
@@ -368,6 +377,7 @@ impl System {
             frames_since_launch: 0,
             last_bios_frame: Box::new([4; SCREEN_WIDTH * SCREEN_HEIGHT]),
             colouriser: None,
+            lcd_pens: PENS,
             registry,
             enhancements: Vec::new(),
             enhancement_keys: Vec::new(),
@@ -829,6 +839,17 @@ impl System {
         self.colouriser = colouriser;
     }
 
+    /// Sets the colours plain (uncoloured) frames are presented in, darkest
+    /// pen first. Enhancements and colour packs still colour what they claim.
+    pub fn set_lcd_pens(&mut self, pens: crate::presentation::LcdPens) {
+        self.lcd_pens = pens;
+    }
+
+    /// The colours plain frames are presented in.
+    pub fn lcd_pens(&self) -> &crate::presentation::LcdPens {
+        &self.lcd_pens
+    }
+
     /// The installed colouriser (`gc_host::colour_pack::installed` gives it
     /// back as a pack).
     pub fn colouriser(&self) -> Option<&dyn crate::presentation::Colouriser> {
@@ -890,7 +911,11 @@ impl System {
 
     /// Decodes the instruction at `pc` as it is mapped under `banks`, such
     /// as banks a profiler recorded.
-    pub fn decode_with_banks(&mut self, pc: u16, banks: [crate::bus::Bank; 4]) -> crate::cpu::Instr {
+    pub fn decode_with_banks(
+        &mut self,
+        pc: u16,
+        banks: [crate::bus::Bank; 4],
+    ) -> crate::cpu::Instr {
         if self.machine.bus.banks == banks {
             return self.machine.cpu.decode_at(&self.machine.bus, pc);
         }
@@ -943,7 +968,10 @@ impl System {
                 step.irq = Some((vector, loc, sp_before.wrapping_sub(3)));
             }
             let flow = self.decode_with_banks(pc, banks).flow();
-            if matches!(flow, crate::cpu::Flow::Call(_) | crate::cpu::Flow::CallIndirect) {
+            if matches!(
+                flow,
+                crate::cpu::Flow::Call(_) | crate::cpu::Flow::CallIndirect
+            ) {
                 step.call = Some(Loc::of(&self.machine.bus.banks, self.machine.cpu.pc));
             }
         }
@@ -1255,7 +1283,8 @@ impl System {
     /// when `bios_colour` is set), then any colour pack colours cartridge
     /// frames that no enhancement claimed.
     pub fn framebuffer_rgba_with_bios_colour(&self, bios_colour: bool) -> Vec<u8> {
-        let mut rgba = crate::presentation::lcd_rgba(&self.machine.framebuffer);
+        let mut rgba =
+            crate::presentation::lcd_rgba_with(&self.machine.framebuffer[..], &self.lcd_pens);
         if !self.enhancements.is_empty() {
             let ctx = crate::enhance::PresentCtx {
                 framebuffer: &self.machine.framebuffer,
@@ -1353,18 +1382,20 @@ mod tests {
         const SONIC: (u32, usize) = (0x8B4A_63F9, 0x20_0000);
         const LIGHTS_OUT: (u32, usize) = (0x496E_FA62, 0x8000);
         match id {
-            "sonic-jam/high-refresh-movement" => {
-                test_patch(
-                    "sonic-jam/high-refresh-movement",
-                    SONIC.0,
-                    SONIC.1,
-                    Some("sonic-jam/high-refresh"),
-                    &[],
-                )
-            }
-            "sonic-jam/physics" => {
-                test_patch("sonic-jam/physics", SONIC.0, SONIC.1, Some("sonic-jam/physics"), &[])
-            }
+            "sonic-jam/high-refresh-movement" => test_patch(
+                "sonic-jam/high-refresh-movement",
+                SONIC.0,
+                SONIC.1,
+                Some("sonic-jam/high-refresh"),
+                &[],
+            ),
+            "sonic-jam/physics" => test_patch(
+                "sonic-jam/physics",
+                SONIC.0,
+                SONIC.1,
+                Some("sonic-jam/physics"),
+                &[],
+            ),
             "lights-out/colour" => test_patch(
                 "lights-out/colour",
                 LIGHTS_OUT.0,

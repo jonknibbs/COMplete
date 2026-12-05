@@ -9,6 +9,7 @@ use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
 use gc_core::graphics_trace::{
     CPU_WRITE, DMA_WRITE, DmaBlit, DmaRegion, GraphicsFrame, TRANSPARENT_PIXEL, VRAM_PAGE_SIZE,
 };
+use gc_core::presentation::LcdPens;
 use gc_core::system::{PENS, SCREEN_HEIGHT, SCREEN_WIDTH, lcd_palette};
 use gc_core::{System, regs};
 
@@ -233,6 +234,10 @@ pub(crate) struct GraphicsViewer {
     tab: Tab,
     zoom: usize,
     use_lcd_palette: bool,
+    /// The display palette's colours, copied from the system each frame.
+    pens: LcdPens,
+    /// The palette the cached blit textures were drawn in.
+    blit_palette: Option<LcdPens>,
     show_cpu_writes: bool,
     show_dma_writes: bool,
     in_progress: bool,
@@ -255,6 +260,8 @@ impl Default for GraphicsViewer {
             tab: Tab::Pages,
             zoom: 2,
             use_lcd_palette: true,
+            pens: PENS,
+            blit_palette: None,
             show_cpu_writes: false,
             show_dma_writes: false,
             in_progress: false,
@@ -361,7 +368,13 @@ impl GraphicsViewer {
         jump
     }
 
+    /// The colours to draw pixels in; `None` for plain grey levels.
+    fn palette(&self) -> Option<&LcdPens> {
+        self.use_lcd_palette.then_some(&self.pens)
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, system: &System) -> Option<MemoryJump> {
+        self.pens = *system.lcd_pens();
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut self.tab, Tab::Pages, "VRAM pages");
             ui.selectable_value(&mut self.tab, Tab::Browser, "Graphics browser");
@@ -432,6 +445,11 @@ impl GraphicsViewer {
             self.selected_blit = None;
             self.blit_textures.clear();
         }
+        let palette = self.palette().copied();
+        if self.blit_palette != palette {
+            self.blit_palette = palette;
+            self.blit_textures.clear();
+        }
         ui.label(format!(
             "Frame {}{}{}{} · {} DMA transfers",
             frame.number,
@@ -491,7 +509,7 @@ impl GraphicsViewer {
             ui.colored_label(Color32::from_rgb(245, 100, 235), "Both");
             for page in 0..2 {
                 if ui.button(format!("Save page {page} PNG...")).clicked() {
-                    let image = page_image(vram, lcdc, page, true, None, false, false);
+                    let image = page_image(vram, lcdc, page, Some(&self.pens), None, false, false);
                     self.save_dialog(&image, &format!("vram-page-{page}.png"));
                 }
             }
@@ -515,7 +533,7 @@ impl GraphicsViewer {
                             vram,
                             lcdc,
                             page,
-                            self.use_lcd_palette,
+                            self.palette(),
                             Some(frame),
                             self.show_cpu_writes,
                             self.show_dma_writes,
@@ -667,7 +685,7 @@ impl GraphicsViewer {
                 return None;
             }
         };
-        let (image, invalid) = browser_image(&self.browser, system, start, self.use_lcd_palette);
+        let (image, invalid) = browser_image(&self.browser, system, start, self.palette());
         if invalid > 0 {
             ui.colored_label(
                 Color32::YELLOW,
@@ -679,7 +697,7 @@ impl GraphicsViewer {
             .on_disabled_hover_text("Choose an image entirely within the available region.")
             .clicked()
         {
-            let (export, _) = browser_image(&self.browser, system, start, true);
+            let (export, _) = browser_image(&self.browser, system, start, Some(&self.pens));
             self.save_dialog(&export, "graphics-browser.png");
         }
         let texture = self.browser_texture.get_or_insert_with(|| {
@@ -785,7 +803,7 @@ impl GraphicsViewer {
                 .on_disabled_hover_text("Select a blit with a captured preview.")
                 .clicked()
                 && let Some(blit) = selected
-                && let Some(image) = blit_image(blit, lcdc, true)
+                && let Some(image) = blit_image(blit, lcdc, Some(&self.pens))
             {
                 self.save_dialog(&image, "dma-blit.png");
             }
@@ -799,7 +817,7 @@ impl GraphicsViewer {
             for index in rows {
                 let blit = &frame.blits[index];
                 ui.horizontal(|ui| {
-                    if let Some(image) = blit_image(blit, lcdc, self.use_lcd_palette) {
+                    if let Some(image) = blit_image(blit, lcdc, self.palette()) {
                         let texture = self.blit_textures.entry(index).or_insert_with(|| {
                             ui.ctx().load_texture(
                                 format!("dma-blit-{index}"),
@@ -916,13 +934,14 @@ fn surface_label(surface: gc_core::graphics_trace::DmaSurface) -> String {
     format!("{region} {:05X}", surface.address())
 }
 
-fn pixel_colour(value: u8, lcdc: u8, use_lcd_palette: bool) -> Color32 {
-    if use_lcd_palette {
-        let pen = lcd_palette(lcdc)[usize::from(value)];
-        let [r, g, b] = PENS[usize::from(pen)];
-        Color32::from_rgb(r, g, b)
-    } else {
-        Color32::from_gray(value * 85)
+fn pixel_colour(value: u8, lcdc: u8, palette: Option<&LcdPens>) -> Color32 {
+    match palette {
+        Some(pens) => {
+            let pen = lcd_palette(lcdc)[usize::from(value)];
+            let [r, g, b] = pens[usize::from(pen)];
+            Color32::from_rgb(r, g, b)
+        }
+        None => Color32::from_gray(value * 85),
     }
 }
 
@@ -944,7 +963,7 @@ fn page_image(
     vram: &[u8],
     lcdc: u8,
     page: usize,
-    use_lcd_palette: bool,
+    palette: Option<&LcdPens>,
     frame: Option<&GraphicsFrame>,
     show_cpu: bool,
     show_dma: bool,
@@ -955,7 +974,7 @@ fn page_image(
             let byte = page * VRAM_PAGE_SIZE + x * (SCREEN_HEIGHT / 4) + y / 4;
             let pixel = y % 4;
             let value = (vram[byte] >> (6 - 2 * pixel)) & 3;
-            let mut colour = pixel_colour(value, lcdc, use_lcd_palette);
+            let mut colour = pixel_colour(value, lcdc, palette);
             if let Some(frame) = frame {
                 let mask =
                     if show_cpu { CPU_WRITE } else { 0 } | if show_dma { DMA_WRITE } else { 0 };
@@ -977,7 +996,7 @@ fn browser_image(
     browser: &Browser,
     system: &System,
     start: usize,
-    use_lcd_palette: bool,
+    palette: Option<&LcdPens>,
 ) -> (ColorImage, usize) {
     let lcdc = system.bus().reg(regs::LCDC);
     let mut image = ColorImage::new(
@@ -988,7 +1007,7 @@ fn browser_image(
     for y in 0..browser.height {
         for x in 0..browser.width {
             if let Some((_, value)) = browser.pixel(system, start, x, y) {
-                image.pixels[y * browser.width + x] = pixel_colour(value, lcdc, use_lcd_palette);
+                image.pixels[y * browser.width + x] = pixel_colour(value, lcdc, palette);
             } else {
                 invalid += 1;
             }
@@ -997,7 +1016,7 @@ fn browser_image(
     (image, invalid)
 }
 
-fn blit_image(blit: &DmaBlit, lcdc: u8, use_lcd_palette: bool) -> Option<ColorImage> {
+fn blit_image(blit: &DmaBlit, lcdc: u8, palette: Option<&LcdPens>) -> Option<ColorImage> {
     let pixels = blit.pixels.as_ref()?;
     let mut image = ColorImage::new(
         [usize::from(blit.width), usize::from(blit.height)],
@@ -1005,7 +1024,7 @@ fn blit_image(blit: &DmaBlit, lcdc: u8, use_lcd_palette: bool) -> Option<ColorIm
     );
     for (out, &pixel) in image.pixels.iter_mut().zip(pixels) {
         if pixel != TRANSPARENT_PIXEL {
-            *out = pixel_colour(pixel, lcdc, use_lcd_palette);
+            *out = pixel_colour(pixel, lcdc, palette);
         }
     }
     Some(image)
@@ -1054,16 +1073,32 @@ mod tests {
         system.bus_mut().vram_mut()[VRAM_PAGE_SIZE + 7999] = 0x03;
         system.bus_mut().ram_mut()[regs::LCDC as usize] = 0xF0;
 
-        let first = page_image(&system.bus().vram()[..], 0xF0, 0, true, None, false, false);
-        let second = page_image(&system.bus().vram()[..], 0xF0, 1, true, None, false, false);
+        let first = page_image(
+            &system.bus().vram()[..],
+            0xF0,
+            0,
+            Some(&PENS),
+            None,
+            false,
+            false,
+        );
+        let second = page_image(
+            &system.bus().vram()[..],
+            0xF0,
+            1,
+            Some(&PENS),
+            None,
+            false,
+            false,
+        );
         for y in 0..4 {
             assert_eq!(
                 first.pixels[y * SCREEN_WIDTH],
-                pixel_colour(y as u8, 0xF0, true)
+                pixel_colour(y as u8, 0xF0, Some(&PENS))
             );
             assert_eq!(
                 second.pixels[y * SCREEN_WIDTH],
-                pixel_colour(3 - y as u8, 0xF0, true)
+                pixel_colour(3 - y as u8, 0xF0, Some(&PENS))
             );
         }
         assert_eq!(
@@ -1075,9 +1110,21 @@ mod tests {
             let [r, g, b] = PENS[usize::from(pen)];
             assert_eq!(*colour, Color32::from_rgb(r, g, b));
         }
-        let gray = page_image(&system.bus().vram()[..], 0xF0, 1, false, None, false, false);
+        let gray = page_image(&system.bus().vram()[..], 0xF0, 1, None, None, false, false);
         assert_eq!(gray.pixels[0], Color32::WHITE);
         assert_eq!(gray.pixels[SCREEN_WIDTH], Color32::from_gray(170));
+    }
+
+    #[test]
+    fn pixels_follow_the_display_palette() {
+        let pens = [[10, 0, 0], [20, 0, 0], [30, 0, 0], [40, 0, 0], [50, 0, 0]];
+        // LCDC 0x00 maps values 0..3 to pens 4, 3, 2, 0.
+        let colours: Vec<_> = (0..4).map(|v| pixel_colour(v, 0x00, Some(&pens))).collect();
+        assert_eq!(
+            colours,
+            [50, 40, 30, 10].map(|r| Color32::from_rgb(r, 0, 0))
+        );
+        assert_eq!(pixel_colour(1, 0x00, None), Color32::from_gray(85));
     }
 
     #[test]
@@ -1098,7 +1145,7 @@ mod tests {
         browser.stride = 2;
 
         let start = browser.start_offset(&system).unwrap();
-        let (image, invalid) = browser_image(&browser, &system, start, false);
+        let (image, invalid) = browser_image(&browser, &system, start, None);
         assert_eq!(invalid, 0);
         assert_eq!(
             image.pixels,
@@ -1110,7 +1157,7 @@ mod tests {
         browser.width = 2;
         browser.height = 4;
         browser.layout = Layout::ColumnMajor;
-        let (image, invalid) = browser_image(&browser, &system, start, false);
+        let (image, invalid) = browser_image(&browser, &system, start, None);
         assert_eq!(invalid, 0);
         assert_eq!(
             image.pixels,
@@ -1134,7 +1181,7 @@ mod tests {
             ..Browser::default()
         };
         let start = browser.start_offset(&system).unwrap();
-        let (image, invalid) = browser_image(&browser, &system, start, true);
+        let (image, invalid) = browser_image(&browser, &system, start, Some(&PENS));
         assert_eq!(invalid, 4);
         assert_eq!(browser.pixel(&system, start, 0, 0), Some((0x3FFF, 0)));
         assert_eq!(browser.pixel(&system, start, 1, 0), None);
@@ -1231,9 +1278,9 @@ mod tests {
         system.bus_mut().handle_dma();
         let before = system.bus().vram().to_vec();
         let frame = system.bus().graphics_trace().unwrap().current();
-        let plain0 = page_image(&before, 0x80, 0, true, None, false, false);
-        let cpu0 = page_image(&before, 0x80, 0, true, Some(frame), true, false);
-        let dma0 = page_image(&before, 0x80, 0, true, Some(frame), false, true);
+        let plain0 = page_image(&before, 0x80, 0, Some(&PENS), None, false, false);
+        let cpu0 = page_image(&before, 0x80, 0, Some(&PENS), Some(frame), true, false);
+        let dma0 = page_image(&before, 0x80, 0, Some(&PENS), Some(frame), false, true);
         assert_ne!(
             cpu0.pixels[4 * SCREEN_WIDTH],
             plain0.pixels[4 * SCREEN_WIDTH]
@@ -1244,9 +1291,9 @@ mod tests {
         );
         assert_eq!(cpu0.pixels[0], plain0.pixels[0]);
 
-        let plain1 = page_image(&before, 0x80, 1, true, None, false, false);
-        let dma1 = page_image(&before, 0x80, 1, true, Some(frame), false, true);
-        let cpu1 = page_image(&before, 0x80, 1, true, Some(frame), true, false);
+        let plain1 = page_image(&before, 0x80, 1, Some(&PENS), None, false, false);
+        let dma1 = page_image(&before, 0x80, 1, Some(&PENS), Some(frame), false, true);
+        let cpu1 = page_image(&before, 0x80, 1, Some(&PENS), Some(frame), true, false);
         assert_ne!(
             dma1.pixels[8 * SCREEN_WIDTH],
             plain1.pixels[8 * SCREEN_WIDTH]
@@ -1269,9 +1316,9 @@ mod tests {
             std::process::id()
         ));
         let mut image = ColorImage::new([2, 2], Color32::TRANSPARENT);
-        image.pixels[0] = pixel_colour(0, 0x80, true);
-        image.pixels[1] = pixel_colour(1, 0x80, true);
-        image.pixels[2] = pixel_colour(3, 0x80, true);
+        image.pixels[0] = pixel_colour(0, 0x80, Some(&PENS));
+        image.pixels[1] = pixel_colour(1, 0x80, Some(&PENS));
+        image.pixels[2] = pixel_colour(3, 0x80, Some(&PENS));
         save_png(&path, &image).unwrap();
 
         let decoder = png::Decoder::new(BufReader::new(File::open(&path).unwrap()));

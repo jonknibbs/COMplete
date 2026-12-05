@@ -11,6 +11,7 @@ mod memory_viewer;
 mod menus;
 mod modem_window;
 mod options;
+mod palettes;
 mod rewind;
 mod session;
 mod settings;
@@ -68,6 +69,7 @@ struct DesktopApp {
     colourizer: colourizer::Colourizer,
     web_link: web_link_window::WebLinkWindow,
     modem: modem_window::ModemWindow,
+    palette_editor: palettes::PaletteEditor,
     /// The console's battery-backed RAM file.
     battery: battery::BatteryRam,
 }
@@ -152,6 +154,7 @@ impl DesktopApp {
                 .audio_mut()
                 .set_smooth_sample_starts(settings.smooth_sample_starts);
             system.set_auto_power_off_disabled(settings.disable_auto_power_off);
+            system.set_lcd_pens(settings.lcd_pens());
         }
         Self {
             audio: AudioState::default(),
@@ -184,6 +187,7 @@ impl DesktopApp {
             colourizer: colourizer::Colourizer::default(),
             web_link: web_link_window::WebLinkWindow::default(),
             modem: modem_window::ModemWindow::default(),
+            palette_editor: palettes::PaletteEditor::default(),
             battery: battery::BatteryRam::new(battery_path),
         }
     }

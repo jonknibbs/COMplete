@@ -227,6 +227,7 @@ pub(crate) fn vram_tile_image(
     height: usize,
     use_lcd_palette: bool,
 ) -> ColorImage {
+    let pens = system.lcd_pens();
     let width = width.clamp(1, SCREEN_WIDTH);
     let height = height.clamp(1, SCREEN_HEIGHT);
     let page_start = (page.min(1)) * 0x2000;
@@ -244,7 +245,7 @@ pub(crate) fn vram_tile_image(
             let packed = system.bus().vram()[address];
             let value = usize::from((packed >> (6 - 2 * (y % 4))) & 3);
             let colour = if use_lcd_palette {
-                let [r, g, b] = gc_core::system::PENS[lcd_palette[value] as usize];
+                let [r, g, b] = pens[lcd_palette[value] as usize];
                 egui::Color32::from_rgb(r, g, b)
             } else {
                 let shade = grayscale[value];

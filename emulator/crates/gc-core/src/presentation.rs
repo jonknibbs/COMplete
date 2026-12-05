@@ -65,11 +65,19 @@ pub fn bios_menu_visible(framebuffer: &Framebuffer) -> bool {
     )
 }
 
+/// RGB colours of the five LCD pens, darkest (0) to lightest (4).
+pub type LcdPens = [[u8; 3]; 5];
+
 /// The frame in the plain LCD palette.
 pub fn lcd_rgba(framebuffer: &Framebuffer) -> Vec<u8> {
+    lcd_rgba_with(framebuffer, &PENS)
+}
+
+/// The frame with each pen drawn in `pens` (a display palette).
+pub fn lcd_rgba_with(framebuffer: &[u8], pens: &LcdPens) -> Vec<u8> {
     let mut output = Vec::with_capacity(framebuffer.len() * 4);
     for &pen in framebuffer.iter() {
-        let [r, g, b] = PENS[pen as usize];
+        let [r, g, b] = pens[pen as usize];
         output.extend_from_slice(&[r, g, b, 0xFF]);
     }
     output
