@@ -4,7 +4,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{self, Event, Key};
-use gc_core::memory::button;
+use gc_core::bus::button;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(usize)]

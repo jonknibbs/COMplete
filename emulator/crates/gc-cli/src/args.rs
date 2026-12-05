@@ -292,10 +292,10 @@ pub fn parse_range(s: &str) -> Result<(u16, u16), String> {
 
 pub fn parse_ram_addresses(s: &str) -> Result<Vec<u16>, String> {
     let mut addresses = Vec::new();
-    let mut seen = [false; gc_core::memory::RAM_SIZE];
+    let mut seen = [false; gc_core::bus::RAM_SIZE];
     for part in s.split(',') {
         let (lo, hi) = parse_range(part.trim())?;
-        if usize::from(hi) >= gc_core::memory::RAM_SIZE {
+        if usize::from(hi) >= gc_core::bus::RAM_SIZE {
             return Err(format!(
                 "RAM address range '{part}' must be within 0000-03FF"
             ));

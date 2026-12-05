@@ -27,7 +27,7 @@ use std::sync::OnceLock;
 use crate::bios::BiosInfo;
 use crate::cpu::{Cpu, StepInfo};
 use crate::crc32::crc32;
-use crate::memory::GameComBus;
+use crate::bus::GameComBus;
 use crate::presentation::FrameOwner;
 use crate::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 

@@ -16,7 +16,7 @@ use std::error::Error;
 use std::path::Path;
 
 use gc_core::cpu::Bus;
-use gc_core::memory::{Bank, BankSource};
+use gc_core::bus::{Bank, BankSource};
 use gc_core::{Bios, Cart, System, button, regs};
 
 struct Active {
@@ -106,8 +106,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     system.set_dma_timing(args[6] == "1");
     system.bus_mut().input.buttons = parse_buttons(&args[7])?;
     system.bus_mut().input.stylus = None;
-    system.bus_mut().write_watches = vec![(0x0000, 0xFFFF)];
-    system.bus_mut().log_all_writes = true;
+    system.set_write_watches(vec![(0x0000, 0xFFFF)]);
+    system.set_write_log(true);
 
     let mut stats: Vec<Stats> = entries.iter().map(|_| Stats::default()).collect();
     let mut stack: Vec<Active> = Vec::new();
@@ -140,12 +140,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
         }
-        system.bus_mut().write_hits.clear();
+        system.take_write_log();
         let info = system.step();
         if let Some(op) = info.unknown_opcode {
             return Err(format!("unknown opcode {op:02X} at {:04X}", system.cpu().last_pc).into());
         }
-        let hits = std::mem::take(&mut system.bus_mut().write_hits);
+        let hits = system.take_write_log();
         for hit in &hits {
             if hit.addr == regs::DMC && hit.value & 0x80 != 0 {
                 blits += 1;

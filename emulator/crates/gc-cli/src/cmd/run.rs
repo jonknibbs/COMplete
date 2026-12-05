@@ -444,7 +444,7 @@ fn print_sprite_frames(sys: &System, log: &FrameLog, points: &[(usize, usize)]) 
 
 /// Appends the last completed frame's blits from ROM and extended RAM.
 fn write_blits(sys: &System, frame: u64, log: &mut impl Write) -> AnyResult<()> {
-    use gc_core::graphics::DmaRegion;
+    use gc_core::graphics_trace::DmaRegion;
     let Some(done) = sys.bus().graphics_trace().and_then(|t| t.completed()) else {
         return Ok(());
     };

@@ -15,7 +15,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::Path;
 
-use crate::memory::{Bank, BankSource};
+use crate::bus::{Bank, BankSource};
 
 /// Kernel offset of the system-call gate (`jmp $3D90` at CPU $20F1); the
 /// call number is in r7.

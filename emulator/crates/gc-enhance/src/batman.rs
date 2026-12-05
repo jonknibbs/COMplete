@@ -20,7 +20,7 @@
 
 use gc_core::cpu::StepInfo;
 use gc_core::enhance::{Enhancement, StateSection, StepAction, StepCtx};
-use gc_core::memory::{Bank, BankSource, GameComBus};
+use gc_core::bus::{Bank, BankSource, GameComBus};
 
 /// Enhancement id of the `batman-and-robin/high-refresh` patch.
 pub const ID: &str = "batman-and-robin/high-refresh";

@@ -8,7 +8,7 @@ fn memory_region_reads_are_side_effect_free() {
     system.bus_mut().ram[0x30] = 0xA5;
     system.bus_mut().vram[0] = 0x5A;
     system.bus_mut().ext_ram[0] = 0xC3;
-    system.bus_mut().write_watches.push((0xA000, 0xA000));
+    system.add_write_watch((0xA000, 0xA000));
     let cycles = system.cycles();
     let frame = system.frame();
     let framebuffer = system.framebuffer().to_vec();
@@ -21,7 +21,7 @@ fn memory_region_reads_are_side_effect_free() {
     assert_eq!(system.cycles(), cycles);
     assert_eq!(system.frame(), frame);
     assert_eq!(system.framebuffer().as_slice(), framebuffer);
-    assert_eq!(system.bus().watch_hit, None);
+    assert_eq!(system.watch_hit(), None);
 }
 
 #[test]
@@ -33,7 +33,7 @@ fn cpu_memory_view_tracks_active_mmu_bank_mapping() {
     let mut cart = Cart::from_bytes(&vec![0; 0x8000]).unwrap();
     cart.rom[0] = 0xA7;
     system.insert_cart(0, cart);
-    system.bus_mut().banks[0] = gc_core::memory::Bank {
+    system.bus_mut().banks[0] = gc_core::bus::Bank {
         source: BankSource::Cart(0),
         offset: 0,
     };
@@ -63,7 +63,7 @@ fn named_memory_watches_persist_per_game_and_install_on_the_bus() {
         }]
     );
     assert_eq!(
-        restored.system.as_ref().unwrap().bus().write_watches,
+        restored.system.as_ref().unwrap().write_watches(),
         [(0xA123, 0xA123)]
     );
     fs::remove_dir_all(dir).unwrap();

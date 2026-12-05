@@ -161,7 +161,7 @@ mod tests {
         assert_eq!(map.active_count(), 0);
         assert_eq!(system.bus().ram[0x90], 0x5A);
         assert_eq!(system.framebuffer().as_slice(), framebuffer);
-        assert_eq!(system.bus().watch_hit, None);
+        assert_eq!(system.watch_hit(), None);
     }
 
     #[test]

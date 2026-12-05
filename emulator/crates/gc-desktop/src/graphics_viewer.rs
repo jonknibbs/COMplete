@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use egui::{Color32, ColorImage, TextureHandle, TextureOptions};
-use gc_core::graphics::{
+use gc_core::graphics_trace::{
     CPU_WRITE, DMA_WRITE, DmaBlit, DmaRegion, GraphicsFrame, TRANSPARENT_PIXEL, VRAM_PAGE_SIZE,
 };
 use gc_core::system::{PENS, SCREEN_HEIGHT, SCREEN_WIDTH, lcd_palette};
@@ -906,7 +906,7 @@ impl GraphicsViewer {
     }
 }
 
-fn surface_label(surface: gc_core::graphics::DmaSurface) -> String {
+fn surface_label(surface: gc_core::graphics_trace::DmaSurface) -> String {
     let region = match surface.region {
         DmaRegion::Vram => "VRAM".to_owned(),
         DmaRegion::ExtendedRam => "extended RAM".to_owned(),
@@ -1037,7 +1037,7 @@ mod tests {
     use gc_core::Cart;
     use gc_core::bios::{Bios, INTERNAL_SIZE, KERNEL_SIZE};
     use gc_core::cpu::Bus;
-    use gc_core::graphics::DmaSurface;
+    use gc_core::graphics_trace::DmaSurface;
     use std::io::BufReader;
     use std::time::{SystemTime, UNIX_EPOCH};
 

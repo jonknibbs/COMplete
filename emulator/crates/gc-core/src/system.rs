@@ -5,8 +5,8 @@ use crate::cart::Cart;
 use crate::cheats::Cheat;
 use crate::cpu::{Cpu, Irq, StepInfo};
 use crate::enhance::{StepAction, StepCtx};
-use crate::graphics::GraphicsTrace;
-use crate::memory::{Bank, BankSource, GameComBus, InputState};
+use crate::graphics_trace::GraphicsTrace;
+use crate::bus::{Bank, BankSource, GameComBus, InputState};
 use crate::patches::MAX_HELD_FRAMES;
 use crate::presentation::FrameOwner;
 use crate::regs;
@@ -31,30 +31,14 @@ pub const OVERCLOCK_MAX: u32 = 800;
 /// update), as in a hardware recording of a scrolling scene; see
 /// `docs/batman-and-robin-design.md`.
 pub const DMA_CYCLES_PER_KILOPIXEL: u32 = 1000;
+pub use crate::lcd::{PENS, lcd_palette};
+
 pub const SCREEN_WIDTH: usize = 200;
 pub const SCREEN_HEIGHT: usize = 160;
 // This inactivity countdown is specific to the verified BIOS pair.
 const BIOS_AUTO_POWER_OFF_COUNTER: usize = 0x012F;
 const BIOS_AUTO_POWER_OFF_RESET: u8 = 0x5A;
 const BIOS_AUTO_POWER_OFF_COUNTER_READ: u32 = 0x0B234;
-
-/// MAME palette pens: 0 = black .. 4 = white (RGB).
-pub const PENS: [[u8; 3]; 5] = [
-    [0x00, 0x00, 0x00],
-    [0x0F, 0x4F, 0x2F],
-    [0x6F, 0x8F, 0x4F],
-    [0x8F, 0xCF, 0x8F],
-    [0xDF, 0xFF, 0x8F],
-];
-
-/// LCD pen indices for the four packed pixel values.
-pub fn lcd_palette(lcdc: u8) -> [u8; 4] {
-    match lcdc & 0x30 {
-        0x00 => [4, 3, 2, 0],
-        0x10 | 0x20 => [4, 3, 1, 0],
-        _ => [4, 2, 1, 0],
-    }
-}
 
 /// CPU cycle at which vblank `n` (1-based) fires.
 /// Machine cycle at which vblank `n` begins.
@@ -256,11 +240,11 @@ impl System {
     /// Inclusive address ranges whose writes are reported (see
     /// [`Self::take_watch_hit`]).
     pub fn set_write_watches(&mut self, ranges: Vec<(u16, u16)>) {
-        self.machine.bus.write_watches = ranges;
+        self.machine.bus.probes.set_watches(ranges);
     }
 
     pub fn add_write_watch(&mut self, range: (u16, u16)) {
-        self.machine.bus.write_watches.push(range);
+        self.machine.bus.probes.add_watch(range);
     }
 
     /// The sound chip's host-side output: captured and speaker samples.
@@ -269,12 +253,54 @@ impl System {
     }
 
     pub fn write_watches(&self) -> &[(u16, u16)] {
-        &self.machine.bus.write_watches
+        self.machine.bus.probes.watches()
+    }
+
+    /// The first watched write not yet taken, left in place.
+    pub fn watch_hit(&self) -> Option<crate::bus::WatchHit> {
+        self.machine.bus.probes.watch_hit()
     }
 
     /// The first watched write since the last call, if any.
-    pub fn take_watch_hit(&mut self) -> Option<crate::memory::WatchHit> {
-        self.machine.bus.watch_hit.take()
+    pub fn take_watch_hit(&mut self) -> Option<crate::bus::WatchHit> {
+        self.machine.bus.probes.take_watch_hit()
+    }
+
+    /// Starts (empty) or stops a log of every write to the watched ranges
+    /// (see [`Self::set_write_watches`]), for instruction-level tools.
+    pub fn set_write_log(&mut self, enabled: bool) {
+        self.machine.bus.probes.set_write_log(enabled);
+    }
+
+    /// Watched writes logged since the last call, oldest first.
+    pub fn take_write_log(&mut self) -> Vec<crate::bus::WatchHit> {
+        self.machine.bus.probes.take_write_log()
+    }
+
+    /// Starts (empty) or stops a log of the kernel ROM offset of every CPU
+    /// read (fetches included) through the bank windows, for BIOS tools.
+    pub fn set_kernel_read_log(&mut self, enabled: bool) {
+        self.machine.bus.probes.set_kernel_read_log(enabled);
+    }
+
+    /// Kernel ROM offsets read since the last call, oldest first.
+    pub fn take_kernel_reads(&mut self) -> Vec<u32> {
+        self.machine.bus.probes.take_kernel_reads()
+    }
+
+    /// Runs `f` with `banks` mapped in the bank windows, such as banks a
+    /// tool recorded earlier, then puts the live mapping back.
+    pub fn with_banks<R>(&mut self, banks: [crate::bus::Bank; 4], f: impl FnOnce(&System) -> R) -> R {
+        let saved = std::mem::replace(&mut self.machine.bus.banks, banks);
+        let result = f(self);
+        self.machine.bus.banks = saved;
+        result
+    }
+
+    /// The link-port UART, for a host peer (modem, Web Link PC, scripted
+    /// bytes) to exchange bytes with the console.
+    pub fn link_mut(&mut self) -> &mut crate::uart::Uart {
+        &mut self.machine.bus.uart
     }
 
     /// Low-level mutable access to the CPU, for debuggers and tests. Changes
@@ -495,6 +521,16 @@ impl System {
     pub fn battery_ram_signed(&self) -> bool {
         let at = (BATTERY_SIGNATURE_ADDR - 0xE000) as usize;
         self.machine.bus.ext_ram[at..at + 4] == [0xAA; 4]
+    }
+
+    /// Extended RAM (0xE000-0xFFFF), the part battery RAM keeps.
+    pub fn ext_ram(&self) -> &[u8; crate::bus::EXT_RAM_SIZE] {
+        &self.machine.bus.ext_ram
+    }
+
+    /// Replaces extended RAM, such as with battery RAM saved by the host.
+    pub fn load_ext_ram(&mut self, ram: &[u8; crate::bus::EXT_RAM_SIZE]) {
+        self.machine.bus.ext_ram.copy_from_slice(ram);
     }
 
     pub fn set_dma_timing(&mut self, enabled: bool) {
@@ -728,13 +764,13 @@ impl System {
     /// Enable or disable host-only DMA and VRAM-write diagnostics.
     pub fn set_graphics_tracing(&mut self, enabled: bool) {
         if enabled {
-            if self.machine.bus.graphics_trace.is_none() {
+            if self.machine.bus.graphics_trace().is_none() {
                 let partial = self.machine.cycles != vblank_cycle(self.machine.frame);
-                self.machine.bus.graphics_trace =
-                    Some(GraphicsTrace::new(self.machine.frame + 1, partial));
+                let trace = GraphicsTrace::new(self.machine.frame + 1, partial);
+                self.machine.bus.probes.set_graphics_trace(Some(trace));
             }
         } else {
-            self.machine.bus.graphics_trace = None;
+            self.machine.bus.probes.set_graphics_trace(None);
         }
     }
 
@@ -742,20 +778,20 @@ impl System {
     /// before tracking starts have unknown origin until they are redrawn.
     pub fn set_colour_tracking(&mut self, enabled: bool) {
         if !enabled {
-            self.machine.bus.provenance = None;
-        } else if self.machine.bus.provenance.is_none() {
-            self.machine.bus.provenance = Some(Box::default());
+            self.machine.bus.probes.set_provenance(None);
+        } else if self.machine.bus.provenance().is_none() {
+            self.machine.bus.probes.set_provenance(Some(Box::default()));
         }
     }
 
     pub fn colour_tracking(&self) -> bool {
-        self.machine.bus.provenance.is_some()
+        self.machine.bus.provenance().is_some()
     }
 
     /// Records every ROM blit for [`Self::take_source_blits`] while colour
     /// tracking is on. Turning tracking off and on again stops the log.
     pub fn set_source_blit_log(&mut self, enabled: bool) {
-        if let Some(prov) = &mut self.machine.bus.provenance {
+        if let Some(prov) = self.machine.bus.probes.provenance_mut() {
             match (enabled, prov.blits.is_some()) {
                 (true, false) => prov.blits = Some(Vec::new()),
                 (false, true) => prov.blits = None,
@@ -769,8 +805,8 @@ impl System {
     pub fn take_source_blits(&mut self) -> Vec<crate::provenance::SourceBlit> {
         self.machine
             .bus
-            .provenance
-            .as_deref_mut()
+            .probes
+            .provenance_mut()
             .and_then(|p| p.blits.as_mut())
             .map(std::mem::take)
             .unwrap_or_default()
@@ -778,7 +814,7 @@ impl System {
 
     /// Provenance tags of the presented frame, while tracking.
     pub fn screen_tags(&self) -> Option<&[u32]> {
-        self.machine.bus.provenance.as_deref().map(|p| p.screen())
+        self.machine.bus.provenance().map(|p| p.screen())
     }
 
     /// Installs or removes the colour pack. Installing one starts tracking;
@@ -845,7 +881,7 @@ impl System {
     }
 
     pub(crate) fn clear_provenance(&mut self) {
-        if let Some(prov) = &mut self.machine.bus.provenance {
+        if let Some(prov) = self.machine.bus.probes.provenance_mut() {
             prov.clear();
         }
     }
@@ -868,7 +904,7 @@ impl System {
     }
 
     pub(crate) fn clear_graphics_trace(&mut self, partial: bool) {
-        if let Some(trace) = &mut self.machine.bus.graphics_trace {
+        if let Some(trace) = self.machine.bus.probes.graphics_trace_mut() {
             trace.reset(self.machine.frame + 1, partial);
         }
     }
@@ -899,14 +935,11 @@ impl System {
 
     /// Decodes the instruction at `pc` as it is mapped under `banks`, such
     /// as banks a profiler recorded.
-    pub fn decode_with_banks(&mut self, pc: u16, banks: [crate::memory::Bank; 4]) -> crate::cpu::Instr {
+    pub fn decode_with_banks(&mut self, pc: u16, banks: [crate::bus::Bank; 4]) -> crate::cpu::Instr {
         if self.machine.bus.banks == banks {
             return self.machine.cpu.decode_at(&self.machine.bus, pc);
         }
-        let saved = std::mem::replace(&mut self.machine.bus.banks, banks);
-        let instr = self.machine.cpu.decode_at(&self.machine.bus, pc);
-        self.machine.bus.banks = saved;
-        instr
+        self.with_banks(banks, |s| s.machine.cpu.decode_at(&s.machine.bus, pc))
     }
 
     /// Executes one CPU step, servicing DMA, timers and peripheral IRQs.
@@ -974,13 +1007,16 @@ impl System {
             self.apply_cheats();
         }
         self.prevent_bios_auto_power_off();
-        if self.machine.bus.provenance.is_some() {
+        if !self.machine.bus.probes.active() {
+            return self.step_inner::<false>();
+        }
+        if self.machine.bus.provenance().is_some() {
             let writer = self.writer_tag_at(self.machine.cpu.pc);
-            if let Some(prov) = &mut self.machine.bus.provenance {
+            if let Some(prov) = self.machine.bus.probes.provenance_mut() {
                 prov.writer = writer;
             }
         }
-        if self.machine.bus.graphics_trace.is_some() {
+        if self.machine.bus.graphics_trace().is_some() {
             self.step_inner::<true>()
         } else {
             self.step_inner::<false>()
@@ -1012,15 +1048,15 @@ impl System {
             let trace = self
                 .machine
                 .bus
-                .graphics_trace
-                .as_mut()
+                .probes
+                .graphics_trace_mut()
                 .expect("graphics trace enabled");
             trace.in_cpu_step = true;
             trace.dmc_written = false;
         }
         let launch_from = (self.machine.launch != LaunchState::Launched)
             .then_some((self.machine.cpu.pc, self.machine.cpu.sp));
-        self.machine.bus.undo_paused = self.machine.cpu.irq_depth != 0;
+        self.machine.bus.probes.undo_paused = self.machine.cpu.irq_depth != 0;
         let info = if self.cpu_hooks {
             self.step_with_hooks()
         } else {
@@ -1033,8 +1069,8 @@ impl System {
             let trace = self
                 .machine
                 .bus
-                .graphics_trace
-                .as_mut()
+                .probes
+                .graphics_trace_mut()
                 .expect("graphics trace enabled");
             trace.in_cpu_step = false;
             if trace.dmc_written && !info.halted {
@@ -1213,7 +1249,7 @@ impl System {
             self.render();
             self.track_frame_owner();
         }
-        if let Some(trace) = &mut self.machine.bus.graphics_trace {
+        if let Some(trace) = self.machine.bus.probes.graphics_trace_mut() {
             trace.finish_frame(self.machine.frame);
         }
         self.machine
@@ -1226,7 +1262,7 @@ impl System {
         let check_bp = !self.breakpoints.is_empty();
         while self.machine.cycles < target {
             let info = self.step();
-            if let Some(hit) = self.machine.bus.watch_hit.take() {
+            if let Some(hit) = self.machine.bus.probes.take_watch_hit() {
                 return StopReason::WriteWatch {
                     pc: self.machine.cpu.last_pc,
                     addr: hit.addr,
@@ -1262,29 +1298,7 @@ impl System {
     /// The LCD scans columns: VRAM row `x` (40 bytes) holds the 160 vertical
     /// pixels of screen column `x`, two bits each, MSB first.
     pub fn render(&mut self) {
-        let lcdc = self.machine.bus.reg(regs::LCDC);
-        if lcdc & 0x80 == 0 {
-            self.machine.framebuffer.fill(0);
-            if let Some(prov) = &mut self.machine.bus.provenance {
-                prov.capture_screen(None);
-            }
-            return;
-        }
-        let base = if lcdc & 0x40 != 0 { 0x2000 } else { 0 };
-        if let Some(prov) = &mut self.machine.bus.provenance {
-            prov.capture_screen(Some(base));
-        }
-        let pal = lcd_palette(lcdc);
-        for x in 0..SCREEN_WIDTH {
-            let line = &self.machine.bus.vram[base + 40 * x..base + 40 * x + 40];
-            for (i, &p) in line.iter().enumerate() {
-                for k in 0..4 {
-                    let y = i * 4 + k;
-                    self.machine.framebuffer[y * SCREEN_WIDTH + x] =
-                        pal[((p >> (6 - 2 * k)) & 3) as usize];
-                }
-            }
-        }
+        crate::lcd::render(&mut self.machine.bus, &mut self.machine.framebuffer);
     }
 
     /// The last frame as packed RGBA8.

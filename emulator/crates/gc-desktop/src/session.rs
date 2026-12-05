@@ -556,11 +556,11 @@ impl DesktopApp {
         // The console's RAM outlives a BIOS change, and the last session.
         system.set_battery_ram(true);
         let kept = match &self.system {
-            Some(previous) => Some(previous.bus().ext_ram.clone()),
+            Some(previous) => Some(Box::new(*previous.ext_ram())),
             None => self.battery.load(),
         };
         if let Some(ram) = kept {
-            system.bus_mut().ext_ram = ram;
+            system.load_ext_ram(&ram);
         }
         system.set_overclock(self.settings.overclock);
         system.set_dma_timing(self.settings.dma_timing);

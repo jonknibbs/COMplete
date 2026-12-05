@@ -19,7 +19,7 @@
 
 use std::collections::VecDeque;
 
-use crate::memory::{PERIPHERAL_HZ, TIMER_LIMIT};
+use crate::bus::{PERIPHERAL_HZ, TIMER_LIMIT};
 use crate::regs;
 use crate::system::CPU_HZ;
 

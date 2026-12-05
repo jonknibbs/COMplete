@@ -30,7 +30,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::cpu::{Cpu, REGISTER_RAM_SIZE};
 use crate::crc32::crc32;
 use crate::enhance::{LEGACY_TAG, StateSection};
-use crate::memory::{
+use crate::bus::{
     Bank, BankSource, EXT_RAM_SIZE, GRID_COLUMNS, GRID_ROWS, InputState, RAM_SIZE, TIMER_LIMIT,
     Timer, VRAM_SIZE,
 };
@@ -426,7 +426,7 @@ impl System {
             // DMA timing is off here, so outstanding transfer time is dropped.
             bus.dma_busy = 0;
         }
-        bus.watch_hit = None;
+        let _ = bus.probes.take_watch_hit();
         bus.audio.restore(
             snap.audio,
             bus.ram[crate::regs::SGC as usize],
@@ -626,7 +626,7 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
             crate::regs::TM1C
         };
         let limit = TIMER_LIMIT[(ram[control_reg as usize] & 7) as usize];
-        let current_max = limit * crate::memory::TIMER_UNITS_PER_PERIPHERAL_CYCLE;
+        let current_max = limit * crate::bus::TIMER_UNITS_PER_PERIPHERAL_CYCLE;
         let valid = if t.prescale_max == 0 {
             !t.enabled && t.prescale_count == 0
         } else if t.prescale_max == current_max && t.prescale_count < current_max {
@@ -706,7 +706,7 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
     }
 
     let dma_busy = if version >= 3 { r.u32()? } else { 0 };
-    if dma_busy > crate::memory::MAX_DMA_BUSY {
+    if dma_busy > crate::bus::MAX_DMA_BUSY {
         return Err(invalid(format!(
             "DMA transfer time {dma_busy} exceeds the longest transfer"
         )));

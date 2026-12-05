@@ -15,7 +15,7 @@
 use std::collections::VecDeque;
 
 use crate::crc32::crc32;
-use crate::memory::{GRID_COLUMNS, GRID_ROWS, InputState};
+use crate::bus::{GRID_COLUMNS, GRID_ROWS, InputState};
 use crate::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 mod profiles;

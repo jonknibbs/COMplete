@@ -15,7 +15,7 @@ use super::*;
 
 use gc_core::bios::{BiosError, INTERNAL_SIZE, KERNEL_SIZE};
 
-use gc_core::memory::{BankSource, button};
+use gc_core::bus::{BankSource, button};
 
 use memory_viewer::NamedMemoryWatch;
 

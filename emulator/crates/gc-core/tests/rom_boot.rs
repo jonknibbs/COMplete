@@ -647,8 +647,8 @@ fn graphics_tracing_preserves_known_bios_instruction_trace() {
     };
     let mut plain = System::new(bios.clone());
     let mut traced = System::new(bios);
-    plain.bus_mut().write_watches.push((0, u16::MAX));
-    traced.bus_mut().write_watches.push((0, u16::MAX));
+    plain.add_write_watch((0, u16::MAX));
+    traced.add_write_watch((0, u16::MAX));
     traced.set_graphics_tracing(true);
     for step in 0..100_000 {
         assert_eq!(traced.step(), plain.step(), "step {step}");
@@ -670,8 +670,8 @@ fn graphics_tracing_preserves_known_bios_instruction_trace() {
         );
         assert_eq!(traced.cycles(), plain.cycles(), "cycles at step {step}");
         assert_eq!(
-            traced.bus_mut().watch_hit.take(),
-            plain.bus_mut().watch_hit.take(),
+            traced.take_watch_hit(),
+            plain.take_watch_hit(),
             "first bus write at step {step}"
         );
     }
@@ -684,14 +684,14 @@ fn boot_speech_dac_pacing_uses_the_peripheral_clock() {
         return;
     };
     let mut system = System::new(bios);
-    system.bus_mut().write_watches = vec![(regs::SGDA, regs::SGDA), (regs::TM1D, regs::TM1D)];
+    system.set_write_watches(vec![(regs::SGDA, regs::SGDA), (regs::TM1D, regs::TM1D)]);
     let mut first = None;
     let mut last = None;
     let mut samples = 0u64;
     let mut completed = false;
     while system.cycles() < CPU_HZ * 6 {
         system.step();
-        let Some(hit) = system.bus_mut().watch_hit.take() else {
+        let Some(hit) = system.take_watch_hit() else {
             continue;
         };
         if hit.addr == regs::SGDA && system.bus().reg(regs::SGC) & 0x8f == 0x88 {
@@ -791,7 +791,7 @@ fn corrected_timer_clock_still_launches_representative_cartridges() {
             let pc = system.cpu().pc;
             if (0x2000..0xa000).contains(&pc)
                 && system.bus().banks[((pc - 0x2000) >> 13) as usize].source
-                    == gc_core::memory::BankSource::Cart(0)
+                    == gc_core::bus::BankSource::Cart(0)
             {
                 entered_cart = true;
                 break;

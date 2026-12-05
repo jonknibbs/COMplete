@@ -6,7 +6,7 @@
 //! tracking cannot change machine behaviour. A tag stores no colour; a
 //! [`crate::colour_pack::ColourPack`] maps tags to colours at presentation.
 
-use crate::memory::{EXT_RAM_SIZE, VRAM_SIZE};
+use crate::bus::{EXT_RAM_SIZE, VRAM_SIZE};
 use crate::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 /// No known origin: never written while tracking, or written by code that

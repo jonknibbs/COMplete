@@ -6,7 +6,7 @@
 //! it on power-cycles, every few seconds while it changes, and at exit.
 
 use gc_core::System;
-use gc_core::memory::EXT_RAM_SIZE;
+use gc_core::bus::EXT_RAM_SIZE;
 use std::path::PathBuf;
 
 pub(crate) const FILE_NAME: &str = "battery-ram.bin";

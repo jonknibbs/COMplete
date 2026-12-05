@@ -13,13 +13,13 @@ pub(crate) const MASTER_HZ: u64 = CPU_HZ * 2;
 /// Phase units per CPU cycle; one output sample is `MASTER_HZ` units.
 const CPU_CYCLE_PHASE: u64 = 2 * SAMPLE_RATE as u64;
 /// Phase units per tone or noise step, which lasts n-1 cycles of the
-/// peripheral clock (see `memory::PERIPHERAL_HZ`). The manual's n-1 crystal
+/// peripheral clock (see `bus::PERIPHERAL_HZ`). The manual's n-1 crystal
 /// ticks play Batman and Robin's music more than an octave above hardware;
 /// with this clock its note constants land on A440 equal temperament.
 /// Rounding to whole units is off by under 3 ppm.
 const fn step_phase(n: u16) -> u64 {
     let units = n.saturating_sub(1) as u64 * CPU_CYCLE_PHASE * CPU_HZ;
-    (units + crate::memory::PERIPHERAL_HZ / 2) / crate::memory::PERIPHERAL_HZ
+    (units + crate::bus::PERIPHERAL_HZ / 2) / crate::bus::PERIPHERAL_HZ
 }
 pub(crate) const MAX_PHASE: u64 = step_phase(4095);
 const QUEUE_LIMIT: usize = SAMPLE_RATE as usize / 10;
@@ -256,7 +256,7 @@ impl Audio {
         self.clear_samples();
     }
 
-    pub(crate) fn tick(&mut self, cycles: u32, ram: &[u8; crate::memory::RAM_SIZE]) {
+    pub(crate) fn tick(&mut self, cycles: u32, ram: &[u8; crate::bus::RAM_SIZE]) {
         let control = ram[regs::SGC as usize];
         let periods: [u64; 3] = std::array::from_fn(|i| {
             let high = [regs::SG0TH, regs::SG1TH, regs::SG2TH][i] as usize;
@@ -348,7 +348,7 @@ impl Audio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::RAM_SIZE;
+    use crate::bus::RAM_SIZE;
 
     fn wave_ram() -> [u8; RAM_SIZE] {
         let mut ram = [0; RAM_SIZE];

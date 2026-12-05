@@ -14,7 +14,7 @@ mod state;
 
 use gc_core::cpu::{Cpu, StepInfo};
 use gc_core::enhance::{Enhancement, StateSection, StepAction, StepCtx};
-use gc_core::memory::{Bank, BankSource, GameComBus, RAM_SIZE};
+use gc_core::bus::{Bank, BankSource, GameComBus, RAM_SIZE};
 use gc_core::regs;
 use gc_core::system::vblank_cycle;
 

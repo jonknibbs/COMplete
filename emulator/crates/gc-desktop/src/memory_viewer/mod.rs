@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use eframe::egui;
 use egui::{ColorImage, TextureHandle, TextureOptions, Vec2};
 use gc_core::System;
-use gc_core::memory::BankSource;
+use gc_core::bus::BankSource;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::{game_state_key, settings};
@@ -80,9 +80,9 @@ impl MemoryRegion {
     pub(crate) fn len(self, system: &System) -> usize {
         match self {
             Self::Cpu => 0x1_0000,
-            Self::Ram => gc_core::memory::RAM_SIZE,
-            Self::Vram => gc_core::memory::VRAM_SIZE,
-            Self::ExtendedRam => gc_core::memory::EXT_RAM_SIZE,
+            Self::Ram => gc_core::bus::RAM_SIZE,
+            Self::Vram => gc_core::bus::VRAM_SIZE,
+            Self::ExtendedRam => gc_core::bus::EXT_RAM_SIZE,
             Self::InternalBios => system.bus().bios.internal.len(),
             Self::KernelBios => system.bus().bios.kernel.len(),
             Self::Cart1 => system.bus().carts[0]
@@ -261,8 +261,8 @@ pub(crate) fn memory_write_address(region: MemoryRegion, offset: usize) -> Optio
         MemoryRegion::Cpu if (0x80..0x400).contains(&offset) => offset,
         MemoryRegion::Cpu if (0xA000..0x1_0000).contains(&offset) => offset,
         MemoryRegion::Ram if (0x80..0x400).contains(&offset) => offset,
-        MemoryRegion::Vram if offset < gc_core::memory::VRAM_SIZE => 0xA000 + offset,
-        MemoryRegion::ExtendedRam if offset < gc_core::memory::EXT_RAM_SIZE => 0xE000 + offset,
+        MemoryRegion::Vram if offset < gc_core::bus::VRAM_SIZE => 0xA000 + offset,
+        MemoryRegion::ExtendedRam if offset < gc_core::bus::EXT_RAM_SIZE => 0xE000 + offset,
         _ => return None,
     };
     Some(address as u16)
@@ -271,9 +271,9 @@ pub(crate) fn memory_write_address(region: MemoryRegion, offset: usize) -> Optio
 pub(crate) fn memory_watch_address(region: MemoryRegion, offset: usize) -> Option<u16> {
     let address = match region {
         MemoryRegion::Cpu if offset <= u16::MAX as usize => offset,
-        MemoryRegion::Ram if offset < gc_core::memory::RAM_SIZE => offset,
-        MemoryRegion::Vram if offset < gc_core::memory::VRAM_SIZE => 0xA000 + offset,
-        MemoryRegion::ExtendedRam if offset < gc_core::memory::EXT_RAM_SIZE => 0xE000 + offset,
+        MemoryRegion::Ram if offset < gc_core::bus::RAM_SIZE => offset,
+        MemoryRegion::Vram if offset < gc_core::bus::VRAM_SIZE => 0xA000 + offset,
+        MemoryRegion::ExtendedRam if offset < gc_core::bus::EXT_RAM_SIZE => 0xE000 + offset,
         _ => return None,
     };
     Some(address as u16)

@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use gc_core::System;
 use gc_core::cpu::format_instr;
-use gc_core::memory::{Bank, BankSource};
+use gc_core::bus::{Bank, BankSource};
 use gc_core::profiler::{Loc, SYSCALL_GATE};
 
 use crate::args::{AnyResult, Press, StateArgs, Tap, parse_press, parse_tap};
@@ -98,10 +98,10 @@ pub fn run(roms: &Option<PathBuf>, args: CoverageArgs) -> AnyResult<()> {
     let mut current: Option<(u8, u32)> = None;
     let mut irq_depth = 0u32;
     sys.set_write_watches(vec![(0, 0xFFFF)]);
-    sys.bus_mut().log_all_writes = true;
+    sys.set_write_log(true);
     sys.set_colour_tracking(true);
     sys.set_source_blit_log(true);
-    sys.bus_mut().kernel_reads = Some(Vec::new());
+    sys.set_kernel_read_log(true);
     let mut data_reads = vec![0u8; KERNEL_SIZE];
     // (offset, registers) -> count, first frame.
     let mut watched: BTreeMap<(u32, [u8; 16]), Edge> = BTreeMap::new();
@@ -116,7 +116,7 @@ pub fn run(roms: &Option<PathBuf>, args: CoverageArgs) -> AnyResult<()> {
         let banks = sys.bus().banks;
         let info = sys.step();
         let _ = sys.take_watch_hit();
-        let writes = std::mem::take(&mut sys.bus_mut().write_hits);
+        let writes = sys.take_write_log();
         if info.took_interrupt.is_some() {
             irq_depth += 1;
         }
@@ -148,16 +148,11 @@ pub fn run(roms: &Option<PathBuf>, args: CoverageArgs) -> AnyResult<()> {
             e.count += 1;
             *e.sources.entry(ctx.to_string()).or_default() += 1;
         }
-        let reads = sys.bus_mut().kernel_reads.as_mut().map(std::mem::take).unwrap_or_default();
+        let reads = sys.take_kernel_reads();
         if !reads.is_empty() {
             // Skip the executing instruction's own bytes.
             let own = match loc {
-                Loc::Kernel(o) => {
-                    let saved = std::mem::replace(&mut sys.bus_mut().banks, banks);
-                    let len = sys.cpu().decode_at(sys.bus(), at).len as u32;
-                    sys.bus_mut().banks = saved;
-                    o..o + len
-                }
+                Loc::Kernel(o) => o..o + sys.decode_with_banks(at, banks).len as u32,
                 _ => 0..0,
             };
             let bit = match ctx {
@@ -184,12 +179,7 @@ pub fn run(roms: &Option<PathBuf>, args: CoverageArgs) -> AnyResult<()> {
                 }
             }
         }
-        let opcode = {
-            let saved = std::mem::replace(&mut sys.bus_mut().banks, banks);
-            let b = sys.cpu().peek_byte(sys.bus(), at);
-            sys.bus_mut().banks = saved;
-            b
-        };
+        let opcode = sys.with_banks(banks, |s| s.cpu().peek_byte(s.bus(), at));
         if let Some((n, d)) = current {
             if !loc.is_bios() && d == irq_depth {
                 current = None;
@@ -375,10 +365,7 @@ pub fn run(roms: &Option<PathBuf>, args: CoverageArgs) -> AnyResult<()> {
 
 /// Disassembles the instruction at `at` as it was mapped under `banks`.
 fn describe(sys: &mut System, at: u16, banks: [Bank; 4]) -> String {
-    let saved = std::mem::replace(&mut sys.bus_mut().banks, banks);
-    let instr = sys.cpu().decode_at(sys.bus(), at);
-    sys.bus_mut().banks = saved;
-    format_instr(&instr).trim().to_owned()
+    format_instr(&sys.decode_with_banks(at, banks)).trim().to_owned()
 }
 
 /// What was running when something happened.

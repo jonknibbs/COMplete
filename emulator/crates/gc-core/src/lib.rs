@@ -7,6 +7,7 @@
 pub mod audio;
 pub mod audio_output;
 pub mod bios;
+pub mod bus;
 pub mod cart;
 pub mod cheats;
 pub mod colour_pack;
@@ -14,9 +15,9 @@ pub mod compat;
 pub mod cpu;
 pub mod crc32;
 pub mod enhance;
-pub mod graphics;
+pub mod graphics_trace;
 pub mod hex;
-pub mod memory;
+pub mod lcd;
 pub mod modem;
 pub mod online_service;
 pub mod patches;
@@ -33,8 +34,11 @@ pub mod typing;
 pub mod uart;
 pub mod web_link;
 
+/// Former name of [`bus`], kept so the homebrew studio still builds.
+pub use bus as memory;
+
 pub use bios::Bios;
 pub use cart::Cart;
-pub use memory::{GameComBus, InputState, button};
+pub use bus::{GameComBus, InputState, button};
 pub use savestate::StateError;
 pub use system::{SCREEN_HEIGHT, SCREEN_WIDTH, StopReason, System};

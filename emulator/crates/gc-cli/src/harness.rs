@@ -177,8 +177,8 @@ pub fn apply_input(sys: &mut System, start: u64, press: &[Press], taps: &[Tap]) 
         .rev()
         .find(|tap| f >= tap.frame && f - tap.frame < tap.frames)
         .map(|tap| {
-            let col = tap.x * gc_core::memory::GRID_COLUMNS as u32 / SCREEN_WIDTH as u32;
-            let row = tap.y * gc_core::memory::GRID_ROWS as u32 / SCREEN_HEIGHT as u32;
+            let col = tap.x * gc_core::bus::GRID_COLUMNS as u32 / SCREEN_WIDTH as u32;
+            let row = tap.y * gc_core::bus::GRID_ROWS as u32 / SCREEN_HEIGHT as u32;
             (col as u8, row as u8)
         });
 }
@@ -239,7 +239,7 @@ impl ScriptedTyping {
 pub fn apply_link(sys: &mut System, start: u64, sends: &[crate::args::LinkSend]) {
     let f = sys.frame() - start;
     for send in sends.iter().filter(|s| s.frame == f) {
-        sys.bus_mut().uart.send_to_console(&send.bytes);
+        sys.link_mut().send_to_console(&send.bytes);
     }
 }
 
@@ -256,7 +256,7 @@ pub struct ModemHost {
 impl ModemHost {
     /// Exchanges bytes after an emulated frame.
     pub fn frame_completed(&mut self, sys: &mut System) {
-        let uart = &mut sys.bus_mut().uart;
+        let uart = sys.link_mut();
         let from_console = uart.take_sent();
         self.sent.extend_from_slice(&from_console);
         self.modem.frame(&from_console, uart, &mut self.service);

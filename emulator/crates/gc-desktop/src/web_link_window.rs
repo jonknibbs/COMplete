@@ -38,7 +38,7 @@ impl WebLinkWindow {
             self.unplug();
         }
         self.last_frame = Some(frame);
-        let uart = &mut system.bus_mut().uart;
+        let uart = system.link_mut();
         if !self.open {
             uart.take_sent();
             return;

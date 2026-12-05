@@ -204,7 +204,7 @@ and must not affect emulated bytes or cycles. Design and test it explicitly:
 
 - Track both VRAM pages at the same physical-pixel granularity and address
   wrapping as the DMA and CPU write paths in
-  [`memory.rs`](../crates/gc-core/src/memory.rs). Associate roles with
+  [`bus/`](../crates/gc-core/src/bus/). Associate roles with
   verified source artwork and per-asset detail masks, including source
   offsets, directions, clipping and palette mapping.
 - Update roles in draw order, including writes that leave the pen value

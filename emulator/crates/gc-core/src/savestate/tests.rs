@@ -582,16 +582,14 @@ fn keeps_debugger_settings_and_clears_watch_hit() {
     let mut b = fixture();
     b.breakpoints = vec![0x1234];
     b.break_on_unknown = true;
-    b.machine.bus.write_watches = vec![(0xA000, 0xDFFF)];
-    b.machine.bus.watch_hit = Some(crate::memory::WatchHit {
-        addr: 0xA000,
-        value: 1,
-    });
+    b.set_write_watches(vec![(0xA000, 0xDFFF)]);
+    crate::cpu::Bus::write(&mut b.machine.bus, 0xA000, 1);
+    assert!(b.watch_hit().is_some());
     b.load_state(&state).unwrap();
     assert_eq!(b.breakpoints, vec![0x1234]);
     assert!(b.break_on_unknown);
-    assert_eq!(b.machine.bus.write_watches, vec![(0xA000, 0xDFFF)]);
-    assert_eq!(b.machine.bus.watch_hit, None);
+    assert_eq!(b.write_watches(), [(0xA000, 0xDFFF)]);
+    assert_eq!(b.watch_hit(), None);
 }
 
 #[test]

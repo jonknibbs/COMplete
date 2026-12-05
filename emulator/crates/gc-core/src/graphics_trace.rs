@@ -1,6 +1,6 @@
 //! Optional, non-emulated graphics diagnostics collected at instruction boundaries.
 
-use crate::memory::VRAM_SIZE;
+use crate::bus::VRAM_SIZE;
 use crate::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 pub const VRAM_PAGE_SIZE: usize = 0x2000;
@@ -447,8 +447,8 @@ mod tests {
         let frame = system
             .machine
             .bus
-            .graphics_trace
-            .as_mut()
+            .probes
+            .graphics_trace_mut()
             .unwrap()
             .current_mut();
         for _ in 0..256 {
@@ -460,8 +460,8 @@ mod tests {
         let frame = system
             .machine
             .bus
-            .graphics_trace
-            .as_mut()
+            .probes
+            .graphics_trace_mut()
             .unwrap()
             .current_mut();
         assert_eq!(frame.omitted_previews, 1);

@@ -87,7 +87,7 @@ used a temporary probe built against `gc-core`; the current CLI alone does not
 qualify those addresses. A useful tooling improvement would be to add
 bank-qualified breakpoints and pre-instruction byte/MMU logging to the CLI.
 The bank-switch and cartridge rules are implemented in
-[memory.rs](../crates/gc-core/src/memory.rs) and
+[bus/mod.rs](../crates/gc-core/src/bus/mod.rs) and
 [cart.rs](../crates/gc-core/src/cart.rs).
 
 ## Overall structure

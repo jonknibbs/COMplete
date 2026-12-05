@@ -1,4 +1,4 @@
-use gc_core::memory::RAM_SIZE;
+use gc_core::bus::RAM_SIZE;
 
 const E1: usize = 0xE1;
 const E3: usize = 0xE3;

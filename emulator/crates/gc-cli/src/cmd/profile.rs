@@ -235,7 +235,10 @@ fn report(
 
     let routines = prof.routines();
     let mut rows: Vec<_> = routines.iter().collect();
-    rows.sort_by(|a, b| b.1.self_cycles.cmp(&a.1.self_cycles).then(b.1.incl_cycles.cmp(&a.1.incl_cycles)));
+    // Ties break on the routine, so the same run always prints the same report.
+    rows.sort_by(|a, b| {
+        (b.1.self_cycles, b.1.incl_cycles, a.0).cmp(&(a.1.self_cycles, a.1.incl_cycles, b.0))
+    });
     writeln!(w, "\n[self]  self%  incl%     calls  routine")?;
     for (k, r) in rows.iter().take(top) {
         writeln!(
@@ -248,7 +251,9 @@ fn report(
         )?;
     }
     rows.retain(|(k, _)| !matches!(k, Key::Top | Key::Halt));
-    rows.sort_by(|a, b| b.1.incl_cycles.cmp(&a.1.incl_cycles).then(b.1.self_cycles.cmp(&a.1.self_cycles)));
+    rows.sort_by(|a, b| {
+        (b.1.incl_cycles, b.1.self_cycles, a.0).cmp(&(a.1.incl_cycles, a.1.self_cycles, b.0))
+    });
     writeln!(w, "\n[inclusive]  incl%  self%     calls  routine")?;
     for (k, r) in rows.iter().take(top) {
         writeln!(
@@ -262,7 +267,7 @@ fn report(
     }
 
     let mut hot: Vec<_> = prof.hot_spots().map(|(loc, h)| (loc, *h)).collect();
-    hot.sort_by_key(|(_, h)| std::cmp::Reverse(h.cycles));
+    hot.sort_by_key(|&(loc, h)| (std::cmp::Reverse(h.cycles), loc));
     hot.truncate(top);
     writeln!(w, "\n[hot]  cycles%     count  location             instruction           in")?;
     for (loc, h) in hot {

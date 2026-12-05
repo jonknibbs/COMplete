@@ -35,7 +35,7 @@ impl ModemWindow {
         if !self.open {
             return;
         }
-        let uart = &mut system.bus_mut().uart;
+        let uart = system.link_mut();
         let from_console = uart.take_sent();
         self.modem.frame(&from_console, uart, &mut self.service);
     }

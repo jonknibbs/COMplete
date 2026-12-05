@@ -1,7 +1,6 @@
 //! `audio-profile`: sound-register write statistics while running a cart.
 
 use std::collections::BTreeMap;
-use std::mem;
 use std::path::PathBuf;
 
 use gc_core::{Cart, System, regs};
@@ -42,20 +41,20 @@ pub fn run(roms: &Option<PathBuf>, args: AudioProfileArgs) -> AnyResult<()> {
         return Err("--from-frame must be less than --frames".into());
     }
     let (mut sys, start) = start_system(roms, &Some(cart), &state)?;
-    sys.bus_mut().write_watches = vec![(regs::SGC, regs::SGDA), (regs::SG0W0, regs::SG1W0 + 15)];
-    sys.bus_mut().log_all_writes = true;
+    sys.set_write_watches(vec![(regs::SGC, regs::SGDA), (regs::SG0W0, regs::SG1W0 + 15)]);
+    sys.set_write_log(true);
     let mut profile = AudioProfile::default();
     while sys.frame() - start < frames {
         apply_input(&mut sys, start, &press, &tap);
-        sys.bus_mut().watch_hit = None;
+        let _ = sys.take_watch_hit();
         let cycles_before = sys.cycles();
         sys.step();
         let elapsed = sys.cycles() - cycles_before;
         let measuring = sys.frame() - start >= from_frame;
-        let mut hits = mem::take(&mut sys.bus_mut().write_hits);
+        let hits = sys.take_write_log();
         if measuring {
             profile.observe_state(elapsed, &sys.bus().ram);
-            for hit in hits.drain(..) {
+            for hit in hits {
                 let (source, source_offset) = mapped_memory_location(&sys, sys.cpu().last_pc);
                 let (data_source, data_offset) = mapped_memory_location(&sys, sys.cpu().rr(2));
                 profile.observe_write(
@@ -72,11 +71,8 @@ pub fn run(roms: &Option<PathBuf>, args: AudioProfileArgs) -> AnyResult<()> {
                     &sys.bus().ram,
                 );
             }
-        } else {
-            hits.clear();
         }
-        sys.bus_mut().write_hits = hits;
-        sys.bus_mut().watch_hit = None;
+        let _ = sys.take_watch_hit();
     }
     let loaded_cart = sys.bus().carts[0]
         .as_ref()
@@ -398,8 +394,8 @@ fn mapped_memory_location(sys: &System, addr: u16) -> (String, u32) {
             let bank = sys.bus().banks[((addr - 0x2000) / 0x2000) as usize];
             let offset = bank.offset + u32::from(addr & 0x1FFF);
             match bank.source {
-                gc_core::memory::BankSource::Kernel => ("Kernel BIOS".to_owned(), offset),
-                gc_core::memory::BankSource::Cart(slot) => (format!("Cart{}", slot + 1), offset),
+                gc_core::bus::BankSource::Kernel => ("Kernel BIOS".to_owned(), offset),
+                gc_core::bus::BankSource::Cart(slot) => (format!("Cart{}", slot + 1), offset),
             }
         }
         0x0000..=0x03FF => ("On-chip RAM".to_owned(), u32::from(addr)),
@@ -453,7 +449,7 @@ mod tests {
         assert_eq!(profile.registers[regs::SGC as usize].writes, 2);
         assert_eq!(profile.registers[regs::SGC as usize].distinct_values(), 2);
 
-        let mut ram = [0; gc_core::memory::RAM_SIZE];
+        let mut ram = [0; gc_core::bus::RAM_SIZE];
         ram[regs::SGC as usize] = 0x88;
         profile.observe_write(
             AudioWrite {

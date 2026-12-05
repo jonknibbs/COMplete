@@ -49,13 +49,13 @@ drawn.
 ## Starting point
 
 - DMA is the main way games draw. Every DMA pixel passes through one loop in
-  `GameComBus::handle_dma_impl` ([`memory.rs`](../crates/gc-core/src/memory.rs)),
+  `GameComBus::handle_dma_impl` ([`bus/dma.rs`](../crates/gc-core/src/bus/dma.rs)),
   which knows the source surface (cartridge ROM bank, kernel ROM, extended RAM
   or VRAM), the source and destination pixel addresses, the blit palette,
   transparency and direction.
 - CPU writes to VRAM go through `Bus::write` (`0xA000..=0xDFFF`) in the same
   file.
-- `System::render` ([`system.rs`](../crates/gc-core/src/system.rs)) converts the
+- `System::render` ([`lcd.rs`](../crates/gc-core/src/lcd.rs)) converts the
   selected VRAM page to the pen framebuffer once per presented frame; display
   holds skip it, so a held frame keeps its pens.
 - The graphics viewer
@@ -429,14 +429,14 @@ any editor work. Each step builds and passes tests on its own.
 
 1. **Survey.** Add the DMA/CPU share report from section 0 to `gc-cli`, built on
    the existing `GraphicsFrame::vram_write_flags`
-   ([`graphics.rs`](../crates/gc-core/src/graphics.rs)). Run it on Sonic Jam
+   ([`graphics_trace.rs`](../crates/gc-core/src/graphics_trace.rs)). Run it on Sonic Jam
    gameplay and on two other cartridges.
 2. **Sidecar type.** Add a new `gc-core` module, e.g. `provenance.rs`, that
    owns the VRAM and extended RAM tag arrays, the tag encoding and the
    per-screen tag frame. `GameComBus` holds it as an `Option<Box<_>>`, so
    nothing is allocated while it is off.
 3. **DMA propagation.** Add a const generic `TAGS` to `handle_dma_impl`
-   ([`memory.rs`](../crates/gc-core/src/memory.rs)), next to `TRACE`. In the
+   ([`bus/dma.rs`](../crates/gc-core/src/bus/dma.rs)), next to `TRACE`. In the
    pixel loop, compute the source tag from `src` and `src_addr`/`src_adj` (or
    read it from the source sidecar for `Mem::Vram`/`Mem::Ext`), and store it
    wherever the pen byte is written. `handle_dma` picks one of the four

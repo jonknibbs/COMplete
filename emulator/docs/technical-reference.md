@@ -631,12 +631,15 @@ crates/
     src/
       audio.rs        Wavetable, experimental noise, DAC and PCM generation
       bios.rs         BIOS loading and identity, default ROM directory
+      bus/            Address map, MMU, ports (mod.rs); DMA, timers, input;
+                      probes.rs: host-only watches, logs, traces, undo
       cart.rs         Cartridge validation, normalization, header parsing
       colour_pack.rs  Colour packs applied through provenance tags
       crc32.rs        CRC-32 helper
       cpu/            SM8500 decode, execution, disassembly, tests
       enhance.rs      Enhancement trait, hook context, registry, state sections
-      memory.rs       Address map, MMU, ports, timers, DMA, input
+      graphics_trace.rs Per-frame DMA and CPU VRAM write trace (debug viewer)
+      lcd.rs          LCD pens and VRAM scan-out to the framebuffer
       patches.rs      Built-in per-cartridge ROM edits, display holds, enhancement ids
       presentation.rs Frame ownership, BIOS menu signature, LCD palette
       regs.rs         On-chip register addresses and names

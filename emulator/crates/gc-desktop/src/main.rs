@@ -34,7 +34,7 @@ use eframe::egui;
 use egui::{ColorImage, TextureHandle, TextureOptions, Vec2};
 use gc_core::cheats::Cheat;
 use gc_core::cpu::{decode, format_instr};
-use gc_core::memory::{BankSource, GRID_COLUMNS, GRID_ROWS, InputState};
+use gc_core::bus::{BankSource, GRID_COLUMNS, GRID_ROWS, InputState};
 use gc_core::patches::Patch;
 use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK, SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Bios, Cart, StopReason, System, savestate};

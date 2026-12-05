@@ -304,7 +304,7 @@ fn auto_launch_taps_after_the_menu_and_retries_until_cartridge_code_runs() {
     );
 
     system.cpu_mut().pc = 0x4020;
-    system.bus_mut().banks[1] = gc_core::memory::Bank {
+    system.bus_mut().banks[1] = gc_core::bus::Bank {
         source: BankSource::Cart(0),
         offset: 0,
     };
