@@ -14,9 +14,11 @@ mod state;
 
 use gc_core::cpu::StepInfo;
 use gc_core::enhance::{Enhancement, StateSection, StepAction, StepCtx};
-use gc_core::bus::{Bank, BankSource, RAM_SIZE};
+use gc_core::bus::RAM_SIZE;
 use gc_core::regs;
 use gc_core::system::vblank_cycle;
+
+use crate::high_refresh::{DrawOnlyCall, TickClock, cart_bank_mapped, offset_back};
 
 /// Enhancement id of the `sonic-jam/physics` patch.
 pub const PHYSICS_ID: &str = "sonic-jam/physics";
@@ -137,11 +139,8 @@ impl SonicDeath {
 /// A run of Sonic Jam's object dispatcher under the high-refresh patch.
 #[derive(Debug, Clone)]
 struct SonicDispatch {
-    entry_sp: u16,
-    start_frame: u64,
-    start_cycle: u64,
-    /// Extra render: RAM writes are undone on return.
-    draw_only: bool,
+    /// The call; an extra render's is draw-only.
+    call: DrawOnlyCall,
     /// World positions of the objects that blitted, in drawing order.
     objects: Vec<(u16, u16)>,
 }
@@ -150,10 +149,8 @@ struct SonicDispatch {
 struct SonicEnemyMotion {
     /// World positions drawn by the last native dispatcher run, in order.
     drawn: Vec<(u16, u16)>,
-    /// Machine cycle at which that run started.
-    tick_cycle: Option<u64>,
-    /// Cycles between the last two native runs.
-    period: Option<u64>,
+    /// When the native runs started.
+    clock: TickClock,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -267,15 +264,7 @@ impl SonicJam {
     }
 
     fn sonic_bank_mapped(&self, ctx: &StepCtx, pc: u16, bank_number: u8) -> bool {
-        if !(0x2000..0xA000).contains(&pc) {
-            return false;
-        }
-        let window = usize::from((pc - 0x2000) >> 13);
-        ctx.game.bank(window)
-            == (Bank {
-                source: BankSource::Cart(self.slot),
-                offset: u32::from(bank_number) << 13,
-            })
+        cart_bank_mapped(&ctx.game, self.slot, pc, bank_number)
     }
 
     fn should_wait_for_sonic_flip(&self, ctx: &StepCtx, pc: u16) -> bool {
@@ -319,15 +308,9 @@ impl SonicJam {
         {
             let draw_only = !self.sonic_timing.native_tick;
             self.sonic_dispatch = Some(SonicDispatch {
-                entry_sp: ctx.cpu.sp,
-                start_frame: ctx.frame,
-                start_cycle: ctx.cycles,
-                draw_only,
+                call: DrawOnlyCall::begin(ctx, draw_only),
                 objects: Vec::new(),
             });
-            if draw_only {
-                ctx.game.begin_undo();
-            }
         }
     }
 
@@ -345,28 +328,24 @@ impl SonicJam {
         if dispatch.objects.last() != Some(&position) {
             dispatch.objects.push(position);
         }
-        if !dispatch.draw_only {
+        if !dispatch.call.draw_only {
             return;
         }
         let index = dispatch.objects.len() - 1;
         let motion = &self.sonic_enemy_motion;
-        let (Some(&drawn), Some(tick_cycle), Some(period)) =
-            (motion.drawn.get(index), motion.tick_cycle, motion.period)
-        else {
+        let Some(&drawn) = motion.drawn.get(index) else {
             return;
         };
-        if period == 0 || period > MAX_SMOOTHED_PERIOD {
+        let Some(fraction) = motion.clock.fraction(ctx.cycles, MAX_SMOOTHED_PERIOD) else {
             return;
-        }
+        };
         // Offset from the new position back to the one drawn on the tick.
         let back_x = i32::from(drawn.0.wrapping_sub(position.0) as i16);
         let back_y = i32::from(drawn.1.wrapping_sub(position.1) as i16);
         if back_x.abs() > MAX_ENEMY_STEP || back_y.abs() > MAX_ENEMY_STEP {
             return;
         }
-        let remaining =
-            1.0 - ctx.cycles.saturating_sub(tick_cycle).min(period) as f64 / period as f64;
-        let shift = |back: i32| (f64::from(back) * remaining).round() as i32;
+        let shift = |back: i32| offset_back(back, fraction);
         // Blit X runs down the screen (world Y), blit Y across it (world X).
         let (shift_x, shift_y) = (shift(back_y), shift(back_x));
         if (shift_x, shift_y) != (0, 0) {
@@ -807,22 +786,19 @@ impl Enhancement for SonicJam {
             self.last_paced_frame = Some(ctx.frame);
         }
         if let Some(dispatch) = &self.sonic_dispatch {
-            if ctx.cpu.irq_depth == 0 && ctx.cpu.sp > dispatch.entry_sp {
+            if ctx.cpu.irq_depth == 0 && ctx.cpu.sp > dispatch.call.entry_sp {
                 let dispatch = self.sonic_dispatch.take().expect("dispatch in progress");
-                if dispatch.draw_only {
-                    ctx.game.undo_writes();
-                } else {
+                dispatch.call.finish(&mut ctx.game, true);
+                if !dispatch.call.draw_only {
                     let motion = &mut self.sonic_enemy_motion;
                     motion.drawn = dispatch.objects;
-                    motion.period = motion
-                        .tick_cycle
-                        .map(|last| dispatch.start_cycle.saturating_sub(last));
-                    motion.tick_cycle = Some(dispatch.start_cycle);
+                    motion.clock.tick(dispatch.call.start_cycle);
                 }
-            } else if ctx.frame > dispatch.start_frame + 2 {
+            } else if dispatch.call.abandoned(ctx.frame, 2) {
                 // Never returned (scene change or stack reset): keep its effects.
+                let call = dispatch.call;
                 self.cancel_sonic_draw_only();
-                ctx.game.discard_undo();
+                call.finish(&mut ctx.game, false);
                 ctx.game.shift_next_blit(None);
             }
         }
