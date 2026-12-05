@@ -551,75 +551,19 @@ impl DesktopApp {
     /// The debugger side panel. Returns whether "add breakpoint" was pressed
     /// and a breakpoint to remove, if any.
     fn show_debugger_panel(&mut self, ctx: &egui::Context) -> (bool, Option<u16>) {
-        let mut add_breakpoint = false;
-        let mut remove_breakpoint = None;
+        let mut breakpoint_requests = (false, None);
         egui::SidePanel::right("debugger")
             .resizable(true)
             .default_width(300.0)
             .show(ctx, |ui| {
                 ui.heading("Debugger");
                 if let Some(system) = &self.system {
-                    ui.label(format!(
-                        "Frame: {}   Cycles: {}",
-                        system.frame(),
-                        system.cycles()
-                    ));
-                    ui.monospace(format!(
-                        "PC {:04X}   SP {:04X}\nPS0 {:02X}   PS1 {:02X}   SYS {:02X}",
-                        system.cpu().pc,
-                        system.cpu().sp,
-                        system.cpu().ps0,
-                        system.cpu().ps1,
-                        system.cpu().sys
-                    ));
+                    cpu_state(ui, system);
                     ui.separator();
-                    ui.label("Registers");
-                    egui::Grid::new("registers").num_columns(4).show(ui, |ui| {
-                        for row in 0..8 {
-                            for col in 0..2 {
-                                let reg = row + col * 8;
-                                ui.monospace(format!("r{reg:X}"));
-                                ui.monospace(format!("{:02X}", system.cpu().r(reg as u8)));
-                            }
-                            ui.end_row();
-                        }
-                    });
+                    breakpoint_requests =
+                        breakpoint_list(ui, system, &mut self.debugger.breakpoint_input);
                     ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.label("Breakpoint");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.debugger.breakpoint_input)
-                                .id(egui::Id::new("breakpoint_input")),
-                        );
-                        if ui.button("Add").clicked() {
-                            add_breakpoint = true;
-                        }
-                    });
-                    for &address in system.breakpoints() {
-                        ui.horizontal(|ui| {
-                            ui.monospace(format!("{address:04X}"));
-                            if ui.small_button("Remove").clicked() {
-                                remove_breakpoint = Some(address);
-                            }
-                        });
-                    }
-                    ui.separator();
-                    ui.label("Disassembly");
-                    let mut address = system.cpu().pc;
-                    for _ in 0..12 {
-                        let instr = decode(address, |at| system.peek(at));
-                        let text = format!("{:04X}: {}", address, format_instr(&instr));
-                        if address == system.cpu().pc {
-                            ui.monospace(
-                                egui::RichText::new(text)
-                                    .strong()
-                                    .color(egui::Color32::YELLOW),
-                            );
-                        } else {
-                            ui.monospace(text);
-                        }
-                        address = instr.next_addr();
-                    }
+                    disassembly(ui, system);
                 } else {
                     ui.label("Load a BIOS to start emulation.");
                 }
@@ -628,6 +572,78 @@ impl DesktopApp {
                 ui.label("Hold the left mouse button on the screen to use the stylus.");
                 ui.label("At the BIOS menu, use Launch cart or hold the Cartridge icon.");
             });
-        (add_breakpoint, remove_breakpoint)
+        breakpoint_requests
+    }
+}
+
+/// Frame and cycle counts, the CPU's control registers and r0-rF.
+fn cpu_state(ui: &mut egui::Ui, system: &System) {
+    ui.label(format!(
+        "Frame: {}   Cycles: {}",
+        system.frame(),
+        system.cycles()
+    ));
+    ui.monospace(format!(
+        "PC {:04X}   SP {:04X}\nPS0 {:02X}   PS1 {:02X}   SYS {:02X}",
+        system.cpu().pc,
+        system.cpu().sp,
+        system.cpu().ps0,
+        system.cpu().ps1,
+        system.cpu().sys
+    ));
+    ui.separator();
+    ui.label("Registers");
+    egui::Grid::new("registers").num_columns(4).show(ui, |ui| {
+        for row in 0..8 {
+            for col in 0..2 {
+                let reg = row + col * 8;
+                ui.monospace(format!("r{reg:X}"));
+                ui.monospace(format!("{:02X}", system.cpu().r(reg as u8)));
+            }
+            ui.end_row();
+        }
+    });
+}
+
+/// The breakpoint entry and the breakpoints set. Returns whether Add was
+/// pressed and a breakpoint to remove, if any.
+fn breakpoint_list(ui: &mut egui::Ui, system: &System, input: &mut String) -> (bool, Option<u16>) {
+    let mut add = false;
+    let mut remove = None;
+    ui.horizontal(|ui| {
+        ui.label("Breakpoint");
+        ui.add(egui::TextEdit::singleline(input).id(egui::Id::new("breakpoint_input")));
+        if ui.button("Add").clicked() {
+            add = true;
+        }
+    });
+    for &address in system.breakpoints() {
+        ui.horizontal(|ui| {
+            ui.monospace(format!("{address:04X}"));
+            if ui.small_button("Remove").clicked() {
+                remove = Some(address);
+            }
+        });
+    }
+    (add, remove)
+}
+
+/// The twelve instructions from PC, the current one highlighted.
+fn disassembly(ui: &mut egui::Ui, system: &System) {
+    ui.label("Disassembly");
+    let mut address = system.cpu().pc;
+    for _ in 0..12 {
+        let instr = decode(address, |at| system.peek(at));
+        let text = format!("{:04X}: {}", address, format_instr(&instr));
+        if address == system.cpu().pc {
+            ui.monospace(
+                egui::RichText::new(text)
+                    .strong()
+                    .color(egui::Color32::YELLOW),
+            );
+        } else {
+            ui.monospace(text);
+        }
+        address = instr.next_addr();
     }
 }
