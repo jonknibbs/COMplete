@@ -38,7 +38,7 @@ use crate::presentation::FrameOwner;
 use crate::system::{CPU_HZ, LaunchState, PENS, REFRESH_UHZ, SCREEN_HEIGHT, SCREEN_WIDTH, System};
 
 pub const MAGIC: [u8; 8] = *b"GCSTATE\x1A";
-pub const VERSION: u32 = 14;
+pub const VERSION: u32 = 15;
 /// Oldest format version [`System::load_state`] still accepts. Version 2 lacks
 /// the outstanding DMA transfer time and loads with none. In version 3 that
 /// time delayed the DMA completion interrupt; such a state loads with the
@@ -58,7 +58,9 @@ pub const VERSION: u32 = 14;
 /// remainder (with the overclock it belongs to); older states load it as zero.
 /// Version 14 adds the RAM undo log of a draw-only render in progress and a
 /// pending blit shift, so such a render resumes exactly; older states load
-/// with neither.
+/// with neither. Version 15 adds the key-matrix select lines and the input
+/// last latched into P0/P1; older states rebuild them from RAM and the
+/// current input.
 pub const MIN_VERSION: u32 = 2;
 /// Most entries an undo log can hold: one per general-RAM address
 /// (on-chip `0080`-`03FF` and extended RAM).
@@ -214,6 +216,8 @@ struct Snapshot {
     /// pending blit shift.
     undo: Option<Vec<(u16, u8)>>,
     blit_shift: Option<(i32, i32)>,
+    /// Key-matrix select lines and the input last latched into P0/P1.
+    input_latch: Option<(u16, InputState)>,
     sections: Vec<StateSection>,
 }
 
@@ -225,6 +229,13 @@ impl Writer {
     }
     fn bool(&mut self, v: bool) {
         self.u8(v as u8);
+    }
+    fn input(&mut self, input: &InputState) {
+        self.u16(input.buttons);
+        self.bool(input.stylus.is_some());
+        let (col, row) = input.stylus.unwrap_or((0, 0));
+        self.u8(col);
+        self.u8(row);
     }
     fn u16(&mut self, v: u16) {
         self.0.extend_from_slice(&v.to_le_bytes());
@@ -258,6 +269,24 @@ impl<'a> Reader<'a> {
     }
     fn array<const N: usize>(&mut self) -> Result<[u8; N], StateError> {
         Ok(self.bytes(N)?.try_into().expect("length checked"))
+    }
+    fn input(&mut self) -> Result<InputState, StateError> {
+        let buttons = self.u16()?;
+        if buttons & !BUTTON_MASK != 0 {
+            return Err(invalid(format!("button mask {buttons:04X} is invalid")));
+        }
+        let has_stylus = self.bool("stylus")?;
+        let col = self.u8()?;
+        let row = self.u8()?;
+        if has_stylus && (col as usize >= GRID_COLUMNS || row as usize >= GRID_ROWS) {
+            return Err(invalid(format!(
+                "stylus cell ({col}, {row}) is off the grid"
+            )));
+        }
+        Ok(InputState {
+            buttons,
+            stylus: has_stylus.then_some((col, row)),
+        })
     }
     fn u8(&mut self) -> Result<u8, StateError> {
         Ok(self.bytes(1)?[0])
@@ -357,11 +386,7 @@ impl System {
             w.u32(t.prescale_count);
             w.u8(t.upcounter_max);
         }
-        w.u16(bus.input.buttons);
-        w.bool(bus.input.stylus.is_some());
-        let (col, row) = bus.input.stylus.unwrap_or((0, 0));
-        w.u8(col);
-        w.u8(row);
+        w.input(&bus.input);
         w.u16(bus.irq_requests);
         w.bool(bus.clock_timer_period.is_some());
         w.u64(bus.clock_timer_period.unwrap_or(0));
@@ -403,6 +428,8 @@ impl System {
                 w.u16(y as i16 as u16);
             }
         }
+        w.u16(bus.input_mux);
+        w.input(&bus.latched_input);
         let sections: Vec<_> = self
             .enhancements()
             .iter()
@@ -450,10 +477,13 @@ impl System {
         bus.timers = snap.timers;
         bus.uart.restore(&mut bus.ram);
         bus.input = snap.input;
-        // Not saved: assume the select lines in RAM and that P0/P1 match `input`.
-        bus.input_mux = bus.ram[crate::regs::P1 as usize] as u16
-            | (bus.ram[crate::regs::P2 as usize] as u16) << 8;
-        bus.latched_input = snap.input;
+        (bus.input_mux, bus.latched_input) = snap.input_latch.unwrap_or_else(|| {
+            // Before version 15: assume the select lines in RAM and that P0/P1
+            // match `input` (wrong while B, C or the stylus changed P1's low bits).
+            let mux = bus.ram[crate::regs::P1 as usize] as u16
+                | (bus.ram[crate::regs::P2 as usize] as u16) << 8;
+            (mux, snap.input)
+        });
         bus.irq_requests = snap.irq_requests;
         bus.clock_timer_period = snap.clock_timer_period;
         bus.clock_timer_count = snap.clock_timer_count;
@@ -699,22 +729,7 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         }
     }
 
-    let buttons = r.u16()?;
-    if buttons & !BUTTON_MASK != 0 {
-        return Err(invalid(format!("button mask {buttons:04X} is invalid")));
-    }
-    let has_stylus = r.bool("stylus")?;
-    let col = r.u8()?;
-    let row = r.u8()?;
-    if has_stylus && (col as usize >= GRID_COLUMNS || row as usize >= GRID_ROWS) {
-        return Err(invalid(format!(
-            "stylus cell ({col}, {row}) is off the grid"
-        )));
-    }
-    let input = InputState {
-        buttons,
-        stylus: has_stylus.then_some((col, row)),
-    };
+    let input = r.input()?;
 
     let irq_requests = r.u16()?;
     if irq_requests >> 11 != 0 {
@@ -848,6 +863,11 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
     } else {
         (None, None)
     };
+    let input_latch = if version >= 15 {
+        Some((r.u16()?, r.input()?))
+    } else {
+        None
+    };
     // Versions 7-11 stored Sonic Jam state after the machine fields; it is
     // handed on, uninterpreted, to whichever enhancement wrote it.
     let mut sections = Vec::new();
@@ -910,6 +930,7 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         overclock,
         undo,
         blit_shift,
+        input_latch,
         sections,
     })
 }

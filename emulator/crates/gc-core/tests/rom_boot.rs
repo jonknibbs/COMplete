@@ -615,9 +615,9 @@ fn bios_colour_stops_at_cartridge_launch() {
     // A version 5 state has no launch tracking or enhancement sections:
     // its frames stay uncoloured unless they show the exact menu or logo.
     // Tail since v6: launch/owner (2), then (v13) overclock and remainder
-    // (4), (v14) empty undo log and blit shift flags (2), then (v12, no
-    // sections) a zero count.
-    let payload_end = game_state.len() - 4 - 2 - 4 - 2 - 1;
+    // (4), (v14) empty undo log and blit shift flags (2), (v15) select lines
+    // and latched input (7), then (v12, no sections) a zero count.
+    let payload_end = game_state.len() - 4 - 2 - 4 - 2 - 7 - 1;
     let mut legacy = game_state[..payload_end].to_vec();
     legacy[8..12].copy_from_slice(&5u32.to_le_bytes());
     let payload_len = (payload_end - 16) as u32;

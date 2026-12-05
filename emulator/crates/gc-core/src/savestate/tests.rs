@@ -12,10 +12,12 @@ const LAUNCH_LEN: usize = 2;
 const OVERCLOCK_LEN: usize = 4;
 /// Undo log and blit shift flags, both empty (version 14).
 const UNDO_LEN: usize = 2;
+/// Key-matrix select lines and latched input (version 15).
+const LATCH_LEN: usize = 7;
 /// Section count byte of a state with no enhancement sections.
 const SECTIONS_LEN: usize = 1;
 /// Everything after the framebuffer in a state without enhancements.
-const FRAME_TAIL_LEN: usize = LAUNCH_LEN + OVERCLOCK_LEN + UNDO_LEN + SECTIONS_LEN;
+const FRAME_TAIL_LEN: usize = LAUNCH_LEN + OVERCLOCK_LEN + UNDO_LEN + LATCH_LEN + SECTIONS_LEN;
 /// (vector, RAM counter incremented by its handler).
 const COUNTERS: [(u16, u16); 5] = [
     (0x1000, 0x80), // DMA
@@ -314,7 +316,7 @@ fn rejects_a_remainder_outside_its_overclock() {
     sys.set_overclock(125);
     let mut state = sys.save_state();
     // The remainder is the u16 before the undo flags and section list.
-    let at = state.len() - TRAILER_LEN - SECTIONS_LEN - UNDO_LEN - 2;
+    let at = state.len() - TRAILER_LEN - SECTIONS_LEN - LATCH_LEN - UNDO_LEN - 2;
     state[at..at + 2].copy_from_slice(&125u16.to_le_bytes());
     let state = reseal(state);
     assert!(matches!(sys.load_state(&state), Err(StateError::Invalid(_))));
@@ -322,7 +324,7 @@ fn rejects_a_remainder_outside_its_overclock() {
 
 /// Replaces a current state's (empty) undo log and blit shift fields.
 fn with_undo_fields(state: &[u8], fields: &[u8]) -> Vec<u8> {
-    let at = state.len() - TRAILER_LEN - SECTIONS_LEN - UNDO_LEN;
+    let at = state.len() - TRAILER_LEN - SECTIONS_LEN - LATCH_LEN - UNDO_LEN;
     let mut out = [&state[..at], fields, &state[at + UNDO_LEN..]].concat();
     let len = (out.len() - HEADER_LEN - TRAILER_LEN) as u32;
     out[12..16].copy_from_slice(&len.to_le_bytes());
@@ -372,6 +374,45 @@ fn undo_snapshot_keeps_the_oldest_value_of_each_address() {
         sys.machine.bus.undo_snapshot(),
         Some(vec![(0x0090, 1), (0xE001, 5)])
     );
+}
+
+#[test]
+fn key_matrix_select_and_latch_survive_a_load() {
+    use crate::bus::button;
+    use crate::cpu::Bus;
+    let mut a = fixture();
+    // Select the button row while B is held: the latch writes B into P1's
+    // low bits, so RAM no longer holds the select value 0x7FFF.
+    a.machine.bus.input.buttons = button::B;
+    a.poke(crate::regs::P1, 0xFF);
+    a.poke(crate::regs::P2, 0x7F);
+    assert_ne!(a.machine.bus.ram[crate::regs::P1 as usize], 0xFF);
+    // Input changes after the last latch, before the game reads P0 again.
+    a.machine.bus.input.buttons = button::B | button::A;
+    let state = a.save_state();
+    let mut b = fixture();
+    b.load_state(&state).unwrap();
+    assert_eq!(b.machine.bus.input_mux, 0x7FFF);
+    assert_eq!(b.machine.bus.latched_input, a.machine.bus.latched_input);
+    assert!(b.save_state() == state, "save after load must round-trip");
+    let read = |sys: &mut System| sys.machine.bus.read(crate::regs::P0);
+    assert_eq!(read(&mut b), read(&mut a), "P0 after the input change");
+    assert_lockstep(&mut a, &mut b, 100_000);
+}
+
+#[test]
+fn version_14_state_rebuilds_the_key_matrix_select_from_ram() {
+    let mut a = fixture();
+    a.machine.bus.input.buttons = crate::button::A;
+    a.poke(crate::regs::P1, 0xFF);
+    a.poke(crate::regs::P2, 0x7F);
+    let v14 = with_tail(&a.save_state(), 14, &[0]);
+    let mut b = fixture();
+    b.load_state(&v14).unwrap();
+    let ram = &b.machine.bus.ram;
+    let from_ram = ram[crate::regs::P1 as usize] as u16 | (ram[crate::regs::P2 as usize] as u16) << 8;
+    assert_eq!(b.machine.bus.input_mux, from_ram);
+    assert_eq!(b.machine.bus.latched_input, b.machine.bus.input);
 }
 
 #[test]
@@ -1040,11 +1081,12 @@ fn host_settings_are_kept_across_power_on_and_loads() {
 
 /// Replaces a state's trailing section list with `tail` and relabels it as
 /// `version` (dropping the fields newer than it: overclock from 13, undo
-/// log and blit shift from 14).
+/// log and blit shift from 14, input latch from 15).
 fn with_tail(state: &[u8], version: u32, tail: &[u8]) -> Vec<u8> {
     let newer = match version {
-        ..13 => OVERCLOCK_LEN + UNDO_LEN,
-        13 => UNDO_LEN,
+        ..13 => OVERCLOCK_LEN + UNDO_LEN + LATCH_LEN,
+        13 => UNDO_LEN + LATCH_LEN,
+        14 => LATCH_LEN,
         _ => 0,
     };
     let body = &state[..state.len() - TRAILER_LEN - SECTIONS_LEN - newer];
