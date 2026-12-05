@@ -219,6 +219,8 @@ whose end state is built on first use and cached in `target/fixtures/`, so
 scenarios and runs can start at, say, Sonic Jam level 1 instead of power-on:
 `fixture = "sonic-jam-level1"` in a scenario, or `--fixture sonic-jam-level1`
 on `run`, `trace`, `dump` and the other commands that take `--load-state`.
+The timing flags `--overclock`, `--dma-timing` and `--mame-irq` apply on top of
+a fixture's state.
 States are never committed, and the cache key includes the gc-cli binary, so
 every rebuild regenerates them from the script. Details are in the
 [scenario README](tests/scenarios/README.md#fixtures).
@@ -230,7 +232,9 @@ gets a status: `OK`, `STATIC` (screen unchanged for the last 600 frames, often
 a menu waiting for the stylus), `BLANK`, `STOP` (CPU stopped early) or `ERR`.
 `--bless` records the rows in `tests/smoke-baseline.tsv`. After that, `smoke`
 prints only carts whose status, distinct-frame count or final hash changed, plus
-one summary line, and exits with code 1 if any did:
+one summary line, and exits with code 1 if any did. A baseline cart that gets no
+row in the run (its ROM is gone or it failed to load) is reported as `MISSING`
+and counts as a change:
 
 ```
 23 carts (19 OK, 4 STATIC), 0 changed vs baseline, in 14.3s
@@ -434,7 +438,10 @@ and at exit. When the BIOS finds its data at power-on it asks **DATA FOUND..
 PRESS A TO KEEP / PRESS B TO CLEAR**, as the real console does; auto-launch
 and Boot into game answer A. Loading a save state replaces the RAM with the
 state's. Delete the file for a cold start. The command-line tools always
-cold-boot, so their runs are repeatable.
+cold-boot, so their runs are repeatable. If `battery-ram.bin` is the wrong size,
+it is renamed to `battery-ram.bin.bad` before the next save. If it cannot be
+read, or cannot be renamed, the desktop does not save battery RAM for that
+session, so the data is not overwritten.
 
 Select **Tools → Web Link PC...** to play the PC at the other end of the link
 cable for the Tiger Web Link cartridge. Start the cartridge and press Start so
@@ -445,7 +452,7 @@ record back to replace the record with the same name. The window opens a hello
 by itself when the cartridge needs one. The traffic log shows every byte. The
 cable is unplugged while the window is closed and whenever the machine is reset,
 rewound or loaded from a state. The protocol is
-described in `crates/gc-core/src/web_link.rs`; `gc-cli run --link-send` sends
+described in `crates/gc-host/src/link/web_link.rs`; `gc-cli run --link-send` sends
 raw bytes from the command line.
 
 Select **Tools → Modem...** to plug a Hayes modem into the link port for the
@@ -460,8 +467,8 @@ AT commands, results and text, and the mailbox, and can hang up. The modem and
 the Web Link PC share the cable, so opening one unplugs the other; the call
 drops when the machine is reset, rewound or loaded. From the command line,
 `gc-cli run --modem` (or `modem = true` in a scenario) attaches the same modem
-and service. The modem is in `crates/gc-core/src/modem.rs`, the service in
-`crates/gc-core/src/online_service.rs`.
+and service. The modem is in `crates/gc-host/src/link/modem.rs`, the service in
+`crates/gc-host/src/link/online_service.rs`.
 
 Select **Tools → Graphics...** to open the graphics viewer in another window.
 The Game.com has no hardware sprite table: the viewer shows its two bitmap VRAM
@@ -719,6 +726,8 @@ The BIOS paths, remembered cartridges (path and CRC32 per slot), recent cartridg
 cartridge settings are stored in `desktop.txt` in the same directory. Both
 files are written to a temporary file first, so a failed write keeps the
 previous file.
+A settings file that cannot be read is copied to `<file>.bad` (for example
+`desktop.txt.bad`) before the next save writes defaults over it.
 The app displays an error if settings cannot be read or saved.
 
 Game keyboard and stylus input are disabled while the controls window or the

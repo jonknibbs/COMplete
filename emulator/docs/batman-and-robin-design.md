@@ -587,11 +587,16 @@ default and marked experimental. Enable it with
    renderer returns. The picture therefore lags the game by one update
    (about 50 ms), as with Sonic's high refresh. Steps over 24 px, new
    objects and gaps over about 10 vblanks are not smoothed.
-6. **Save states.** A state saved during a render has a `batman-and-robin`
-   section holding the true positions. Loading it writes them back on the
-   next step. The undo log is not saved, so an extra render resumed after a
-   load keeps its few writes (scratch and the `$02CA` effect timer) and only
-   clears the update flag.
+6. **Save states.** Every save writes a `batman-and-robin` section (layout
+   version 2). It holds the last flip, the page, the update clock, the last
+   two updates' positions, and any render in progress with its start time and
+   true positions. A load restores that run history, so extra renders and
+   smoothing resume as they would in the uninterrupted run. A render in
+   progress puts the true positions back on its return. The core saves the
+   undo log of an extra render in progress (format 14) and restores it when
+   this section resumes one, so the render's writes are undone on return as
+   in the uninterrupted run. From older states the log is gone, and such a
+   render keeps its few writes (scratch and the `$02CA` effect timer).
 
 Results from the `batman-level1` state, walking right for 120 vblanks with
 DMA timing (`batman_high_refresh_keeps_game_speed`):

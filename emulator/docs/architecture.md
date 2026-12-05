@@ -257,15 +257,16 @@ pub struct Request<'a> {
 Without a registry nothing is built. That is the state in core unit tests,
 which install a small stub registry where they need one.
 
-### 2.6 Save states (format 12)
+### 2.6 Save states (format 14)
 
 ```text
-"GCSTATE\x1A" | u32 version (12) | u32 payload length
+"GCSTATE\x1A" | u32 version (13) | u32 payload length
 payload:
   machine identity (BIOS CRCs, cart size+CRC per slot)
   CPU, RAM, VRAM, ext RAM, MMU/slot, timers, clock timer, input, IRQs,
   audio generators, outstanding DMA time, IRQ depth,
-  cycles, frame, framebuffer, launch state, frame owner
+  cycles, frame, framebuffer, launch state, frame owner,
+  overclock percent and sub-cycle remainder (u16 each)
   u8 section count
   per section: u8 tag length, tag (UTF-8), u32 data length, data
 u32 CRC-32 of everything before
@@ -273,7 +274,8 @@ u32 CRC-32 of everything before
 
 - **Saving.** Each enhancement whose `save_state()` returns
   `Some((tag, bytes))` contributes one section. Sonic Jam writes
-  `sonic-jam`: 76 bytes in the layout version 11 used.
+  `sonic-jam`: 76 bytes in the layout version 11 used. Batman and Robin
+  writes `batman-and-robin` (layout version 2) on every save.
 - **Loading** is all or nothing:
   1. Parse and validate the envelope and machine fields.
   2. Check the BIOS and cart identities.
@@ -290,8 +292,10 @@ u32 CRC-32 of everything before
   Sonic Jam parses them with its old per-version rules. Version-11 files
   saved before the refactor resume to identical frames.
 
-Breakpoints, watches, cheats, the overclock, DMA timing, auto power-off and
-colour packs are host settings. They are not saved and survive a load.
+Breakpoints, watches, cheats, DMA timing, auto power-off and colour packs are
+host settings. They are not saved and survive a load. The overclock is also a
+host setting: format 13 records it with its sub-cycle remainder, but a load
+keeps the running overclock and restores the remainder only when they match.
 
 ## 3. gc-enhance
 
@@ -327,7 +331,7 @@ pub trait Enhancement: Send {
 |---|---|---|---|
 | `bios_colour/` (`mod.rs`, `solitaire.rs`) | `bios/colour` (always on) | `present`, `finish` | Colours the intro, logo, main menu, built-in apps (Solitaire felt and cards included) and the Exit dialog when the host option is on. `finish` carries coloured BIOS columns across the first frames after a cartridge launch. |
 | `sonic_jam/` (`mod.rs`, `sonic_physics.rs`, `state.rs`) | `sonic-jam/physics`, `sonic-jam/high-refresh` | all CPU hooks, `overclock`, `reset`, state | Fixed-point momentum physics through ROM hooks. High refresh adds machine-time substeps at 8x CPU, native-cadence logic, extra draw-only renders (dispatcher writes undone, enemy motion smoothed with blit shifts) and a substepped death arc. Physics-only mode paces gameplay to at least 5 vblanks per loop. |
-| `batman.rs` | `batman-and-robin/high-refresh` | `before_step`, `after_step`, `overclock`, state | Extra renders between the game's ~21 Hz updates at 6x CPU, with every RAM write undone except the page state, and the camera, Batman and objects drawn part-way between updates. |
+| `batman.rs` | `batman-and-robin/high-refresh` | `before_step`, `after_step`, `overclock`, state | Extra renders between the game's ~21 Hz updates at 6x CPU, with every RAM write undone except the page state, and the camera, Batman and objects drawn part-way between updates. Its run history is saved in states, and the core saves the undo log of a render in progress. |
 
 `high_refresh.rs` holds the technique both high-refresh enhancements use:
 `DrawOnlyCall` follows a call to the game's drawing routine and undoes its
@@ -498,7 +502,9 @@ unchanged. Each enhancement got a scenario before it moved.
   every instruction. Other games are unaffected. At 8x this leaves about
   13% headroom over real time instead of about 19%. A profiler run is the
   next step.
-- **The Sonic death arc** moved unchanged, but no scenario reaches it yet.
+- **The Sonic death arc** moved unchanged, and no scenario reaches it yet.
+- **Save-state gap.** The link-port input mux and latched input are not saved
+  (PLAN.md item 20).
 - **The high-refresh scenarios** add about 30 s to every `check`.
 - **Desktop panels** other than the memory viewer and the tool windows
   are still `impl DesktopApp` blocks.

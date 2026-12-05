@@ -96,6 +96,7 @@ it because a debug stop may occur before the requested frame/cycle boundary.
 - **Power-on** clears RAM, VRAM, extended RAM, timer state, pending bus IRQs,
   frame and cycle counters, and the framebuffer, then resets the CPU and MMU.
 - **Warm reset** resets the CPU and MMU selection but preserves memory contents.
+  The link-port UART is idle afterwards: it sends nothing, and URTS reads 0x42.
 - Both reset paths use the CPU's reset vector address `0x1020`.
 
 The BIOS and inserted cartridge images remain installed across resets.
@@ -435,7 +436,7 @@ emulated.
 
 ## 7. Save-state format
 
-Save states use the `.gcs` extension and version 12 format. They represent the
+Save states use the `.gcs` extension and version 14 format. They represent the
 machine at an instruction boundary and are independent of host frontend state.
 
 The file envelope is little-endian:
@@ -443,7 +444,7 @@ The file envelope is little-endian:
 | Offset | Size | Contents |
 |---:|---:|---|
 | 0 | 8 | Magic `GCSTATE\x1A` |
-| 8 | 4 | Format version (`12`; `2` to `11` are still read) |
+| 8 | 4 | Format version (`14`; `2` to `13` are still read) |
 | 12 | 4 | Payload length |
 | 16 | variable | Machine identity and serialized snapshot |
 | End - 4 | 4 | CRC-32 of the entire preceding file |
@@ -455,10 +456,19 @@ phases/positions, LFSR state and partial PCM sample accumulator, the
 outstanding timed-DMA bus time, the interrupt nesting depth, cycle/frame
 counters, the last completed framebuffer, and (from version 6) two bytes of
 launch tracking: whether the BIOS has launched the cartridge and which of
-them owns the presented frame. From version 12 the machine fields are
-followed by enhancement sections: a `u8` count, then per section a
-`u8`-length tag, a `u32` length and the bytes (Sonic Jam's physics state is
-the `sonic-jam` section). Unknown tags are ignored; the Sonic fields that
+them owns the presented frame. From version 13 these are followed by the
+overclock percentage and its sub-cycle remainder (each a `u16`). From version
+14 these are followed by the undo log of a draw-only render in progress (a
+flag, a `u16` count, then per general-RAM address in ascending order the
+address and its oldest recorded value) and a pending blit shift (a flag and
+two `i16` pixel offsets, at most 256 each way). The log and shift are restored
+only when an enhancement resumes a draw-only render from its section, and
+dropped otherwise. From version
+12 the machine fields are followed by enhancement sections: a `u8` count, then
+per section a `u8`-length tag, a `u32` length and the bytes (Sonic Jam's
+physics state, and from version 14 its dispatcher run, enemy motion history
+and death arc, is the `sonic-jam` section, and Batman and Robin's high-refresh
+run history is the `batman-and-robin` section, layout version 2). Unknown tags are ignored; the Sonic fields that
 versions 7-11 stored after the machine fields are handed to the enhancement
 as a `legacy` section. ROM bytes are not embedded. A
 load requires the same BIOS CRCs and the same cartridge identity in each slot.
@@ -470,9 +480,13 @@ write-watch hits are debugger state, not serialized. On load, debugger
 configuration is retained and a pending write-watch hit is cleared. Frontend
 pause/run state and key bindings are also outside the core save state.
 Audio capture enablement, mute/volume, and host queues are not serialized.
-Loading clears queued samples. The CPU overclock and DMA timing setting are host
-settings, not serialized, and are kept by a load; a state with outstanding DMA
-time loaded with DMA timing off drops that time. Version 2 states (without the
+Loading clears queued samples. The DMA timing setting is a host setting, not
+serialized, and is kept by a load; a state with outstanding DMA time loaded
+with DMA timing off drops that time. The CPU overclock percentage is recorded
+(version 13) but a load keeps the running machine's overclock. The sub-cycle
+remainder is restored only when the percentages match, and is zero otherwise.
+A load also clears a receive-busy flag left by a byte that was arriving on
+the link port. Version 2 states (without the
 DMA field) load with none. In version 3 the field delayed the DMA interrupt; a
 version 3 state with time left loads with the DMA interrupt requested and the
 time kept as bus contention. States before version 5 have no interrupt

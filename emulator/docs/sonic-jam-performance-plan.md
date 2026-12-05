@@ -116,7 +116,8 @@ Host wall-clock throughput remains unmeasured.
 The core, CLI, and desktop now accept 100-800% CPU speed. The desktop slider
 uses the same shared limit and remains in 0.25× steps. Existing saved settings
 and the 1× default are unchanged; no game or patch automatically selects 8×.
-CPU speed is still a host setting, not stored in save states. Timers, audio,
+CPU speed is still a host setting: a load keeps the running speed. Format 13
+states record the speed and its sub-cycle remainder. Timers, audio,
 and vblank retain the original machine clock. Ordinary whole-game overclock
 can still accelerate gameplay.
 
@@ -317,8 +318,9 @@ root and tile-renderer configurations produced:
 - With physics and timed DMA, the first same-speed replay differed by one
   machine cycle at routine return, although RAM, extended RAM, and VRAM
   matched. The remaining two samples had identical serialized state. State
-  loading resets the CPU overclock fractional remainder; that is a plausible
-  explanation, but the experiment has not established the cause. A production
+  loading reset the CPU overclock fractional remainder (format 13 now saves
+  it and restores it at the same speed); that was a plausible explanation, but
+  the experiment did not establish the cause. A production
   isolated context must preserve or explicitly account for timing phase.
 - These drawing routines change RAM as well as VRAM. Many changed bytes are
   temporary scratch, but that has not been exhaustively proved. In particular,
