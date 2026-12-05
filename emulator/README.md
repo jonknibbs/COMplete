@@ -538,7 +538,7 @@ This setting is saved in `desktop.txt`, not in save states.
 Desktop sound is enabled by default. The **System → Audio** menu provides
 **Mute**, a volume slider (initially 50%), and **Restart audio device**. These
 controls affect host playback only, not the Game.com's Sound button or emulated
-timing, and last for the current session. Playback requires a default device
+timing, and are kept in the desktop settings. Playback requires a default device
 supporting 48 kHz f32/i16/u16 output; failures and buffer overruns appear in the
 Audio submenu.
 Pausing, stepping, resetting, changing cartridges, and loading states clear old

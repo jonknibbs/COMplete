@@ -250,8 +250,11 @@ pub struct Request<'a> {
 2. Ask the registry to build each id. The registry may decline: Sonic Jam
    physics is superseded when high refresh is also requested.
 3. Reuse an existing instance with the same `(id, slot)`, so toggling an
-   unrelated patch keeps an enhancement's state.
-4. Clear any undo log or blit shift left by an enhancement that was dropped.
+   unrelated patch keeps an enhancement's state. A detached instance still
+   finishing a render is taken back (`reattach()`) rather than built afresh.
+4. Detach a dropped enhancement that is mid-render and let it finish (see
+   3.1); with no draw-only render still running, clear any undo log or blit
+   shift.
 5. Recompute which enhancements use CPU hooks, and the CPU-speed override.
 
 Without a registry nothing is built. That is the state in core unit tests,
@@ -322,8 +325,31 @@ pub trait Enhancement: Send {
     fn save_state(&self) -> Option<(&'static str, Vec<u8>)> { None }
     fn check_state(&self, sections: &[StateSection], frame: u64, cycles: u64) -> Result<(), String> { Ok(()) }
     fn load_state(&mut self, sections: &[StateSection], frame: u64, cycles: u64) {}
+    fn resumes_draw_only(&self) -> bool { false }
+
+    // switched off mid-render
+    fn busy(&self) -> bool { false }
+    fn detach(&mut self) {}
+    fn reattach(&mut self) {}
 }
 ```
+
+An enhancement dropped while `busy()` (a render in progress) is not dropped at
+once: the core calls `detach()`, keeps its step hooks running so the render
+finishes as usual (an extra render's writes undone, true positions put back),
+and drops it when it is no longer busy. It no longer sets the CPU speed. A
+state whose section belongs to an enhancement that is not active (its patch
+is off) is handled the same way: the core builds that enhancement from the
+registry (`Registry::ids`), loads the section, and retires it once its render
+ends. A detached enhancement's `before_step` must return `Run` (checked in
+debug builds).
+
+A state saved while an enhancement is finishing keeps its section under the
+tag `retiring:<slot or ->:<id>`, since it may share its own tag with an active
+enhancement (Sonic Jam physics and high refresh both use `sonic-jam`). On
+load, an active enhancement with that id (in any slot) takes the section in place
+of its own and carries on with the render; otherwise the core builds the
+enhancement detached, as above.
 
 ### 3.2 The enhancements
 
