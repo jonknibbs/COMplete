@@ -175,8 +175,19 @@ if any enhancements:
               (BIOS colour is always first, so BIOS scenes take precedence)
     finish(ctx, rgba) for every enhancement        (e.g. launch carry-over)
     if claimed: return rgba
-apply colour pack to cartridge frames (not BIOS-owned frames)
+if a colouriser is installed and the frame is the cartridge's:
+    colouriser.colour(rgba, framebuffer, provenance tags)
 ```
+
+**Colour provenance** (`provenance.rs`) is what makes colour packs
+possible. While a colouriser is installed, every VRAM and extended-RAM
+pixel carries a tag naming where it came from: the source artwork (cart or
+kernel ROM offset) or the drawing routine that wrote it. DMA copies tags
+with the pixels. Tags are host-only: emulated code never reads them, they
+are not in save states, and tracking cannot change machine behaviour. A tag
+holds no colour; the installed `Colouriser` (`System::set_colouriser`, a
+trait in `presentation.rs`) maps tags to colours. The one in use is a
+colour pack, `gc_host::colour_pack`.
 
 `PresentCtx` carries the framebuffer, the BIOS identity, the frame owner,
 the host's BIOS colour flag, the last BIOS-drawn frame and the number of
@@ -371,6 +382,9 @@ cmd/trace.rs     trace
 cmd/dump.rs      dump
 cmd/ram_trace.rs ram-trace
 cmd/audio_profile.rs  audio-profile
+cmd/coverage.rs  coverage: which kernel (external BIOS) code runs, entry and exit
+                 points from cartridge code; --map merges byte maps across runs
+cmd/profile.rs   profile: routines by cycles, syscalls, interrupts, hot instructions
 cmd/check.rs     check: scenario runner
 cmd/smoke.rs     smoke: every cart against tests/smoke-baseline.tsv
 ```
@@ -392,10 +406,35 @@ Each checkpoint can check:
 | `not_blank` | The screen is not a single pen |
 | `moving` | The screen changed recently |
 
-A top-level `bios_color` flag turns BIOS colour on. A scenario can start
-from a cached fixture.
+Top-level keys set up the run: `bios_color`, `colour_pack` (a path
+relative to the scenario file), `patches`/`no_patches`, `cheats`,
+`overclock`, `dma_timing`, `load_state`, `modem` (attach the mock online
+service), `link_send` (scripted link bytes, checked with `link_sent`) and
+`type` (text for the on-screen keyboard). A scenario can start from a
+cached fixture.
 
-## 5. gc-desktop
+## 5. gc-host
+
+What a frontend plugs in around the console. None of it needs core
+internals: it goes through `System`'s public API, and several modules name
+games, which the core must not.
+
+| Module | What it does |
+|---|---|
+| `link/` | The far end of the link cable (section 2.1): `LinkPeer`, `LinkPort`, `ModemPeer`. `modem.rs` is a Hayes modem driven by AT commands, as the Game.com Internet cart expects; `online_service.rs` is the mock dial-up service behind it (login, mail, a small text web, news), offline and deterministic; `web_link.rs` is the PC end of Tiger Web Link |
+| `typing.rs`, `typing/profiles.rs` | Types text on a cart's on-screen keyboard: a per-cart `Profile` recognises each keyboard screen from small LCD regions and knows which touch cell types which character; a `Typist` drives the stylus. Used by `run --type`, scenario `type` and desktop keyboard typing |
+| `cheats.rs` | The cheat text format, its parser and the built-in list. The core only applies a `Cheat` (a RAM freeze while cart code runs) |
+| `colour_pack.rs`, `sprite_frames.rs` | Colour packs: colour ramps attached to a cart's source artwork and drawing routines, applied through provenance tags (section 2.4); `install`, `coverage` and probes for the colouriser tooling. `sprite_frames.rs` groups a sprite's animation frames from the ROM blits the game makes, so a pack can colour every frame of a character at once |
+| `softpatch.rs` | IPS and BPS patch files (translations, hacks, fixes) applied in memory before a `Cart` exists. The result has its own CRC-32, so save states, built-in patches and the compatibility database treat it as a different cart. BPS checks source and target CRCs; IPS cannot |
+| `audio_output.rs` | Turns the emulated speaker signal into PCM for the host: `Accurate` (AC coupling, hard clipping) or `Speaker` (an uncalibrated approximation of the console's small speaker). Runs after emulation and never changes machine state or save states |
+| `png.rs` | PNG encoding for screenshots and contact sheets |
+
+The per-cart compatibility database is not here: it sits in
+`gc-enhance/src/compat.rs`, beside the patch table it refers to. It records
+how each dumped cart paces its updates (so what overclocking does to it), a
+recommended CPU speed where one is known, and known issues.
+
+## 6. gc-desktop
 
 ```text
 main.rs            DesktopApp struct, constructors, argument parsing, main()
@@ -413,6 +452,8 @@ controls.rs        key bindings model and file format
 settings.rs        settings file
 memory_viewer/     MemoryViewer (own state) + heatmap.rs
 graphics_viewer.rs, colourizer.rs, audio.rs, state_preview.rs
+rewind.rs          rewind: in-memory save states every couple of seconds,
+                   the last half minute kept; hold Backspace to step back
 web_link_window.rs Tools > Web Link PC (drives gc_host::link::web_link over the UART)
 battery.rs         battery-backed extended RAM file (System::set_battery_ram)
 tests/             egui harness (mod.rs) + one file per feature
@@ -437,7 +478,7 @@ tests/             egui harness (mod.rs) + one file per feature
 - **BIOS at startup.** The desktop tries `default_rom_dir()` (`$GC_ROM_DIR`,
   else the repository's `Roms` folder), then the BIOS files last loaded.
 
-## 6. Verification
+## 7. Verification
 
 | Check | Command | Covers |
 |---|---|---|
@@ -449,7 +490,7 @@ tests/             egui harness (mod.rs) + one file per feature
 Every refactor step kept all scenario hashes and the smoke baseline
 unchanged. Each enhancement got a scenario before it moved.
 
-## 7. Known limitations and follow-ups
+## 8. Known limitations and follow-ups
 
 - **High-refresh Sonic is about 7% slower** than before the refactor: 14.5 s
   against 13.6 s for the same 1,000-frame run, from indirect hook calls on
@@ -458,16 +499,12 @@ unchanged. Each enhancement got a scenario before it moved.
   next step.
 - **The Sonic death arc** moved unchanged, but no scenario reaches it yet.
 - **The high-refresh scenarios** add about 30 s to every `check`.
-- **Desktop test** `toolbar_wraps_without_hiding_controls_on_a_small_display`
-  was already failing before the refactor.
 - **Desktop panels** other than the memory viewer and the tool windows
   are still `impl DesktopApp` blocks.
 - **Colour plans.** The per-game colour plans remain separate documents
   from `colour-pack-plan.md`.
-- **Clippy** reports two warnings that predate the refactor:
-  `savestate.rs` (redundant `cpu` binding) and `audio.rs` (collapsible `if`).
 
-## 8. History
+## 9. History
 
 | Commit | Change |
 |---|---|
