@@ -206,7 +206,6 @@ A `Patch` has these fields:
 
 | Patch | Enhancement id |
 |---|---|
-| `lights-out/colour` | `lights-out/colour` |
 | `sonic-jam/physics` | `sonic-jam/physics` |
 | `sonic-jam/high-refresh-movement` | `sonic-jam/high-refresh` |
 | `batman-and-robin/high-refresh` | `batman-and-robin/high-refresh` |
@@ -315,7 +314,6 @@ pub trait Enhancement: Send {
 | Module | Id | Hooks used | What it does |
 |---|---|---|---|
 | `bios_colour/` (`mod.rs`, `solitaire.rs`) | `bios/colour` (always on) | `present`, `finish` | Colours the intro, logo, main menu, built-in apps (Solitaire felt and cards included) and the Exit dialog when the host option is on. `finish` carries coloured BIOS columns across the first frames after a cartridge launch. |
-| `lights_out.rs` | `lights-out/colour` | `present` | Recognises the copyright, title, setup and gameplay boards, the exit dialog and the keypad. It colours only scenes it identifies with certainty. |
 | `sonic_jam/` (`mod.rs`, `sonic_physics.rs`, `state.rs`) | `sonic-jam/physics`, `sonic-jam/high-refresh` | all CPU hooks, `overclock`, `reset`, state | Fixed-point momentum physics through ROM hooks. High refresh adds machine-time substeps at 8x CPU, native-cadence logic, extra draw-only renders (dispatcher writes undone, enemy motion smoothed with blit shifts) and a substepped death arc. Physics-only mode paces gameplay to at least 5 vblanks per loop. |
 | `batman.rs` | `batman-and-robin/high-refresh` | `before_step`, `after_step`, `overclock`, state | Extra renders between the game's ~21 Hz updates at 6x CPU, with every RAM write undone except the page state, and the camera, Batman and objects drawn part-way between updates. |
 

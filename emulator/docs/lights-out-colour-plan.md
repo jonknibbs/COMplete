@@ -13,9 +13,11 @@ has a **6-by-6** board. The photo is a colour reference, not a layout or asset
 source. Exact colours below are provisional and should be refined against actual
 game screenshots.
 
-The opt-in `lights-out/colour` patch implements this. The first milestone
-coloured only complete gameplay boards; the second, described below, extends it
-to every screen the cartridge draws, following a screenshot audit.
+**Superseded (2026-12-05).** The hand-coded `lights-out/colour` patch that
+implemented this plan has been removed; Lights Out is now coloured by its colour
+pack, `colour-packs/lights-out.gcpack` (checked by the `lights-out-colour`
+scenario). The pack does not colour the copyright screen. The audit below
+remains a useful description of the screens.
 
 ## Screen audit
 

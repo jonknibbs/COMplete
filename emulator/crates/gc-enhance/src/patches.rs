@@ -28,23 +28,7 @@ pub static PATCHES: &[Patch] = &[
         runtime: false,
         overclock: None,
     },
-    Patch {
-        id: "lights-out/colour",
-        game: "Lights Out",
-        name: "Colour the puzzle screen",
-        description: "Colours verified gameplay screens with red and grey \
-            buttons, a grey surround and gold control accents. Ambiguous \
-            scenes and incomplete redraws retain the LCD palette. Display-only.",
-        cart_crc: 0x496E_FA62,
-        cart_size: 0x8000,
-        default_enabled: false,
-        experimental: false,
-        rom_edits: &[],
-        display_holds: &[],
-        enhancement: Some("lights-out/colour"),
-        runtime: false,
-        overclock: None,
-    },
+
     Patch {
         id: "lights-out/fast-title",
         game: "Lights Out",
@@ -278,7 +262,7 @@ mod tests {
 
     #[test]
     fn resolve_returns_table_order() {
-        let ids = ["lights-out/colour", "lights-out/no-flicker"];
+        let ids = ["lights-out/no-flicker", "lights-out/fast-title"];
         let mut reversed = ids;
         reversed.reverse();
         assert_eq!(resolve(&ids).unwrap(), resolve(&reversed).unwrap());

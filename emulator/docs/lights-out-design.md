@@ -245,7 +245,8 @@ state match the unpatched run (see the `lights_out_*` tests in
 draw to the hidden page and flip, which needs free ROM space and knowledge of
 the BIOS page-target selection that have not been established.
 
-The opt-in `lights-out/colour` presentation patch colours every screen the
+The hand-coded `lights-out/colour` presentation patch (removed on
+2026-12-05 in favour of `colour-packs/lights-out.gcpack`) coloured every screen the
 known Lights Out cartridge draws on the supported BIOS: the copyright notice,
 title, setup editor, puzzle-number keypad, exit dialog and gameplay, including
 HELP-pressed and half-drawn frames. The board buttons start at `(6, 7)` and the

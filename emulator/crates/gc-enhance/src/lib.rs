@@ -10,7 +10,6 @@ pub mod bios_colour;
 pub mod compat;
 pub mod detect;
 pub mod high_refresh;
-pub mod lights_out;
 pub mod patches;
 pub mod sonic_jam;
 
@@ -20,7 +19,6 @@ use gc_core::enhance::{Enhancement, Registry, Request};
 pub const IDS: &[&str] = &[
     bios_colour::ID,
     batman::ID,
-    lights_out::ID,
     sonic_jam::PHYSICS_ID,
     sonic_jam::HIGH_REFRESH_ID,
 ];
@@ -34,7 +32,6 @@ pub fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
     let slot = request.slot.unwrap_or(0);
     match request.id {
         bios_colour::ID => Some(Box::new(bios_colour::BiosColour)),
-        lights_out::ID => Some(Box::new(lights_out::LightsOutColour)),
         batman::ID => Some(Box::new(batman::BatmanHighRefresh::new(slot))),
         sonic_jam::PHYSICS_ID if request.requested.contains(&sonic_jam::HIGH_REFRESH_ID) => None,
         sonic_jam::PHYSICS_ID => Some(Box::new(sonic_jam::SonicJam::new(false, slot))),

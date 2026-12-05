@@ -46,7 +46,7 @@ cargo run -p gc-cli -- dump --region vram --offset 0 --count 8192 --out vram.bin
 cargo run -p gc-cli -- dump --region cpu --offset 2A40 --count 64 --frames 1200
 cargo run -p gc-cli -- patches
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 2000 --patch lights-out/no-flicker
-cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 3000 --patch lights-out/colour --tap 1200:30:40:60 --tap 1900:100:103:60 --tap 2501:180:151:20 --tap 2621:18:18:25 --tap 2696:68:18:25 --tap 2771:118:18:25 --screenshot lights-out.ppm
+cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 3000 --colour-pack colour-packs/lights-out.gcpack --tap 1200:30:40:60 --tap 1900:100:103:60 --tap 2501:180:151:20 --tap 2621:18:18:25 --tap 2696:68:18:25 --tap 2771:118:18:25 --screenshot lights-out.ppm
 cargo run -p gc-cli -- run --frames 1200 --bios-color --screenshot bios-menu.ppm
 cargo run -p gc-cli -- cheats
 cargo run -p gc-cli -- run --cart "..\Roms\Batman and Robin (1997) (71-709).tgc" --load-state batman.gcs --frames 3000 --cheat batman-and-robin/no-damage
@@ -57,11 +57,10 @@ available for a cartridge. Every command that starts a machine accepts
 `--patch ID` (repeatable) and `--no-patch ID` (for patches that are on by
 default). Patches are applied in memory only; the ROM file is never changed.
 A patch is refused if the cartridge CRC or the expected bytes do not match.
-Display-only patches, such as `lights-out/no-flicker` and
-`lights-out/colour`, leave the cartridge CRC unchanged. ROM-edit patches
-change it, so their save states are separate. Lights Out colour is opt-in and
-colours the whole gameplay screen when the puzzle board is verified and
-complete; other scenes and partial redraws retain the LCD palette.
+Display-only patches, such as `lights-out/no-flicker`, leave the cartridge
+CRC unchanged. ROM-edit patches change it, so their save states are separate.
+Games are coloured by colour packs (`colour-packs/*.gcpack`, `--colour-pack`
+or the desktop Colourizer), Lights Out included.
 `cheats [CART]` lists the built-in RAM-freeze cheats; `--cheat ID`
 (repeatable) enables one for the run. Cheats are not stored in save states.
 Enable Sonic Jam's experimental `sonic-jam/high-refresh-movement` patch with

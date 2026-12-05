@@ -43,6 +43,7 @@ const TOP_KEYS: &[&str] = &[
     "dma_timing",
     "mame_irq",
     "bios_color",
+    "colour_pack",
     "check",
 ];
 /// Keys that configure the machine itself; a fixture supplies these.
@@ -387,6 +388,16 @@ fn run_one(
     let mut modem = flag(top, "modem")?.then(ModemHost::default);
 
     let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
+    if let Some(item) = top.get("colour_pack") {
+        let name = item
+            .as_str()
+            .ok_or("`colour_pack` must be a path (relative to the scenario file)")?;
+        let path = base.join(name);
+        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let pack = gc_host::colour_pack::ColourPack::parse(&text)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        gc_host::colour_pack::install(&mut sys, Some(pack));
+    }
     let mut typing = ScriptedTyping::new(&sys, typing)?;
     let mut last_crc = crc32(&sys.framebuffer()[..]);
     let mut last_change = 0u64;

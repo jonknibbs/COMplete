@@ -4,7 +4,6 @@ use gc_core::bios::BiosError;
 use gc_core::crc32::crc32;
 use gc_core::{Bios, Cart, StopReason, System, button};
 use gc_core::{regs, system::CPU_HZ};
-use gc_enhance::lights_out::{LightsOutOverlay, LightsOutScene, lights_out_color_scene};
 
 fn rom_dir() -> PathBuf {
     gc_core::bios::default_rom_dir().unwrap_or_else(|| PathBuf::from("Roms"))
@@ -810,9 +809,6 @@ const LIGHTS_OUT_TAPS: [(u64, u32, u32, u64); 6] = [
     (2696, 68, 18, 25),
     (2771, 118, 18, 25),
 ];
-type LightsOutFramebuffer =
-    Box<[u8; gc_core::system::SCREEN_WIDTH * gc_core::system::SCREEN_HEIGHT]>;
-type LightsOutSnapshot = (u64, LightsOutFramebuffer);
 
 fn lights_out() -> Option<(Bios, gc_core::Cart)> {
     let bios = known_bios()?;
@@ -865,14 +861,8 @@ fn lights_out_auto_power_off_can_be_disabled_during_gameplay() {
         system.frame_owner(),
         gc_core::presentation::FrameOwner::Cartridge
     );
-    let board = lights_out_color_scene(system.framebuffer(), bios.info());
-    assert!(matches!(
-        board,
-        Some(LightsOutScene::Board {
-            overlay: LightsOutOverlay::None,
-            ..
-        })
-    ));
+    let board = crc32(&system.framebuffer()[..]);
+    assert!(system.framebuffer().iter().any(|&pen| pen != 0), "a board is shown");
     let state = system.save_state();
     let end = system.frame() + 12_000;
     system.set_auto_power_off_disabled(true);
@@ -881,16 +871,18 @@ fn lights_out_auto_power_off_can_be_disabled_during_gameplay() {
     }
     assert_ne!(system.bus().reg(regs::LCDC) & 0x80, 0);
     assert_eq!(
-        lights_out_color_scene(system.framebuffer(), bios.info()),
+        crc32(&system.framebuffer()[..]),
         board,
         "Lights Out should remain on its active board after inactivity"
     );
 
     let tap = system.frame();
     run_bios_tap(&mut system, &[(tap, 18, 18)], tap + 90);
-    let after_tap = lights_out_color_scene(system.framebuffer(), bios.info());
-    assert!(matches!(after_tap, Some(LightsOutScene::Board { .. })));
-    assert_ne!(after_tap, board, "the board should still respond to touch");
+    assert_ne!(
+        crc32(&system.framebuffer()[..]),
+        board,
+        "the board should still respond to touch"
+    );
 
     system.set_auto_power_off_disabled(false);
     system.load_state(&state).unwrap();
@@ -902,33 +894,6 @@ fn lights_out_auto_power_off_can_be_disabled_during_gameplay() {
         system.framebuffer().iter().all(|&pen| pen == 0),
         "normal inactivity power-off should remain enabled by default"
     );
-}
-
-fn run_lights_out_with_snapshots(
-    bios: &Bios,
-    cart: gc_core::Cart,
-    frames: u64,
-    capture_frames: &[u64],
-) -> (System, Vec<LightsOutSnapshot>) {
-    let mut system = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
-    system.insert_cart(0, cart);
-    let mut snapshots = Vec::new();
-    while system.frame() < frames {
-        let frame = system.frame();
-        system.input_mut().stylus = None;
-        if let Some(&(_, x, y, _)) = LIGHTS_OUT_TAPS
-            .iter()
-            .rev()
-            .find(|&&(start, _, _, length)| frame >= start && frame - start < length)
-        {
-            system.bus_mut().input_mut().set_stylus_pixel(x, y);
-        }
-        assert_eq!(system.run_frame(), StopReason::Done);
-        if capture_frames.contains(&system.frame()) {
-            snapshots.push((system.frame(), Box::new(*system.framebuffer())));
-        }
-    }
-    (system, snapshots)
 }
 
 /// Frames whose image changed both from the previous frame and to the next
@@ -945,8 +910,7 @@ fn lights_out_no_flicker_hides_half_drawn_boards_only() {
         return;
     };
     let patch = gc_enhance::patches::find("lights-out/no-flicker").unwrap();
-    let color_patch = gc_enhance::patches::find("lights-out/colour").unwrap();
-    let patched_cart = cart.with_patches(&[patch, color_patch]).unwrap();
+    let patched_cart = cart.with_patches(&[patch]).unwrap();
     assert_eq!(patched_cart.file_crc, cart.file_crc, "display-only patch");
 
     let window = 2600..3000;
@@ -965,216 +929,6 @@ fn lights_out_no_flicker_hides_half_drawn_boards_only() {
     }
     assert_eq!(crc32(&patched.framebuffer()[..]), 0x0E8F_075F);
     assert!(patched.save_state() == plain.save_state());
-    assert!(lights_out_color_scene(patched.framebuffer(), bios.info()).is_some());
-    assert_ne!(
-        patched.framebuffer_rgba_with_bios_color(false),
-        plain.framebuffer_rgba_with_bios_color(false)
-    );
-}
-
-/// A frame as presented with the Lights Out colour enhancement: BIOS colour
-/// first (when on), else the enhancement over the LCD palette.
-fn lights_out_rgba(
-    frame: &LightsOutFramebuffer,
-    bios: gc_core::bios::BiosInfo,
-    bios_color: bool,
-) -> Vec<u8> {
-    use gc_core::enhance::{Enhancement, PresentCtx};
-    use gc_core::presentation::FrameOwner;
-    use gc_enhance::bios_colour::{bios_color_scene, framebuffer_rgba_with_bios_color};
-    if bios_color && bios_color_scene(frame, bios).is_some() {
-        return framebuffer_rgba_with_bios_color(frame, bios, true);
-    }
-    let mut rgba = gc_core::presentation::lcd_rgba(frame);
-    let ctx = PresentCtx {
-        framebuffer: frame,
-        bios,
-        owner: FrameOwner::Unknown,
-        bios_color,
-        last_bios_frame: frame,
-        frames_since_launch: u32::MAX,
-    };
-    gc_enhance::lights_out::LightsOutColour.present(&ctx, &mut rgba);
-    rgba
-}
-
-#[test]
-fn lights_out_colour_patch_colours_every_verified_cart_screen() {
-    let Some((bios, cart)) = lights_out() else {
-        return;
-    };
-    let patch = gc_enhance::patches::find("lights-out/colour").unwrap();
-    let colored_cart = cart.with_patches(&[patch]).unwrap();
-    assert_eq!(colored_cart.file_crc, cart.file_crc, "display-only patch");
-
-    let checkpoints = [1600, 1880, 2501, 2620, 2680, 2776, 2793, 2920, 3000];
-    let (plain, plain_frames) =
-        run_lights_out_with_snapshots(&bios, cart.clone(), 3000, &checkpoints);
-    let (mut colored, colored_frames) =
-        run_lights_out_with_snapshots(&bios, colored_cart.clone(), 3000, &checkpoints);
-
-    assert_eq!(colored.save_state(), plain.save_state());
-    assert_eq!(colored.framebuffer(), plain.framebuffer());
-    assert_eq!(
-        plain_frames
-            .iter()
-            .map(|(frame, _)| *frame)
-            .collect::<Vec<_>>(),
-        colored_frames
-            .iter()
-            .map(|(frame, _)| *frame)
-            .collect::<Vec<_>>()
-    );
-
-    for ((frame, original), (colored_frame, _)) in plain_frames.iter().zip(&colored_frames) {
-        assert_eq!(frame, colored_frame);
-        let original_rgba = gc_core::presentation::lcd_rgba(original);
-        let colored_rgba = lights_out_rgba(original, bios.info(), false);
-        let colored_with_bios_setting = lights_out_rgba(original, bios.info(), true);
-        let scene = lights_out_color_scene(original, bios.info());
-
-        assert_ne!(
-            colored_rgba, original_rgba,
-            "frame {frame} should be coloured"
-        );
-        assert_eq!(colored_rgba, colored_with_bios_setting, "frame {frame}");
-        match frame {
-            1600 => assert_eq!(scene, Some(LightsOutScene::Copyright)),
-            1880 => {
-                let Some(LightsOutScene::Title { cells, exit_dialog }) = scene else {
-                    panic!("title expected, got {scene:?}");
-                };
-                assert!(!exit_dialog);
-                assert!(cells.iter().flatten().count() >= 12);
-            }
-            2501 | 2776 | 2793 => {
-                // Setup and half-drawn redraws: every classified cell agrees
-                // with its centre pen; cleared cells stay unknown.
-                let Some(LightsOutScene::Board { cells, overlay }) = scene else {
-                    panic!("board expected in frame {frame}, got {scene:?}");
-                };
-                assert_eq!(overlay, LightsOutOverlay::None);
-                if *frame == 2501 {
-                    assert!(cells.iter().all(Option::is_some), "setup board is complete");
-                }
-                for (cell, state) in cells.iter().enumerate() {
-                    let x = 6 + cell % 6 * 25 + 10;
-                    let y = 7 + cell / 6 * 25 + 10;
-                    if let Some(lit) = state {
-                        assert_eq!(
-                            original[y * gc_core::SCREEN_WIDTH + x] == 4,
-                            *lit,
-                            "cell {cell} of frame {frame}"
-                        );
-                    }
-                }
-            }
-            2620 | 2680 | 3000 => {
-                let Some(LightsOutScene::Board { cells, overlay }) = scene else {
-                    panic!("complete gameplay board should match in frame {frame}");
-                };
-                assert_eq!(overlay, LightsOutOverlay::None);
-                let cells = cells.map(|cell| cell.expect("complete board"));
-                let lit_cell = cells.iter().position(|&lit| lit).unwrap();
-                let unlit_cell = cells.iter().position(|&lit| !lit).unwrap();
-                let lit_x = 17 + lit_cell % 6 * 25;
-                let lit_y = 18 + lit_cell / 6 * 25;
-                let unlit_x = 17 + unlit_cell % 6 * 25;
-                let unlit_y = 18 + unlit_cell / 6 * 25;
-                assert_eq!(
-                    rgba_pixel(&colored_rgba, lit_x, lit_y),
-                    [255, 138, 150, 255]
-                );
-                assert_eq!(
-                    rgba_pixel(&colored_rgba, unlit_x, unlit_y),
-                    [34, 34, 44, 255]
-                );
-                assert_eq!(
-                    rgba_pixel(&colored_rgba, 170, 75),
-                    [255, 224, 138, 255],
-                    "the HELP button has a gold accent"
-                );
-                assert_eq!(
-                    rgba_pixel(&colored_rgba, 5, 80),
-                    [164, 166, 166, 255],
-                    "the surround is neutral grey"
-                );
-
-                let lit_palette = [
-                    [25, 12, 17, 255],
-                    [106, 22, 32, 255],
-                    [216, 0, 38, 255],
-                    [255, 23, 68, 255],
-                    [255, 138, 150, 255],
-                ];
-                let unlit_palette = [
-                    [34, 34, 44, 255],
-                    [52, 52, 66, 255],
-                    [112, 112, 126, 255],
-                    [153, 153, 165, 255],
-                    [208, 208, 212, 255],
-                ];
-                for row in 0..6 {
-                    for column in 0..6 {
-                        let x0 = 6 + column * 25;
-                        let y0 = 7 + row * 25;
-                        let center_pen = original[(y0 + 10) * gc_core::SCREEN_WIDTH + x0 + 10];
-                        assert!(
-                            center_pen == 0 || center_pen == 4,
-                            "unexpected centre pen at {column}, {row} in frame {frame}"
-                        );
-                        let lit = center_pen == 4;
-                        assert_eq!(cells[row * 6 + column], lit, "cell {column}, {row}");
-                        let palette = if lit { lit_palette } else { unlit_palette };
-                        for dy in 0..23 {
-                            let inset = match dy {
-                                0 | 22 => 3,
-                                1 | 21 => 2,
-                                2 | 20 => 1,
-                                _ => 0,
-                            };
-                            for dx in inset..23 - inset {
-                                let pen = original[(y0 + dy) * gc_core::SCREEN_WIDTH + x0 + dx];
-                                assert_eq!(
-                                    rgba_pixel(&colored_rgba, x0 + dx, y0 + dy),
-                                    palette[usize::from(pen)],
-                                    "button pixel {dx}, {dy} in cell {column}, {row} of frame {frame}"
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    let enabled_rgba = colored.framebuffer_rgba_with_bios_color(false);
-    let saved_state = colored.save_state();
-    let mut restored = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
-    restored.insert_cart(0, colored_cart.clone());
-    restored.load_state(&saved_state).unwrap();
-    assert_eq!(
-        restored.framebuffer_rgba_with_bios_color(false),
-        enabled_rgba
-    );
-    assert_eq!(restored.save_state(), saved_state);
-
-    colored.insert_cart(0, cart.with_patches(&[]).unwrap());
-    assert_eq!(
-        colored.framebuffer_rgba_with_bios_color(false),
-        plain.framebuffer_rgba_with_bios_color(false)
-    );
-    colored.eject_cart(0);
-    assert_eq!(
-        colored.framebuffer_rgba_with_bios_color(false),
-        plain.framebuffer_rgba_with_bios_color(false)
-    );
-    colored.insert_cart(0, colored_cart);
-    assert_eq!(
-        colored.framebuffer_rgba_with_bios_color(false),
-        enabled_rgba
-    );
 }
 
 const BATMAN: &str = "Batman and Robin (1997) (71-709).tgc";

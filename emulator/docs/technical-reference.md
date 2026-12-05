@@ -647,7 +647,6 @@ crates/
   gc-enhance/
     src/
       bios_colour/    BIOS colour scenes, palettes, Solitaire table
-      lights_out.rs   Lights Out colour
       sonic_jam/      Sonic Jam physics, high refresh, state section
       detect.rs       Shared frame-recognition helpers
       batman.rs       Batman & Robin high refresh
