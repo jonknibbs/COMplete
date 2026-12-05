@@ -1,13 +1,14 @@
 //! User colour packs: ramps attached to source artwork and drawing routines
-//! of one cartridge, applied at presentation through [`crate::provenance`]
+//! of one cartridge, applied at presentation through [`gc_core::provenance`]
 //! tags. See `docs/colour-pack-plan.md` for the design and file format.
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::bios::KERNEL_SIZE;
-use crate::cart::Cart;
-use crate::provenance::{Tag, TagSource};
-use crate::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
+use gc_core::bios::KERNEL_SIZE;
+use gc_core::cart::Cart;
+use gc_core::provenance::{Tag, TagSource};
+use gc_core::System;
+use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 pub const FORMAT_HEADER: &str = "gc-colour-pack 1";
 pub const MAX_RAMPS: u8 = 61;
@@ -634,7 +635,7 @@ impl ColourPack {
         let mut last_tag = u32::MAX;
         let mut last_ramp: Option<&[Rgb; 5]> = None;
         for ((&tag, &pen), out) in tags.iter().zip(pens).zip(rgba.as_chunks_mut::<4>().0) {
-            if tag == crate::provenance::TAG_UNKNOWN {
+            if tag == gc_core::provenance::TAG_UNKNOWN {
                 continue;
             }
             if tag != last_tag {
@@ -871,7 +872,7 @@ impl ColourPack {
         match source {
             PackSource::Cart => self.cart_size,
             PackSource::Kernel => KERNEL_SIZE,
-            PackSource::Internal => crate::bios::INTERNAL_SIZE,
+            PackSource::Internal => gc_core::bios::INTERNAL_SIZE,
         }
     }
 
@@ -1043,6 +1044,65 @@ fn hue(h: u32) -> Rgb {
         4 => [t, 40, 255],
         _ => [255, 40, 255 - t],
     }
+}
+
+impl gc_core::presentation::Colouriser for ColourPack {
+    fn colour(&self, rgba: &mut [u8], framebuffer: &[u8], tags: &[u32], carts: &[Option<Cart>; 2]) {
+        self.apply(rgba, framebuffer, tags, carts);
+    }
+}
+
+/// Installs `pack` on `system` (and starts colour tracking), or removes the
+/// installed one.
+pub fn install(system: &mut System, pack: Option<ColourPack>) {
+    system.set_colouriser(pack.map(|pack| Box::new(pack) as Box<dyn gc_core::presentation::Colouriser>));
+}
+
+/// The pack installed on `system`, if its colouriser is one.
+pub fn installed(system: &System) -> Option<&ColourPack> {
+    let colouriser: &dyn std::any::Any = system.colouriser()?;
+    colouriser.downcast_ref()
+}
+
+/// How much of the presented frame the installed pack (or an empty one)
+/// colours, while tracking.
+pub fn coverage(system: &System) -> Option<Coverage> {
+    let tags = system.screen_tags()?;
+    let carts = system.bus().carts();
+    Some(match installed(system) {
+        Some(pack) => pack.coverage(tags, carts),
+        None => probe(system).coverage(tags, carts),
+    })
+}
+
+/// The installed pack, or an empty one for the first inserted cartridge, for
+/// resolving tags to file offsets.
+pub fn probe(system: &System) -> ColourPack {
+    match installed(system) {
+        Some(pack) => pack.clone(),
+        None => first_cart_pack(system),
+    }
+}
+
+/// An empty pack for the installed pack's cartridge (else the first inserted
+/// one): resolves tags with [`ColourPack::origin`] without copying a large
+/// pack's colours, as [`probe`] does.
+pub fn origin_probe(system: &System) -> ColourPack {
+    match installed(system) {
+        Some(pack) => pack.probe(),
+        None => first_cart_pack(system),
+    }
+}
+
+fn first_cart_pack(system: &System) -> ColourPack {
+    system
+        .bus()
+        .carts()
+        .iter()
+        .flatten()
+        .next()
+        .map(ColourPack::for_cart)
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -14,9 +14,9 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crate::cart::Cart;
+use gc_core::cart::Cart;
 use crate::colour_pack::{Cel, ColourPack, SHEET_ROW};
-use crate::provenance::SourceBlit;
+use gc_core::provenance::SourceBlit;
 
 /// Draws remembered for linking; a few seconds of a busy game.
 const RECENT: usize = 1024;
@@ -258,7 +258,7 @@ impl FrameLog {
 mod tests {
     use super::*;
     use crate::colour_pack::PackSource;
-    use crate::provenance::TagSource;
+    use gc_core::provenance::TagSource;
 
     fn blit(x: u8, y: u8, w: u16, h: u16, dest: (u8, u8), routine: u32) -> SourceBlit {
         SourceBlit {

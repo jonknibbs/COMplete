@@ -2,16 +2,16 @@
 //! whole sprite frame (the rectangle of artwork one blit drew, plus the
 //! frames the game draws in the same place alongside it), and the Sprite
 //! frames panel shows every frame linked to it as one animation
-//! ([`gc_core::sprite_frames`]), which can be painted together, saved as a
+//! ([`gc_host::sprite_frames`]), which can be painted together, saved as a
 //! group and coloured by shade.
 
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, Color32, ColorImage, Sense, TextureHandle, TextureOptions, Vec2};
-use gc_core::colour_pack::{
+use gc_host::colour_pack::{
     Cel, ColourPack, Group, Origin, PackSource, SHEET_ROW, ramp_char, source_value,
 };
-use gc_core::sprite_frames::FrameLog;
+use gc_host::sprite_frames::FrameLog;
 use gc_core::system::{PENS, lcd_palette};
 use gc_core::{SCREEN_HEIGHT, SCREEN_WIDTH, System, regs};
 
@@ -128,7 +128,7 @@ impl Colourizer {
     /// The frame drawn at a screen pixel.
     pub(super) fn frame_on_screen(&self, system: &System, x: usize, y: usize) -> Option<Cel> {
         let tag = *system.screen_tags()?.get(y * SCREEN_WIDTH + x)?;
-        match system.origin_probe().origin(tag, system.bus().carts()) {
+        match gc_host::colour_pack::origin_probe(system).origin(tag, system.bus().carts()) {
             Origin::Pixel {
                 source,
                 offset,
@@ -146,7 +146,7 @@ impl Colourizer {
         cels: &[Cel],
     ) -> Option<(usize, usize, usize, usize)> {
         let tags = system.screen_tags()?;
-        let probe = system.origin_probe();
+        let probe = gc_host::colour_pack::origin_probe(system);
         let carts = system.bus().carts();
         let mut bounds: Option<(usize, usize, usize, usize)> = None;
         let mut last = (u32::MAX, false);

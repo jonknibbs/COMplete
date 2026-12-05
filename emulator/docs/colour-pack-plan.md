@@ -15,7 +15,7 @@ states or input behaviour, and it stays off unless a pack is enabled.
 implemented:
 
 - **Core:** [`provenance.rs`](../crates/gc-core/src/provenance.rs) holds the
-  tags; [`colour_pack.rs`](../crates/gc-core/src/colour_pack.rs) handles the
+  tags; [`colour_pack.rs`](../crates/gc-host/src/colour_pack.rs) handles the
   format, lookup and coverage.
 - **CLI:** `run --colour-pack` and `run --tags`.
 - **Desktop:** **Tools → Colourize...** in
@@ -379,7 +379,7 @@ These points differ from the design above.
   - **Show uncoloured** overlays known-but-uncoloured pixels (magenta) and
     unknown pixels (grey).
 - **Sprite frames:** while the Colourizer is open, every ROM blit is logged
-  (`System::set_source_blit_log`). [`sprite_frames.rs`](../crates/gc-core/src/sprite_frames.rs)
+  (`System::set_source_blit_log`). [`sprite_frames.rs`](../crates/gc-host/src/sprite_frames.rs)
   turns each blit into a *cel*, the source rectangle it read. Cels are then
   linked into animations:
   - **twins:** consecutive blits that draw two different cels to the same

@@ -75,6 +75,22 @@ pub fn lcd_rgba(framebuffer: &Framebuffer) -> Vec<u8> {
     output
 }
 
+/// Colours cartridge frames from provenance tags at presentation, such as a
+/// colour pack (`gc_host::colour_pack`). Installed with
+/// [`crate::System::set_colouriser`]; never part of machine state.
+pub trait Colouriser: std::any::Any + Send {
+    /// Colours `rgba` (the frame in the LCD palette, RGBA8) for a
+    /// cartridge-owned frame that no enhancement claimed. `framebuffer` holds
+    /// its pen indices and `tags` the provenance tag of each pixel.
+    fn colour(
+        &self,
+        rgba: &mut [u8],
+        framebuffer: &[u8],
+        tags: &[u32],
+        carts: &[Option<crate::Cart>; 2],
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -42,17 +42,17 @@ Five rules hold the design together:
          |  (BIOS colour, Lights Out,             (no third-party crates)
          |   Sonic Jam, Batman)                      ^
          v                                           |
-      gc-host: link peers, typing, soft patches, ----+
-               audio output, PNG
+      gc-host: link peers, typing, cheats, colour --+
+               packs, soft patches, audio output, PNG
 ```
 
 | Crate | Lines | Tests | Role |
 |---|---:|---:|---|
-| `gc-core` | 10,765 | 133 | CPU, bus, peripherals, LCD, audio, save states, patches, colour packs, enhancement hook points |
-| `gc-enhance` | 4,237 | 54 | Every per-game feature, behind `Enhancement` |
-| `gc-cli` | 3,216 | 13 | Inspection, headless runs, traces, scenario checks, smoke runs |
-| `gc-desktop` | 10,589 | 84 | Interactive frontend and debugger |
-| `gc-host` | 3,957 | 44 | What a frontend plugs in around the console: link-cable peers (`LinkPeer`, `LinkPort`, modem and mock online service, Web Link PC), on-screen typing and its per-cart profiles, cheat definitions, IPS/BPS soft patches, audio output stages, PNG encoding |
+| `gc-core` | 11,455 | 125 | CPU, bus, peripherals, LCD, audio, save states, the patch mechanism, instrumentation (profiler, graphics trace, colour provenance), hook points for enhancements and colourisers. Names no game |
+| `gc-enhance` | 5,301 | 62 | Every per-game feature behind `Enhancement`, the built-in patch table and the compatibility database |
+| `gc-cli` | 4,537 | 14 | Inspection, headless runs, traces, scenario checks, smoke runs |
+| `gc-desktop` | 14,642 | 111 | Interactive frontend and debugger |
+| `gc-host` | 5,593 | 54 | What a frontend plugs in around the console: link-cable peers (`LinkPeer`, `LinkPort`, modem and mock online service, Web Link PC), on-screen typing and its per-cart profiles, cheat definitions, colour packs and sprite-frame sheets, IPS/BPS soft patches, audio output stages, PNG encoding |
 
 `gc-core` has a dev-dependency on `gc-enhance`. Its ROM integration tests
 (`tests/rom_boot.rs`) need real enhancements to check Lights Out and BIOS
@@ -109,7 +109,7 @@ goes backwards (reset, rewind, state load), in the CLI and the desktop alike.
 | Host peers and battery | `link_mut()` (link-port UART), `set_battery_ram`, `battery_ram`, `ext_ram`, `load_ext_ram` |
 | Run | `step`, `run_frame`, `run_until`, `power_on`, `reset` |
 | Carts and enhancements | `insert_cart`, `eject_cart`, `requested_enhancements`, `active_enhancements`, `patch_overclock` |
-| Host options | `set_overclock`, `set_dma_timing`, `set_irq_latch`, `set_auto_power_off_disabled`, `set_cheats`, `set_colour_pack`, colour-tracking methods |
+| Host options | `set_overclock`, `set_dma_timing`, `set_irq_latch`, `set_auto_power_off_disabled`, `set_cheats`, `set_colouriser` (a colour pack: `gc_host::colour_pack::install`), colour-tracking methods |
 | Output | `framebuffer_rgba()`, `framebuffer_rgba_with_bios_color(bool)`, `bios_color_supported()` |
 | Save states | `save_state()`, `load_state(&[u8])` |
 | Escape hatch (tests only) | `cpu_mut()`, `bus_mut()`, `parts_mut()`: compiled only under `cfg(test)` or the `test-support` feature, which other crates enable as a dev-dependency |

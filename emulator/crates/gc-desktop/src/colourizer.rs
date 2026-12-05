@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, ColorImage, Sense, TextureHandle, TextureOptions, Vec2};
-use gc_core::colour_pack::{ColourPack, Origin, PackSource, Ramp, ramp_char};
+use gc_host::colour_pack::{ColourPack, Origin, PackSource, Ramp, ramp_char};
 use gc_core::{SCREEN_HEIGHT, SCREEN_WIDTH, System};
 
 use crate::settings::{DesktopSettings, write_atomic};
@@ -102,7 +102,7 @@ pub(crate) struct Colourizer {
     /// What the screen texture was last built from.
     screen_key: Option<ScreenKey>,
     /// Coverage of the presented frame, by frame number and pack state.
-    coverage: Option<(CoverageKey, Option<gc_core::colour_pack::Coverage>)>,
+    coverage: Option<(CoverageKey, Option<gc_host::colour_pack::Coverage>)>,
     hover: Option<String>,
     message: Option<String>,
     view: View,
@@ -213,9 +213,9 @@ impl Colourizer {
         } && self.pack.is_some();
         let state = (self.revision, apply);
         // A new System (BIOS change) has no pack even if we installed one.
-        let lost = apply && system.colour_pack().is_none();
+        let lost = apply && gc_host::colour_pack::installed(system).is_none();
         if self.installed != Some(state) || lost {
-            system.set_colour_pack(if apply { self.pack.clone() } else { None });
+            gc_host::colour_pack::install(system, if apply { self.pack.clone() } else { None });
             self.installed = Some(state);
         }
         system.set_colour_tracking(apply || self.open);
@@ -347,7 +347,7 @@ impl Colourizer {
         self.revision += 1;
         // Show the edit on the very next presented frame.
         if self.installed.is_some_and(|(_, apply)| apply) {
-            system.set_colour_pack(self.pack.clone());
+            gc_host::colour_pack::install(system, self.pack.clone());
             self.installed = Some((self.revision, true));
         }
     }
@@ -794,7 +794,7 @@ impl Colourizer {
         let coverage = match self.coverage {
             Some((built, coverage)) if built == key => coverage,
             _ => {
-                let coverage = system.colour_coverage();
+                let coverage = gc_host::colour_pack::coverage(system);
                 self.coverage = Some((key, coverage));
                 coverage
             }
@@ -830,7 +830,7 @@ impl Colourizer {
 
     fn update_screen_texture(&mut self, ctx: &egui::Context, system: &System, bios_color: bool) {
         let mut rgba = system.framebuffer_rgba_with_bios_color(bios_color);
-        let probe = system.origin_probe();
+        let probe = gc_host::colour_pack::origin_probe(system);
         if self.show_coverage
             && let Some(tags) = system.screen_tags()
         {
@@ -859,7 +859,7 @@ impl Colourizer {
     }
 
     fn screen_view(&mut self, ui: &mut egui::Ui, system: &mut System, texture: egui::TextureId) {
-        let probe = system.origin_probe();
+        let probe = gc_host::colour_pack::origin_probe(system);
         let size = Vec2::new(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32) * self.zoom;
         let response = ui.add(egui::Image::new((texture, size)).sense(Sense::click_and_drag()));
         let to_pixel = |pos: egui::Pos2| -> Option<(usize, usize)> {
@@ -1015,7 +1015,7 @@ impl Colourizer {
                 source,
                 offset,
                 pixel,
-            } = system.origin_probe().origin(tag, system.bus().carts())
+            } = gc_host::colour_pack::origin_probe(system).origin(tag, system.bus().carts())
             {
                 self.sheet.jump_to(source, offset, pixel);
             }
@@ -1196,7 +1196,7 @@ mod tests {
         };
         colourizer.sync(&mut system, &settings, Some(&settings_path));
         assert!(colourizer.pack.is_none());
-        assert!(system.colour_pack().is_none());
+        assert!(gc_host::colour_pack::installed(&system).is_none());
 
         // The lightest shade (pixel 0, pen 4) is excluded by default.
         colourizer.apply_tool(&mut system, 0, 0, true);
@@ -1207,7 +1207,7 @@ mod tests {
         assert_eq!(pack.painted_pixels(), 1);
         assert!(colourizer.dirty);
         colourizer.sync(&mut system, &settings, Some(&settings_path));
-        assert_eq!(system.colour_pack(), colourizer.pack.as_ref());
+        assert_eq!(gc_host::colour_pack::installed(&system), colourizer.pack.as_ref());
 
         // Undo and redo restore whole strokes.
         // The first stroke also created the pack, so undo removes it.
@@ -1237,27 +1237,27 @@ mod tests {
         let mut fresh = drawn_system();
         reloaded.sync(&mut fresh, &settings, Some(&settings_path));
         assert!(!reloaded.dirty);
-        assert_eq!(fresh.colour_pack(), colourizer.pack.as_ref());
+        assert_eq!(gc_host::colour_pack::installed(&fresh), colourizer.pack.as_ref());
 
         // Turning the cartridge's pack off uninstalls it but keeps the file.
         let crc = fresh.bus().carts()[0].as_ref().unwrap().original_crc;
         settings.set_colour_pack_enabled(crc, false);
         reloaded.sync(&mut fresh, &settings, Some(&settings_path));
-        assert!(fresh.colour_pack().is_none());
+        assert!(gc_host::colour_pack::installed(&fresh).is_none());
         assert!(reloaded.pack.is_some());
         settings.set_colour_pack_enabled(crc, true);
         settings.colour_packs = false;
         reloaded.sync(&mut fresh, &settings, Some(&settings_path));
-        assert!(fresh.colour_pack().is_none());
+        assert!(gc_host::colour_pack::installed(&fresh).is_none());
         settings.colour_packs = true;
         reloaded.sync(&mut fresh, &settings, Some(&settings_path));
-        assert!(fresh.colour_pack().is_some());
+        assert!(gc_host::colour_pack::installed(&fresh).is_some());
 
         // Ejecting forgets the pack; tracking stops when nothing needs it.
         fresh.eject_cart(0);
         reloaded.sync(&mut fresh, &settings, Some(&settings_path));
         assert!(reloaded.pack.is_none());
-        assert!(fresh.colour_pack().is_none());
+        assert!(gc_host::colour_pack::installed(&fresh).is_none());
         assert!(!fresh.colour_tracking());
         std::fs::remove_dir_all(directory).unwrap();
     }
@@ -1337,7 +1337,7 @@ mod tests {
 
     #[test]
     fn sprite_brush_paints_whole_frames_and_groups_colour_by_shade() {
-        use gc_core::colour_pack::Cel;
+        use gc_host::colour_pack::Cel;
         let mut system = drawn_system();
         // The frame values come from the file image, like the sheet's.
         system.bus_mut().carts_mut()[0].as_mut().unwrap().rom[0] = 0x1B;

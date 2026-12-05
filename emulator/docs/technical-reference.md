@@ -634,7 +634,6 @@ crates/
       bus/            Address map, MMU, ports (mod.rs); DMA, timers, input;
                       probes.rs: host-only watches, logs, traces, undo
       cart.rs         Cartridge validation, normalization, header parsing
-      colour_pack.rs  Colour packs applied through provenance tags
       crc32.rs        CRC-32 helper
       cpu/            SM8500 decode, execution, disassembly, tests
       enhance.rs      Enhancement trait, hook context, registry, state sections
@@ -662,6 +661,8 @@ crates/
       audio_output.rs Host audio output stages
       png.rs          PNG encoder
       cheats.rs       Cheat definitions, file format and built-in list
+      colour_pack.rs  Colour packs (a Colouriser applied through provenance tags)
+      sprite_frames.rs Sprite-frame sheets for colour pack editing
   gc-cli/
     src/
       main.rs         Command list and dispatch

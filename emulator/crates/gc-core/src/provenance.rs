@@ -4,7 +4,8 @@
 //!
 //! Tags are never read by emulated code and are not part of save states, so
 //! tracking cannot change machine behaviour. A tag stores no colour; a
-//! [`crate::colour_pack::ColourPack`] maps tags to colours at presentation.
+//! A [`crate::presentation::Colouriser`] (a colour pack, `gc_host::colour_pack`)
+//! maps tags to colours at presentation.
 
 use crate::bus::{EXT_RAM_SIZE, VRAM_SIZE};
 use crate::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
@@ -291,9 +292,8 @@ mod tests {
     }
 
     #[test]
-    fn dma_tags_follow_artwork_through_ram_and_pages_into_the_pack() {
+    fn dma_tags_follow_artwork_through_ram_and_pages_into_the_colouriser() {
         use crate::cart::Cart;
-        use crate::colour_pack::{ColourPack, PackSource, Ramp};
         use crate::cpu::Bus;
         use crate::presentation::FrameOwner;
         use crate::regs;
@@ -347,23 +347,25 @@ mod tests {
         let tags = system.screen_tags().unwrap();
         assert!((0..4).all(|y| tags[y * SCREEN_WIDTH] == source(y)));
 
-        let mut pack = ColourPack::for_cart(system.machine.bus.carts[0].as_ref().unwrap());
-        let ramp = Ramp::from_base("red", [200, 30, 30]);
-        pack.set_ramp(1, ramp.clone()).unwrap();
-        // Cartridge offset 0x40000 mirrors file offset 0 of a 32 KiB image.
-        pack.set_pixel(PackSource::Cart, 0, 2, Some(1));
-        system.set_colour_pack(Some(pack));
+        /// Paints pixels with one tag red: the core's side of a colour pack.
+        struct TagColouriser(u32);
+        impl crate::presentation::Colouriser for TagColouriser {
+            fn colour(&self, rgba: &mut [u8], _: &[u8], tags: &[u32], _: &[Option<Cart>; 2]) {
+                for (pixel, &tag) in rgba.as_chunks_mut::<4>().0.iter_mut().zip(tags) {
+                    if tag == self.0 {
+                        pixel[..3].copy_from_slice(&[200, 30, 30]);
+                    }
+                }
+            }
+        }
+        system.set_colouriser(Some(Box::new(TagColouriser(source(2)))));
         let rgba = system.framebuffer_rgba();
         let at = |y: usize| &rgba[y * SCREEN_WIDTH * 4..y * SCREEN_WIDTH * 4 + 3];
-        let pen = system.machine.framebuffer[2 * SCREEN_WIDTH] as usize;
-        assert_eq!(at(2), ramp.colors[pen]);
+        assert_eq!(at(2), [200, 30, 30]);
         let pen = system.machine.framebuffer[SCREEN_WIDTH] as usize;
         assert_eq!(at(1), crate::system::PENS[pen]);
-        let coverage = system.colour_coverage().unwrap();
-        assert_eq!(coverage.coloured, 1);
-        assert_eq!(coverage.uncoloured, 3);
 
-        // BIOS-owned frames are never pack-coloured.
+        // BIOS-owned frames are never coloured.
         system.machine.frame_owner = FrameOwner::Bios;
         let pen = system.machine.framebuffer[2 * SCREEN_WIDTH] as usize;
         assert_eq!(

@@ -124,8 +124,9 @@ pub struct System {
     pub(crate) frames_since_launch: u32,
     /// The last BIOS-owned frame, for the launch carry-over.
     last_bios_frame: Box<[u8; SCREEN_WIDTH * SCREEN_HEIGHT]>,
-    /// Host-only colour pack applied to cartridge frames; not machine state.
-    colour_pack: Option<crate::colour_pack::ColourPack>,
+    /// Host-only colouriser (a colour pack) applied to cartridge frames;
+    /// not machine state.
+    colouriser: Option<Box<dyn crate::presentation::Colouriser>>,
     /// Builds the enhancements; [`Registry::NONE`](crate::enhance::Registry::NONE) unless
     /// given to [`Self::with_registry`].
     registry: crate::enhance::Registry,
@@ -366,7 +367,7 @@ impl System {
             auto_power_off_disable_supported,
             frames_since_launch: 0,
             last_bios_frame: Box::new([4; SCREEN_WIDTH * SCREEN_HEIGHT]),
-            colour_pack: None,
+            colouriser: None,
             registry,
             enhancements: Vec::new(),
             enhancement_keys: Vec::new(),
@@ -819,67 +820,19 @@ impl System {
         self.machine.bus.provenance().map(|p| p.screen())
     }
 
-    /// Installs or removes the colour pack. Installing one starts tracking;
-    /// removing it leaves tracking as it was.
-    pub fn set_colour_pack(&mut self, pack: Option<crate::colour_pack::ColourPack>) {
-        if pack.is_some() {
+    /// Installs or removes the colouriser (a colour pack). Installing one
+    /// starts tracking; removing it leaves tracking as it was.
+    pub fn set_colouriser(&mut self, colouriser: Option<Box<dyn crate::presentation::Colouriser>>) {
+        if colouriser.is_some() {
             self.set_colour_tracking(true);
         }
-        self.colour_pack = pack;
+        self.colouriser = colouriser;
     }
 
-    pub fn colour_pack(&self) -> Option<&crate::colour_pack::ColourPack> {
-        self.colour_pack.as_ref()
-    }
-
-    pub fn colour_pack_mut(&mut self) -> Option<&mut crate::colour_pack::ColourPack> {
-        self.colour_pack.as_mut()
-    }
-
-    /// How much of the presented frame the pack colours, while tracking.
-    pub fn colour_coverage(&self) -> Option<crate::colour_pack::Coverage> {
-        let tags = self.screen_tags()?;
-        Some(match &self.colour_pack {
-            Some(pack) => pack.coverage(tags, &self.machine.bus.carts),
-            None => self.colour_probe().coverage(tags, &self.machine.bus.carts),
-        })
-    }
-
-    /// The installed pack, or an empty one for the first inserted cartridge,
-    /// for resolving tags to file offsets.
-    pub fn colour_probe(&self) -> crate::colour_pack::ColourPack {
-        use crate::colour_pack::ColourPack;
-        match &self.colour_pack {
-            Some(pack) => pack.clone(),
-            None => self
-                .machine
-                .bus
-                .carts
-                .iter()
-                .flatten()
-                .next()
-                .map(ColourPack::for_cart)
-                .unwrap_or_default(),
-        }
-    }
-
-    /// An empty pack for the installed pack's cartridge (else the first
-    /// inserted one): resolves tags with [`crate::colour_pack::ColourPack::origin`]
-    /// without copying a large pack's colours, as [`Self::colour_probe`] does.
-    pub fn origin_probe(&self) -> crate::colour_pack::ColourPack {
-        use crate::colour_pack::ColourPack;
-        match &self.colour_pack {
-            Some(pack) => pack.probe(),
-            None => self
-                .machine
-                .bus
-                .carts
-                .iter()
-                .flatten()
-                .next()
-                .map(ColourPack::for_cart)
-                .unwrap_or_default(),
-        }
+    /// The installed colouriser (`gc_host::colour_pack::installed` gives it
+    /// back as a pack).
+    pub fn colouriser(&self) -> Option<&dyn crate::presentation::Colouriser> {
+        self.colouriser.as_deref()
     }
 
     pub(crate) fn clear_provenance(&mut self) {
@@ -1320,20 +1273,20 @@ impl System {
                 return rgba;
             }
         }
-        self.apply_colour_pack(&mut rgba);
+        self.apply_colouriser(&mut rgba);
         rgba
     }
 
-    /// Colours cartridge frames with the pack; BIOS frames keep their own
-    /// treatment (frames an enhancement coloured are skipped by the caller).
-    fn apply_colour_pack(&self, rgba: &mut [u8]) {
-        let (Some(pack), Some(tags)) = (&self.colour_pack, self.screen_tags()) else {
+    /// Colours cartridge frames with the colouriser; BIOS frames keep their
+    /// own treatment (frames an enhancement coloured are skipped by the caller).
+    fn apply_colouriser(&self, rgba: &mut [u8]) {
+        let (Some(colouriser), Some(tags)) = (&self.colouriser, self.screen_tags()) else {
             return;
         };
         if self.machine.frame_owner == FrameOwner::Bios {
             return;
         }
-        pack.apply(
+        colouriser.colour(
             rgba,
             &self.machine.framebuffer[..],
             tags,

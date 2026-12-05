@@ -3,6 +3,8 @@
 //!
 //! - [`link`]: peers on the link cable (modem and mock online service, Web
 //!   Link PC) and [`link::LinkPort`], which unplugs them on a rewind
+//! - [`colour_pack`], [`sprite_frames`]: colour packs, applied through the
+//!   core's `Colouriser` hook, and the sprite-frame sheets they are edited on
 //! - [`cheats`]: cheat definitions, their file format and the built-in list
 //! - [`typing`]: typing text on a cartridge's on-screen keyboard
 //! - [`softpatch`]: IPS/BPS patch files applied to ROM bytes before loading
@@ -11,7 +13,9 @@
 
 pub mod audio_output;
 pub mod cheats;
+pub mod colour_pack;
 pub mod link;
 pub mod png;
 pub mod softpatch;
+pub mod sprite_frames;
 pub mod typing;

@@ -9,7 +9,6 @@ pub mod bios;
 pub mod bus;
 pub mod cart;
 pub mod cheats;
-pub mod colour_pack;
 
 pub mod cpu;
 pub mod crc32;
@@ -23,7 +22,6 @@ pub mod profiler;
 pub mod provenance;
 pub mod regs;
 pub mod savestate;
-pub mod sprite_frames;
 pub mod system;
 pub mod uart;
 

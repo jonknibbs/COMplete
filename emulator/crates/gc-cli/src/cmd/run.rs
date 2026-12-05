@@ -4,9 +4,9 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
-use gc_core::colour_pack::{self, ColourPack, Origin};
+use gc_host::colour_pack::{self, ColourPack, Origin};
 use gc_core::crc32::crc32;
-use gc_core::sprite_frames::FrameLog;
+use gc_host::sprite_frames::FrameLog;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{StopReason, System};
 use gc_host::png;
@@ -200,7 +200,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
                 pack.cart_crc
             );
         }
-        sys.set_colour_pack(Some(pack));
+        gc_host::colour_pack::install(&mut sys, Some(pack));
     }
     if bios_color && !sys.bios_color_supported() {
         eprintln!(
@@ -246,7 +246,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
             modem.frame_completed(&mut sys);
         }
         if let Some(log) = &mut frame_log {
-            let probe = sys.origin_probe();
+            let probe = gc_host::colour_pack::origin_probe(&sys);
             for blit in sys.take_source_blits() {
                 log.record(&blit, &probe, sys.bus().carts());
             }
@@ -369,7 +369,7 @@ fn print_origins(sys: &System, points: &[(usize, usize)]) {
     let (Some(tags), false) = (sys.screen_tags(), points.is_empty()) else {
         return;
     };
-    let probe = sys.colour_probe();
+    let probe = gc_host::colour_pack::probe(sys);
     for &(x, y) in points {
         let i = y * SCREEN_WIDTH + x;
         let what = match probe.origin(tags[i], sys.bus().carts()) {
@@ -401,7 +401,7 @@ fn print_sprite_frames(sys: &System, log: &FrameLog, points: &[(usize, usize)]) 
     let Some(tags) = sys.screen_tags() else {
         return;
     };
-    let probe = sys.colour_probe();
+    let probe = gc_host::colour_pack::probe(sys);
     let describe = |cel: &colour_pack::Cel| {
         format!(
             "{:?} {:06X}.{} {}x{}",
@@ -489,7 +489,7 @@ fn write_tags(sys: &System, path: &Path) -> AnyResult<()> {
         png::encode_rgba(SCREEN_WIDTH, SCREEN_HEIGHT, &colour_pack::tags_rgba(tags)),
     )?;
     println!("wrote {}", path.display());
-    let probe = sys.origin_probe();
+    let probe = gc_host::colour_pack::origin_probe(sys);
     let coverage = probe.coverage(tags, sys.bus().carts());
     let total = tags.len() as f64 / 100.0;
     println!(
