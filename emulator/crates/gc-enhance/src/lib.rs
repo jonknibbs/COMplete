@@ -44,6 +44,7 @@ pub fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
 pub const REGISTRY: Registry = Registry {
     create,
     always_on: ALWAYS_ON,
+    ids: IDS,
 };
 
 #[cfg(test)]

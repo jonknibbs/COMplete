@@ -160,7 +160,13 @@ pub fn run(roms: &Option<PathBuf>, args: ProfileArgs) -> AnyResult<()> {
         cart, cart2, frames, skip, press, tap, symbols, top, folded, out, state, ..
     } = args;
     let mut syms = Symbols::default();
-    if let Some(sym) = cart.as_ref().map(|c| c.with_extension("sym"))
+    // A fixture supplies the cart itself (its state is cached, so resolving
+    // it here costs little).
+    let sym_cart = match &state.fixture {
+        Some(name) => crate::fixture::prepare(roms, name)?.cart,
+        None => cart.clone(),
+    };
+    if let Some(sym) = sym_cart.map(|c| c.with_extension("sym"))
         && sym.is_file()
     {
         syms.load_file(&sym)?;

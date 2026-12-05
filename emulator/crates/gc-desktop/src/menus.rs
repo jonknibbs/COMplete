@@ -196,8 +196,16 @@ impl DesktopApp {
     }
 
     fn audio_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        ui.checkbox(&mut self.audio.muted, "Mute");
-        ui.add(egui::Slider::new(&mut self.audio.volume, 0.0..=1.0).text("Volume"));
+        if ui.checkbox(&mut self.audio.muted, "Mute").changed() {
+            self.settings.muted = self.audio.muted;
+            requests.push(ToolbarRequest::SaveSettings);
+        }
+        let volume = ui.add(egui::Slider::new(&mut self.audio.volume, 0.0..=1.0).text("Volume"));
+        // Saved when the drag ends (or on a click or key change), not per step.
+        if volume.drag_stopped() || volume.changed() && !volume.dragged() {
+            self.settings.volume = (self.audio.volume * 100.0).round() as u8;
+            requests.push(ToolbarRequest::SaveSettings);
+        }
         let mut smooth = self.settings.smooth_sample_starts;
         if ui
             .checkbox(&mut smooth, "Smooth sample starts")

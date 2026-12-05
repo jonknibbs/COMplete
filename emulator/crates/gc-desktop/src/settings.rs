@@ -66,6 +66,9 @@ impl RememberedCart {
     }
 }
 
+/// Volume when none is saved, in percent.
+pub(crate) const DEFAULT_VOLUME: u8 = 50;
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct DesktopSettings {
     /// Internal and external BIOS files last loaded.
@@ -96,6 +99,10 @@ pub(crate) struct DesktopSettings {
     pub smooth_sample_starts: bool,
     /// Host output stage for playback (see `gc_host::audio_output`).
     pub audio_profile: OutputProfile,
+    /// System -> Audio -> Mute.
+    pub muted: bool,
+    /// System -> Audio -> Volume, in percent (0-100).
+    pub volume: u8,
     /// Global switch for colour packs (View -> Colour Packs).
     pub colour_packs: bool,
     /// Per-cartridge (original CRC32) deviations from the default pack
@@ -133,6 +140,8 @@ impl Default for DesktopSettings {
             dma_timing: true,
             smooth_sample_starts: true,
             audio_profile: OutputProfile::Accurate,
+            muted: false,
+            volume: DEFAULT_VOLUME,
             colour_packs: true,
             colour_pack_choices: BTreeMap::new(),
             palette: palettes::DEFAULT_NAME.to_owned(),
@@ -279,6 +288,15 @@ impl DesktopSettings {
                 "disable_auto_power_off" => settings.disable_auto_power_off = flag(value)?,
                 "dma_timing" => settings.dma_timing = flag(value)?,
                 "smooth_sample_starts" => settings.smooth_sample_starts = flag(value)?,
+                "muted" => settings.muted = flag(value)?,
+                "volume" => {
+                    settings.volume = value
+                        .trim()
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|&v| v <= 100)
+                        .ok_or_else(|| format!("line {line_no} volume must be 0 to 100"))?;
+                }
                 "audio_profile" => {
                     settings.audio_profile =
                         OutputProfile::parse(value.trim()).ok_or_else(|| {
@@ -405,6 +423,12 @@ impl DesktopSettings {
         }
         if self.audio_profile != OutputProfile::Accurate {
             out.push_str(&format!("audio_profile={}\n", self.audio_profile.id()));
+        }
+        if self.muted {
+            out.push_str("muted=true\n");
+        }
+        if self.volume != DEFAULT_VOLUME {
+            out.push_str(&format!("volume={}\n", self.volume));
         }
         if !self.colour_packs {
             out.push_str("colour_packs=false\n");
@@ -580,6 +604,8 @@ mod tests {
             dma_timing: false,
             smooth_sample_starts: false,
             audio_profile: OutputProfile::Speaker,
+            muted: true,
+            volume: 25,
             palette: "My palette".to_owned(),
             custom_palettes: vec![Palette {
                 name: "My palette".to_owned(),

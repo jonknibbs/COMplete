@@ -215,6 +215,27 @@ pub trait Enhancement: Send {
         false
     }
 
+    /// A call this enhancement follows (a render) is in progress and must run
+    /// to its return or abandonment before the enhancement can be dropped
+    /// without leaving game RAM changed.
+    fn busy(&self) -> bool {
+        false
+    }
+
+    /// The patch was switched off (or a state from a run that had it was
+    /// loaded without it). Start nothing new; finish the call in progress as
+    /// usual, which puts back what it changed. The core keeps a detached
+    /// enhancement's step hooks running until [`Self::busy`] is false, then
+    /// drops it. A detached enhancement's `before_step` must return
+    /// [`StepAction::Run`] (debug builds check this); its state is saved
+    /// under a separate `retiring:` section so a load can finish the call.
+    fn detach(&mut self) {}
+
+    /// The patch came back on before the detached call finished: carry on
+    /// as before [`Self::detach`], with the same state (the bus's undo log
+    /// belongs to this call, so no second instance is built).
+    fn reattach(&mut self) {}
+
     /// Recolours a frame that no BIOS colour scene claimed. `rgba` holds the
     /// frame in the LCD palette (RGBA8). Returns `true` when the enhancement
     /// recognised and coloured the frame; later enhancements and colour packs
@@ -246,6 +267,11 @@ pub struct Registry {
     pub create: fn(&Request) -> Option<Box<dyn Enhancement>>,
     /// Ids built for every system, ahead of any a patch requests.
     pub always_on: &'static [&'static str],
+    /// Every id `create` can build, so a state saved by an enhancement that
+    /// is not active can still finish its render (see [`Enhancement::detach`]).
+    /// Where two share a section tag, list the one that supersedes the other
+    /// later: it is tried first for a section no active enhancement claims.
+    pub ids: &'static [&'static str],
 }
 
 impl Registry {
@@ -253,6 +279,7 @@ impl Registry {
     pub const NONE: Registry = Registry {
         create: |_| None,
         always_on: &[],
+        ids: &[],
     };
 }
 

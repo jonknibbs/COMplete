@@ -157,7 +157,11 @@ impl DesktopApp {
             system.set_lcd_pens(settings.lcd_pens());
         }
         Self {
-            audio: AudioState::default(),
+            audio: AudioState {
+                muted: settings.muted,
+                volume: f32::from(settings.volume) / 100.0,
+                ..AudioState::default()
+            },
             carts: CartSlots {
                 startup_pending: system.is_none(),
                 ..CartSlots::default()

@@ -1060,19 +1060,115 @@ fn batman_high_refresh_state_resumes_identically() {
     );
 }
 
-/// Steps `system` into a draw-only render (an enhancement recording writes
-/// to undo), some way into it, then checks that a state saved there and loaded
-/// into `fresh()` runs on identically to the uninterrupted machine.
-fn assert_mid_draw_only_state_replays(system: &mut System, fresh: impl Fn() -> System) {
+/// Steps until a draw-only render (an enhancement recording writes to undo)
+/// has run 300 steps.
+fn step_into_draw_only(system: &mut System) {
     let mut recorded = 0;
     for _ in 0..2_000_000 {
         system.step();
         recorded = if system.bus().undo_recording() { recorded + 1 } else { 0 };
         if recorded == 300 {
+            return;
+        }
+    }
+    panic!("no draw-only render ran 300 steps");
+}
+
+/// Mid draw-only render, changes the carts or loads a state on several
+/// machines; each must finish the render as the patched `system` does,
+/// leaving the same RAM and VRAM. All run at the patch's own speed, so
+/// detaching does not change the timing. The machines:
+/// - toggled: the patch is switched off (`plain` inserted);
+/// - kept: the same patched cart is inserted again;
+/// - bounced: switched off and straight back on (the finishing instance
+///   carries on);
+/// - loaded: the state loaded without the patch;
+/// - chained: that machine's state, saved at once and loaded with the patch;
+/// - reloaded / reloaded-on: a state saved just after switching it off,
+///   loaded without and with the patch.
+fn assert_patch_off_mid_render_finishes_it(
+    system: &mut System,
+    fresh: &dyn Fn() -> System,
+    patched: &Cart,
+    plain: &Cart,
+) {
+    step_into_draw_only(system);
+    let overclock = system.overclock();
+    let state = system.save_state();
+    let without_patch = || {
+        let mut machine = System::with_registry(known_bios().unwrap(), gc_enhance::REGISTRY);
+        machine.insert_cart(0, plain.clone());
+        machine.set_dma_timing(system.dma_timing());
+        machine.set_overclock(overclock);
+        machine
+    };
+    let mut toggled = fresh();
+    toggled.load_state(&state).unwrap();
+    toggled.set_overclock(overclock);
+    toggled.insert_cart(0, plain.clone());
+    assert!(toggled.patch_overclock().is_none(), "the patch is still on");
+    assert!(toggled.bus().undo_recording(), "switching off dropped the render");
+    let retiring_state = toggled.save_state();
+    let mut kept = fresh();
+    kept.load_state(&state).unwrap();
+    kept.insert_cart(0, patched.clone());
+    assert!(kept.bus().undo_recording(), "re-inserting the cart dropped the render");
+    let mut bounced = fresh();
+    bounced.load_state(&state).unwrap();
+    // Held at the patch's speed: a speed change in between clears the
+    // sub-cycle remainder.
+    bounced.set_overclock(overclock);
+    bounced.insert_cart(0, plain.clone());
+    bounced.insert_cart(0, patched.clone());
+    assert!(bounced.bus().undo_recording(), "switching back on dropped the render");
+    // Same instances, same state: nothing built afresh, nothing retiring.
+    assert!(kept.save_state() == state, "kept: enhancement state changed");
+    assert!(bounced.save_state() == state, "bounced: enhancement state changed");
+    let mut loaded = without_patch();
+    loaded.load_state(&state).unwrap();
+    assert!(loaded.bus().undo_recording(), "the load did not resume the render");
+    let mut chained = fresh();
+    chained.load_state(&loaded.save_state()).unwrap();
+    assert!(chained.bus().undo_recording(), "chained: the patched load lost the render");
+    let mut reloaded = without_patch();
+    reloaded.load_state(&retiring_state).unwrap();
+    assert!(reloaded.bus().undo_recording(), "the retiring section was not resumed");
+    let mut reloaded_on = fresh();
+    reloaded_on.load_state(&retiring_state).unwrap();
+    assert!(reloaded_on.bus().undo_recording(), "the active instance did not resume it");
+    let mut others = [
+        ("toggled", toggled),
+        ("kept", kept),
+        ("bounced", bounced),
+        ("loaded", loaded),
+        ("chained", chained),
+        ("reloaded", reloaded),
+        ("reloaded-on", reloaded_on),
+    ];
+    for _ in 0..2_000_000 {
+        system.step();
+        for (_, other) in &mut others {
+            other.step();
+        }
+        if !system.bus().undo_recording() {
             break;
         }
     }
-    assert_eq!(recorded, 300, "no draw-only render ran 300 steps");
+    assert!(!system.bus().undo_recording(), "the render never finished");
+    for (label, other) in &others {
+        assert!(!other.bus().undo_recording(), "{label}: render still recording");
+        assert_eq!(other.cycles(), system.cycles(), "{label}: timing differs");
+        assert!(other.bus().ram()[..] == system.bus().ram()[..], "{label}: RAM differs");
+        assert!(other.bus().ext_ram()[..] == system.bus().ext_ram()[..], "{label}: ext RAM differs");
+        assert!(other.bus().vram()[..] == system.bus().vram()[..], "{label}: VRAM differs");
+    }
+}
+
+/// Steps `system` into a draw-only render (an enhancement recording writes
+/// to undo), some way into it, then checks that a state saved there and loaded
+/// into `fresh()` runs on identically to the uninterrupted machine.
+fn assert_mid_draw_only_state_replays(system: &mut System, fresh: &dyn Fn() -> System) {
+    step_into_draw_only(system);
     let state = system.save_state();
     let mut restored = fresh();
     restored.load_state(&state).unwrap();
@@ -1107,7 +1203,12 @@ fn batman_high_refresh_state_saved_mid_render_replays() {
     for _ in 0..30 {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
-    assert_mid_draw_only_state_replays(&mut system, fresh);
+    let walking = system.save_state();
+    assert_mid_draw_only_state_replays(&mut system, &fresh);
+    let mut system = fresh();
+    system.load_state(&walking).unwrap();
+    let plain = gc_core::Cart::load(&rom_dir().join(BATMAN)).unwrap();
+    assert_patch_off_mid_render_finishes_it(&mut system, &fresh, &cart, &plain);
 }
 
 #[test]
@@ -1149,7 +1250,12 @@ fn sonic_high_refresh_state_saved_mid_render_replays() {
     for _ in 0..30 {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
-    assert_mid_draw_only_state_replays(&mut system, fresh);
+    let running = system.save_state();
+    assert_mid_draw_only_state_replays(&mut system, &fresh);
+    let mut system = fresh();
+    system.load_state(&running).unwrap();
+    let plain = Cart::load(&rom_dir().join("Sonic Jam (1998) (71-734).tgc")).unwrap();
+    assert_patch_off_mid_render_finishes_it(&mut system, &fresh, &cart, &plain);
 }
 
 #[test]

@@ -236,6 +236,8 @@ pub struct SonicJam {
     /// Substepped death arc in progress.
     sonic_death: SonicDeath,
     last_paced_frame: Option<u64>,
+    /// Switched off mid dispatcher run: only that run is followed to its end.
+    detached: bool,
     /// Decided in `before_step` for the step in progress.
     step: PendingStep,
 }
@@ -259,6 +261,7 @@ impl SonicJam {
             sonic_enemy_motion: SonicEnemyMotion::default(),
             sonic_death: SonicDeath::default(),
             last_paced_frame: None,
+            detached: false,
             step: PendingStep::default(),
         }
     }
@@ -551,6 +554,14 @@ impl Enhancement for SonicJam {
 
     fn before_step(&mut self, ctx: &mut StepCtx) -> StepAction {
         let pc = ctx.cpu.pc;
+        if self.detached {
+            // No physics, pacing or new runs; `after_step` ends the current one.
+            self.step = PendingStep {
+                pc,
+                ..PendingStep::default()
+            };
+            return StepAction::Run;
+        }
         if self.sonic_physics.vertical_initialized
             && !sonic_physics::owns_vertical(&self.sonic_physics, ctx.game.ram())
         {
@@ -863,6 +874,19 @@ impl Enhancement for SonicJam {
         self.sonic_dispatch = saved.render.dispatch;
         self.sonic_enemy_motion = saved.render.enemy_motion;
         self.sonic_death = saved.render.death;
+    }
+
+    /// A draw-only dispatcher run must finish so its writes are undone.
+    fn busy(&self) -> bool {
+        self.resumes_draw_only()
+    }
+
+    fn detach(&mut self) {
+        self.detached = true;
+    }
+
+    fn reattach(&mut self) {
+        self.detached = false;
     }
 
     fn resumes_draw_only(&self) -> bool {

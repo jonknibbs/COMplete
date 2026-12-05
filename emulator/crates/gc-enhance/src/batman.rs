@@ -147,6 +147,8 @@ pub struct BatmanHighRefresh {
     clock: TickClock,
     /// A state loaded mid-render: put the true positions back on the next step.
     restore_pending: bool,
+    /// Switched off mid-render: only that render is followed to its end.
+    detached: bool,
 }
 
 impl BatmanHighRefresh {
@@ -160,6 +162,7 @@ impl BatmanHighRefresh {
             previous: None,
             clock: TickClock::default(),
             restore_pending: false,
+            detached: false,
         }
     }
 
@@ -242,6 +245,7 @@ impl Enhancement for BatmanHighRefresh {
             }
         }
         if self.render.is_none()
+            && !self.detached
             && ctx.cpu.pc == RENDER_CALL
             && ctx.cpu.irq_depth == 0
             && !ctx.cpu.halted
@@ -329,6 +333,20 @@ impl Enhancement for BatmanHighRefresh {
         // older states the log is gone, so such a render keeps its writes.
         self.restore_pending = saved.legacy && saved.render.is_some();
         self.render = saved.render;
+    }
+
+    /// Any render: on return it puts the true positions back (and an extra
+    /// render undoes its writes and clears the update flag).
+    fn busy(&self) -> bool {
+        self.render.is_some()
+    }
+
+    fn detach(&mut self) {
+        self.detached = true;
+    }
+
+    fn reattach(&mut self) {
+        self.detached = false;
     }
 
     fn resumes_draw_only(&self) -> bool {

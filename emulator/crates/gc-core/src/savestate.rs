@@ -430,11 +430,7 @@ impl System {
         }
         w.u16(bus.input_mux);
         w.input(&bus.latched_input);
-        let sections: Vec<_> = self
-            .enhancements()
-            .iter()
-            .filter_map(|e| e.save_state())
-            .collect();
+        let sections = self.enhancement_sections();
         w.u8(sections.len() as u8);
         for (tag, data) in sections {
             w.u8(tag.len() as u8);
@@ -460,9 +456,10 @@ impl System {
     pub fn load_state(&mut self, data: &[u8]) -> Result<(), StateError> {
         let snap = parse(data)?;
         check_machine(&snap.machine, &self.machine_id())?;
+        let sections = self.sections_for_active(&snap.sections);
         for enhancement in self.enhancements() {
             enhancement
-                .check_state(&snap.sections, snap.frame, snap.cycles)
+                .check_state(&sections, snap.frame, snap.cycles)
                 .map_err(invalid)?;
         }
         self.machine.cpu = snap.cpu;
@@ -502,14 +499,14 @@ impl System {
         self.machine.frame = snap.frame;
         self.machine.framebuffer = snap.framebuffer;
         self.display_hold = None;
-        self.load_enhancement_states(&snap.sections, snap.frame, snap.cycles);
+        self.load_enhancement_states(&sections, snap.frame, snap.cycles);
         // The overclock is a host (or patch) setting and is kept. Its sub-cycle
         // remainder carries into the next step; it only means something at the
         // overclock it was saved with.
         // A draw-only render resumed by an enhancement undoes its writes on
         // return, as in the uninterrupted run; with none to resume (the
         // patch is off here), the log and shift are dropped.
-        if self.enhancements().iter().any(|e| e.resumes_draw_only()) {
+        if self.resumes_draw_only() {
             self.machine.bus.restore_undo(snap.undo);
             self.machine.bus.dma_shift = snap.blit_shift;
         }
