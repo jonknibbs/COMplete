@@ -1,0 +1,20 @@
+description = "Williams Arcade Classics colour pack, Robotron: wave 1 with fire, game over and the Robotron menu."
+fixture = "williams-robotron-play"
+colour_pack = "../../colour-packs/williams-arcade-classics.gcpack"
+press = ["0:a:3:9:200", "0:up:30:120:15", "60:right:30:120:15", "30:down:20:200:9"]
+
+[[check]]
+frame = 100  # grunts, electrodes, family, player firing, blue arena border
+hash = "A11C6822"
+
+[[check]]
+frame = 600  # wave 1 after a death
+hash = "2638C485"
+
+[[check]]
+frame = 1200  # GAME OVER
+hash = "70DFDC2D"
+
+[[check]]
+frame = 1300  # Robotron menu with W medallions
+hash = "A7EB9A15"

@@ -1,0 +1,5 @@
+description = "Williams Arcade Classics: Joust (cabinet tapped on the game-select screen), one player, first moments of gameplay."
+fixture = "williams-select"
+frames = 600
+tap = ["10:25:50:20"]
+press = ["360:a:20"]

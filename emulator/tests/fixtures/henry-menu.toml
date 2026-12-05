@@ -1,0 +1,4 @@
+description = "Henry launched from the BIOS menu and on its main menu (HENRY, GAME MODE, OPTIONS, EXIT)."
+cart = "Henry (1997) (71-728).tgc"
+frames = 2850
+tap = ["1200:30:40:60"]

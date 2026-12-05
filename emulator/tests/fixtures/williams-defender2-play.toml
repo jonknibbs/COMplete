@@ -1,0 +1,4 @@
+description = "Williams Arcade Classics: Defender II chosen on the game-select screen, one player, first moments of gameplay."
+fixture = "williams-select"
+frames = 600
+press = ["10:a:20", "360:a:20"]

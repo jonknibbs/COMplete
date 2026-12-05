@@ -1,0 +1,29 @@
+description = "Henry colour pack: main menu, options, game mode, game board with turn dialog, visual clue, and the pause dialog are coloured."
+fixture = "henry-menu"
+colour_pack = "../../colour-packs/henry.gcpack"
+tap = ["120:100:122:10", "400:100:142:10", "700:100:101:10", "1100:100:142:10", "1900:180:30:20"]
+press = ["1400:a:5", "2300:pause:5"]
+
+[[check]]
+frame = 50  # main menu: yellow-red logo on the sky-blue HENRY pattern, teal buttons
+hash = "ECD60751"
+
+[[check]]
+frame = 350  # options: teal-and-gold Henry toy, option bars
+hash = "37E5A1B1"
+
+[[check]]
+frame = 850  # game mode menu, SINGLE selected
+hash = "23B45E26"
+
+[[check]]
+frame = 1600  # purple board, gold tiles, red side panel, PLAYER ONE YOUR TURN dialog
+hash = "BA5BCC9B"
+
+[[check]]
+frame = 2200  # visual clue picture (gift) in the side panel
+hash = "365D8C03"
+
+[[check]]
+frame = 2450  # Press PAUSE to continue dialog over the dimmed board
+hash = "FF72A5E2"

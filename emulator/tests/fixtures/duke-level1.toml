@@ -1,0 +1,5 @@
+description = "Duke Nukem 3D: L.A. Meltdown, Let's Rock skill, first gameplay frame after the episode intro (frame 4150 from power-on)."
+cart = "Duke Nukem 3D (1997) (71-712).tgc"
+frames = 4150
+tap = ["1200:30:40:60"]
+press = ["1800:a:5", "2200:a:5", "2600:a:5", "3000:a:5", "3300:a:5", "3600:a:5", "3900:a:5"]

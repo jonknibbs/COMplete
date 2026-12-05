@@ -1,0 +1,5 @@
+description = "Duke Nukem 3D launched from the BIOS menu and on its title menu (NEW GAME / OPTIONS / QUIT)."
+cart = "Duke Nukem 3D (1997) (71-712).tgc"
+frames = 2800
+tap = ["1200:30:40:60"]
+press = ["1800:a:5", "2200:a:5", "2600:a:5"]
