@@ -10,10 +10,12 @@ const CODE: u16 = 0x1020;
 const LAUNCH_LEN: usize = 2;
 /// Overclock and its sub-cycle remainder (version 13).
 const OVERCLOCK_LEN: usize = 4;
+/// Undo log and blit shift flags, both empty (version 14).
+const UNDO_LEN: usize = 2;
 /// Section count byte of a state with no enhancement sections.
 const SECTIONS_LEN: usize = 1;
 /// Everything after the framebuffer in a state without enhancements.
-const FRAME_TAIL_LEN: usize = LAUNCH_LEN + OVERCLOCK_LEN + SECTIONS_LEN;
+const FRAME_TAIL_LEN: usize = LAUNCH_LEN + OVERCLOCK_LEN + UNDO_LEN + SECTIONS_LEN;
 /// (vector, RAM counter incremented by its handler).
 const COUNTERS: [(u16, u16); 5] = [
     (0x1000, 0x80), // DMA
@@ -311,11 +313,65 @@ fn rejects_a_remainder_outside_its_overclock() {
     let mut sys = fixture();
     sys.set_overclock(125);
     let mut state = sys.save_state();
-    // The remainder is the u16 just before the (empty) section list.
-    let at = state.len() - TRAILER_LEN - SECTIONS_LEN - 2;
+    // The remainder is the u16 before the undo flags and section list.
+    let at = state.len() - TRAILER_LEN - SECTIONS_LEN - UNDO_LEN - 2;
     state[at..at + 2].copy_from_slice(&125u16.to_le_bytes());
     let state = reseal(state);
     assert!(matches!(sys.load_state(&state), Err(StateError::Invalid(_))));
+}
+
+/// Replaces a current state's (empty) undo log and blit shift fields.
+fn with_undo_fields(state: &[u8], fields: &[u8]) -> Vec<u8> {
+    let at = state.len() - TRAILER_LEN - SECTIONS_LEN - UNDO_LEN;
+    let mut out = [&state[..at], fields, &state[at + UNDO_LEN..]].concat();
+    let len = (out.len() - HEADER_LEN - TRAILER_LEN) as u32;
+    out[12..16].copy_from_slice(&len.to_le_bytes());
+    reseal(out)
+}
+
+#[test]
+fn undo_log_and_blit_shift_are_validated() {
+    let mut sys = fixture();
+    let state = sys.save_state();
+    let log = |entries: &[(u16, u8)]| {
+        let mut out = vec![1];
+        out.extend_from_slice(&(entries.len() as u16).to_le_bytes());
+        for &(addr, old) in entries {
+            out.extend_from_slice(&addr.to_le_bytes());
+            out.push(old);
+        }
+        out
+    };
+    let good = [log(&[(0x0080, 1), (0xE000, 2)]), vec![1, 3, 0, 0xFD, 0xFF]].concat();
+    assert!(parse(&with_undo_fields(&state, &good)).is_ok());
+    let bad = [
+        [log(&[(0x0040, 1)]), vec![0]].concat(),                // not general RAM
+        [log(&[(0xA000, 1)]), vec![0]].concat(),                // VRAM
+        [log(&[(0xE000, 1), (0x0080, 2)]), vec![0]].concat(),   // out of order
+        [log(&[(0x0080, 1), (0x0080, 2)]), vec![0]].concat(),   // repeated
+        vec![1, 0xFF, 0xFF, 0],                                 // too long
+        vec![2, 0],                                             // bad flag
+        vec![0, 1, 0x01, 0x02, 0, 0],                           // shift too far
+    ];
+    for (i, fields) in bad.iter().enumerate() {
+        let state = with_undo_fields(&state, fields);
+        assert!(matches!(sys.load_state(&state), Err(StateError::Invalid(_))), "case {i}");
+    }
+    // Without a draw-only call to resume, a loaded log is dropped.
+    sys.load_state(&with_undo_fields(&state, &good)).unwrap();
+    assert!(!sys.machine.bus.undo_recording());
+    assert_eq!(sys.machine.bus.dma_shift, None);
+}
+
+#[test]
+fn undo_snapshot_keeps_the_oldest_value_of_each_address() {
+    let mut sys = fixture();
+    // A raw log as the bus records it: every write, repeats included.
+    sys.machine.bus.restore_undo(Some(vec![(0xE001, 5), (0x0090, 1), (0xE001, 6), (0x0090, 2)]));
+    assert_eq!(
+        sys.machine.bus.undo_snapshot(),
+        Some(vec![(0x0090, 1), (0xE001, 5)])
+    );
 }
 
 #[test]
@@ -983,10 +1039,15 @@ fn host_settings_are_kept_across_power_on_and_loads() {
 }
 
 /// Replaces a state's trailing section list with `tail` and relabels it as
-/// `version` (dropping the overclock fields before version 13).
+/// `version` (dropping the fields newer than it: overclock from 13, undo
+/// log and blit shift from 14).
 fn with_tail(state: &[u8], version: u32, tail: &[u8]) -> Vec<u8> {
-    let overclock = if version < 13 { OVERCLOCK_LEN } else { 0 };
-    let body = &state[..state.len() - TRAILER_LEN - SECTIONS_LEN - overclock];
+    let newer = match version {
+        ..13 => OVERCLOCK_LEN + UNDO_LEN,
+        13 => UNDO_LEN,
+        _ => 0,
+    };
+    let body = &state[..state.len() - TRAILER_LEN - SECTIONS_LEN - newer];
     let mut out = [body, tail, &[0; TRAILER_LEN]].concat();
     out[8..12].copy_from_slice(&version.to_le_bytes());
     let len = (out.len() - HEADER_LEN - TRAILER_LEN) as u32;

@@ -51,7 +51,7 @@ const MAX_ENEMY_STEP: i32 = 16;
 /// flipping after each step. Whole steps here happen at the native pace and
 /// produce the same values; renders in between draw `$E9` part of the way to
 /// the next step.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct SonicDeath {
     active: bool,
     rising: bool,
@@ -137,7 +137,7 @@ impl SonicDeath {
 }
 
 /// A run of Sonic Jam's object dispatcher under the high-refresh patch.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct SonicDispatch {
     /// The call; an extra render's is draw-only.
     call: DrawOnlyCall,
@@ -145,7 +145,7 @@ struct SonicDispatch {
     objects: Vec<(u16, u16)>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct SonicEnemyMotion {
     /// World positions drawn by the last native dispatcher run, in order.
     drawn: Vec<(u16, u16)>,
@@ -229,11 +229,11 @@ pub struct SonicJam {
     sonic_physics: sonic_physics::State,
     sonic_timing: sonic_physics::Timing,
     /// High-refresh run of the object dispatcher in progress (see
-    /// [`Self::begin_sonic_dispatch`]). Host-only, not saved.
+    /// [`Self::begin_sonic_dispatch`]).
     sonic_dispatch: Option<SonicDispatch>,
     /// Enemy world positions drawn on the last native tick.
     sonic_enemy_motion: SonicEnemyMotion,
-    /// Substepped death arc in progress; host-only, not saved.
+    /// Substepped death arc in progress.
     sonic_death: SonicDeath,
     last_paced_frame: Option<u64>,
     /// Decided in `before_step` for the step in progress.
@@ -326,6 +326,10 @@ impl SonicJam {
             return;
         };
         if dispatch.objects.last() != Some(&position) {
+            if dispatch.objects.len() == state::MAX_OBJECTS {
+                // Beyond what a state can hold: draw the rest unsmoothed.
+                return;
+            }
             dispatch.objects.push(position);
         }
         if !dispatch.call.draw_only {
@@ -824,11 +828,16 @@ impl Enhancement for SonicJam {
     fn save_state(&self) -> Option<(&'static str, Vec<u8>)> {
         Some((
             STATE_TAG,
-            state::encode(
-                &self.sonic_physics,
-                self.last_paced_frame,
-                &self.sonic_timing,
-            ),
+            state::encode(&state::Saved {
+                physics: self.sonic_physics,
+                last_paced_frame: self.last_paced_frame,
+                timing: self.sonic_timing,
+                render: state::Render {
+                    dispatch: self.sonic_dispatch.clone(),
+                    enemy_motion: self.sonic_enemy_motion.clone(),
+                    death: self.sonic_death,
+                },
+            }),
         ))
     }
 
@@ -850,7 +859,16 @@ impl Enhancement for SonicJam {
         self.sonic_physics = saved.physics;
         self.sonic_timing = saved.timing;
         self.last_paced_frame = saved.last_paced_frame;
-        self.cancel_sonic_draw_only();
+        // States before format 14 lack these and resume with none.
+        self.sonic_dispatch = saved.render.dispatch;
+        self.sonic_enemy_motion = saved.render.enemy_motion;
+        self.sonic_death = saved.render.death;
+    }
+
+    fn resumes_draw_only(&self) -> bool {
+        self.sonic_dispatch
+            .as_ref()
+            .is_some_and(|dispatch| dispatch.call.draw_only)
     }
 }
 

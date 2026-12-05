@@ -38,7 +38,7 @@ use crate::presentation::FrameOwner;
 use crate::system::{CPU_HZ, LaunchState, PENS, REFRESH_UHZ, SCREEN_HEIGHT, SCREEN_WIDTH, System};
 
 pub const MAGIC: [u8; 8] = *b"GCSTATE\x1A";
-pub const VERSION: u32 = 13;
+pub const VERSION: u32 = 14;
 /// Oldest format version [`System::load_state`] still accepts. Version 2 lacks
 /// the outstanding DMA transfer time and loads with none. In version 3 that
 /// time delayed the DMA completion interrupt; such a state loads with the
@@ -56,7 +56,15 @@ pub const VERSION: u32 = 13;
 /// fields of versions 7-11 are handed to enhancements as a
 /// [`LEGACY_TAG`] section. Version 13 adds the overclock's sub-cycle
 /// remainder (with the overclock it belongs to); older states load it as zero.
+/// Version 14 adds the RAM undo log of a draw-only render in progress and a
+/// pending blit shift, so such a render resumes exactly; older states load
+/// with neither.
 pub const MIN_VERSION: u32 = 2;
+/// Most entries an undo log can hold: one per general-RAM address
+/// (on-chip `0080`-`03FF` and extended RAM).
+const MAX_UNDO_ENTRIES: usize = 0x380 + EXT_RAM_SIZE;
+/// Largest blit shift a state may hold (pixels each way).
+const MAX_BLIT_SHIFT: i32 = 256;
 /// Upper bound on accepted state files; a version 12 state is about 58 KiB.
 pub const MAX_STATE_SIZE: u64 = 256 * 1024;
 /// Conventional file extension for state files.
@@ -202,6 +210,10 @@ struct Snapshot {
     frame_owner: FrameOwner,
     /// The overclock percentage in use at save time and its remainder.
     overclock: (u32, u32),
+    /// A draw-only render's undo log (oldest value per address) and the
+    /// pending blit shift.
+    undo: Option<Vec<(u16, u8)>>,
+    blit_shift: Option<(i32, i32)>,
     sections: Vec<StateSection>,
 }
 
@@ -372,6 +384,25 @@ impl System {
         w.u8(owner_code(self.machine.frame_owner));
         w.u16(self.overclock() as u16);
         w.u16(self.overclock_remainder as u16);
+        match bus.undo_snapshot() {
+            None => w.u8(0),
+            Some(log) => {
+                w.u8(1);
+                w.u16(log.len() as u16);
+                for (addr, old) in log {
+                    w.u16(addr);
+                    w.u8(old);
+                }
+            }
+        }
+        match bus.dma_shift {
+            None => w.u8(0),
+            Some((x, y)) => {
+                w.u8(1);
+                w.u16(x as i16 as u16);
+                w.u16(y as i16 as u16);
+            }
+        }
         let sections: Vec<_> = self
             .enhancements()
             .iter()
@@ -445,6 +476,13 @@ impl System {
         // The overclock is a host (or patch) setting and is kept. Its sub-cycle
         // remainder carries into the next step; it only means something at the
         // overclock it was saved with.
+        // A draw-only render resumed by an enhancement undoes its writes on
+        // return, as in the uninterrupted run; with none to resume (the
+        // patch is off here), the log and shift are dropped.
+        if self.enhancements().iter().any(|e| e.resumes_draw_only()) {
+            self.machine.bus.restore_undo(snap.undo);
+            self.machine.bus.dma_shift = snap.blit_shift;
+        }
         let (saved_overclock, remainder) = snap.overclock;
         self.overclock_remainder = if saved_overclock == self.overclock() {
             remainder
@@ -776,6 +814,40 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
     } else {
         (crate::system::OVERCLOCK_STOCK, 0)
     };
+    let (undo, blit_shift) = if version >= 14 {
+        let undo = if r.bool("undo log")? {
+            let count = usize::from(r.u16()?);
+            if count > MAX_UNDO_ENTRIES {
+                return Err(invalid(format!("undo log of {count} entries is too long")));
+            }
+            let mut log = Vec::with_capacity(count);
+            for _ in 0..count {
+                let addr = r.u16()?;
+                let old = r.u8()?;
+                let general = matches!(addr, 0x0080..=0x03FF | 0xE000..=0xFFFF);
+                if !general || log.last().is_some_and(|&(last, _)| last >= addr) {
+                    return Err(invalid(format!("undo log address {addr:04X} is invalid")));
+                }
+                log.push((addr, old));
+            }
+            Some(log)
+        } else {
+            None
+        };
+        let blit_shift = if r.bool("blit shift")? {
+            let x = i32::from(r.u16()? as i16);
+            let y = i32::from(r.u16()? as i16);
+            if x.abs() > MAX_BLIT_SHIFT || y.abs() > MAX_BLIT_SHIFT {
+                return Err(invalid(format!("blit shift ({x}, {y}) is out of range")));
+            }
+            Some((x, y))
+        } else {
+            None
+        };
+        (undo, blit_shift)
+    } else {
+        (None, None)
+    };
     // Versions 7-11 stored Sonic Jam state after the machine fields; it is
     // handed on, uninterpreted, to whichever enhancement wrote it.
     let mut sections = Vec::new();
@@ -836,6 +908,8 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         launch,
         frame_owner,
         overclock,
+        undo,
+        blit_shift,
         sections,
     })
 }

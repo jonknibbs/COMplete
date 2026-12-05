@@ -324,11 +324,15 @@ impl Enhancement for BatmanHighRefresh {
         self.current = saved.current;
         self.previous = saved.previous;
         // A resumed render puts the true positions back when it returns, as
-        // in the uninterrupted run. The undo log is not saved: an extra render
-        // resumed here keeps its writes, and on return only clears the update
-        // flag.
+        // in the uninterrupted run; an extra render's writes are undone from
+        // the undo log the core saved with the state (version 14 on). From
+        // older states the log is gone, so such a render keeps its writes.
         self.restore_pending = saved.legacy && saved.render.is_some();
         self.render = saved.render;
+    }
+
+    fn resumes_draw_only(&self) -> bool {
+        self.render.as_ref().is_some_and(|render| render.call.draw_only)
     }
 }
 

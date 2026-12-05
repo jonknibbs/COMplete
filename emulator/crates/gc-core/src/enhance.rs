@@ -208,6 +208,13 @@ pub trait Enhancement: Send {
     /// section of its own the enhancement starts fresh.
     fn load_state(&mut self, _sections: &[StateSection], _frame: u64, _cycles: u64) {}
 
+    /// After [`Self::load_state`]: whether a draw-only call resumed from the
+    /// state will undo its writes when it returns. The core then restores
+    /// the bus's undo log saved with the state; otherwise it is dropped.
+    fn resumes_draw_only(&self) -> bool {
+        false
+    }
+
     /// Recolours a frame that no BIOS colour scene claimed. `rgba` holds the
     /// frame in the LCD palette (RGBA8). Returns `true` when the enhancement
     /// recognised and coloured the frame; later enhancements and colour packs

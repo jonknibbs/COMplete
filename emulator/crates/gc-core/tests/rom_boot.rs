@@ -615,8 +615,9 @@ fn bios_colour_stops_at_cartridge_launch() {
     // A version 5 state has no launch tracking or enhancement sections:
     // its frames stay uncoloured unless they show the exact menu or logo.
     // Tail since v6: launch/owner (2), then (v13) overclock and remainder
-    // (4), then (v12, no sections) a zero count.
-    let payload_end = game_state.len() - 4 - 2 - 4 - 1;
+    // (4), (v14) empty undo log and blit shift flags (2), then (v12, no
+    // sections) a zero count.
+    let payload_end = game_state.len() - 4 - 2 - 4 - 2 - 1;
     let mut legacy = game_state[..payload_end].to_vec();
     legacy[8..12].copy_from_slice(&5u32.to_le_bytes());
     let payload_len = (payload_end - 16) as u32;
@@ -1032,9 +1033,9 @@ fn batman_high_refresh_state_resumes_identically() {
     for _ in 0..60 {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
-    // A vblank with no render in progress (a render's undo log is not saved,
-    // so a state saved mid extra render does not replay exactly). The render
-    // flag is byte 1 of the Batman section, after its tag and u32 length.
+    // A vblank with no render in progress (the mid-render case is
+    // `batman_high_refresh_state_saved_mid_render_replays`). The render flag
+    // is byte 1 of the Batman section, after its tag and u32 length.
     let rendering = |state: &[u8]| {
         let tag = b"batman-and-robin";
         let at = state.windows(tag.len()).position(|w| w == tag).expect("Batman section");
@@ -1057,6 +1058,98 @@ fn batman_high_refresh_state_resumes_identically() {
         system.save_state() == restored.save_state(),
         "the loaded run diverged from the uninterrupted one"
     );
+}
+
+/// Steps `system` into a draw-only render (an enhancement recording writes
+/// to undo), some way into it, then checks that a state saved there and loaded
+/// into `fresh()` runs on identically to the uninterrupted machine.
+fn assert_mid_draw_only_state_replays(system: &mut System, fresh: impl Fn() -> System) {
+    let mut recorded = 0;
+    for _ in 0..2_000_000 {
+        system.step();
+        recorded = if system.bus().undo_recording() { recorded + 1 } else { 0 };
+        if recorded == 300 {
+            break;
+        }
+    }
+    assert_eq!(recorded, 300, "no draw-only render ran 300 steps");
+    let state = system.save_state();
+    let mut restored = fresh();
+    restored.load_state(&state).unwrap();
+    assert!(restored.bus().undo_recording(), "the undo log was not restored");
+    assert!(restored.save_state() == state, "save after load must round-trip");
+    for _ in 0..60 {
+        assert_eq!(system.run_frame(), restored.run_frame());
+    }
+    assert!(
+        system.save_state() == restored.save_state(),
+        "the run loaded mid render diverged from the uninterrupted one"
+    );
+}
+
+#[test]
+fn batman_high_refresh_state_saved_mid_render_replays() {
+    let Some(stock) = batman_route(true) else {
+        return;
+    };
+    let cart = gc_core::Cart::load(&rom_dir().join(BATMAN)).unwrap();
+    let patch = gc_enhance::patches::find("batman-and-robin/high-refresh").unwrap();
+    let cart = cart.with_patches(&[patch]).unwrap();
+    let fresh = || {
+        let mut system = System::with_registry(known_bios().unwrap(), gc_enhance::REGISTRY);
+        system.insert_cart(0, cart.clone());
+        system.set_dma_timing(true);
+        system
+    };
+    let mut system = fresh();
+    system.load_state(&stock.save_state()).unwrap();
+    system.bus_mut().input_mut().buttons = gc_core::button::RIGHT;
+    for _ in 0..30 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    assert_mid_draw_only_state_replays(&mut system, fresh);
+}
+
+#[test]
+fn sonic_high_refresh_state_saved_mid_render_replays() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let cart = Cart::load(&rom_dir().join("Sonic Jam (1998) (71-734).tgc")).unwrap();
+    // The route of `sonic_jam_physics_prototype_paces_and_updates_gameplay`.
+    let mut stock = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
+    stock.insert_cart(0, cart.clone());
+    while stock.frame() < 3100 {
+        let frame = stock.frame();
+        stock.bus_mut().input_mut().buttons = if [2150..2160, 2450..2460, 2650..2660]
+            .iter()
+            .any(|range| range.contains(&frame))
+        {
+            button::A
+        } else {
+            0
+        };
+        if (1200..1260).contains(&frame) {
+            stock.bus_mut().input_mut().set_stylus_pixel(30, 40);
+        } else {
+            stock.bus_mut().input_mut().stylus = None;
+        }
+        assert_eq!(stock.run_frame(), StopReason::Done);
+    }
+    let patch = gc_enhance::patches::find("sonic-jam/high-refresh-movement").unwrap();
+    let cart = cart.with_patches(&[patch]).unwrap();
+    let fresh = || {
+        let mut system = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
+        system.insert_cart(0, cart.clone());
+        system
+    };
+    let mut system = fresh();
+    system.load_state(&stock.save_state()).unwrap();
+    system.bus_mut().input_mut().buttons = button::RIGHT;
+    for _ in 0..30 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    assert_mid_draw_only_state_replays(&mut system, fresh);
 }
 
 #[test]

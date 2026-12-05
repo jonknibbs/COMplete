@@ -213,6 +213,29 @@ impl GameComBus {
         }
     }
 
+    /// The undo log as save states keep it: the oldest value of each address
+    /// written since [`Self::begin_undo`] (undoing restores exactly these),
+    /// in address order. `None` while not recording.
+    pub(crate) fn undo_snapshot(&self) -> Option<Vec<(u16, u8)>> {
+        let log = self.probes.undo_log.as_ref()?;
+        let mut oldest = std::collections::BTreeMap::new();
+        for &(addr, old) in log {
+            oldest.entry(addr).or_insert(old);
+        }
+        Some(oldest.into_iter().collect())
+    }
+
+    /// Resumes recording from a saved [`Self::undo_snapshot`].
+    pub(crate) fn restore_undo(&mut self, log: Option<Vec<(u16, u8)>>) {
+        self.probes.undo_log = log;
+        self.probes.refresh();
+    }
+
+    /// Whether a draw-only call is recording writes to undo.
+    pub fn undo_recording(&self) -> bool {
+        self.probes.undo_log.is_some()
+    }
+
     /// Starts recording general-RAM writes so they can be undone.
     pub fn begin_undo(&mut self) {
         self.probes.undo_log = Some(Vec::new());

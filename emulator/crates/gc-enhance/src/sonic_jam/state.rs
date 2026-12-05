@@ -1,21 +1,38 @@
 //! Sonic Jam's save-state section: the fixed-point physics, pacing phase
-//! and substep timing. The section body uses the layout version 11 states
+//! and substep timing, then (layout 12) the high-refresh render state. The
+//! section of a format 12-13 state uses layout 11, the one version 11 states
 //! stored after the machine fields; states from versions 7-10 carry older
 //! layouts of the same fields (see [`decode`]).
 
 use gc_core::enhance::{LEGACY_TAG, StateSection};
 
-use super::sonic_physics;
+use super::{DEATH_PERIOD, SonicDeath, SonicDispatch, SonicEnemyMotion, sonic_physics};
+use crate::high_refresh::{DrawOnlyCall, TickClock};
 
 /// Layout of the current section body.
-const LAYOUT_VERSION: u32 = 11;
+const LAYOUT_VERSION: u32 = 12;
+/// First state format whose section uses layout 12.
+const RENDER_STATE_FORMAT: u32 = 14;
+/// Most positions a dispatcher run or the enemy history may hold (the saved
+/// count is a byte).
+pub(super) const MAX_OBJECTS: usize = 255;
 
 /// Everything Sonic Jam keeps in a save state.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Saved {
     pub physics: sonic_physics::State,
     pub last_paced_frame: Option<u64>,
     pub timing: sonic_physics::Timing,
+    pub render: Render,
+}
+
+/// High-refresh state that changes what is drawn, so that a loaded run
+/// draws (and undoes) exactly what the uninterrupted one does.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Render {
+    pub dispatch: Option<SonicDispatch>,
+    pub enemy_motion: SonicEnemyMotion,
+    pub death: SonicDeath,
 }
 
 /// This enhancement's section: its own tag, or the untagged tail of a
@@ -27,13 +44,10 @@ pub(super) fn find<'a>(sections: &'a [StateSection], tag: &str) -> Option<&'a St
         .or_else(|| sections.iter().find(|s| s.tag == LEGACY_TAG))
 }
 
-pub(super) fn encode(
-    physics: &sonic_physics::State,
-    last_paced_frame: Option<u64>,
-    timing: &sonic_physics::Timing,
-) -> Vec<u8> {
-    let mut w = Vec::with_capacity(76);
-    let physics = *physics;
+pub(super) fn encode(saved: &Saved) -> Vec<u8> {
+    let mut w = Vec::with_capacity(128);
+    let physics = saved.physics;
+    let last_paced_frame = saved.last_paced_frame;
     put_bool(&mut w, physics.horizontal_initialized);
     put_i32(&mut w, physics.horizontal_velocity);
     put_i32(&mut w, physics.horizontal_velocity_remainder);
@@ -46,7 +60,7 @@ pub(super) fn encode(
     w.push(physics.vertical_last_emitted);
     put_bool(&mut w, last_paced_frame.is_some());
     put_u64(&mut w, last_paced_frame.unwrap_or(0));
-    let timing = *timing;
+    let timing = saved.timing;
     put_bool(&mut w, timing.last_update_cycles.is_some());
     put_u64(&mut w, timing.last_update_cycles.unwrap_or(0));
     put_i32(&mut w, timing.timestep);
@@ -56,7 +70,45 @@ pub(super) fn encode(
     put_i32(&mut w, timing.horizontal_fraction);
     put_i32(&mut w, timing.vertical_fraction);
     put_bool(&mut w, timing.native_tick);
+    encode_render(&mut w, &saved.render);
     w
+}
+
+fn encode_render(w: &mut Vec<u8>, render: &Render) {
+    put_bool(w, render.dispatch.is_some());
+    if let Some(dispatch) = &render.dispatch {
+        put_bool(w, dispatch.call.draw_only);
+        w.extend_from_slice(&dispatch.call.entry_sp.to_le_bytes());
+        put_u64(w, dispatch.call.start_frame);
+        put_u64(w, dispatch.call.start_cycle);
+        put_positions(w, &dispatch.objects);
+    }
+    put_positions(w, &render.enemy_motion.drawn);
+    put_option(w, render.enemy_motion.clock.tick_cycle);
+    put_option(w, render.enemy_motion.clock.period);
+    let death = render.death;
+    put_bool(w, death.active);
+    put_bool(w, death.rising);
+    w.push(death.speed);
+    w.push(death.position);
+    put_u64(w, death.progress);
+    put_u64(w, death.last_cycle);
+    put_bool(w, death.exit_pending);
+    put_bool(w, death.display_from.is_some());
+    w.push(death.display_from.unwrap_or(0));
+}
+
+fn put_option(w: &mut Vec<u8>, value: Option<u64>) {
+    put_bool(w, value.is_some());
+    put_u64(w, value.unwrap_or(0));
+}
+
+fn put_positions(w: &mut Vec<u8>, positions: &[(u16, u16)]) {
+    w.push(positions.len() as u8);
+    for &(x, y) in positions {
+        w.extend_from_slice(&x.to_le_bytes());
+        w.extend_from_slice(&y.to_le_bytes());
+    }
 }
 
 fn put_bool(w: &mut Vec<u8>, value: bool) {
@@ -75,8 +127,10 @@ fn put_u64(w: &mut Vec<u8>, value: u64) {
 pub(super) fn decode(section: &StateSection, frame: u64, cycles: u64) -> Result<Saved, String> {
     let version = if section.tag == LEGACY_TAG {
         section.state_version
-    } else {
+    } else if section.state_version >= RENDER_STATE_FORMAT {
         LAYOUT_VERSION
+    } else {
+        11
     };
     let mut r = Reader {
         data: &section.data,
@@ -175,6 +229,11 @@ pub(super) fn decode(section: &StateSection, frame: u64, cycles: u64) -> Result<
     } else {
         sonic_physics::Timing::default()
     };
+    let render = if version >= 12 {
+        decode_render(&mut r, frame, cycles)?
+    } else {
+        Render::default()
+    };
     if r.pos != r.data.len() {
         return Err(format!(
             "{} unexpected bytes after the Sonic Jam state",
@@ -185,6 +244,67 @@ pub(super) fn decode(section: &StateSection, frame: u64, cycles: u64) -> Result<
         physics: sonic_physics,
         last_paced_frame,
         timing: sonic_timing,
+        render,
+    })
+}
+
+fn decode_render(r: &mut Reader, frame: u64, cycles: u64) -> Result<Render, String> {
+    let dispatch = if r.flag("Sonic dispatcher run")? {
+        let draw_only = r.flag("Sonic draw-only run")?;
+        let entry_sp = u16::from_le_bytes(r.bytes()?);
+        let start_frame = r.u64()?;
+        let start_cycle = r.u64()?;
+        let objects = r.positions()?;
+        if start_frame > frame || start_cycle > cycles {
+            return Err(fail("Sonic dispatcher run starts after the state"));
+        }
+        Some(SonicDispatch {
+            call: DrawOnlyCall {
+                entry_sp,
+                start_frame,
+                start_cycle,
+                draw_only,
+            },
+            objects,
+        })
+    } else {
+        None
+    };
+    let drawn = r.positions()?;
+    let clock = TickClock {
+        tick_cycle: r.option("Sonic enemy clock")?,
+        period: r.option("Sonic enemy period")?,
+    };
+    if clock.tick_cycle.is_some_and(|tick| tick > cycles) {
+        return Err(fail("Sonic enemy clock is ahead of the state"));
+    }
+    let death = SonicDeath {
+        active: r.flag("Sonic death arc")?,
+        rising: r.flag("Sonic death rise")?,
+        speed: r.u8()?,
+        position: r.u8()?,
+        progress: r.u64()?,
+        last_cycle: r.u64()?,
+        exit_pending: r.flag("Sonic death exit")?,
+        display_from: {
+            let present = r.flag("Sonic death slide")?;
+            let from = r.u8()?;
+            match (present, from) {
+                (true, from) => Some(from),
+                (false, 0) => None,
+                (false, _) => return Err(fail("empty Sonic death slide has a value")),
+            }
+        },
+    };
+    // An ended arc keeps whatever progress was left; only a running one is
+    // bounded (it drains a period per whole step).
+    if death.last_cycle > cycles || death.active && death.progress > 4 * DEATH_PERIOD {
+        return Err(fail("Sonic death arc state is invalid"));
+    }
+    Ok(Render {
+        dispatch,
+        enemy_motion: SonicEnemyMotion { drawn, clock },
+        death,
     })
 }
 
@@ -223,6 +343,27 @@ impl<'a> Reader<'a> {
     fn u64(&mut self) -> Result<u64, String> {
         Ok(u64::from_le_bytes(self.bytes()?))
     }
+    fn option(&mut self, what: &str) -> Result<Option<u64>, String> {
+        let present = self.flag(what)?;
+        match (present, self.u64()?) {
+            (true, value) => Ok(Some(value)),
+            (false, 0) => Ok(None),
+            (false, _) => Err(format!("empty {what} has a nonzero value")),
+        }
+    }
+    fn positions(&mut self) -> Result<Vec<(u16, u16)>, String> {
+        let count = usize::from(self.u8()?);
+        if count > MAX_OBJECTS {
+            return Err("too many Sonic object positions".to_owned());
+        }
+        (0..count)
+            .map(|_| {
+                let x = u16::from_le_bytes(self.bytes()?);
+                let y = u16::from_le_bytes(self.bytes()?);
+                Ok((x, y))
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -237,6 +378,8 @@ mod tests {
     const PACED_LEN: usize = 9;
     const TIMING_LEN: usize = 39;
     const SECTION_LEN: usize = PHYSICS_LEN + PACED_LEN + TIMING_LEN;
+    /// Layout 12's render block with nothing in progress.
+    const RENDER_LEN: usize = 43;
 
     fn sample() -> Saved {
         Saved {
@@ -262,18 +405,62 @@ mod tests {
                 horizontal_fraction: 123,
                 vertical_fraction: 87,
             },
+            render: Render::default(),
+        }
+    }
+
+    /// A sample with a draw-only dispatcher run, enemy history and death arc.
+    fn sample_rendering() -> Saved {
+        Saved {
+            render: Render {
+                dispatch: Some(SonicDispatch {
+                    call: DrawOnlyCall {
+                        entry_sp: 0x01E8,
+                        start_frame: 49,
+                        start_cycle: 900,
+                        draw_only: true,
+                    },
+                    objects: vec![(0x0120, 0x0040), (0x0180, 0x0044)],
+                }),
+                enemy_motion: SonicEnemyMotion {
+                    drawn: vec![(0x011E, 0x0040)],
+                    clock: TickClock {
+                        tick_cycle: Some(800),
+                        period: Some(150),
+                    },
+                },
+                death: SonicDeath {
+                    active: true,
+                    rising: false,
+                    speed: 0x14,
+                    position: 0x30,
+                    progress: 77,
+                    last_cycle: 990,
+                    exit_pending: false,
+                    display_from: Some(0x15),
+                },
+            },
+            ..sample()
         }
     }
 
     fn bytes(saved: &Saved) -> Vec<u8> {
-        encode(&saved.physics, saved.last_paced_frame, &saved.timing)
+        encode(saved)
     }
 
     fn tagged(data: Vec<u8>) -> StateSection {
         StateSection {
             tag: "sonic-jam".to_owned(),
-            state_version: 12,
+            state_version: RENDER_STATE_FORMAT,
             data,
+        }
+    }
+
+    /// A section from a format 12-13 state (layout 11).
+    fn tagged_layout_11(data: Vec<u8>) -> StateSection {
+        StateSection {
+            state_version: 12,
+            ..tagged(data)
         }
     }
 
@@ -295,11 +482,58 @@ mod tests {
     }
 
     #[test]
-    fn section_round_trips_with_the_version_11_layout() {
+    fn section_round_trips_and_reads_the_version_11_layout() {
         let data = bytes(&sample());
-        assert_eq!(data.len(), SECTION_LEN);
+        assert_eq!(data.len(), SECTION_LEN + RENDER_LEN);
         assert_eq!(decode_at(&tagged(data.clone())).unwrap(), sample());
-        assert_eq!(decode_at(&legacy(11, data)).unwrap(), sample());
+        let layout_11 = data[..SECTION_LEN].to_vec();
+        assert_eq!(decode_at(&tagged_layout_11(layout_11.clone())).unwrap(), sample());
+        assert_eq!(decode_at(&legacy(11, layout_11)).unwrap(), sample());
+        assert!(decode_at(&tagged_layout_11(data)).is_err());
+    }
+
+    #[test]
+    fn render_state_round_trips() {
+        let saved = sample_rendering();
+        let data = bytes(&saved);
+        assert_eq!(decode_at(&tagged(data)).unwrap(), saved);
+    }
+
+    #[test]
+    fn an_ended_death_arc_keeps_any_leftover_progress() {
+        let mut saved = sample_rendering();
+        saved.render.death.active = false;
+        saved.render.death.progress = 10 * DEATH_PERIOD;
+        assert_eq!(decode_at(&tagged(bytes(&saved))).unwrap(), saved);
+    }
+
+    #[test]
+    fn invalid_render_state_is_rejected() {
+        let good = bytes(&sample_rendering());
+        assert!(decode_at(&tagged(good.clone())).is_ok());
+        let render = SECTION_LEN;
+        let mut cases = Vec::new();
+        let mut put = |at: usize, value: &[u8]| {
+            let mut bad = good.clone();
+            bad[at..at + value.len()].copy_from_slice(value);
+            cases.push(bad);
+        };
+        put(render, &[2]); // dispatch flag
+        put(render + 1, &[2]); // draw-only flag
+        put(render + 4, &51u64.to_le_bytes()); // dispatch starts after the frame
+        put(render + 12, &1001u64.to_le_bytes()); // ... or the cycle
+        let drawn = render + 20 + 1 + 2 * 4;
+        let clock = drawn + 1 + 4;
+        put(clock + 1, &1001u64.to_le_bytes()); // enemy tick after the cycle
+        put(clock + 9, &[2]); // period flag
+        let death = clock + 18;
+        put(death + 12, &1001u64.to_le_bytes()); // death clock after the cycle
+        put(death + 4, &(4 * DEATH_PERIOD + 1).to_le_bytes()); // progress while active
+        put(death + 21, &[0]); // empty slide with a value
+        for (i, bad) in cases.iter().enumerate() {
+            assert!(decode_at(&tagged(bad.clone())).is_err(), "case {i}");
+        }
+        assert!(decode_at(&tagged(good[..good.len() - 1].to_vec())).is_err());
     }
 
     #[test]
@@ -412,7 +646,7 @@ mod tests {
     /// Replaces the state's Sonic section body (the last section) and reseals it.
     fn with_section(state: &[u8], data: &[u8]) -> Vec<u8> {
         let end = state.len() - 4;
-        let mut out = [&state[..end - SECTION_LEN], data, &state[end..]].concat();
+        let mut out = [&state[..end - SECTION_LEN - RENDER_LEN], data, &state[end..]].concat();
         let body = out.len() - 4;
         let crc = crc32(&out[..body]);
         out[body..].copy_from_slice(&crc.to_le_bytes());
