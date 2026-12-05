@@ -491,8 +491,9 @@ fn write_tags(sys: &System, path: &Path) -> AnyResult<()> {
         png::encode_rgba(SCREEN_WIDTH, SCREEN_HEIGHT, &colour_pack::tags_rgba(tags)),
     )?;
     println!("wrote {}", path.display());
+    // Coverage needs the installed pack's colours; the origin probe has none.
+    let coverage = colour_pack::coverage(sys).ok_or("colour tracking is off")?;
     let probe = gc_host::colour_pack::origin_probe(sys);
-    let coverage = probe.coverage(tags, sys.bus().carts());
     let total = tags.len() as f64 / 100.0;
     println!(
         "colour coverage: {:.1}% coloured, {:.1}% known origin but uncoloured, {:.1}% unknown",
