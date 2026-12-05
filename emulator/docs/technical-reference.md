@@ -436,7 +436,7 @@ emulated.
 
 ## 7. Save-state format
 
-Save states use the `.gcs` extension and version 14 format. They represent the
+Save states use the `.gcs` extension and version 15 format. They represent the
 machine at an instruction boundary and are independent of host frontend state.
 
 The file envelope is little-endian:
@@ -444,7 +444,7 @@ The file envelope is little-endian:
 | Offset | Size | Contents |
 |---:|---:|---|
 | 0 | 8 | Magic `GCSTATE\x1A` |
-| 8 | 4 | Format version (`14`; `2` to `13` are still read) |
+| 8 | 4 | Format version (`15`; `2` to `14` are still read) |
 | 12 | 4 | Payload length |
 | 16 | variable | Machine identity and serialized snapshot |
 | End - 4 | 4 | CRC-32 of the entire preceding file |
@@ -463,7 +463,10 @@ flag, a `u16` count, then per general-RAM address in ascending order the
 address and its oldest recorded value) and a pending blit shift (a flag and
 two `i16` pixel offsets, at most 256 each way). The log and shift are restored
 only when an enhancement resumes a draw-only render from its section, and
-dropped otherwise. From version
+dropped otherwise. From version 15 these are followed by the key-matrix select
+lines (the `u16` last written through P1/P2) and the input last latched into
+P0/P1 (same encoding as the current input); older states rebuild the select
+lines from P1/P2 in RAM and take the current input as latched. From version
 12 the machine fields are followed by enhancement sections: a `u8` count, then
 per section a `u8`-length tag, a `u32` length and the bytes (Sonic Jam's
 physics state, and from version 14 its dispatcher run, enemy motion history

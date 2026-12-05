@@ -257,7 +257,7 @@ pub struct Request<'a> {
 Without a registry nothing is built. That is the state in core unit tests,
 which install a small stub registry where they need one.
 
-### 2.6 Save states (format 14)
+### 2.6 Save states (format 15)
 
 ```text
 "GCSTATE\x1A" | u32 version (13) | u32 payload length
@@ -503,8 +503,6 @@ unchanged. Each enhancement got a scenario before it moved.
   13% headroom over real time instead of about 19%. A profiler run is the
   next step.
 - **The Sonic death arc** moved unchanged, and no scenario reaches it yet.
-- **Save-state gap.** The link-port input mux and latched input are not saved
-  (PLAN.md item 20).
 - **The high-refresh scenarios** add about 30 s to every `check`.
 - **Desktop panels** other than the memory viewer and the tool windows
   are still `impl DesktopApp` blocks.
