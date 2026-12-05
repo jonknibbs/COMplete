@@ -14,9 +14,11 @@
 
 use std::collections::VecDeque;
 
-use crate::crc32::crc32;
-use crate::bus::{GRID_COLUMNS, GRID_ROWS, InputState};
-use crate::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
+use gc_core::crc32::crc32;
+use gc_core::bus::{GRID_COLUMNS, GRID_ROWS, InputState};
+use gc_core::System;
+use gc_core::presentation::FrameOwner;
+use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 mod profiles;
 
@@ -455,6 +457,29 @@ pub fn validate(profile: &Profile) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Lets `typist` press its next on-screen key, judging the keyboard from
+/// the last completed frame. Call after setting the user's input.
+pub fn step(system: &mut System, typist: &mut Typist) {
+    let (framebuffer, input) = system.frame_and_input_mut();
+    typist.step(&framebuffer[..], input);
+}
+
+/// Keyboard profiles that may be on screen: the inserted carts', then the
+/// BIOS apps' until a cartridge has taken over the display.
+pub fn profiles_on(system: &System) -> Vec<&'static Profile> {
+    let carts = system
+        .bus()
+        .carts()
+        .iter()
+        .flatten()
+        .filter_map(|cart| profile_for(cart.original_crc, cart.file_size));
+    let bios = (system.frame_owner() != FrameOwner::Cartridge)
+        .then(bios_profiles)
+        .into_iter()
+        .flatten();
+    carts.chain(bios).collect()
 }
 
 #[cfg(test)]

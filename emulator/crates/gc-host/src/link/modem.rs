@@ -15,13 +15,13 @@
 //! as on a real modem with echo and verbose results on.
 //!
 //! The far end of a call is a [`Remote`]: the built-in mock service
-//! ([`crate::online_service::MockService`]) or anything else that answers a
+//! ([`crate::link::online_service::MockService`]) or anything else that answers a
 //! number. The modem keeps no reference to it; it is passed to each
 //! [`Modem::frame`], so the modem itself stays plain data.
 
 use std::collections::VecDeque;
 
-use crate::uart::Uart;
+use gc_core::uart::Uart;
 
 /// Rate reported in the `CONNECT` result (the cart offers 2400, 4800 and
 /// 9600; the link itself runs at whatever rate the cart set up).

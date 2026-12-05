@@ -993,13 +993,13 @@ impl DesktopApp {
 /// file, to the image in memory. The file on disk is not changed. On failure
 /// the unpatched cartridge is kept and the note says why.
 pub(crate) fn soft_patch(cart: Cart, path: &Path) -> (Cart, Option<String>) {
-    let Some(file) = gc_core::softpatch::sibling(path) else {
+    let Some(file) = gc_host::softpatch::sibling(path) else {
         return (cart, None);
     };
     let name = file
         .file_name()
         .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let patched = gc_core::softpatch::apply_file(&file, cart.file_bytes())
+    let patched = gc_host::softpatch::apply_file(&file, cart.file_bytes())
         .and_then(|data| Cart::from_bytes(&data).map_err(|e| e.to_string()));
     match patched {
         Ok(patched) => {

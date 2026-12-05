@@ -19,7 +19,7 @@
 
 use std::f32::consts::PI;
 
-use crate::audio::{SAMPLE_RATE, SpeakerFilter};
+use gc_core::audio::{SAMPLE_RATE, SpeakerFilter};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum OutputProfile {

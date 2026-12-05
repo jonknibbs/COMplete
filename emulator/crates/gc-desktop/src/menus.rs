@@ -146,7 +146,7 @@ impl DesktopApp {
                             }
                             ui.separator();
                             ui.label("Output");
-                            for profile in gc_core::audio_output::OutputProfile::ALL {
+                            for profile in gc_host::audio_output::OutputProfile::ALL {
                                 if ui
                                     .radio(self.settings.audio_profile == profile, profile.label())
                                     .on_hover_text(profile.description())

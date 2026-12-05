@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::modem_window::{screen_text, typed_text};
-use gc_core::modem::{DIAL_FRAMES, Line};
+use gc_host::link::modem::{DIAL_FRAMES, Line};
 
 #[test]
 fn modem_window_opens_from_tools_and_takes_over_the_link_cable() {
@@ -38,21 +38,21 @@ fn modem_call_drops_when_the_machine_goes_back_in_time() {
     // Dial as the cart would; the mock service answers.
     let window = &mut app.modem;
     let uart = app.system.as_mut().unwrap().link_mut();
-    window.modem.frame(b"atdt12\r", uart, &mut window.service);
+    window.link.modem.frame(b"atdt12\r", uart, &mut window.link.service);
     for _ in 0..DIAL_FRAMES {
         app.run_one_frame();
     }
     assert_eq!(
-        app.modem.modem.line(),
+        app.modem.link.modem.line(),
         &Line::Online {
             number: "12".into()
         }
     );
-    assert!(app.modem.service.connected());
+    assert!(app.modem.link.service.connected());
     app.system.as_mut().unwrap().load_state(&state).unwrap();
     app.modem.frame_completed(app.system.as_mut().unwrap());
-    assert_eq!(app.modem.modem.line(), &Line::OnHook);
-    assert!(!app.modem.service.connected());
+    assert_eq!(app.modem.link.modem.line(), &Line::OnHook);
+    assert!(!app.modem.link.service.connected());
     assert!(app.modem.notice.as_ref().unwrap().contains("Call dropped"));
     let _ = std::fs::remove_dir_all(directory);
 }

@@ -15,7 +15,7 @@
 use std::fmt;
 use std::path::Path;
 
-use crate::crc32::crc32;
+use gc_core::crc32::crc32;
 
 /// Largest image a patch may produce (the 2 MiB cartridge space).
 const MAX_TARGET: usize = 0x20_0000;

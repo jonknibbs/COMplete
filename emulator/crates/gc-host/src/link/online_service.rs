@@ -1,5 +1,5 @@
 //! A mock dial-up online service for the Game.com Internet cartridge to call
-//! through the emulated [`Modem`](crate::modem::Modem).
+//! through the emulated [`Modem`](crate::link::modem::Modem).
 //!
 //! The cart's own service is long gone, so this stands in for it: a login,
 //! mail (with automatic replies), a small text web, news and help, all
@@ -8,7 +8,7 @@
 //! number and accepts any username and password. The password prompt is
 //! exactly `Password: `, which the cart's Join flow answers by itself.
 
-use crate::modem::Remote;
+use crate::link::modem::Remote;
 
 /// Visible terminal width in characters.
 pub const WIDTH: usize = 32;

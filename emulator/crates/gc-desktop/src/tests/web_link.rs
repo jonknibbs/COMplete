@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::web_link_window::{read_record, to_game_text};
-use gc_core::web_link::{Command, REPLY_TIMEOUT_FRAMES, RECORD_SIZE};
+use gc_host::link::web_link::{Command, REPLY_TIMEOUT_FRAMES, RECORD_SIZE};
 
 #[test]
 fn web_link_window_opens_from_tools_and_sends_a_message() {

@@ -1,9 +1,9 @@
 //! Keyboard typing: text typed on the PC keyboard is entered through the
-//! cartridge's on-screen keyboard (see `gc_core::typing`).
+//! cartridge's on-screen keyboard (see `gc_host::typing`).
 
 use eframe::egui::{self, Event, Key};
 use gc_core::System;
-use gc_core::typing::Typist;
+use gc_host::typing::Typist;
 
 /// Characters queued beyond this are dropped, so a long paste cannot keep
 /// the stylus busy for minutes.
@@ -21,7 +21,7 @@ impl Typing {
     pub(crate) fn sync(&mut self, enabled: bool, system: Option<&System>) -> Option<String> {
         let profiles = system
             .filter(|_| enabled)
-            .map(System::typing_profiles)
+            .map(gc_host::typing::profiles_on)
             .unwrap_or_default();
         let same = |t: &Typist| {
             t.profiles().len() == profiles.len()
@@ -81,7 +81,7 @@ impl Typing {
     pub(crate) fn before_frame(&mut self, system: &mut System) -> Option<(u8, u8)> {
         let user = system.input_mut().stylus;
         if let Some(typist) = &mut self.typist {
-            system.step_typist(typist);
+            gc_host::typing::step(system, typist);
         }
         user
     }

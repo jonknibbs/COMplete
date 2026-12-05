@@ -42,7 +42,7 @@ cargo build --release -q -p gc-cli
   `modem = true` attach a Hayes modem with the mock online service (Game.com Internet cart).
   In Git Bash, build link bytes that contain CR with Python, not `$(printf ...)`: the CRs get lost.
 - To enter text on a cart's on-screen keyboard, use `run --type 'FRAME:text\n'` / scenario `type`
-  instead of tap lists (needs a profile in `gc-core/src/typing/profiles.rs`). New profile: find each
+  instead of tap lists (needs a profile in `gc-host/src/typing/profiles.rs`). New profile: find each
   cell's key by tapping it (watch `modem: console sent` or the screen), then get detection CRCs with
   `run --probe X,Y,W,H`.
 - Subagents (`.claude/agents/`: smoke-triage, mame-parity, cart-surveyor, game-analyst, hw-reference,

@@ -10,7 +10,8 @@ use std::time::Instant;
 
 use gc_core::crc32::crc32;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
-use gc_core::{StopReason, png};
+use gc_core::StopReason;
+use gc_host::png;
 use toml_edit::{DocumentMut, Item, Table};
 
 use crate::QUIET;
@@ -435,7 +436,7 @@ fn run_one(
             }
             if let Some(want) = &ck.link_sent {
                 let sent = match &modem {
-                    Some(modem) => &modem.sent[..],
+                    Some(modem) => modem.sent(),
                     None => sys.bus().uart().sent(),
                 };
                 if sent != &want[..] {

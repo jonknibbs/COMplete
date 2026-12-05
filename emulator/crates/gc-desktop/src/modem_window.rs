@@ -1,11 +1,11 @@
 //! Tools > Modem: a Hayes modem on the link port, with the mock online
-//! service answering every number (see `gc_core::modem` and
-//! `gc_core::online_service`), for the Game.com Internet cartridge.
+//! service answering every number (see `gc_host::link::modem` and
+//! `gc_host::link::online_service`), for the Game.com Internet cartridge.
 
 use eframe::egui;
 use gc_core::System;
-use gc_core::modem::{Line, LogEntry, Modem};
-use gc_core::online_service::MockService;
+use gc_host::link::modem::{Line, LogEntry};
+use gc_host::link::{LinkPeer, LinkPort, ModemPeer};
 
 /// Header title of the Game.com Internet cartridge.
 const INTERNET_TITLE: &str = "INTERNET";
@@ -13,12 +13,12 @@ const INTERNET_TITLE: &str = "INTERNET";
 #[derive(Default)]
 pub(crate) struct ModemWindow {
     pub(crate) open: bool,
-    pub(crate) modem: Modem,
-    pub(crate) service: MockService,
+    /// The modem and the mock service behind it.
+    pub(crate) link: ModemPeer,
     /// Something the user should know that the line state does not show.
     pub(crate) notice: Option<String>,
-    /// Frame the modem last saw, to notice rewinds and resets.
-    last_frame: Option<u64>,
+    /// Notices rewinds and resets.
+    port: LinkPort,
     rect: Option<egui::Rect>,
 }
 
@@ -27,31 +27,26 @@ impl ModemWindow {
     /// only while the window is open; the caller hands the link port to the
     /// Web Link PC otherwise.
     pub(crate) fn frame_completed(&mut self, system: &mut System) {
-        let frame = system.frame();
-        if self.last_frame.is_some_and(|last| frame < last) {
+        if self.port.rewound(system.frame()) {
             self.unplug();
         }
-        self.last_frame = Some(frame);
-        if !self.open {
-            return;
+        if self.open {
+            self.link.frame(system.link_mut());
         }
-        let uart = system.link_mut();
-        let from_console = uart.take_sent();
-        self.modem.frame(&from_console, uart, &mut self.service);
     }
 
     /// The machine was reset, rewound or loaded: the cart no longer knows
     /// about the call.
     pub(crate) fn unplug(&mut self) {
-        if *self.modem.line() != Line::OnHook {
+        if *self.link.modem.line() != Line::OnHook {
             self.notice = Some("Call dropped: the machine was reset or rewound".into());
         }
-        self.modem.unplug(&mut self.service);
+        self.link.unplug();
     }
 
     pub(crate) fn close(&mut self) {
         self.open = false;
-        self.modem.unplug(&mut self.service);
+        self.link.unplug();
         self.rect = None;
     }
 
@@ -105,7 +100,7 @@ impl ModemWindow {
         }
         ui.separator();
 
-        let line = self.modem.line().clone();
+        let line = self.link.modem.line().clone();
         ui.horizontal(|ui| {
             let dot = match line {
                 Line::Online { .. } | Line::Escaped { .. } => egui::Color32::GREEN,
@@ -118,8 +113,8 @@ impl ModemWindow {
                 ui.spinner();
             }
         });
-        if !self.service.user().is_empty() && line.call().is_some() {
-            ui.label(format!("Logged in as {}", self.service.user()));
+        if !self.link.service.user().is_empty() && line.call().is_some() {
+            ui.label(format!("Logged in as {}", self.link.service.user()));
         }
         if let Some(notice) = &self.notice {
             ui.colored_label(egui::Color32::LIGHT_RED, notice);
@@ -129,16 +124,16 @@ impl ModemWindow {
             .on_hover_text("Drop the carrier: the Game.com sees NO CARRIER")
             .clicked()
         {
-            self.modem.hang_up(&mut self.service);
+            self.link.modem.hang_up(&mut self.link.service);
             self.notice = None;
         }
 
         ui.separator();
-        egui::CollapsingHeader::new(format!("Mailbox ({})", self.service.mail().len()))
+        egui::CollapsingHeader::new(format!("Mailbox ({})", self.link.service.mail().len()))
             .id_salt("modem-mailbox")
             .show(ui, |ui| {
                 ui.weak("Kept until the emulator closes, across calls.");
-                for mail in self.service.mail() {
+                for mail in self.link.service.mail() {
                     let flag = if mail.unread { "*" } else { " " };
                     ui.monospace(format!("{flag} {:<16} {}", mail.from, mail.subject));
                 }
@@ -148,13 +143,13 @@ impl ModemWindow {
             .default_open(true)
             .show(ui, |ui| {
                 if ui.small_button("Clear").clicked() {
-                    self.modem.clear_log();
+                    self.link.modem.clear_log();
                 }
                 egui::ScrollArea::vertical()
                     .max_height(260.0)
                     .stick_to_bottom(true)
                     .show(ui, |ui| {
-                        for entry in self.modem.log() {
+                        for entry in self.link.modem.log() {
                             match entry {
                                 LogEntry::Command(command) => {
                                     ui.monospace(format!("Game.com → modem: {command}"));

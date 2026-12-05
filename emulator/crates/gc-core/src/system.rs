@@ -187,27 +187,11 @@ impl System {
         &mut self.machine.bus.input
     }
 
-    /// Lets a typist press its next on-screen key, judging the keyboard
-    /// from the last completed frame. Call after setting the user's input.
-    pub fn step_typist(&mut self, typist: &mut crate::typing::Typist) {
-        typist.step(&self.machine.framebuffer[..], &mut self.machine.bus.input);
-    }
-
-    /// Keyboard profiles that may be on screen: the inserted carts', then the
-    /// BIOS apps' until a cartridge has taken over the display.
-    pub fn typing_profiles(&self) -> Vec<&'static crate::typing::Profile> {
-        let carts = self
-            .machine
-            .bus
-            .carts
-            .iter()
-            .flatten()
-            .filter_map(|cart| crate::typing::profile_for(cart.original_crc, cart.file_size));
-        let bios = (self.frame_owner() != crate::presentation::FrameOwner::Cartridge)
-            .then(crate::typing::bios_profiles)
-            .into_iter()
-            .flatten();
-        carts.chain(bios).collect()
+    /// The last completed frame together with the input the game will read,
+    /// for host helpers that press keys by what is on screen (see
+    /// `gc_host::typing`).
+    pub fn frame_and_input_mut(&mut self) -> (&[u8; SCREEN_WIDTH * SCREEN_HEIGHT], &mut InputState) {
+        (&self.machine.framebuffer, &mut self.machine.bus.input)
     }
 
     /// Side-effect-free read of the CPU's view of `addr` (register file

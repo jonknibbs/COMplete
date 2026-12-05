@@ -1457,6 +1457,7 @@ dependencies = [
  "clap",
  "gc-core",
  "gc-enhance",
+ "gc-host",
  "hound",
  "toml_edit",
 ]
@@ -1478,12 +1479,20 @@ dependencies = [
  "eframe",
  "gc-core",
  "gc-enhance",
+ "gc-host",
  "png",
  "rfd",
 ]
 
 [[package]]
 name = "gc-enhance"
+version = "0.1.0"
+dependencies = [
+ "gc-core",
+]
+
+[[package]]
+name = "gc-host"
 version = "0.1.0"
 dependencies = [
  "gc-core",

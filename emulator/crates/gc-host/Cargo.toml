@@ -1,0 +1,12 @@
+[package]
+name = "gc-host"
+description = "What a Game.com frontend plugs in around the console: link-port peers, on-screen typing, soft patches, audio output, PNG"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gc-core = { version = "0.1.0", path = "../gc-core" }
+
+[dev-dependencies]
+gc-core = { path = "../gc-core", features = ["test-support"] }

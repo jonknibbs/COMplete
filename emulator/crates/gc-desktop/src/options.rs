@@ -87,7 +87,7 @@ impl DesktopApp {
 
     /// Chooses the playback output stage and remembers it. Only what the host
     /// plays changes; the emulated machine is untouched.
-    pub(crate) fn set_audio_profile(&mut self, profile: gc_core::audio_output::OutputProfile) {
+    pub(crate) fn set_audio_profile(&mut self, profile: gc_host::audio_output::OutputProfile) {
         if self.settings.audio_profile != profile {
             self.settings.audio_profile = profile;
             self.save_settings();

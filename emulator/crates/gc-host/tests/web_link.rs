@@ -1,7 +1,7 @@
 //! The emulated Web Link PC against the real Tiger Web Link cartridge.
 //! Skipped when the BIOS or the cartridge is not in the ROM directory.
 
-use gc_core::web_link::{Command, Outcome, RECORD_SIZE, Record, WebLinkPc};
+use gc_host::link::web_link::{Command, Outcome, RECORD_SIZE, Record, WebLinkPc};
 use gc_core::{Bios, Cart, StopReason, System};
 
 const CART: &str = "Tiger Web Link (1997) (71-747).tgc";
@@ -62,7 +62,7 @@ fn exchange(system: &mut System, pc: &mut WebLinkPc) -> Vec<Outcome> {
     let mut outcomes = Vec::new();
     for _ in 0..1200 {
         assert_eq!(system.run_frame(), StopReason::Done);
-        outcomes.extend(pc.frame(system.link_mut()));
+        outcomes.extend(pc.exchange(system.link_mut()));
         if !pc.busy() {
             return outcomes;
         }

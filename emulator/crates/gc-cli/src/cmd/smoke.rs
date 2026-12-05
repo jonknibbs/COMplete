@@ -12,7 +12,8 @@ use std::time::Instant;
 
 use gc_core::crc32::crc32;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
-use gc_core::{Cart, StopReason, png};
+use gc_core::{Cart, StopReason};
+use gc_host::png;
 
 use crate::QUIET;
 use crate::args::{AnyResult, Press, StateArgs, Tap, button_from_name};

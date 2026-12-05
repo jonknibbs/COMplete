@@ -131,7 +131,7 @@ fn smooth_sample_starts_default_on_and_persist_across_bios_loads() {
 
 #[test]
 fn audio_profile_persists_without_touching_the_machine() {
-    use gc_core::audio_output::OutputProfile;
+    use gc_host::audio_output::OutputProfile;
     let directory = test_directory("audio-profile");
     let path = directory.join("controls.txt");
     let mut app = test_app(path.clone());

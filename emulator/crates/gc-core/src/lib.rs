@@ -5,7 +5,6 @@
 //! layered on top and are always optional.
 
 pub mod audio;
-pub mod audio_output;
 pub mod bios;
 pub mod bus;
 pub mod cart;
@@ -18,21 +17,15 @@ pub mod enhance;
 pub mod graphics_trace;
 pub mod hex;
 pub mod lcd;
-pub mod modem;
-pub mod online_service;
 pub mod patches;
-pub mod png;
 pub mod presentation;
 pub mod profiler;
 pub mod provenance;
 pub mod regs;
 pub mod savestate;
-pub mod softpatch;
 pub mod sprite_frames;
 pub mod system;
-pub mod typing;
 pub mod uart;
-pub mod web_link;
 
 /// Former name of [`bus`], kept so the homebrew studio still builds.
 pub use bus as memory;

@@ -3,7 +3,7 @@
 //! File size is not a concern for the small Game.com screen; what matters is that
 //! headless tools can emit an image any viewer (or an LLM) can open directly.
 
-use crate::crc32::crc32;
+use gc_core::crc32::crc32;
 
 /// Encodes `rgba` (row-major, 4 bytes per pixel) as an RGB PNG.
 pub fn encode_rgba(width: usize, height: usize, rgba: &[u8]) -> Vec<u8> {

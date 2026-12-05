@@ -63,8 +63,8 @@ impl Uart {
     }
 
     /// Takes the bytes queued for the console that it has not received yet.
-    #[cfg(test)]
-    pub(crate) fn take_incoming(&mut self) -> Vec<u8> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn take_incoming(&mut self) -> Vec<u8> {
         self.incoming.drain(..).collect()
     }
 

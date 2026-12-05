@@ -8,7 +8,8 @@ use gc_core::colour_pack::{self, ColourPack, Origin};
 use gc_core::crc32::crc32;
 use gc_core::sprite_frames::FrameLog;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
-use gc_core::{StopReason, System, png};
+use gc_core::{StopReason, System};
+use gc_host::png;
 
 use crate::args::{
     AnyResult, LinkSend, Press, StateArgs, Tap, TypeText, parse_hex, parse_link_send, parse_point,
@@ -92,7 +93,7 @@ pub struct RunArgs {
     /// With --audio-speaker, the host output stage: accurate (default),
     /// speaker or clean, as in the desktop Audio menu.
     #[arg(long, requires = "audio_speaker", value_parser = parse_audio_output, default_value = "accurate")]
-    pub audio_output: gc_core::audio_output::OutputProfile,
+    pub audio_output: gc_host::audio_output::OutputProfile,
     /// Stop when this PC is reached (hex, repeatable).
     #[arg(long = "break", value_parser = parse_hex)]
     pub breakpoints: Vec<u32>,
@@ -232,7 +233,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         .transpose()?;
     sys.audio_mut().set_capture(recording.is_some());
     sys.audio_mut().set_smooth_sample_starts(!hard_sample_starts);
-    let mut output_stage = gc_core::audio_output::OutputStage::new(audio_output);
+    let mut output_stage = gc_host::audio_output::OutputStage::new(audio_output);
     sys.set_breakpoints(breakpoints.iter().map(|&b| b as u16).collect());
     let mut typing = ScriptedTyping::new(&sys, type_text)?;
     let mut reason = StopReason::Done;
@@ -299,15 +300,15 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
     );
     println!("framebuffer crc32 {:08X}", crc32(&sys.framebuffer()[..]));
     for (x, y, w, h) in probe {
-        let crc = gc_core::typing::region_crc(&sys.framebuffer()[..], x, y, w, h).unwrap_or(0);
+        let crc = gc_host::typing::region_crc(&sys.framebuffer()[..], x, y, w, h).unwrap_or(0);
         println!("probe {x},{y},{w},{h} crc32 {crc:08X}");
     }
     if let Some(modem) = &modem {
         println!("{}", modem.summary());
         println!(
             "modem: console sent {} bytes: {}",
-            modem.sent.len(),
-            gc_core::hex::spaced(&modem.sent)
+            modem.sent().len(),
+            gc_core::hex::spaced(modem.sent())
         );
     } else {
         let sent = sys.bus().uart().sent();
@@ -520,7 +521,7 @@ fn write_tags(sys: &System, path: &Path) -> AnyResult<()> {
     Ok(())
 }
 
-fn parse_audio_output(s: &str) -> Result<gc_core::audio_output::OutputProfile, String> {
-    gc_core::audio_output::OutputProfile::parse(s)
+fn parse_audio_output(s: &str) -> Result<gc_host::audio_output::OutputProfile, String> {
+    gc_host::audio_output::OutputProfile::parse(s)
         .ok_or_else(|| format!("unknown audio output '{s}' (accurate, speaker or clean)"))
 }

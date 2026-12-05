@@ -1,9 +1,10 @@
 //! Tools > Web Link PC: the emulator plays the PC end of the Tiger Web Link
-//! cable (see `gc_core::web_link`).
+//! cable (see `gc_host::link::web_link`).
 
 use eframe::egui;
 use gc_core::System;
-use gc_core::web_link::{
+use gc_host::link::{LinkPeer, LinkPort};
+use gc_host::link::web_link::{
     Command, LogEntry, MAX_NAME, MAX_TEXT, Outcome, RECORD_SIZE, Record, WebLinkPc,
 };
 use std::path::Path;
@@ -24,8 +25,8 @@ pub(crate) struct WebLinkWindow {
     pub(crate) fetched: Option<Record>,
     /// Result of the last finished command (or file action), and whether it failed.
     pub(crate) status: Option<(String, bool)>,
-    /// Frame the cable last saw, to notice rewinds and resets.
-    last_frame: Option<u64>,
+    /// Notices rewinds and resets.
+    port: LinkPort,
     rect: Option<egui::Rect>,
 }
 
@@ -33,17 +34,16 @@ impl WebLinkWindow {
     /// Exchanges link bytes after an emulated frame. With the window closed
     /// the cable is unplugged: whatever the console sends is dropped.
     pub(crate) fn frame_completed(&mut self, system: &mut System) {
-        let frame = system.frame();
-        if self.last_frame.is_some_and(|last| frame < last) {
+        if self.port.rewound(system.frame()) {
             self.unplug();
         }
-        self.last_frame = Some(frame);
         let uart = system.link_mut();
         if !self.open {
             uart.take_sent();
             return;
         }
-        for outcome in self.pc.frame(uart) {
+        self.pc.frame(uart);
+        for outcome in self.pc.take_finished() {
             self.apply(outcome);
         }
     }

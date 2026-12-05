@@ -70,7 +70,7 @@ pub fn start_system_with_carts(
             let mut cart = if slot == 0 && !state.patches.files.is_empty() {
                 let mut data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
                 for file in &state.patches.files {
-                    data = gc_core::softpatch::apply_file(file, &data)?;
+                    data = gc_host::softpatch::apply_file(file, &data)?;
                     note!("patch file {} applied to {}", file.display(), path.display());
                 }
                 Cart::from_bytes(&data).map_err(|e| format!("{} (patched): {e}", path.display()))?
@@ -185,7 +185,7 @@ pub fn apply_input(sys: &mut System, start: u64, press: &[Press], taps: &[Tap]) 
 
 /// Scripted typing on the inserted cart's on-screen keyboard.
 pub struct ScriptedTyping {
-    typist: Option<gc_core::typing::Typist>,
+    typist: Option<gc_host::typing::Typist>,
     texts: Vec<crate::args::TypeText>,
     /// Notices about text that could not be typed, as `@FRAME message`.
     pub notices: Vec<String>,
@@ -198,8 +198,8 @@ impl ScriptedTyping {
         } else {
             // The BIOS apps' keyboards too, whoever owns the screen at the
             // start: a scripted run may type in the BIOS before or after a cart.
-            let mut profiles = sys.typing_profiles();
-            for bios in gc_core::typing::bios_profiles() {
+            let mut profiles = gc_host::typing::profiles_on(sys);
+            for bios in gc_host::typing::bios_profiles() {
                 if !profiles.iter().any(|p| std::ptr::eq(*p, bios)) {
                     profiles.push(bios);
                 }
@@ -207,7 +207,7 @@ impl ScriptedTyping {
             if profiles.is_empty() {
                 return Err("typing needs a cart or BIOS app with an on-screen keyboard profile".into());
             }
-            Some(gc_core::typing::Typist::with_profiles(profiles))
+            Some(gc_host::typing::Typist::with_profiles(profiles))
         };
         Ok(Self {
             typist,
@@ -226,7 +226,7 @@ impl ScriptedTyping {
         for t in self.texts.iter().filter(|t| t.frame == f) {
             typist.push_str(&t.text);
         }
-        sys.step_typist(typist);
+        gc_host::typing::step(sys, typist);
         for n in typist.take_notices() {
             note!("typing @{f}: {n}");
             self.notices.push(format!("@{f} {n}"));
@@ -246,26 +246,37 @@ pub fn apply_link(sys: &mut System, start: u64, sends: &[crate::args::LinkSend])
 /// A Hayes modem on the link port with the mock online service behind it,
 /// for the Game.com Internet cartridge. It keeps every byte the console sent,
 /// since it takes them from the UART.
-#[derive(Default)]
 pub struct ModemHost {
-    pub modem: gc_core::modem::Modem,
-    pub service: gc_core::online_service::MockService,
-    pub sent: Vec<u8>,
+    peer: gc_host::link::ModemPeer,
+    port: gc_host::link::LinkPort,
+}
+
+impl Default for ModemHost {
+    fn default() -> Self {
+        ModemHost {
+            peer: gc_host::link::ModemPeer::recording(),
+            port: Default::default(),
+        }
+    }
 }
 
 impl ModemHost {
-    /// Exchanges bytes after an emulated frame.
+    /// Exchanges bytes after an emulated frame (unplugging the modem first
+    /// if the machine went back in time).
     pub fn frame_completed(&mut self, sys: &mut System) {
-        let uart = sys.link_mut();
-        let from_console = uart.take_sent();
-        self.sent.extend_from_slice(&from_console);
-        self.modem.frame(&from_console, uart, &mut self.service);
+        self.port.frame_completed(sys, &mut self.peer);
+    }
+
+    /// Every byte the console sent.
+    pub fn sent(&self) -> &[u8] {
+        self.peer.sent.as_deref().unwrap_or_default()
     }
 
     /// The modem's commands and result codes, one per line.
     pub fn summary(&self) -> String {
-        use gc_core::modem::LogEntry;
-        self.modem
+        use gc_host::link::modem::LogEntry;
+        self.peer
+            .modem
             .log()
             .filter_map(|entry| match entry {
                 LogEntry::Command(c) => Some(format!("modem: > {c}")),
@@ -274,7 +285,7 @@ impl ModemHost {
             })
             .chain(std::iter::once(format!(
                 "modem: {}",
-                self.modem.line().describe()
+                self.peer.modem.line().describe()
             )))
             .collect::<Vec<_>>()
             .join("

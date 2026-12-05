@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gc_core::Cart;
-use gc_core::audio_output::OutputProfile;
+use gc_host::audio_output::OutputProfile;
 use gc_core::patches::Patch;
 use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK};
 
@@ -92,7 +92,7 @@ pub(crate) struct DesktopSettings {
     /// Fade in direct-DAC sample starts, which otherwise pop as on hardware
     /// (see `Audio::set_smooth_sample_starts`).
     pub smooth_sample_starts: bool,
-    /// Host output stage for playback (see `gc_core::audio_output`).
+    /// Host output stage for playback (see `gc_host::audio_output`).
     pub audio_profile: OutputProfile,
     /// Global switch for colour packs (View -> Colour Packs).
     pub colour_packs: bool,

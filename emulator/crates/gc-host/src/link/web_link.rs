@@ -35,7 +35,7 @@
 
 use std::collections::VecDeque;
 
-use crate::uart::Uart;
+use gc_core::uart::Uart;
 
 pub const RECORD_SIZE: usize = 64;
 pub const RECORD_COUNT: usize = 10;
@@ -256,7 +256,7 @@ impl Outcome {
             Outcome::NoReply => {
                 "No reply; is Tiger Web Link on its LINKING... screen?".into()
             }
-            Outcome::Unexpected(bytes) => format!("Unexpected reply {}", crate::hex::spaced(bytes)),
+            Outcome::Unexpected(bytes) => format!("Unexpected reply {}", gc_core::hex::spaced(bytes)),
         }
     }
 }
@@ -281,8 +281,10 @@ struct InFlight {
     idle_frames: u32,
 }
 
-/// The emulated PC: queue [`Command`]s, call [`WebLinkPc::frame`] after each
-/// emulated frame, and collect [`Outcome`]s.
+/// The emulated PC: queue [`Command`]s, call [`WebLinkPc::exchange`] after
+/// each emulated frame and collect [`Outcome`]s (or drive it as a
+/// [`LinkPeer`](crate::link::LinkPeer) and take them from
+/// [`WebLinkPc::take_finished`]).
 #[derive(Debug, Clone, Default)]
 pub struct WebLinkPc {
     queue: VecDeque<Command>,
@@ -292,6 +294,8 @@ pub struct WebLinkPc {
     accepts: Option<u8>,
     connected: bool,
     log: VecDeque<LogEntry>,
+    /// Outcomes of frames run as a [`LinkPeer`](crate::link::LinkPeer), not yet taken.
+    pub(crate) finished: Vec<Outcome>,
 }
 
 impl WebLinkPc {
@@ -341,9 +345,15 @@ impl WebLinkPc {
         self.log.push_back(entry);
     }
 
+    /// Outcomes finished since the last call, from frames run as a
+    /// [`LinkPeer`](crate::link::LinkPeer).
+    pub fn take_finished(&mut self) -> Vec<Outcome> {
+        std::mem::take(&mut self.finished)
+    }
+
     /// Exchanges bytes for one emulated frame; returns the commands that
     /// finished.
-    pub fn frame(&mut self, uart: &mut Uart) -> Vec<Outcome> {
+    pub fn exchange(&mut self, uart: &mut Uart) -> Vec<Outcome> {
         let mut outcomes = Vec::new();
         let received = uart.take_sent();
         if !received.is_empty() {
@@ -504,7 +514,7 @@ mod tests {
         let mut pc = WebLinkPc::default();
         let mut uart = Uart::default();
         pc.queue(Command::List).unwrap();
-        pc.frame(&mut uart);
+        pc.exchange(&mut uart);
         assert_eq!(pc.current(), Some(&Command::Hello));
         assert!(pc.busy());
         assert!(pc.log().any(|e| matches!(e, LogEntry::Sent(_, b) if b == &[0x01, 0xFE])));
@@ -514,7 +524,7 @@ mod tests {
         pc.in_flight = None;
         pc.queue.clear();
         pc.queue(Command::Get(b"X".to_vec())).unwrap();
-        pc.frame(&mut uart);
+        pc.exchange(&mut uart);
         assert_eq!(pc.current(), Some(&Command::Hello));
     }
 
@@ -526,7 +536,7 @@ mod tests {
         pc.queue(Command::List).unwrap();
         let mut outcomes = Vec::new();
         for _ in 0..=REPLY_TIMEOUT_FRAMES {
-            outcomes.extend(pc.frame(&mut uart));
+            outcomes.extend(pc.exchange(&mut uart));
         }
         assert_eq!(outcomes, [Outcome::NoReply]);
         assert!(!pc.busy());

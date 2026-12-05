@@ -35,12 +35,15 @@ Five rules hold the design together:
 ```text
           gc-cli                         gc-desktop
      (clap, hound, toml_edit)        (eframe/egui, rfd, png)
-              \                            /
-               \  System::with_registry(bios, gc_enhance::REGISTRY)
-                v                          v
-           gc-enhance  ── Enhancement impls ──>  gc-core
-   (BIOS colour, Lights Out,                 (no third-party crates)
-    Sonic Jam; depends on gc-core)
+         |     \                            /     |
+         |      \  System::with_registry(bios, gc_enhance::REGISTRY)
+         |       v                          v     |
+         |  gc-enhance  ── Enhancement impls ──>  gc-core
+         |  (BIOS colour, Lights Out,             (no third-party crates)
+         |   Sonic Jam, Batman)                      ^
+         v                                           |
+      gc-host: link peers, typing, soft patches, ----+
+               audio output, PNG
 ```
 
 | Crate | Lines | Tests | Role |
@@ -49,6 +52,7 @@ Five rules hold the design together:
 | `gc-enhance` | 4,237 | 54 | Every per-game feature, behind `Enhancement` |
 | `gc-cli` | 3,216 | 13 | Inspection, headless runs, traces, scenario checks, smoke runs |
 | `gc-desktop` | 10,589 | 84 | Interactive frontend and debugger |
+| `gc-host` | 3,957 | 44 | What a frontend plugs in around the console: link-cable peers (`LinkPeer`, `LinkPort`, modem and mock online service, Web Link PC), on-screen typing and its per-cart profiles, IPS/BPS soft patches, audio output stages, PNG encoding |
 
 `gc-core` has a dev-dependency on `gc-enhance`. Its ROM integration tests
 (`tests/rom_boot.rs`) need real enhancements to check Lights Out and BIOS
@@ -83,9 +87,13 @@ System (pub)                                  host-side, never saved
 The split is internal: frontends see only `System`, so the layout can change
 without touching them.
 
-The far end of the link cable is a host-side peer that frontends drive between
-frames through `link_mut()`: `web_link.rs` plays the PC for Tiger Web Link,
-and `gc-cli --link-send` queues raw bytes.
+The far end of the link cable is a host-side peer in `gc_host::link` that
+frontends drive between frames through `link_mut()`. Every peer implements
+`LinkPeer` (`frame(uart)`, `unplug()`): `ModemPeer` (a Hayes modem with the
+mock online service behind it) and `WebLinkPc` (the PC end of Tiger Web
+Link). A `LinkPort` kept next to the peer unplugs it when the frame counter
+goes backwards (reset, rewind, state load), in the CLI and the desktop alike.
+`gc-cli --link-send` is not a peer: it queues scripted bytes before a frame.
 
 ### 2.2 Public API
 
@@ -389,7 +397,7 @@ controls.rs        key bindings model and file format
 settings.rs        settings file
 memory_viewer/     MemoryViewer (own state) + heatmap.rs
 graphics_viewer.rs, colourizer.rs, audio.rs, state_preview.rs
-web_link_window.rs Tools > Web Link PC (drives gc_core::web_link over the UART)
+web_link_window.rs Tools > Web Link PC (drives gc_host::link::web_link over the UART)
 battery.rs         battery-backed extended RAM file (System::set_battery_ram)
 tests/             egui harness (mod.rs) + one file per feature
 ```

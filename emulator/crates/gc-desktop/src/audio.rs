@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use gc_core::audio::SAMPLE_RATE;
-use gc_core::audio_output::{OutputProfile, OutputStage};
+use gc_host::audio_output::{OutputProfile, OutputStage};
 
 const CAPACITY: usize = SAMPLE_RATE as usize / 10;
 
