@@ -580,6 +580,10 @@ default and marked experimental. Enable it with
      `[animation] [X word] [Y word] [flags]`, so X and Y are at offsets +1
      and +3. In the first scene the list holds the ground thug (`F801`) and
      the man on the ledge (`F8CD`).
+   - the knock-down streak (see "What the renderer draws" below), a sprite
+     at a screen X byte. Only its X is smoothed, and only while it is shown
+     at both updates; it has its own 64 px step limit because it moves 40-50
+     px per update.
 
    Each native render draws the previous update's positions. Extra renders
    slide towards the current ones by the machine time elapsed as a fraction
@@ -612,9 +616,35 @@ frames are unavoidable, because motion of 0.67 px per vblank does not give a
 new whole-pixel position every frame. The scenario `batman-high-refresh`
 walks, fights and scrolls past the first thug.
 
+### What the renderer draws
+
+`28:601E` (the normal path, `$C1` bit 3 clear) draws, in order:
+
+| Call | What | Position source | Smoothed by |
+|---|---|---|---|
+| `63AB` | Background | camera | camera |
+| `620B` ×5 | Five layers through the table at `621C`: `6226` (the `$027A` list and the `$021E` table), `626D` (the `$0285` list), `6237`/`6249`/`625B` (lists before `$0285`). Batman is drawn in his layer by `6103` (`43DF`) | ROM scenery lists in bank `$027E`; Batman at `02B0`/`02B2` | camera, Batman |
+| `6D71` | Knock-down streak: shown while `$020C` bit 7 is set, at screen X `$020D`, Y `$020E` | screen bytes | the streak entry |
+| `6DDF` | HUD: health (`$02C0`), score, lives | fixed screen | not needed |
+| `7097` | Hit effect while `$02CA` counts down, at the ROM position indexed by `$02C9` | ROM table `$029C` | camera |
+| `6B19` | Page flip | | |
+
+The `$021E` table (`$0279` entries of three bytes: flags, sprite index into
+`$027C`, position index into `$029C`) holds the level's fixed props and
+pickups, such as the crate in level 1. Their positions come from ROM, so they
+move only with the camera. Code at `603B-605F`, which the renderer skips,
+draws rectangles from `F944` and `0289` and looks like leftover debug output.
+
+The streak runs for two or three updates when a thug is knocked down. Its X
+went `78`, `A0`, then `C8` (off screen) in one stock run, and `6A`, `92`,
+`C4`, `C8` in a high-refresh run. Scenario `batman-hr-streak` covers it.
+
 Not yet covered: other levels and bosses, Robin, scenes where `$C1` bit 3
-sends `28:6017` into its alternate path at `28:6000`, objects drawn outside
-the `F90E` list (projectiles, pickups), and host speed at 6×.
+sends `28:6017` into its alternate path at `28:6000` (which draws through
+`6226`, `626D` and `62A1` without the layer loop), and host speed at 6×.
+When an update takes longer than the one before (5-6 vblanks instead of 3,
+for example during a knock-down), extra renders reach the new positions
+early and hold them for the remaining vblanks.
 
 ### Where the original code is slow (for a ROM-only patch)
 

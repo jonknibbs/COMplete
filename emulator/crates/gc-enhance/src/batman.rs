@@ -15,7 +15,9 @@
 //! list at `F90E` (X/Y words at +1/+3 of each record). Each native render
 //! draws the previous update's positions and the extra renders slide towards
 //! the current ones, so the picture runs one update (about 50 ms) behind the
-//! game, as in Sonic Jam's high refresh. The true values are put back as soon
+//! game, as in Sonic Jam's high refresh. The knock-down streak (`28:6D71`,
+//! drawn at the screen X in `$020D` while `$020C` bit 7 is set) slides the
+//! same way. The true values are put back as soon
 //! as the renderer returns. See `docs/batman-and-robin-design.md`.
 
 use gc_core::cpu::StepInfo;
@@ -62,6 +64,16 @@ const MAX_OBJECTS: usize = 16;
 /// Largest per-update step (px) that is smoothed; bigger jumps (spawns,
 /// respawns, scene cuts) are drawn where they are.
 const MAX_STEP: i32 = 24;
+/// The streak drawn along the ground when an enemy is knocked down
+/// (`28:6D71`): `$020C` is its flags (bit 7: shown, low bits: animation
+/// frame) and `$020D`/`$020E` its screen X/Y bytes. It is kept as the word at
+/// `$020C`, and only its X byte is smoothed, while it is shown at both
+/// updates. It speeds up as it goes (40 px, then 50 px per update in level
+/// 1), so it has its own step limit; a stale X when it first shows is never
+/// smoothed, since bit 7 was clear.
+const STREAK: u16 = 0x020C;
+const STREAK_SHOWN: u8 = 0x80;
+const STREAK_MAX_STEP: i32 = 64;
 /// Updates further apart than this (machine cycles, about 10 vblanks at
 /// stock speed) are not smoothed.
 const MAX_PERIOD: u64 = 930_000;
@@ -76,6 +88,7 @@ impl Positions {
     fn read(bus: &GameView) -> Self {
         let mut words: Vec<(u16, u16)> = FIXED_WORDS
             .iter()
+            .chain(&[STREAK])
             .map(|&addr| (addr, read_word(bus, addr)))
             .collect();
         for index in 0..MAX_OBJECTS {
@@ -100,6 +113,20 @@ impl Positions {
             .find(|&&(a, _)| a == addr)
             .map(|&(_, value)| value)
     }
+}
+
+/// The streak word (flags, X) to draw `fraction` of the way from `before` to
+/// `now`: the current flags with X in between, if it was shown at both
+/// updates and moved no more than its step limit.
+fn streak_between(before: u16, now: u16, fraction: f64) -> Option<u16> {
+    let [flags_before, x_before] = before.to_be_bytes();
+    let [flags, x] = now.to_be_bytes();
+    let step = i32::from(x) - i32::from(x_before);
+    if flags_before & flags & STREAK_SHOWN == 0 || step == 0 || step.abs() > STREAK_MAX_STEP {
+        return None;
+    }
+    let drawn = i32::from(x) - offset_back(step, fraction);
+    Some(u16::from_be_bytes([flags, drawn as u8]))
 }
 
 fn read_word(bus: &GameView, addr: u16) -> u16 {
@@ -176,6 +203,12 @@ impl BatmanHighRefresh {
             let Some(before) = previous.get(addr) else {
                 continue;
             };
+            if addr == STREAK {
+                if let Some(drawn) = streak_between(before, now, fraction) {
+                    write_word(bus, addr, drawn);
+                }
+                continue;
+            }
             let step = i32::from(now.wrapping_sub(before) as i16);
             if step == 0 || step.abs() > MAX_STEP {
                 continue;
@@ -306,7 +339,12 @@ impl Enhancement for BatmanHighRefresh {
         Some((STATE_TAG, saved.encode()))
     }
 
-    fn check_state(&self, sections: &[StateSection], frame: u64, cycles: u64) -> Result<(), String> {
+    fn check_state(
+        &self,
+        sections: &[StateSection],
+        frame: u64,
+        cycles: u64,
+    ) -> Result<(), String> {
         match sections.iter().find(|section| section.tag == STATE_TAG) {
             Some(section) => decode(&section.data, frame, cycles).map(|_| ()),
             None => Ok(()),
@@ -350,7 +388,9 @@ impl Enhancement for BatmanHighRefresh {
     }
 
     fn resumes_draw_only(&self) -> bool {
-        self.render.as_ref().is_some_and(|render| render.call.draw_only)
+        self.render
+            .as_ref()
+            .is_some_and(|render| render.call.draw_only)
     }
 }
 
@@ -358,7 +398,7 @@ const STATE_TAG: &str = "batman-and-robin";
 /// Version 1 held only a render in progress; version 2 adds the run history.
 const STATE_VERSION: u8 = 2;
 /// Most position words one update can hold.
-const MAX_WORDS: usize = FIXED_WORDS.len() + 2 * MAX_OBJECTS;
+const MAX_WORDS: usize = FIXED_WORDS.len() + 1 + 2 * MAX_OBJECTS;
 
 /// Everything [`BatmanHighRefresh`] keeps across a save state.
 #[derive(Debug, Default)]
@@ -379,7 +419,11 @@ impl Saved {
     /// render was in progress), page, last flip, tick, period, current and
     /// previous positions, then the render if flagged.
     fn encode(&self) -> Vec<u8> {
-        let mut data = vec![STATE_VERSION, u8::from(self.render.is_some()), self.last_page];
+        let mut data = vec![
+            STATE_VERSION,
+            u8::from(self.render.is_some()),
+            self.last_page,
+        ];
         put_option(&mut data, self.last_flip);
         put_option(&mut data, self.clock.tick_cycle);
         put_option(&mut data, self.clock.period);
@@ -484,9 +528,10 @@ fn decode(data: &[u8], frame: u64, cycles: u64) -> Result<Saved, String> {
         _ => None,
     }
     .ok_or_else(bad)?;
-    let render_ok = saved.render.as_ref().is_none_or(|render| {
-        render.call.start_frame <= frame && render.call.start_cycle <= cycles
-    });
+    let render_ok = saved
+        .render
+        .as_ref()
+        .is_none_or(|render| render.call.start_frame <= frame && render.call.start_cycle <= cycles);
     if !r.0.is_empty()
         || saved.last_flip.is_some_and(|flip| flip > frame)
         || saved.clock.tick_cycle.is_some_and(|tick| tick > cycles)
@@ -566,7 +611,10 @@ mod tests {
 
     fn positions(base: u16) -> Positions {
         Positions {
-            words: FIXED_WORDS.iter().map(|&addr| (addr, base + addr)).collect(),
+            words: FIXED_WORDS
+                .iter()
+                .map(|&addr| (addr, base + addr))
+                .collect(),
         }
     }
 
@@ -616,7 +664,10 @@ mod tests {
         assert!(saved.legacy);
         let render = saved.render.unwrap();
         assert!(render.call.draw_only);
-        assert_eq!((render.call.start_frame, render.call.start_cycle), (50, 5_000));
+        assert_eq!(
+            (render.call.start_frame, render.call.start_cycle),
+            (50, 5_000)
+        );
         assert_eq!(render.truth.get(0xC4), Some(0x1234));
         assert_eq!(saved.last_flip, None);
     }
@@ -649,5 +700,20 @@ mod tests {
         assert!(decode(&good, 98, 2_000).is_err());
         assert!(decode(&good, 100, 1_050).is_err());
         assert!(decode(&sample(false).encode(), 89, 2_000).is_err());
+    }
+
+    #[test]
+    fn streak_slides_only_while_shown() {
+        // Shown at both updates, X 78 -> A0 (40 px): a quarter of the way.
+        assert_eq!(streak_between(0x8078, 0x81A0, 0.25), Some(0x8182));
+        assert_eq!(streak_between(0x8078, 0x81A0, 1.0), Some(0x81A0));
+        // Leaving the screen (A0 -> C8) still slides.
+        assert_eq!(streak_between(0x81A0, 0x82C8, 0.5), Some(0x82B4));
+        // Just shown (stale X before), hidden, unmoved or too far: drawn as is.
+        assert_eq!(streak_between(0x00C8, 0x80A0, 0.5), None);
+        assert_eq!(streak_between(0x82C8, 0x02C8, 0.5), None);
+        assert_eq!(streak_between(0x8078, 0x8178, 0.5), None);
+        assert_eq!(streak_between(0x8010, 0x8050, 0.5), Some(0x8030));
+        assert_eq!(streak_between(0x8010, 0x8051, 0.5), None);
     }
 }
