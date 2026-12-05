@@ -1,0 +1,4 @@
+description = "Indy 500: race from GO with the throttle held and the car steered left in pulses; by lap 16 (33rd, 04:09) the car has stopped being drawn and the game waits."
+fixture = "indy-500-go"
+frames = 24500
+press = ["0:a:24500", "0:left:8:24:1000"]

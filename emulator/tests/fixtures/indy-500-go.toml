@@ -1,0 +1,4 @@
+description = "Indy 500: after the five pace laps, FINISH has been shown and the race grid (06/33, 08:00 timer) is about to get GO."
+fixture = "indy-500-race"
+frames = 4700
+press = ["0:a:4200", "0:left:8:16:260", "4300:a:6:60:7"]

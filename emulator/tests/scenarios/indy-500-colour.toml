@@ -1,0 +1,29 @@
+description = "Indy 500 colour pack: car select (decompressed screen coloured by its writer), transmission screen, anthem flag, rolling start and a pace lap with grandstand, wall and asphalt coloured."
+fixture = "indy-500-menu"
+colour_pack = "../../colour-packs/indy-500.gcpack"
+press = ["30:a:10", "200:left:6", "400:left:6", "600:a:10", "800:a:10", "1500:a:900", "1500:left:8:16:56"]
+
+[[check]]
+frame = 150  # car select: blue/white checkered flag, red car, yellow stats panel
+not_blank = true
+hash = "4ECD8B22"
+
+[[check]]
+frame = 700  # SELECT A TRANSMISSION: blue checker, gold AT/6MT letters
+not_blank = true
+hash = "E96FB26D"
+
+[[check]]
+frame = 1000  # anthem: stars and stripes, white "Ladies and gentlemen..." text
+not_blank = true
+hash = "240C8E0C"
+
+[[check]]
+frame = 1300  # ROLLING START banner over the grid
+not_blank = true
+hash = "66B8ADEA"
+
+[[check]]
+frame = 2300  # pace lap: sky, crowd, grey wall, asphalt, yellow pace car
+not_blank = true
+hash = "DD1ED89E"
