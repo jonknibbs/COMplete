@@ -426,6 +426,9 @@ impl WebLinkPc {
                 Outcome::Unexpected(reply.clone())
             });
         }
+        // Parse only the expected length: bytes past it (a misbehaving or
+        // homebrew cart) must not shift the checksum or overflow the record.
+        let reply = &reply[..flight.command.reply_len()];
         let (body, checksum) = reply.split_at(reply.len() - 1);
         let checked = || {
             let sum = body.iter().fold(0u8, |s, &b| s.wrapping_add(b));
@@ -526,6 +529,32 @@ mod tests {
         pc.queue(Command::Get(b"X".to_vec())).unwrap();
         pc.exchange(&mut uart);
         assert_eq!(pc.current(), Some(&Command::Hello));
+    }
+
+    #[test]
+    fn bytes_past_the_expected_reply_are_ignored() {
+        for command in [Command::Get(b"SONIC".to_vec()), Command::List] {
+            let code = command.success_code();
+            let len = command.reply_len();
+            let mut reply = vec![code, !code];
+            reply.resize(len - 1, 0x20);
+            let sum = reply.iter().fold(0u8, |s, &b| s.wrapping_add(b));
+            reply.push(!sum);
+            reply.extend([0x55; 70]);
+            let pc = WebLinkPc {
+                in_flight: Some(InFlight {
+                    command,
+                    reply,
+                    idle_frames: 0,
+                }),
+                ..WebLinkPc::default()
+            };
+            let outcome = pc.check_reply().expect("reply is complete");
+            assert!(
+                matches!(outcome, Outcome::Record(_) | Outcome::Records(_)),
+                "{outcome:?}"
+            );
+        }
     }
 
     #[test]

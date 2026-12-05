@@ -51,6 +51,13 @@ pub fn start_system_with_carts(
         let setup = fixture::prepare(dir, name)?;
         let mut fixed = setup.state;
         fixed.save_state = state.save_state.clone();
+        // Timing options apply on top of the fixture, so before/after profiles
+        // of a core change can use one.
+        if state.overclock != 1 {
+            fixed.overclock = state.overclock;
+        }
+        fixed.dma_timing |= state.dma_timing;
+        fixed.mame_irq |= state.mame_irq;
         return start_system_with_carts(dir, [setup.cart, setup.cart2], &fixed);
     }
     let mut sys = System::with_registry(load_bios(dir)?, gc_enhance::REGISTRY);

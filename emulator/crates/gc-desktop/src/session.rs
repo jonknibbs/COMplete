@@ -592,6 +592,8 @@ impl DesktopApp {
         self.states.rewind.clear();
         self.debugger.graphics.clear_capture();
         self.debugger.memory.heatmap.reset();
+        // The new System has no write watches: make the viewer reinstall them.
+        self.debugger.memory.watch_game = None;
         self.cartridge_tap = CartridgeTap::default();
         if let Some((internal, external)) = paths {
             let paths = Some((absolute(&internal), absolute(&external)));

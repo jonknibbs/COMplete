@@ -40,10 +40,12 @@ const BIOS_AUTO_POWER_OFF_COUNTER: usize = 0x012F;
 const BIOS_AUTO_POWER_OFF_RESET: u8 = 0x5A;
 const BIOS_AUTO_POWER_OFF_COUNTER_READ: u32 = 0x0B234;
 
-/// CPU cycle at which vblank `n` (1-based) fires.
-/// Machine cycle at which vblank `n` begins.
+/// Machine cycle at which vblank `n` (1-based) begins.
+///
+/// Computed in `u128`: `n * CPU_HZ * 1e6` passes `u64::MAX` at frame
+/// 3,336,000 (about 15.5 hours of emulated time).
 pub const fn vblank_cycle(n: u64) -> u64 {
-    n * CPU_HZ * 1_000_000 / REFRESH_UHZ
+    (n as u128 * CPU_HZ as u128 * 1_000_000 / REFRESH_UHZ as u128) as u64
 }
 
 /// Why [`System::run_until`] stopped.
@@ -765,6 +767,9 @@ impl System {
     /// Warm reset (RAM contents survive), as MAME's soft reset.
     pub fn reset(&mut self) {
         self.machine.bus.machine_reset();
+        // Otherwise, with the transmitter enabled, the CPU reset's URTT write
+        // would send a stray 0xFF down the link and leave URTS at 0x40.
+        self.machine.bus.uart_reset();
         self.machine.cpu.reset(&mut self.machine.bus);
         self.display_hold = None;
         self.reset_enhancements();
@@ -1474,6 +1479,31 @@ mod tests {
                 assert_eq!(system.overclock(), 150);
             }
         }
+    }
+
+    #[test]
+    fn warm_reset_leaves_the_uart_idle_and_sends_nothing() {
+        let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
+        let mut system = System::new(bios);
+        system.poke(regs::URTC, crate::uart::URTC_TX_ENABLE | 0x0C);
+        system.reset();
+        assert!(system.bus().uart().sent().is_empty());
+        assert_eq!(system.bus().reg(regs::URTS), 0x42);
+        assert_eq!(system.bus().reg(regs::URTC), 0);
+    }
+
+    #[test]
+    fn vblank_cycle_does_not_overflow_on_long_runs() {
+        assert_eq!(vblank_cycle(1), checked_vblank(1));
+        for n in [3_335_999, 3_336_000, 100_000_000] {
+            assert_eq!(vblank_cycle(n), checked_vblank(n));
+            assert!(vblank_cycle(n + 1) > vblank_cycle(n));
+        }
+    }
+
+    fn checked_vblank(n: u64) -> u64 {
+        u64::try_from(u128::from(n) * u128::from(CPU_HZ) * 1_000_000 / u128::from(REFRESH_UHZ))
+            .unwrap()
     }
 
     #[test]

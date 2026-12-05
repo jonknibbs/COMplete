@@ -18,6 +18,8 @@ pub(crate) struct ConfigFile<T> {
     value: T,
     pub(crate) path: Result<PathBuf, String>,
     pub(crate) error: Option<String>,
+    /// Why the file on disk was not used; stays in `error` after later saves.
+    load_error: Option<String>,
 }
 
 impl<T> ConfigFile<T> {
@@ -31,11 +33,16 @@ impl<T> ConfigFile<T> {
         let (value, error) = match &path {
             Ok(file) => match read(file) {
                 Ok(value) => (value, None),
-                Err(error) => (fallback(), Some(error)),
+                Err(error) => (fallback(), Some(keep_bad_copy(file, error))),
             },
             Err(error) => (fallback(), Some(error.clone())),
         };
-        ConfigFile { value, path, error }
+        ConfigFile {
+            value,
+            path,
+            load_error: error.clone(),
+            error,
+        }
     }
 
     /// Writes the value with `write`; a failure, described by `failed`, is
@@ -48,9 +55,25 @@ impl<T> ConfigFile<T> {
         self.error = match &self.path {
             Ok(path) => write(&self.value, path)
                 .err()
-                .map(|error| failed(path, error)),
+                .map(|error| failed(path, error))
+                .or_else(|| self.load_error.clone()),
             Err(error) => Some(error.clone()),
         };
+    }
+}
+
+/// The next save overwrites a file that failed to load with defaults: copy
+/// it to `<file>.bad` first so the user's settings can be recovered.
+fn keep_bad_copy(file: &Path, error: String) -> String {
+    if !file.exists() {
+        return error;
+    }
+    let mut bad = file.as_os_str().to_owned();
+    bad.push(".bad");
+    let bad = PathBuf::from(bad);
+    match std::fs::copy(file, &bad) {
+        Ok(_) => format!("{error} The file was kept as {}.", bad.display()),
+        Err(copy) => format!("{error} It could not be copied aside ({copy}) and will be overwritten."),
     }
 }
 

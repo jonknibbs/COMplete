@@ -224,6 +224,14 @@ pub fn run(roms: &Option<PathBuf>, o: Options) -> AnyResult<()> {
             );
         }
     }
+    // A baseline cart with no row this run stopped loading (or its ROM went):
+    // that is a change too, not a pass.
+    if compare {
+        for name in baseline.keys().filter(|n| !rows.iter().any(|r| &r.name == *n)) {
+            changed += 1;
+            println!("{:<14} {:>8} {:>6} {:>8}  {name}  (missing)", "MISSING", "", "", "");
+        }
+    }
 
     if let Some(path) = &o.sheet {
         let tiles: Vec<&[u8]> = rows.iter().map(|r| &r.rgba[..]).collect();

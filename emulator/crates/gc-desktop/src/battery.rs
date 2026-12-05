@@ -21,6 +21,10 @@ pub(crate) struct BatteryRam {
     /// What the file holds, to skip writes when nothing changed.
     saved: Option<ExtRam>,
     pub(crate) error: Option<String>,
+    /// Why the file was not used; kept in `error` after later saves.
+    load_error: Option<String>,
+    /// The file exists but could not be read: never save over it.
+    read_only: bool,
 }
 
 impl BatteryRam {
@@ -29,6 +33,8 @@ impl BatteryRam {
             path,
             saved: None,
             error: None,
+            load_error: None,
+            read_only: false,
         }
     }
 
@@ -39,7 +45,14 @@ impl BatteryRam {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
             Err(error) => {
-                self.error = Some(format!("Could not read {}: {error}", path.display()));
+                // Possibly a passing lock (sync tool, antivirus): saving zeroed
+                // RAM now would destroy the user's high scores and phone book.
+                self.read_only = true;
+                self.error = Some(format!(
+                    "Could not read {}: {error}; battery RAM will not be saved this session",
+                    path.display()
+                ));
+                self.load_error = self.error.clone();
                 return None;
             }
         };
@@ -50,11 +63,20 @@ impl BatteryRam {
                 Some(ram)
             }
             Err(_) => {
+                let bad = path.with_extension("bin.bad");
+                let kept = match std::fs::rename(path, &bad) {
+                    Ok(()) => format!("kept as {}", bad.display()),
+                    Err(error) => {
+                        self.read_only = true;
+                        format!("could not move it aside ({error}), so it will not be saved over")
+                    }
+                };
                 self.error = Some(format!(
-                    "Ignored {}: {} bytes instead of {EXT_RAM_SIZE}",
+                    "Ignored {}: {} bytes instead of {EXT_RAM_SIZE}; {kept}",
                     path.display(),
                     bytes.len()
                 ));
+                self.load_error = self.error.clone();
                 None
             }
         }
@@ -65,6 +87,9 @@ impl BatteryRam {
         let Ok(path) = &self.path else {
             return;
         };
+        if self.read_only {
+            return;
+        }
         let ram = system.bus().ext_ram();
         if self.saved.as_deref() == Some(ram) {
             return;
@@ -80,7 +105,7 @@ impl BatteryRam {
         match result {
             Ok(()) => {
                 self.saved = Some(Box::new(*ram));
-                self.error = None;
+                self.error = self.load_error.clone();
             }
             Err(error) => {
                 self.error = Some(format!("Could not save {}: {error}", path.display()));

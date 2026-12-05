@@ -86,8 +86,10 @@ impl Uart {
     /// After a state load. In-flight transfers are not saved: a transmit the
     /// registers show as under way starts again from its first bit. The cable
     /// is treated as reconnected: bytes either side had queued are dropped.
-    pub fn restore(&mut self, ram: &[u8]) {
+    pub fn restore(&mut self, ram: &mut [u8]) {
         self.rx_left = None;
+        // The byte that was arriving is gone with the queues.
+        ram[regs::URTS as usize] &= !URTS_RX_BUSY;
         self.incoming.clear();
         self.outgoing.clear();
         let busy = ram[regs::URTS as usize] & URTS_TX_EMPTY == 0;

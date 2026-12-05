@@ -416,6 +416,9 @@ impl DesktopApp {
             && let Some(system) = &mut self.system
         {
             system.reset();
+            // The restarted program knows nothing of a call or link session.
+            self.web_link.unplug();
+            self.modem.unplug();
             self.states.rewind.clear();
             self.debugger.memory.heatmap.reset();
             ctx.request_repaint();

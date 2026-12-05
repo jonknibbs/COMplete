@@ -136,7 +136,7 @@ impl DesktopApp {
                 if ui
                     .button("GC_ROM_DIR")
                     .on_hover_text(
-                        "Load BIOS images from the GC_ROM_DIR directory,                                  or the repository's Roms folder",
+                        "Load BIOS images from the GC_ROM_DIR directory, or the repository's Roms folder",
                     )
                     .clicked()
                 {
@@ -636,7 +636,7 @@ impl DesktopApp {
         if ui
             .add_enabled(cart_loaded, egui::Button::new("Boot into game"))
             .on_hover_text(
-                "Restart the console and skip straight past the BIOS boot and menu                          into the slot 1 cartridge",
+                "Restart the console and skip straight past the BIOS boot and menu into the slot 1 cartridge",
             )
             .on_disabled_hover_text("Insert a cartridge into slot 1 to boot into it")
             .clicked()

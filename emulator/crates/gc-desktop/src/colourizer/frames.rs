@@ -23,6 +23,9 @@ pub(super) const SPRITE: usize = 0;
 /// Most frames the strip shows.
 const MAX_SHOWN: usize = 64;
 
+/// What a frame thumbnail depends on: pack revision, orientation and LCDC palette.
+type ThumbKey = (u64, bool, [u8; 4]);
+
 #[derive(Default)]
 pub(super) struct Frames {
     pub log: FrameLog,
@@ -34,7 +37,7 @@ pub(super) struct Frames {
     pub outline: bool,
     /// Frame painted last in the current stroke, to skip repeats.
     last_painted: Option<Cel>,
-    thumbs: HashMap<Cel, (u64, TextureHandle)>,
+    thumbs: HashMap<Cel, (ThumbKey, TextureHandle)>,
 }
 
 impl Frames {
@@ -289,8 +292,9 @@ impl Colourizer {
     }
 
     fn thumbnail(&mut self, ctx: &egui::Context, system: &System, cel: &Cel) -> egui::TextureId {
-        if let Some((revision, texture)) = self.frames.thumbs.get(cel)
-            && *revision == self.revision
+        let key = (self.revision, self.sheet.rotate, lcd_palette(system.bus().reg(regs::LCDC)));
+        if let Some((cached, texture)) = self.frames.thumbs.get(cel)
+            && *cached == key
         {
             return texture.id();
         }
@@ -307,7 +311,7 @@ impl Colourizer {
             ),
         };
         let id = texture.id();
-        self.frames.thumbs.insert(*cel, (self.revision, texture));
+        self.frames.thumbs.insert(*cel, (key, texture));
         id
     }
 
@@ -565,7 +569,7 @@ impl Colourizer {
         ui.label("Gives each shade of the artwork a colour in every frame at once.");
         let shades = shown
             .saved
-            .and_then(|i| Some(self.pack.as_ref()?.groups()[i].shades))
+            .and_then(|i| Some(self.pack.as_ref()?.groups().get(i)?.shades))
             .unwrap_or([None; 4]);
         let palette = lcd_palette(system.bus().reg(regs::LCDC));
         let ramps: Vec<(u8, String, [u8; 3])> = self
@@ -623,7 +627,7 @@ impl Colourizer {
     ) {
         let old = shown
             .saved
-            .and_then(|i| Some(self.pack.as_ref()?.groups()[i].shades))
+            .and_then(|i| Some(self.pack.as_ref()?.groups().get(i)?.shades))
             .unwrap_or([None; 4]);
         if old[usize::from(value)] == ramp && shown.saved.is_some() {
             return;

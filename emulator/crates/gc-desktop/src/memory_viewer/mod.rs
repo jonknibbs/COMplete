@@ -467,6 +467,9 @@ impl MemoryViewer {
         jump: crate::graphics_viewer::MemoryJump,
         system: &System,
     ) {
+        if self.region != jump.region {
+            self.search_candidates.clear();
+        }
         self.region = jump.region;
         self.start = jump.offset;
         self.selected_offset = Some(jump.offset);
@@ -1159,6 +1162,9 @@ impl MemoryViewer {
                 * self.graph_height as f32) as usize;
             let offset = self.graph_page * 0x2000 + start + x * 40 + y / 4;
             if offset < (self.graph_page + 1) * 0x2000 {
+                if self.region != MemoryRegion::Vram {
+                    self.search_candidates.clear();
+                }
                 self.region = MemoryRegion::Vram;
                 self.selected_offset = Some(offset);
                 self.start = offset;

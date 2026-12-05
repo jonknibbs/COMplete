@@ -133,16 +133,22 @@ impl GameComBus {
             self.ext_ram.fill(0);
         }
         self.timers = [Timer::default(); 2];
-        self.uart.reset();
-        // The transmitter is idle at reset; the CPU's reset write of 0x42 can
-        // then only set the storage bits 6-7 (see `Uart::write`).
-        self.ram[regs::URTS as usize] = crate::uart::URTS_TX_EMPTY;
+        self.uart_reset();
         self.irq_requests = 0;
         self.clock_timer_period = None;
         self.clock_timer_count = 0;
         self.dma_busy = 0;
         self.probes.clear_hits();
         self.machine_reset();
+    }
+
+    /// The UART at reset: idle, transmitter disabled. The CPU's reset write
+    /// of 0x42 to URTS can then only set the storage bits 6-7, and its URTT
+    /// write sends nothing (see `Uart::write`).
+    pub(crate) fn uart_reset(&mut self) {
+        self.uart.reset();
+        self.ram[regs::URTC as usize] = 0;
+        self.ram[regs::URTS as usize] = crate::uart::URTS_TX_EMPTY;
     }
 
     /// MAME `machine_reset`: all banks to kernel offset 0, no cart selected.

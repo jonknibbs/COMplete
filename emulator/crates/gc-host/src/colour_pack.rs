@@ -706,8 +706,10 @@ impl ColourPack {
                     };
                     pack.cart_crc =
                         u32::from_str_radix(crc, 16).map_err(|_| err("bad cartridge CRC"))?;
-                    pack.cart_size =
-                        usize::from_str_radix(size, 16).map_err(|_| err("bad cartridge size"))?;
+                    pack.cart_size = usize::from_str_radix(size, 16)
+                        .ok()
+                        .filter(|size| gc_core::cart::VALID_SIZES.contains(size))
+                        .ok_or_else(|| err("bad cartridge size"))?;
                     seen_cart = true;
                 }
                 "name" => pack.name = rest.trim().to_owned(),
@@ -750,6 +752,9 @@ impl ColourPack {
                     let (stride, width, height) =
                         (number(stride)?, number(width)?, number(height)?);
                     let limit = pack.source_size(source);
+                    if offset >= limit {
+                        return Err(err(&format!("offset outside the {}", source.name())));
+                    }
                     let start_pixel = offset * 4 + first;
                     for y in 0..height {
                         let (row_no, row) = lines
@@ -766,7 +771,11 @@ impl ColourPack {
                             let ramp = ramp_index(c).ok_or_else(|| {
                                 format!("line {row_no}: '{c}' is not '.' or a ramp index")
                             })?;
-                            let p = start_pixel + y * stride * 4 + x;
+                            let p = y
+                                .checked_mul(stride)
+                                .and_then(|row| row.checked_mul(4))
+                                .and_then(|row| row.checked_add(start_pixel + x))
+                                .unwrap_or(usize::MAX);
                             if p / 4 >= limit {
                                 return Err(format!(
                                     "line {row_no}: pixel outside the {}",
@@ -815,6 +824,9 @@ impl ColourPack {
                     let offset =
                         usize::from_str_radix(offset, 16).map_err(|_| err("bad offset"))?;
                     let first = first.ok_or_else(|| err("pixel after '.' must be 0-3"))?;
+                    if offset >= pack.source_size(source) {
+                        return Err(err(&format!("offset outside the {}", source.name())));
+                    }
                     let number = |text: &str| text.parse::<u16>().map_err(|_| err("bad number"));
                     let cel = Cel {
                         source,
@@ -839,8 +851,10 @@ impl ColourPack {
                     };
                     let source = PackSource::parse(source)
                         .ok_or_else(|| err("writer source must be cart, kernel or internal"))?;
-                    let offset =
-                        usize::from_str_radix(offset, 16).map_err(|_| err("bad offset"))?;
+                    let offset = usize::from_str_radix(offset, 16)
+                        .ok()
+                        .filter(|&offset| offset < pack.source_size(source))
+                        .ok_or_else(|| err("bad offset"))?;
                     let ramp = single_char(ramp)
                         .and_then(ramp_index)
                         .ok_or_else(|| err("bad ramp index"))?;
@@ -1202,6 +1216,40 @@ mod tests {
     }
 
     #[test]
+    fn rejects_bad_cart_sizes_and_offsets_without_panicking() {
+        let pack = |body: &str| ColourPack::parse(&format!("{FORMAT_HEADER}
+{body}"));
+        assert!(pack("cart 0 FFFFFFFFFFFFFFF
+").is_err());
+        assert!(pack("cart 0 1234
+").is_err());
+        assert!(pack("cart 0 8000
+").is_ok());
+        for body in [
+            "region cart 4000000000000000 64 1 1
+1
+",
+            "region cart 8000 1 1 1
+1
+",
+            "region cart 0 4611686018427387904 1 2
+.
+1
+",
+            "group g ....
+cel cart 4000000000000000 1 1
+",
+            "writer cart 40000000 1
+",
+            "writer cart 8000 1
+",
+        ] {
+            assert!(pack(&format!("cart 0 8000
+{body}")).is_err(), "{body}");
+        }
+    }
+
+    #[test]
     fn group_errors_name_their_line() {
         let head = "gc-colour-pack 1\ncart 1 8000\nramp 1 x 0,0,0 0,0,0 0,0,0 0,0,0 0,0,0\n";
         for (rest, expected) in [
@@ -1246,7 +1294,7 @@ mod tests {
             ),
             (
                 "gc-colour-pack 1\ncart 1 8000\nramp 1 x 0,0,0 0,0,0 0,0,0 0,0,0 0,0,0\nregion cart 8000 64 1 1\n1\n",
-                "line 5: pixel outside the cart",
+                "line 4: offset outside the cart",
             ),
             (
                 "gc-colour-pack 1\ncart 1 8000\nregion cart 0 64 1 2\n.\n",

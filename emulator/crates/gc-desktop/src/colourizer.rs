@@ -243,6 +243,7 @@ impl Colourizer {
         self.undo.clear();
         self.redo.clear();
         self.message = None;
+        self.active_ramp = 1;
         self.revision += 1;
         self.frames.forget();
         let (Some((crc, size)), Some(settings_path)) = (key, settings_path) else {
@@ -251,37 +252,42 @@ impl Colourizer {
         let path = settings.colour_pack_file(settings_path, crc);
         self.path = Some(path.clone());
         let draft = draft_path(&path);
-        let (source, recovered) = if draft.exists() {
-            (draft, true)
-        } else {
-            (path.clone(), false)
-        };
-        match std::fs::read_to_string(&source) {
-            Ok(text) => match ColourPack::parse(&text) {
-                Ok(pack) if pack.cart_crc == crc && pack.cart_size == size => {
+        let mut notes = Vec::new();
+        if draft.exists() {
+            match read_pack(&draft, crc, size) {
+                Ok(Some(pack)) => {
                     self.active_ramp = pack.ramps().next().map_or(1, |(i, _)| i);
                     self.pack = Some(pack);
-                    if recovered {
-                        self.dirty = true;
-                        self.message = Some(format!(
-                            "Recovered unsaved edits from {}; Save keeps them, Revert discards them",
-                            source.display()
-                        ));
-                    }
-                }
-                Ok(pack) => {
+                    self.dirty = true;
                     self.message = Some(format!(
-                        "{} is for cartridge CRC32 {:08X}, not {crc:08X}; not loaded",
-                        source.display(),
-                        pack.cart_crc
+                        "Recovered unsaved edits from {}; Save keeps them, Revert discards them",
+                        draft.display()
                     ));
+                    return;
                 }
+                // A draft that will not load must neither hide the saved pack
+                // nor be overwritten by the next draft: move it aside.
+                Ok(None) => {}
                 Err(error) => {
-                    self.message = Some(format!("{}: {error}", source.display()));
+                    let bad = draft.with_extension("draft.bad");
+                    let kept = std::fs::rename(&draft, &bad)
+                        .map_or_else(|e| format!(" (could not move it aside: {e})"), |()| {
+                            format!("; kept as {}", bad.display())
+                        });
+                    notes.push(format!("{error}{kept}"));
                 }
-            },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => self.message = Some(format!("{}: {error}", source.display())),
+            }
+        }
+        match read_pack(&path, crc, self.key.map_or(0, |(_, size)| size)) {
+            Ok(Some(pack)) => {
+                self.active_ramp = pack.ramps().next().map_or(1, |(i, _)| i);
+                self.pack = Some(pack);
+            }
+            Ok(None) => {}
+            Err(error) => notes.push(error),
+        }
+        if !notes.is_empty() {
+            self.message = Some(notes.join("; "));
         }
     }
 
@@ -534,11 +540,8 @@ impl Colourizer {
                     .add_filter("Colour pack", &["gcpack"])
                     .pick_file()
             {
-                match std::fs::read_to_string(&path)
-                    .map_err(|e| e.to_string())
-                    .and_then(|text| ColourPack::parse(&text))
-                {
-                    Ok(pack) if pack.cart_crc == crc => {
+                match read_pack(&path, crc, self.key.map_or(0, |(_, size)| size)) {
+                    Ok(Some(pack)) => {
                         self.begin_edit();
                         self.pack = Some(pack);
                         self.path = Some(path.clone());
@@ -550,13 +553,8 @@ impl Colourizer {
                         }
                         self.message = Some(format!("Opened {}", path.display()));
                     }
-                    Ok(pack) => {
-                        self.message = Some(format!(
-                            "That pack is for cartridge CRC32 {:08X}",
-                            pack.cart_crc
-                        ))
-                    }
-                    Err(error) => self.message = Some(format!("{}: {error}", path.display())),
+                    Ok(None) => self.message = Some(format!("{}: not found", path.display())),
+                    Err(error) => self.message = Some(error),
                 }
             }
             ui.separator();
@@ -1073,12 +1071,6 @@ impl Colourizer {
         ramp: Option<u8>,
         paint: impl FnOnce(&mut ColourPack) -> bool,
     ) {
-        if let Some(index) = ramp
-            && self.pack.as_ref().is_some_and(|p| p.ramp(index).is_none())
-        {
-            self.message = Some("Choose a colour first".to_owned());
-            return;
-        }
         // Only the first change of a stroke needs the state before it, and
         // copying a large pack on every drag step is slow.
         let new_step = !self.stroke_open || stroke_start;
@@ -1087,6 +1079,16 @@ impl Colourizer {
         let Some(pack) = self.pack_mut(system) else {
             return;
         };
+        // Checked against the pack as it will be (a new one has only the
+        // starter ramps), so a stale `active_ramp` cannot paint an undefined
+        // ramp that would make the saved file unreadable.
+        if ramp.is_some_and(|index| pack.ramp(index).is_none()) {
+            if !existed {
+                self.pack = None;
+            }
+            self.message = Some("Choose a colour first".to_owned());
+            return;
+        }
         let changed = paint(pack);
         if changed || !existed {
             if new_step {
@@ -1140,6 +1142,26 @@ fn flood(width: usize, height: usize, start: usize, allowed: impl Fn(usize) -> b
         }
     }
     out
+}
+
+/// Reads a pack file for the cart `(crc, size)`: `Ok(None)` when there is no
+/// file, `Err` when it cannot be read, does not parse or is for another cart.
+fn read_pack(path: &Path, crc: u32, size: usize) -> Result<Option<ColourPack>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    let pack = ColourPack::parse(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+    if pack.cart_crc != crc || pack.cart_size != size {
+        return Err(format!(
+            "{} is for cartridge {:08X} ({:X} bytes), not {crc:08X} ({size:X} bytes); not loaded",
+            path.display(),
+            pack.cart_crc,
+            pack.cart_size
+        ));
+    }
+    Ok(Some(pack))
 }
 
 #[cfg(test)]
@@ -1393,3 +1415,4 @@ mod tests {
         assert_eq!(colourizer.frame_on_screen(&system, 0, 3), Some(frame));
     }
 }
+
