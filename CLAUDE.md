@@ -34,7 +34,8 @@ cargo build --release -q -p gc-cli
   rather than repeating long boot input. Existing: `sonic-jam-level1`, `web-link-linking`,
   `internet-menu`, `centipede-menu` (and `-classic-play`, `-updated-play`),
   `wheel-of-fortune-menu`/`-board`, `jeopardy-menu`/`-board`, `quiz-wiz-menu`/`-question`,
-  `batman-level1`.
+  `batman-level1`, `batman-museum`/`-sewer` (deeper, cheats on; `batman-hr-*` with high
+  refresh, slow to build at 6x CPU).
 - To profile a game's routines (cycles, blits, RAM written outside interrupts), use the
   `routine_profile` example in `gc-core` (usage in its header).
 - The link-port UART has a scripted host: `run --link-send FRAME:HEX` queues bytes for the console and

@@ -20,7 +20,8 @@ cart2 = "Quiz Wiz - Cyber Trivia (1997) (71-524).tgc"  # slot 2 (optional)
 load_state = "states/x.gcs"            # relative to this file (optional)
 colour_pack = "../../colour-packs/x.gcpack"  # colour cartridge frames with a pack (optional)
 frames = 3400                          # default: the last check's frame
-press = ["2150:a:10"]                  # FRAME:BUTTON[:FRAMES], as `run --press`
+press = ["2150:a:10"]                  # FRAME:BUTTON[:FRAMES[:EVERY:COUNT]], as `run --press`
+                                       # (EVERY:COUNT repeats it COUNT times, EVERY frames apart)
 tap = ["1200:30:40:60"]                # FRAME:X:Y[:FRAMES], as `run --tap`
 type = ['1110:Hi\n']                   # FRAME:TEXT on the cart's on-screen keyboard, as `run --type`
                                        # (\n Enter, \b Backspace, \t Tab; text that cannot be typed fails)

@@ -87,6 +87,8 @@ pub fn default_input(frames: u64) -> (Vec<Press>, Vec<Tap>) {
             frame,
             buttons: a,
             frames: 10,
+            every: 0,
+            count: 1,
         })
         .collect();
     let tap = vec![Tap {

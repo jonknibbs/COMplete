@@ -18,7 +18,9 @@ pub struct AudioProfileArgs {
     /// Begin counting at this frame, while still running from the start.
     #[arg(long, default_value_t = 0)]
     pub from_frame: u64,
-    /// Scripted input `FRAME:BUTTON[:FRAMES]` (repeatable), e.g. `1200:a:5`.
+    /// Scripted input `FRAME:BUTTON[:FRAMES[:EVERY:COUNT]]` (repeatable), e.g.
+    /// `1200:a:5`; with EVERY:COUNT the press repeats COUNT times, EVERY
+    /// frames apart (`0:d:4:20:100` taps D every 20 frames, 100 times).
     #[arg(long, value_parser = parse_press)]
     pub press: Vec<Press>,
     /// Scripted stylus tap `FRAME:X:Y[:FRAMES]` (repeatable).

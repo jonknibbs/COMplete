@@ -125,11 +125,44 @@ pub fn register_patch_defs(files: &[std::path::PathBuf]) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug)]
+/// A button held for `frames` frames from `frame`, repeated `count` times
+/// `every` frames apart (once when `count` is 1).
+#[derive(Clone, Copy)]
 pub struct Press {
     pub frame: u64,
     pub buttons: u16,
     pub frames: u64,
+    pub every: u64,
+    pub count: u64,
+}
+
+/// A press that does not repeat prints as it did before repeats existed:
+/// `smoke` hashes this text into its baseline's input fingerprint.
+impl std::fmt::Debug for Press {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut d = f.debug_struct("Press");
+        d.field("frame", &self.frame)
+            .field("buttons", &self.buttons)
+            .field("frames", &self.frames);
+        if self.count > 1 {
+            d.field("every", &self.every).field("count", &self.count);
+        }
+        d.finish()
+    }
+}
+
+impl Press {
+    /// Whether the button is down at frame `f` of the script.
+    pub fn held(&self, f: u64) -> bool {
+        if f < self.frame {
+            return false;
+        }
+        let since = f - self.frame;
+        if self.count <= 1 || self.every == 0 {
+            return since < self.frames;
+        }
+        since / self.every < self.count && since % self.every < self.frames
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +201,12 @@ pub fn parse_type(s: &str) -> Result<TypeText, String> {
             Some('t') => '\t',
             Some('b') => '\x08',
             Some('\\') => '\\',
-            other => return Err(format!("unknown escape \\{} in '{s}'", other.unwrap_or(' '))),
+            other => {
+                return Err(format!(
+                    "unknown escape \\{} in '{s}'",
+                    other.unwrap_or(' ')
+                ));
+            }
         });
     }
     Ok(TypeText { frame, text })
@@ -184,7 +222,9 @@ pub fn parse_rect(s: &str) -> Result<(u8, u8, u8, u8), String> {
         return Err(format!("'{s}' is not X,Y,W,H"));
     };
     if w == 0 || h == 0 || x + w > SCREEN_WIDTH || y + h > SCREEN_HEIGHT {
-        return Err(format!("'{s}' is not inside {SCREEN_WIDTH}x{SCREEN_HEIGHT}"));
+        return Err(format!(
+            "'{s}' is not inside {SCREEN_WIDTH}x{SCREEN_HEIGHT}"
+        ));
     }
     Ok((x as u8, y as u8, w as u8, h as u8))
 }
@@ -220,6 +260,24 @@ pub fn parse_press(s: &str) -> Result<Press, String> {
         Some(n) => n.parse().map_err(|_| format!("bad duration in '{s}'"))?,
         None => 5,
     };
+    let (every, count) = match (it.next(), it.next()) {
+        (None, _) => (0, 1),
+        (Some(e), Some(c)) => {
+            let every: u64 = e
+                .parse()
+                .map_err(|_| format!("bad repeat interval in '{s}'"))?;
+            let count: u64 = c
+                .parse()
+                .map_err(|_| format!("bad repeat count in '{s}'"))?;
+            if every == 0 || count == 0 {
+                return Err(format!(
+                    "repeat interval and count must be above 0 in '{s}'"
+                ));
+            }
+            (every, count)
+        }
+        (Some(_), None) => return Err(format!("a repeat needs EVERY:COUNT in '{s}'")),
+    };
     if it.next().is_some() {
         return Err(format!("too many fields in '{s}'"));
     }
@@ -227,6 +285,8 @@ pub fn parse_press(s: &str) -> Result<Press, String> {
         frame,
         buttons,
         frames,
+        every,
+        count,
     })
 }
 
@@ -251,11 +311,12 @@ pub fn parse_hex_bytes(s: &str) -> Result<Vec<u8>, String> {
 
 /// `FRAME:HEX`, e.g. `100:01FE` or `100:01 FE`.
 pub fn parse_link_send(s: &str) -> Result<LinkSend, String> {
-    let (frame, hex) = s
-        .split_once(':')
-        .ok_or(format!("'{s}' is not FRAME:HEX"))?;
+    let (frame, hex) = s.split_once(':').ok_or(format!("'{s}' is not FRAME:HEX"))?;
     Ok(LinkSend {
-        frame: frame.trim().parse().map_err(|_| format!("bad frame in '{s}'"))?,
+        frame: frame
+            .trim()
+            .parse()
+            .map_err(|_| format!("bad frame in '{s}'"))?,
         bytes: parse_hex_bytes(hex)?,
     })
 }
@@ -350,6 +411,30 @@ pub fn parse_point(text: &str) -> Result<(usize, usize), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn press_repeats_every_n_frames() {
+        let once = parse_press("10:d:4").unwrap();
+        assert!(!once.held(9) && once.held(10) && once.held(13) && !once.held(14));
+        assert!(!once.held(110));
+        let repeated = parse_press("10:d:4:20:3").unwrap();
+        let held: Vec<u64> = (0..100).filter(|&f| repeated.held(f)).collect();
+        assert_eq!(held, [10, 11, 12, 13, 30, 31, 32, 33, 50, 51, 52, 53]);
+        // The smoke baseline hashes this text.
+        let text = format!("{once:?}");
+        assert!(
+            text.starts_with("Press { frame: 10, buttons: ") && text.ends_with(", frames: 4 }")
+        );
+        for bad in [
+            "10:d:4:20",
+            "10:d:4:0:3",
+            "10:d:4:20:0",
+            "10:d:4:20:3:1",
+            "10:d:4:x:3",
+        ] {
+            assert!(parse_press(bad).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn parses_stylus_tap_with_default_duration() {

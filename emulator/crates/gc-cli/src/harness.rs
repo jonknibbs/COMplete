@@ -178,7 +178,7 @@ pub fn apply_input(sys: &mut System, start: u64, press: &[Press], taps: &[Tap]) 
     let f = sys.frame() - start;
     sys.input_mut().buttons = press
         .iter()
-        .filter(|p| f >= p.frame && f - p.frame < p.frames)
+        .filter(|p| p.held(f))
         .fold(0, |acc, p| acc | p.buttons);
     sys.input_mut().stylus = taps
         .iter()

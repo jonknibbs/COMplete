@@ -1,0 +1,8 @@
+description = "Batman and Robin with the high-refresh patch: level 1 stage 1, first gameplay scene, with the no-damage and infinite-lives cheats on from power-on (DMA timing on). Base for fixtures deeper into the game."
+cart = "Batman and Robin (1997) (71-709).tgc"
+frames = 3700
+tap = ["1200:30:40:60", "3300:82:135:60"]
+press = ["2100:a:60", "2800:a:60", "3000:a:60"]
+cheats = ["batman-and-robin/no-damage", "batman-and-robin/infinite-lives"]
+dma_timing = true
+patches = ["batman-and-robin/high-refresh"]

@@ -149,6 +149,38 @@ first A opens the animated title's menu, the second selects Start, the third
 selects the initial hero, and the touch activates Start on the equipment
 screen. Different emulator or BIOS behavior could require different timing.
 
+### Getting deeper: controls and fixtures
+
+In play, B punches, C fires the grappling hook (up to a rooftop and back
+down), and D throws the weapon chosen on the equipment screen. Thrown weapons
+knock enemies down reliably; punches thrown while walking into an enemy mostly
+miss, so holding Right with B stalls at the car in level 1. Enemies also come
+from behind, so the route alternates facing left and right.
+
+The fixtures below boot with the no-damage and infinite-lives cheats on from
+power-on (a fixture built on another cannot add cheats), so a route of
+repeated input always gets through. Each 100-frame cycle is: Left for 3
+frames, D twice, then Right for 40 frames (walking) with D twice.
+
+| Fixture | Frame from power-on | Where |
+|---|---:|---|
+| `batman-cheats` | 3,700 | Level 1, first scene (as `batman-level1`, plus cheats) |
+| `batman-museum` | 36,000 | End of the street stage, at the Gotham City Museum (score about 46,000) |
+| `batman-sewer` | 45,000 | The sewer stage, lit by a spotlight that follows Batman |
+
+`batman-hr-cheats`, `batman-hr-museum` and `batman-hr-sewer` are the same
+route with the high-refresh patch. The patched game reaches the same places,
+slightly further along, but takes about 4.5 minutes to build at 6x CPU. On the
+way the street stage passes the car, a shopfront, a "GO" arrow into an alley
+with a truck and scaffolding, a stone-walled street and a row of parked cars.
+None of these scenes, nor the sewer, uses the renderer's alternate path
+(`$C1` bit 3 stayed clear).
+
+In the sewer with high refresh, the spotlight's shading alternates between a
+lighter and a darker tone on every frame. It probably alternates between two
+pages to fake an extra shade; drawing on every vblank makes that alternation
+faster. Not yet investigated.
+
 | Frame | Observed screen / checkpoint | Framebuffer CRC32 |
 |---:|---|---|
 | 1600 | Batman and Robin logo | `EFE1EEF8` |

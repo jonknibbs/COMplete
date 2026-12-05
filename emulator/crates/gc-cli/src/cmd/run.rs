@@ -97,7 +97,9 @@ pub struct RunArgs {
     /// Stop when this PC is reached (hex, repeatable).
     #[arg(long = "break", value_parser = parse_hex)]
     pub breakpoints: Vec<u32>,
-    /// Scripted input `FRAME:BUTTON[:FRAMES]` (repeatable), e.g. `1200:a:5`.
+    /// Scripted input `FRAME:BUTTON[:FRAMES[:EVERY:COUNT]]` (repeatable), e.g.
+    /// `1200:a:5`; with EVERY:COUNT the press repeats COUNT times, EVERY
+    /// frames apart (`0:d:4:20:100` taps D every 20 frames, 100 times).
     /// Buttons: up down left right menu pause sound a b c d power.
     /// FRAME counts from the start, like --frames.
     #[arg(long, value_parser = parse_press)]

@@ -1,0 +1,13 @@
+description = "Batman and Robin (high refresh, cheats on): end of level 1's street stage, in front of the Gotham City Museum (frame 36000 from power-on). Route: walk right punching (B) to the car, grapple up (C) and drop back, then walk right throwing the weapon (D) to both sides."
+fixture = "batman-hr-cheats"
+frames = 32300
+press = [
+    # Walk right punching, to the whip enemy and the thug at the car.
+    "0:right:1300", "0:b:4:20:65",
+    # Grapple up to the rooftop (C) and back down, then throw the weapon (D).
+    "1300:c:4:15:41", "1900:right:1400", "1900:d:4:25:56",
+    # Then, every 100 frames: face left and throw twice, face right
+    # (walking) and throw twice. D knocks enemies down; B mostly does not.
+    "3300:left:3:100:290", "3310:d:4:100:290", "3330:d:4:100:290",
+    "3350:right:40:100:290", "3360:d:4:100:290", "3380:d:4:100:290",
+]
