@@ -163,6 +163,19 @@ struct Check {
     link_sent: Option<Vec<u8>>,
 }
 
+impl Check {
+    /// Whether the check can fail; one with only a frame (a new, unblessed
+    /// check) would otherwise pass silently.
+    fn asserts_anything(&self) -> bool {
+        self.hash.is_some()
+            || self.rgba_hash.is_some()
+            || !self.ram.is_empty()
+            || self.not_blank
+            || self.moving.is_some()
+            || self.link_sent.is_some()
+    }
+}
+
 struct Report {
     frames: u64,
     checks: usize,
@@ -462,6 +475,9 @@ fn run_one(
             if ck.not_blank && fb.iter().all(|&p| p == fb[0]) {
                 errs.push("blank screen".into());
             }
+            if !bless && !ck.asserts_anything() {
+                errs.push("checks nothing; run --bless to record its hash".into());
+            }
             if let Some(n) = ck.moving
                 && f - last_change >= n
             {
@@ -483,7 +499,13 @@ fn run_one(
     }
 
     let mut blessed = false;
-    if bless && let Some(tables) = doc.get_mut("check").and_then(Item::as_array_of_tables_mut) {
+    // Hashes from a run that failed some other way would record a bad frame
+    // as the expected one.
+    if bless && !failures.is_empty() {
+        failures.push("not blessed: fix the failures above first".into());
+    } else if bless
+        && let Some(tables) = doc.get_mut("check").and_then(Item::as_array_of_tables_mut)
+    {
         for (t, h) in tables.iter_mut().zip(&hashes) {
             let Some((h, rh)) = h else { continue };
             let has_rgba = t.contains_key("rgba_hash");
