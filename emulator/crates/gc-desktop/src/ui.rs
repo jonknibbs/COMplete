@@ -33,6 +33,29 @@ pub(crate) struct Shortcuts {
     pub(crate) typing: bool,
 }
 
+impl Shortcuts {
+    /// The shortcuts pressed this frame; none when `enabled` is false.
+    /// Backspace rewinds only while typing is off.
+    fn read(input: &egui::InputState, buttons: u16, enabled: bool, typing: bool) -> Self {
+        let shortcut = |key| enabled && controls::shortcut_pressed(&input.events, key);
+        Shortcuts {
+            buttons,
+            toggle: shortcut(egui::Key::F5),
+            step: shortcut(egui::Key::F10),
+            reset: shortcut(egui::Key::F2),
+            save: shortcut(egui::Key::F6),
+            load: shortcut(egui::Key::F9),
+            touch_grid: shortcut(egui::Key::F3),
+            colourize: shortcut(egui::Key::F7),
+            rewind: enabled
+                && !typing
+                && input.modifiers.is_none()
+                && input.key_down(egui::Key::Backspace),
+            typing: shortcut(egui::Key::F8),
+        }
+    }
+}
+
 /// Frame rate averaged over [`FPS_WINDOW`]-long windows.
 pub(crate) struct FpsCounter {
     pub(crate) window_start: Instant,
@@ -276,37 +299,28 @@ impl DesktopApp {
     /// Reads this frame's keyboard: the console buttons held, typing, and
     /// the function-key shortcuts.
     fn read_keyboard(&mut self, ctx: &egui::Context, keyboard_enabled: bool) -> Shortcuts {
+        let typing = self.sync_typing();
+        ctx.input(|input| {
+            let shortcuts_enabled = keyboard_enabled && input.focused;
+            if shortcuts_enabled {
+                self.typing.collect(input);
+            }
+            let buttons =
+                self.controls
+                    .keyboard
+                    .update(input, keyboard_enabled, &self.controls.bindings);
+            Shortcuts::read(input, buttons, shortcuts_enabled, typing)
+        })
+    }
+
+    /// Turns keyboard typing on or off to match the setting and the
+    /// cartridge; returns whether it is active.
+    fn sync_typing(&mut self) -> bool {
         self.typing
             .sync(self.settings.keyboard_typing, self.system.as_ref());
         let typing = self.typing.active();
         self.controls.keyboard.typing = typing;
-        ctx.input(|input| {
-            let shortcuts_enabled = keyboard_enabled && input.focused;
-            let shortcut =
-                |key| shortcuts_enabled && controls::shortcut_pressed(&input.events, key);
-            if shortcuts_enabled {
-                self.typing.collect(input);
-            }
-            Shortcuts {
-                buttons: self.controls.keyboard.update(
-                    input,
-                    keyboard_enabled,
-                    &self.controls.bindings,
-                ),
-                toggle: shortcut(egui::Key::F5),
-                step: shortcut(egui::Key::F10),
-                reset: shortcut(egui::Key::F2),
-                save: shortcut(egui::Key::F6),
-                load: shortcut(egui::Key::F9),
-                touch_grid: shortcut(egui::Key::F3),
-                colourize: shortcut(egui::Key::F7),
-                rewind: shortcuts_enabled
-                    && !typing
-                    && input.modifiers.is_none()
-                    && input.key_down(egui::Key::Backspace),
-                typing: shortcut(egui::Key::F8),
-            }
-        })
+        typing
     }
 
     /// Acts on the shortcuts other than run controls, and passes the held
