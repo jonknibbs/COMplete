@@ -298,10 +298,10 @@ pub fn is_png(path: &Path) -> bool {
         .is_some_and(|e| e.eq_ignore_ascii_case("png"))
 }
 
-pub fn write_ppm(path: &Path, sys: &System, bios_color: bool) -> io::Result<()> {
+pub fn write_ppm(path: &Path, sys: &System, bios_colour: bool) -> io::Result<()> {
     let mut f = BufWriter::new(File::create(path)?);
     write!(f, "P6\n{SCREEN_WIDTH} {SCREEN_HEIGHT}\n255\n")?;
-    let rgba = sys.framebuffer_rgba_with_bios_color(bios_color);
+    let rgba = sys.framebuffer_rgba_with_bios_colour(bios_colour);
     let (pixels, remainder) = rgba.as_chunks::<4>();
     if !remainder.is_empty() {
         return Err(io::Error::other("RGBA framebuffer has an incomplete pixel"));

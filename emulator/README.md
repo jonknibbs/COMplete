@@ -47,7 +47,7 @@ cargo run -p gc-cli -- dump --region cpu --offset 2A40 --count 64 --frames 1200
 cargo run -p gc-cli -- patches
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 2000 --patch lights-out/no-flicker
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 3000 --colour-pack colour-packs/lights-out.gcpack --tap 1200:30:40:60 --tap 1900:100:103:60 --tap 2501:180:151:20 --tap 2621:18:18:25 --tap 2696:68:18:25 --tap 2771:118:18:25 --screenshot lights-out.ppm
-cargo run -p gc-cli -- run --frames 1200 --bios-color --screenshot bios-menu.ppm
+cargo run -p gc-cli -- run --frames 1200 --bios-colour --screenshot bios-menu.ppm
 cargo run -p gc-cli -- cheats
 cargo run -p gc-cli -- run --cart "..\Roms\Batman and Robin (1997) (71-709).tgc" --load-state batman.gcs --frames 3000 --cheat batman-and-robin/no-damage
 ```
@@ -106,7 +106,7 @@ Save states store none of these settings.
 stylus input (`--tap FRAME:X:Y[:FRAMES]`, screen pixels), breakpoints, and
 screenshots (PNG when the file ends in `.png`, otherwise PPM). `--sheet FILE.png`
 tiles frames sampled every `--every N` frames (default `--frames / 16`, plus the
-final frame, at most 64) into one native-resolution PNG, `--cols` wide. `run --bios-color` optionally colours every screen the BIOS
+final frame, at most 64) into one native-resolution PNG, `--cols` wide. `run --bios-colour` (or the older `--bios-color`) optionally colours every screen the BIOS
 draws (boot intro, main menu, built-in applications and dialogs, cartridge
 loading and the two-cartridge chooser) when both BIOS CRCs match the
 supported pair. Frames drawn after the BIOS launches a cartridge are never

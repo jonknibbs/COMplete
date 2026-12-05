@@ -44,8 +44,8 @@ pub struct RunArgs {
     #[arg(long, default_value_t = 4, requires = "sheet")]
     pub cols: usize,
     /// Apply verified colours to recognised scenes in a known BIOS.
-    #[arg(long)]
-    pub bios_color: bool,
+    #[arg(long, alias = "bios-color")]
+    pub bios_colour: bool,
     /// Colour cartridge frames with this colour pack (.gcpack).
     #[arg(long, value_name = "FILE")]
     pub colour_pack: Option<PathBuf>,
@@ -135,7 +135,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         sheet,
         every,
         cols,
-        bios_color,
+        bios_colour,
         colour_pack,
         tags,
         blit_log,
@@ -202,7 +202,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         }
         gc_host::colour_pack::install(&mut sys, Some(pack));
     }
-    if bios_color && !sys.bios_color_supported() {
+    if bios_colour && !sys.bios_colour_supported() {
         eprintln!(
             "BIOS colour unavailable for internal/external BIOS CRC32 {:08X}/{:08X}; using the LCD palette",
             sys.bus().bios().info().internal_crc,
@@ -262,11 +262,11 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         if let Some(writer) = &mut video
             && sys.frame() - start > dump_from
         {
-            writer.write_all(&sys.framebuffer_rgba_with_bios_color(bios_color))?;
+            writer.write_all(&sys.framebuffer_rgba_with_bios_colour(bios_colour))?;
         }
         let n = sys.frame() - start;
         if sheet.is_some() && n % every == 0 && sheet_tiles.len() < MAX_SHEET_TILES {
-            sheet_tiles.push((n, sys.framebuffer_rgba_with_bios_color(bios_color)));
+            sheet_tiles.push((n, sys.framebuffer_rgba_with_bios_colour(bios_colour)));
         }
         if let Some(writer) = &mut recording {
             let dropped = sys.audio_mut().take_dropped_samples();
@@ -326,10 +326,10 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
     }
     if let Some(path) = screenshot {
         if is_png(&path) {
-            let rgba = sys.framebuffer_rgba_with_bios_color(bios_color);
+            let rgba = sys.framebuffer_rgba_with_bios_colour(bios_colour);
             std::fs::write(&path, png::encode_rgba(SCREEN_WIDTH, SCREEN_HEIGHT, &rgba))?;
         } else {
-            write_ppm(&path, &sys, bios_color)?;
+            write_ppm(&path, &sys, bios_colour)?;
         }
         println!("wrote {}", path.display());
     }
@@ -346,7 +346,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
             if sheet_tiles.len() == MAX_SHEET_TILES {
                 sheet_tiles.pop();
             }
-            sheet_tiles.push((n, sys.framebuffer_rgba_with_bios_color(bios_color)));
+            sheet_tiles.push((n, sys.framebuffer_rgba_with_bios_colour(bios_colour)));
         }
         let tiles: Vec<&[u8]> = sheet_tiles.iter().map(|(_, t)| &t[..]).collect();
         let (w, h, rgba) =

@@ -243,14 +243,14 @@ pub(crate) fn vram_tile_image(
             }
             let packed = system.bus().vram()[address];
             let value = usize::from((packed >> (6 - 2 * (y % 4))) & 3);
-            let color = if use_lcd_palette {
+            let colour = if use_lcd_palette {
                 let [r, g, b] = gc_core::system::PENS[lcd_palette[value] as usize];
                 egui::Color32::from_rgb(r, g, b)
             } else {
                 let shade = grayscale[value];
                 egui::Color32::from_gray(shade)
             };
-            image.pixels[y * width + x] = color;
+            image.pixels[y * width + x] = colour;
         }
     }
     image
@@ -809,7 +809,7 @@ impl MemoryViewer {
                                     .get(&key)
                                     .is_some_and(|tick| self.tick.saturating_sub(*tick) < 4);
                                 let selected = self.selected_offset == Some(byte_offset);
-                                let color = if changed {
+                                let colour = if changed {
                                     egui::Color32::YELLOW
                                 } else {
                                     egui::Color32::from_rgb(130, 210, 220)
@@ -819,7 +819,7 @@ impl MemoryViewer {
                                         selected,
                                         egui::RichText::new(format!("{byte:02X}"))
                                             .monospace()
-                                            .color(color),
+                                            .color(colour),
                                     )
                                     .clicked()
                                 {
@@ -1026,7 +1026,7 @@ impl MemoryViewer {
             if self.heatmap.active_count() == 0 {
                 ui.label("No changes yet. Run or step the emulator to compare snapshots.");
             } else {
-                ui.label("Colors fade as emulation advances; they stay visible while paused.");
+                ui.label("Colours fade as emulation advances; they stay visible while paused.");
             }
         }
         if region == MemoryRegion::Cpu && start < 0xE000 && start + byte_count > 0xA000 {

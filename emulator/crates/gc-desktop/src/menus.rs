@@ -59,7 +59,7 @@ impl DesktopApp {
             requests.push(ToolbarRequest::SaveSettings);
         }
         if ui
-            .checkbox(&mut self.settings.bios_color, "BIOS colour")
+            .checkbox(&mut self.settings.bios_colour, "BIOS colour")
             .on_hover_text(
                 "Colour verified startup-logo and main-menu scenes for the known BIOS. \
                  Other screens keep the original LCD palette.",
@@ -78,11 +78,11 @@ impl DesktopApp {
         {
             requests.push(ToolbarRequest::SaveSettings);
         }
-        if self.settings.bios_color {
+        if self.settings.bios_colour {
             if self
                 .system
                 .as_ref()
-                .is_some_and(|system| !system.bios_color_supported())
+                .is_some_and(|system| !system.bios_colour_supported())
             {
                 ui.colored_label(
                     egui::Color32::YELLOW,

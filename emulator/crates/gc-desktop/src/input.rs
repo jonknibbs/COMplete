@@ -43,19 +43,19 @@ impl DesktopApp {
             );
         }
 
-        let grid_color = egui::Color32::from_rgba_unmultiplied(48, 48, 48, 150);
+        let grid_colour = egui::Color32::from_rgba_unmultiplied(48, 48, 48, 150);
         for column in 0..=GRID_COLUMNS {
             let x = rect.left() + rect.width() * column as f32 / GRID_COLUMNS as f32;
             painter.line_segment(
                 [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                egui::Stroke::new(1.0_f32, grid_color),
+                egui::Stroke::new(1.0_f32, grid_colour),
             );
         }
         for row in 0..=GRID_ROWS {
             let y = rect.top() + rect.height() * row as f32 / GRID_ROWS as f32;
             painter.line_segment(
                 [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
-                egui::Stroke::new(1.0_f32, grid_color),
+                egui::Stroke::new(1.0_f32, grid_colour),
             );
         }
     }

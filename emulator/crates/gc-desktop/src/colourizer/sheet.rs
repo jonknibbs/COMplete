@@ -188,7 +188,7 @@ impl Colourizer {
                     .pack
                     .as_ref()
                     .and_then(|pack| pack.ramp(pack.pixel_ramp(sheet.source, offset, pixel)?));
-                let mut rgb = ramp.map_or(PENS[pen], |r| r.colors[pen]);
+                let mut rgb = ramp.map_or(PENS[pen], |r| r.colours[pen]);
                 if v != 0 {
                     drawn += 1;
                     painted += usize::from(ramp.is_some());

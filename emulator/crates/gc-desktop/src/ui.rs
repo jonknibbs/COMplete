@@ -530,7 +530,7 @@ impl DesktopApp {
         let system = self.system.as_ref()?;
         let image = ColorImage::from_rgba_unmultiplied(
             [SCREEN_WIDTH, SCREEN_HEIGHT],
-            &system.framebuffer_rgba_with_bios_color(self.settings.bios_color),
+            &system.framebuffer_rgba_with_bios_colour(self.settings.bios_colour),
         );
         let texture = self.screen.get_or_insert_with(|| {
             ctx.load_texture("gamecom-screen", image.clone(), TextureOptions::NEAREST)

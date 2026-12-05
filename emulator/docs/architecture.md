@@ -110,7 +110,7 @@ goes backwards (reset, rewind, state load), in the CLI and the desktop alike.
 | Run | `step`, `run_frame`, `run_until`, `power_on`, `reset` |
 | Carts and enhancements | `insert_cart`, `eject_cart`, `requested_enhancements`, `active_enhancements`, `patch_overclock` |
 | Host options | `set_overclock`, `set_dma_timing`, `set_irq_latch`, `set_auto_power_off_disabled`, `set_cheats`, `set_colouriser` (a colour pack: `gc_host::colour_pack::install`), colour-tracking methods |
-| Output | `framebuffer_rgba()`, `framebuffer_rgba_with_bios_color(bool)`, `bios_color_supported()` |
+| Output | `framebuffer_rgba()`, `framebuffer_rgba_with_bios_colour(bool)`, `bios_colour_supported()` |
 | Save states | `save_state()`, `load_state(&[u8])` |
 | Escape hatch (tests only) | `cpu_mut()`, `bus_mut()`, `parts_mut()`: compiled only under `cfg(test)` or the `test-support` feature, which other crates enable as a dev-dependency |
 | Test support (doc-hidden) | `test_set_frame`, `test_set_cycles`, `test_framebuffer_mut` |
@@ -166,7 +166,7 @@ may touch on the bus: `ram()`/`ram_mut()`, `ext_ram()`/`ext_ram_mut()`,
 
 ### 2.4 Presentation
 
-`framebuffer_rgba_with_bios_color(bios_color)` turns pens into RGBA:
+`framebuffer_rgba_with_bios_colour(bios_colour)` turns pens into RGBA:
 
 ```text
 rgba = LCD palette (presentation::lcd_rgba)
@@ -194,7 +194,7 @@ the host's BIOS colour flag, the last BIOS-drawn frame and the number of
 frames since the cartridge launched.
 
 The core keeps only what launch tracking needs, in `presentation.rs`:
-`FrameOwner`, the BIOS main-menu signature, `bios_color_supported` and the
+`FrameOwner`, the BIOS main-menu signature, `bios_colour_supported` and the
 LCD palette. The menu signature tells the core when the BIOS is back in
 charge, and that state is saved.
 
@@ -406,7 +406,7 @@ Each checkpoint can check:
 | `not_blank` | The screen is not a single pen |
 | `moving` | The screen changed recently |
 
-Top-level keys set up the run: `bios_color`, `colour_pack` (a path
+Top-level keys set up the run: `bios_colour`, `colour_pack` (a path
 relative to the scenario file), `patches`/`no_patches`, `cheats`,
 `overclock`, `dma_timing`, `load_state`, `modem` (attach the mock online
 service), `link_send` (scripted link bytes, checked with `link_sent`) and

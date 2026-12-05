@@ -82,7 +82,7 @@ impl HeatMap {
         let mut image = ColorImage::new([COLUMNS, rows], Color32::from_rgb(28, 30, 36));
         for (index, pixel) in image.pixels.iter_mut().enumerate().take(self.values.len()) {
             *pixel = match mode {
-                HeatMapMode::Changes => activity_color(self.heat[index]),
+                HeatMapMode::Changes => activity_colour(self.heat[index]),
                 HeatMapMode::Values => Color32::from_gray(self.values[index]),
             };
         }
@@ -90,7 +90,7 @@ impl HeatMap {
     }
 }
 
-fn activity_color(heat: u8) -> Color32 {
+fn activity_colour(heat: u8) -> Color32 {
     const STOPS: [[u8; 3]; 5] = [
         [16, 23, 34],
         [39, 81, 137],
@@ -189,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn maps_values_and_activity_to_distinct_colors() {
+    fn maps_values_and_activity_to_distinct_colours() {
         let mut system = system();
         let mut map = HeatMap::default();
         system.bus_mut().ram_mut()[0] = 0;

@@ -153,12 +153,12 @@ impl WebLinkWindow {
             }
         });
         if let Some((text, error)) = &self.status {
-            let color = if *error {
+            let colour = if *error {
                 egui::Color32::LIGHT_RED
             } else {
                 ui.visuals().text_color()
             };
-            ui.colored_label(color, text);
+            ui.colored_label(colour, text);
         }
         ui.horizontal(|ui| {
             if ui.button("Connect").clicked() {

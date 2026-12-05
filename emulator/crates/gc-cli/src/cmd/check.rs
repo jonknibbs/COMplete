@@ -42,7 +42,8 @@ const TOP_KEYS: &[&str] = &[
     "overclock",
     "dma_timing",
     "mame_irq",
-    "bios_color",
+    "bios_colour",
+    "bios_color", // the earlier spelling, still accepted
     "colour_pack",
     "check",
 ];
@@ -380,7 +381,7 @@ fn run_one(
         tap,
         typing,
     } = parse_setup(roms, top, base)?;
-    let bios_color = flag(top, "bios_color")?;
+    let bios_colour = flag(top, "bios_colour")? || flag(top, "bios_color")?;
     let link_send = strings(top, "link_send")?
         .iter()
         .map(|s| parse_link_send(s))
@@ -423,7 +424,7 @@ fn run_one(
             break;
         }
         for (i, ck) in checks.iter().enumerate().filter(|(_, ck)| ck.frame == f) {
-            let rgba = sys.framebuffer_rgba_with_bios_color(bios_color);
+            let rgba = sys.framebuffer_rgba_with_bios_colour(bios_colour);
             let rc = crc32(&rgba);
             hashes[i] = Some((c, rc));
             let mut errs = Vec::new();

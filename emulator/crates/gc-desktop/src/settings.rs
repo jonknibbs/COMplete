@@ -79,7 +79,7 @@ pub(crate) struct DesktopSettings {
     pub show_touch_grid: bool,
     /// Type on the cart's on-screen keyboard with the PC keyboard (F8).
     pub keyboard_typing: bool,
-    pub bios_color: bool,
+    pub bios_colour: bool,
     pub disable_auto_power_off: bool,
     /// Patch ids switched away from their built-in default. Ids of patches
     /// this build does not know are kept so newer settings survive.
@@ -120,7 +120,7 @@ impl Default for DesktopSettings {
             auto_launch: false,
             show_touch_grid: false,
             keyboard_typing: false,
-            bios_color: false,
+            bios_colour: false,
             disable_auto_power_off: false,
             patches: BTreeMap::new(),
             overclock: OVERCLOCK_STOCK,
@@ -261,7 +261,8 @@ impl DesktopSettings {
                 "auto_launch" => settings.auto_launch = flag(value)?,
                 "show_touch_grid" => settings.show_touch_grid = flag(value)?,
                 "keyboard_typing" => settings.keyboard_typing = flag(value)?,
-                "bios_color" => settings.bios_color = flag(value)?,
+                // `bios_color` is the spelling settings files used before 2026-12-05.
+                "bios_colour" | "bios_color" => settings.bios_colour = flag(value)?,
                 "disable_auto_power_off" => settings.disable_auto_power_off = flag(value)?,
                 "dma_timing" => settings.dma_timing = flag(value)?,
                 "smooth_sample_starts" => settings.smooth_sample_starts = flag(value)?,
@@ -354,8 +355,8 @@ impl DesktopSettings {
         if self.keyboard_typing {
             out.push_str("keyboard_typing=true\n");
         }
-        if self.bios_color {
-            out.push_str("bios_color=true\n");
+        if self.bios_colour {
+            out.push_str("bios_colour=true\n");
         }
         if self.disable_auto_power_off {
             out.push_str("disable_auto_power_off=true\n");
@@ -517,7 +518,7 @@ mod tests {
             auto_launch: true,
             show_touch_grid: true,
             keyboard_typing: true,
-            bios_color: true,
+            bios_colour: true,
             disable_auto_power_off: true,
             patches: BTreeMap::from([
                 ("lights-out/no-flicker".to_owned(), true),
@@ -629,7 +630,7 @@ mod tests {
                 .unwrap()
                 .show_touch_grid
         );
-        assert!(!DesktopSettings::parse("version=1\n").unwrap().bios_color);
+        assert!(!DesktopSettings::parse("version=1\n").unwrap().bios_colour);
         assert!(
             !DesktopSettings::parse("version=1\n")
                 .unwrap()
@@ -669,12 +670,19 @@ mod tests {
                 "version=1\naudio_profile=loud\n",
                 "accurate, speaker or clean",
             ),
-            ("version=1\nbios_color=on\n", "true or false"),
+            ("version=1\nbios_colour=on\n", "true or false"),
             ("version=1\ndisable_auto_power_off=on\n", "true or false"),
         ] {
             let result = DesktopSettings::parse(contents).unwrap_err();
             assert!(result.contains(error), "{contents:?}: {result}");
         }
+    }
+
+    #[test]
+    fn reads_the_earlier_bios_color_spelling() {
+        let settings = DesktopSettings::parse("version=1\nbios_color=true\n").unwrap();
+        assert!(settings.bios_colour);
+        assert!(settings.serialize().contains("bios_colour=true"));
     }
 
     #[test]

@@ -16,7 +16,7 @@ use gc_host::colour_pack::{
 use gc_host::sprite_frames::FrameLog;
 
 use super::sheet::{BANK, source_bytes};
-use super::{Colourizer, Tool, View, color, current_cart};
+use super::{Colourizer, Tool, View, colour, current_cart};
 
 /// Brush size that paints whole sprite frames.
 pub(super) const SPRITE: usize = 0;
@@ -331,9 +331,9 @@ impl Colourizer {
                     .pack
                     .as_ref()
                     .and_then(|pack| pack.ramp(pack.pixel_ramp(cel.source, offset, pixel)?));
-                let rgb = ramp.map_or(PENS[pen], |r| r.colors[pen]);
+                let rgb = ramp.map_or(PENS[pen], |r| r.colours[pen]);
                 let (ix, iy) = if rotate { (y, x) } else { (x, y) };
-                image.pixels[iy * size[0] + ix] = color(rgb);
+                image.pixels[iy * size[0] + ix] = colour(rgb);
             }
         }
         image
@@ -573,7 +573,7 @@ impl Colourizer {
             .as_ref()
             .map(|p| {
                 p.ramps()
-                    .map(|(i, r)| (i, format!("{} {}", ramp_char(i), r.name), r.colors[2]))
+                    .map(|(i, r)| (i, format!("{} {}", ramp_char(i), r.name), r.colours[2]))
                     .collect()
             })
             .unwrap_or_default();
@@ -582,7 +582,7 @@ impl Colourizer {
             ui.horizontal(|ui| {
                 let pen = usize::from(palette[usize::from(value)]);
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(18.0, 14.0), Sense::hover());
-                ui.painter().rect_filled(rect, 0.0, color(PENS[pen]));
+                ui.painter().rect_filled(rect, 0.0, colour(PENS[pen]));
                 ui.label(format!("value {value}"))
                     .on_hover_text("Artwork value; value 0 is usually transparent");
                 let current = shades[usize::from(value)];
@@ -596,7 +596,7 @@ impl Colourizer {
                             changed = Some((value, None));
                         }
                         for (index, name, rgb) in &ramps {
-                            let label = egui::RichText::new(name).color(color(*rgb));
+                            let label = egui::RichText::new(name).color(colour(*rgb));
                             if ui
                                 .selectable_label(current == Some(*index), label)
                                 .clicked()

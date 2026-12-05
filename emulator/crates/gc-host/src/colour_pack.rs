@@ -22,7 +22,7 @@ pub type Rgb = [u8; 3];
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ramp {
     pub name: String,
-    pub colors: [Rgb; 5],
+    pub colours: [Rgb; 5],
 }
 
 impl Ramp {
@@ -33,7 +33,7 @@ impl Ramp {
         };
         Self {
             name: name.to_owned(),
-            colors: [
+            colours: [
                 mix(0.75, 0.0),
                 mix(0.4, 0.0),
                 base,
@@ -654,7 +654,7 @@ impl ColourPack {
     fn ramp_table(&self) -> [Option<&[Rgb; 5]>; MAX_RAMPS as usize + 1] {
         let mut table = [None; MAX_RAMPS as usize + 1];
         for (&index, ramp) in &self.ramps {
-            table[usize::from(index)] = Some(&ramp.colors);
+            table[usize::from(index)] = Some(&ramp.colours);
         }
         table
     }
@@ -712,20 +712,20 @@ impl ColourPack {
                 }
                 "name" => pack.name = rest.trim().to_owned(),
                 "ramp" => {
-                    let [index, name, colors @ ..] = &words[..] else {
+                    let [index, name, colours @ ..] = &words[..] else {
                         return Err(err("expected 'ramp <index> <name> <5 colours>'"));
                     };
                     let index = single_char(index)
                         .and_then(ramp_index)
                         .ok_or_else(|| err("ramp index must be one of 1-9, A-Z, a-z"))?;
-                    if colors.len() != 5 {
+                    if colours.len() != 5 {
                         return Err(err("a ramp needs exactly 5 colours"));
                     }
                     let mut ramp = Ramp {
                         name: (*name).to_owned(),
-                        colors: [[0; 3]; 5],
+                        colours: [[0; 3]; 5],
                     };
-                    for (slot, text) in ramp.colors.iter_mut().zip(colors) {
+                    for (slot, text) in ramp.colours.iter_mut().zip(colours) {
                         *slot = parse_rgb(text).ok_or_else(|| err("colours are 'r,g,b' 0-255"))?;
                     }
                     pack.ramps.insert(index, ramp);
@@ -891,7 +891,7 @@ impl ColourPack {
         for (&index, ramp) in &self.ramps {
             let name = word(&ramp.name, "ramp");
             out.push_str(&format!("ramp {} {}", ramp_char(index), name));
-            for [r, g, b] in ramp.colors {
+            for [r, g, b] in ramp.colours {
                 out.push_str(&format!(" {r},{g},{b}"));
             }
             out.push('\n');

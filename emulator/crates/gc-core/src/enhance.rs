@@ -44,7 +44,7 @@ pub struct PresentCtx<'a> {
     /// Which code drew the frame.
     pub owner: FrameOwner,
     /// The host's BIOS colour option.
-    pub bios_color: bool,
+    pub bios_colour: bool,
     /// The last frame the BIOS drew.
     pub last_bios_frame: &'a Framebuffer,
     /// Cartridge-owned frames since the cartridge was launched.

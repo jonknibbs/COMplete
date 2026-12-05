@@ -463,7 +463,7 @@ fn state_preview_saves_exact_screen_and_timestamp_and_refreshes_slots() {
         &app.system
             .as_ref()
             .unwrap()
-            .framebuffer_rgba_with_bios_color(app.settings.bios_color),
+            .framebuffer_rgba_with_bios_colour(app.settings.bios_colour),
     );
     let before = chrono::Local::now().timestamp();
     app.quick_save();

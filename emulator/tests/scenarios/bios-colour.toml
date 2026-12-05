@@ -1,5 +1,5 @@
 description = "BIOS colour: intro, logo, main menu and Solitaire (table and dealt cards)."
-bios_color = true
+bios_colour = true
 tap = ["600:165:120:30", "720:25:50:30", "800:25:50:30"]
 
 [[check]]

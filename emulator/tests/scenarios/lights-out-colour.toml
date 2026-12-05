@@ -1,7 +1,7 @@
 description = "Lights Out colour pack: board animation, title and setup board are coloured; the copyright screen keeps the LCD palette."
 cart = "Lights Out (1997) (71-735).tgc"
 colour_pack = "../../colour-packs/lights-out.gcpack"
-bios_color = true
+bios_colour = true
 tap = ["1200:30:40:60", "2200:100:106:10"]
 
 [[check]]

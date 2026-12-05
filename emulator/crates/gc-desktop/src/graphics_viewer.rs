@@ -916,7 +916,7 @@ fn surface_label(surface: gc_core::graphics_trace::DmaSurface) -> String {
     format!("{region} {:05X}", surface.address())
 }
 
-fn pixel_color(value: u8, lcdc: u8, use_lcd_palette: bool) -> Color32 {
+fn pixel_colour(value: u8, lcdc: u8, use_lcd_palette: bool) -> Color32 {
     if use_lcd_palette {
         let pen = lcd_palette(lcdc)[usize::from(value)];
         let [r, g, b] = PENS[usize::from(pen)];
@@ -926,13 +926,13 @@ fn pixel_color(value: u8, lcdc: u8, use_lcd_palette: bool) -> Color32 {
     }
 }
 
-fn overlay_color(color: Color32, flags: u8) -> Color32 {
+fn overlay_colour(colour: Color32, flags: u8) -> Color32 {
     let overlay = match flags {
         CPU_WRITE => [255, 115, 80],
         DMA_WRITE => [50, 215, 255],
         _ => [245, 100, 235],
     };
-    let [r, g, b, _] = color.to_array();
+    let [r, g, b, _] = colour.to_array();
     Color32::from_rgb(
         ((u16::from(r) + overlay[0]) / 2) as u8,
         ((u16::from(g) + overlay[1]) / 2) as u8,
@@ -955,7 +955,7 @@ fn page_image(
             let byte = page * VRAM_PAGE_SIZE + x * (SCREEN_HEIGHT / 4) + y / 4;
             let pixel = y % 4;
             let value = (vram[byte] >> (6 - 2 * pixel)) & 3;
-            let mut color = pixel_color(value, lcdc, use_lcd_palette);
+            let mut colour = pixel_colour(value, lcdc, use_lcd_palette);
             if let Some(frame) = frame {
                 let mask =
                     if show_cpu { CPU_WRITE } else { 0 } | if show_dma { DMA_WRITE } else { 0 };
@@ -964,10 +964,10 @@ fn page_image(
                     .expect("display pixels are within VRAM")
                     & mask;
                 if flags != 0 {
-                    color = overlay_color(color, flags);
+                    colour = overlay_colour(colour, flags);
                 }
             }
-            image.pixels[y * SCREEN_WIDTH + x] = color;
+            image.pixels[y * SCREEN_WIDTH + x] = colour;
         }
     }
     image
@@ -988,7 +988,7 @@ fn browser_image(
     for y in 0..browser.height {
         for x in 0..browser.width {
             if let Some((_, value)) = browser.pixel(system, start, x, y) {
-                image.pixels[y * browser.width + x] = pixel_color(value, lcdc, use_lcd_palette);
+                image.pixels[y * browser.width + x] = pixel_colour(value, lcdc, use_lcd_palette);
             } else {
                 invalid += 1;
             }
@@ -1005,7 +1005,7 @@ fn blit_image(blit: &DmaBlit, lcdc: u8, use_lcd_palette: bool) -> Option<ColorIm
     );
     for (out, &pixel) in image.pixels.iter_mut().zip(pixels) {
         if pixel != TRANSPARENT_PIXEL {
-            *out = pixel_color(pixel, lcdc, use_lcd_palette);
+            *out = pixel_colour(pixel, lcdc, use_lcd_palette);
         }
     }
     Some(image)
@@ -1022,8 +1022,8 @@ fn save_png(path: &Path, image: &ColorImage) -> Result<(), String> {
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
     let mut pixels = Vec::with_capacity(image.pixels.len() * 4);
-    for color in &image.pixels {
-        pixels.extend_from_slice(&color.to_array());
+    for colour in &image.pixels {
+        pixels.extend_from_slice(&colour.to_array());
     }
     writer
         .write_image_data(&pixels)
@@ -1059,11 +1059,11 @@ mod tests {
         for y in 0..4 {
             assert_eq!(
                 first.pixels[y * SCREEN_WIDTH],
-                pixel_color(y as u8, 0xF0, true)
+                pixel_colour(y as u8, 0xF0, true)
             );
             assert_eq!(
                 second.pixels[y * SCREEN_WIDTH],
-                pixel_color(3 - y as u8, 0xF0, true)
+                pixel_colour(3 - y as u8, 0xF0, true)
             );
         }
         assert_eq!(
@@ -1071,9 +1071,9 @@ mod tests {
             Color32::BLACK
         );
         system.render();
-        for (color, &pen) in second.pixels.iter().zip(system.framebuffer().iter()) {
+        for (colour, &pen) in second.pixels.iter().zip(system.framebuffer().iter()) {
             let [r, g, b] = PENS[usize::from(pen)];
-            assert_eq!(*color, Color32::from_rgb(r, g, b));
+            assert_eq!(*colour, Color32::from_rgb(r, g, b));
         }
         let gray = page_image(&system.bus().vram()[..], 0xF0, 1, false, None, false, false);
         assert_eq!(gray.pixels[0], Color32::WHITE);
@@ -1259,7 +1259,7 @@ mod tests {
     }
 
     #[test]
-    fn png_export_preserves_lcd_colors_dimensions_and_transparency() {
+    fn png_export_preserves_lcd_colours_dimensions_and_transparency() {
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -1269,9 +1269,9 @@ mod tests {
             std::process::id()
         ));
         let mut image = ColorImage::new([2, 2], Color32::TRANSPARENT);
-        image.pixels[0] = pixel_color(0, 0x80, true);
-        image.pixels[1] = pixel_color(1, 0x80, true);
-        image.pixels[2] = pixel_color(3, 0x80, true);
+        image.pixels[0] = pixel_colour(0, 0x80, true);
+        image.pixels[1] = pixel_colour(1, 0x80, true);
+        image.pixels[2] = pixel_colour(3, 0x80, true);
         save_png(&path, &image).unwrap();
 
         let decoder = png::Decoder::new(BufReader::new(File::open(&path).unwrap()));
@@ -1283,7 +1283,7 @@ mod tests {
         let expected: Vec<u8> = image
             .pixels
             .iter()
-            .flat_map(|color| color.to_array())
+            .flat_map(|colour| colour.to_array())
             .collect();
         assert_eq!(&bytes[..info.buffer_size()], expected);
         std::fs::remove_file(path).unwrap();

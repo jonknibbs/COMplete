@@ -36,7 +36,7 @@ fn stylus_is_released_when_main_window_loses_focus() {
 
 #[test]
 fn touch_grid_uses_transparent_dark_gray() {
-    let mut app = test_app(test_directory("touch-grid-colors").join("controls.txt"));
+    let mut app = test_app(test_directory("touch-grid-colours").join("controls.txt"));
     app.system.as_mut().unwrap().bus_mut().input_mut().stylus = Some((1, 1));
     let ctx = egui::Context::default();
     let output = ctx.run(egui::RawInput::default(), |ctx| {

@@ -329,7 +329,7 @@ impl DesktopApp {
         };
         let state = system.save_state();
         let screenshot = state_preview::encode(
-            &system.framebuffer_rgba_with_bios_color(self.settings.bios_color),
+            &system.framebuffer_rgba_with_bios_colour(self.settings.bios_colour),
             &state,
         );
         self.states.preview = None;

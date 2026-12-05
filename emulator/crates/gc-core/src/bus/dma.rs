@@ -230,14 +230,14 @@ impl GameComBus {
                 let src_adj = ((source_x_current as u8 ^ 3) << 1) & 7;
                 let pixel = (read(self, src, src_addr) >> src_adj) & 3;
                 if overwrite || pixel != 0 {
-                    let color = (palette >> (pixel << 1)) & 3;
+                    let colour = (palette >> (pixel << 1)) & 3;
                     let slot = match dst {
                         Mem::Vram(base) => self.vram.get_mut(base + dst_addr),
                         Mem::Ext => self.ext_ram.get_mut(dst_addr),
                         _ => None,
                     };
                     if let Some(b) = slot {
-                        *b = (*b & !(3 << dst_adj)) | (color << dst_adj);
+                        *b = (*b & !(3 << dst_adj)) | (colour << dst_adj);
                         if TAGS {
                             let prov = self.probes.provenance.as_deref_mut().expect("tracking enabled");
                             let src_pixel = usize::from((6 - src_adj) / 2);
@@ -272,7 +272,7 @@ impl GameComBus {
                             let blit = captured.as_mut().expect("DMA capture exists");
                             if let Some(pixels) = &mut blit.pixels {
                                 pixels[usize::from(row) * usize::from(blit.width)
-                                    + usize::from(column)] = color;
+                                    + usize::from(column)] = colour;
                             }
                             if let Mem::Vram(base) = dst {
                                 self.probes.graphics_trace

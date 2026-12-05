@@ -156,7 +156,7 @@ fn draft_path(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn color(rgb: [u8; 3]) -> Color32 {
+fn colour(rgb: [u8; 3]) -> Color32 {
     Color32::from_rgb(rgb[0], rgb[1], rgb[2])
 }
 
@@ -448,7 +448,7 @@ impl Colourizer {
         egui::CentralPanel::default().show_inside(ui, |ui| {
             self.tool_bar(ui, system);
             match self.view {
-                View::Screen => self.screen(ui, system, settings.bios_color),
+                View::Screen => self.screen(ui, system, settings.bios_colour),
                 View::Sheet => self.sheet_view(ui, system),
             }
         });
@@ -601,11 +601,11 @@ impl Colourizer {
                 let selected = index == self.active_ramp;
                 let (rect, response) =
                     ui.allocate_exact_size(Vec2::new(80.0, 16.0), Sense::click());
-                for (i, rgb) in ramp.colors.iter().enumerate() {
+                for (i, rgb) in ramp.colours.iter().enumerate() {
                     let mut cell = rect;
                     cell.min.x = rect.min.x + rect.width() * i as f32 / 5.0;
                     cell.max.x = rect.min.x + rect.width() * (i + 1) as f32 / 5.0;
-                    ui.painter().rect_filled(cell, 0.0, color(*rgb));
+                    ui.painter().rect_filled(cell, 0.0, colour(*rgb));
                 }
                 if selected {
                     ui.painter().rect_stroke(
@@ -655,12 +655,12 @@ impl Colourizer {
         });
         ui.horizontal(|ui| {
             ui.label("Shades");
-            for rgb in &mut ramp.colors {
+            for rgb in &mut ramp.colours {
                 egui::color_picker::color_edit_button_srgb(ui, rgb);
             }
         });
         ui.horizontal(|ui| {
-            let mut base = ramp.colors[2];
+            let mut base = ramp.colours[2];
             ui.label("From one colour");
             if egui::color_picker::color_edit_button_srgb(ui, &mut base).changed() {
                 let name = ramp.name.clone();
@@ -810,7 +810,7 @@ impl Colourizer {
         }
     }
 
-    fn screen(&mut self, ui: &mut egui::Ui, system: &mut System, bios_color: bool) {
+    fn screen(&mut self, ui: &mut egui::Ui, system: &mut System, bios_colour: bool) {
         // Rebuild the image only when the frame or what colours it changed.
         let key = (
             system.frame(),
@@ -818,18 +818,18 @@ impl Colourizer {
             self.revision,
             self.installed,
             self.show_coverage,
-            bios_color,
+            bios_colour,
         );
         if self.texture.is_none() || self.screen_key != Some(key) {
             self.screen_key = Some(key);
-            self.update_screen_texture(ui.ctx(), system, bios_color);
+            self.update_screen_texture(ui.ctx(), system, bios_colour);
         }
         let texture = self.texture.as_ref().expect("screen texture was just made");
         self.screen_view(ui, system, texture.id());
     }
 
-    fn update_screen_texture(&mut self, ctx: &egui::Context, system: &System, bios_color: bool) {
-        let mut rgba = system.framebuffer_rgba_with_bios_color(bios_color);
+    fn update_screen_texture(&mut self, ctx: &egui::Context, system: &System, bios_colour: bool) {
+        let mut rgba = system.framebuffer_rgba_with_bios_colour(bios_colour);
         let probe = gc_host::colour_pack::origin_probe(system);
         if self.show_coverage
             && let Some(tags) = system.screen_tags()

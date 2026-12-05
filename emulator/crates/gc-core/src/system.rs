@@ -343,7 +343,7 @@ impl System {
     /// enhancements `registry` builds (frontends pass `gc_enhance::REGISTRY`).
     pub fn with_registry(bios: Bios, registry: crate::enhance::Registry) -> Self {
         let auto_power_off_disable_supported =
-            crate::presentation::bios_color_supported(bios.info());
+            crate::presentation::bios_colour_supported(bios.info());
         let mut s = System {
             machine: Machine {
                 cpu: Cpu::new(),
@@ -1248,20 +1248,20 @@ impl System {
 
     /// The last frame as packed RGBA8.
     pub fn framebuffer_rgba(&self) -> Vec<u8> {
-        self.framebuffer_rgba_with_bios_color(false)
+        self.framebuffer_rgba_with_bios_colour(false)
     }
 
     /// The last frame as RGBA8. Enhancements recolour it (BIOS colour only
-    /// when `bios_color` is set), then any colour pack colours cartridge
+    /// when `bios_colour` is set), then any colour pack colours cartridge
     /// frames that no enhancement claimed.
-    pub fn framebuffer_rgba_with_bios_color(&self, bios_color: bool) -> Vec<u8> {
+    pub fn framebuffer_rgba_with_bios_colour(&self, bios_colour: bool) -> Vec<u8> {
         let mut rgba = crate::presentation::lcd_rgba(&self.machine.framebuffer);
         if !self.enhancements.is_empty() {
             let ctx = crate::enhance::PresentCtx {
                 framebuffer: &self.machine.framebuffer,
                 bios: self.machine.bus.bios.info(),
                 owner: self.machine.frame_owner,
-                bios_color,
+                bios_colour,
                 last_bios_frame: &self.last_bios_frame,
                 frames_since_launch: self.frames_since_launch,
             };
@@ -1295,8 +1295,8 @@ impl System {
     }
 
     /// Whether this system uses one of the BIOS pairs supported by BIOS colour.
-    pub fn bios_color_supported(&self) -> bool {
-        crate::presentation::bios_color_supported(self.machine.bus.bios.info())
+    pub fn bios_colour_supported(&self) -> bool {
+        crate::presentation::bios_colour_supported(self.machine.bus.bios.info())
     }
 
     /// Which code drew the presented frame.
@@ -1569,7 +1569,7 @@ mod tests {
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
         let mut system = System::with_registry(bios, STUB_REGISTRY);
         let no_flicker = patch("lights-out/no-flicker");
-        let color = patch("lights-out/colour");
+        let colour = patch("lights-out/colour");
 
         let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
         cart.original_crc = no_flicker.cart_crc;
@@ -1580,7 +1580,7 @@ mod tests {
             since_frame: 10,
         });
 
-        cart.patches.push(color);
+        cart.patches.push(colour);
         system.insert_cart(0, cart);
         assert_eq!(
             system.display_hold,

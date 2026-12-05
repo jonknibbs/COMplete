@@ -7,7 +7,7 @@ mod solitaire;
 
 use gc_core::bios::BiosInfo;
 use gc_core::enhance::{Enhancement, PresentCtx};
-use gc_core::presentation::{FrameOwner, bios_color_supported, bios_menu_visible, lcd_rgba};
+use gc_core::presentation::{FrameOwner, bios_colour_supported, bios_menu_visible, lcd_rgba};
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 use crate::detect::{
@@ -27,10 +27,10 @@ impl Enhancement for BiosColour {
     }
 
     fn present(&self, ctx: &PresentCtx, rgba: &mut [u8]) -> bool {
-        if !ctx.bios_color {
+        if !ctx.bios_colour {
             return false;
         }
-        let Some(scene) = bios_color_scene_for_owner(ctx.framebuffer, ctx.bios, ctx.owner) else {
+        let Some(scene) = bios_colour_scene_for_owner(ctx.framebuffer, ctx.bios, ctx.owner) else {
             return false;
         };
         rgba.copy_from_slice(&bios_scene_rgba(ctx.framebuffer, scene));
@@ -38,7 +38,7 @@ impl Enhancement for BiosColour {
     }
 
     fn finish(&self, ctx: &PresentCtx, rgba: &mut [u8]) {
-        if ctx.bios_color
+        if ctx.bios_colour
             && ctx.owner == FrameOwner::Cartridge
             && ctx.frames_since_launch <= LAUNCH_CARRY_FRAMES
         {
@@ -151,7 +151,7 @@ const MENU_PALETTES: [[[u8; 3]; 5]; 6] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BiosColorScene {
+pub enum BiosColourScene {
     /// The finished Game.com logo, matched by its exact signature.
     StartupLogo,
     /// Any other mostly-dark intro frame (sphere, starburst, flying TIGER).
@@ -169,47 +169,47 @@ pub enum BiosColorScene {
 
 /// The BIOS scene for a frame of unknown ownership; only the exact menu and
 /// logo signatures are recognised.
-pub fn bios_color_scene(
+pub fn bios_colour_scene(
     framebuffer: &[u8; FRAMEBUFFER_SIZE],
     bios: BiosInfo,
-) -> Option<BiosColorScene> {
-    bios_color_scene_for_owner(framebuffer, bios, FrameOwner::Unknown)
+) -> Option<BiosColourScene> {
+    bios_colour_scene_for_owner(framebuffer, bios, FrameOwner::Unknown)
 }
 
 /// The BIOS scene for a frame produced by `owner`. Every BIOS-owned frame on
 /// a supported BIOS has a scene; cartridge-owned frames never do.
-pub fn bios_color_scene_for_owner(
+pub fn bios_colour_scene_for_owner(
     framebuffer: &[u8; FRAMEBUFFER_SIZE],
     bios: BiosInfo,
     owner: FrameOwner,
-) -> Option<BiosColorScene> {
-    if !bios_color_supported(bios) || owner == FrameOwner::Cartridge {
+) -> Option<BiosColourScene> {
+    if !bios_colour_supported(bios) || owner == FrameOwner::Cartridge {
         return None;
     }
 
     if bios_menu_visible(framebuffer) {
-        Some(BiosColorScene::MainMenu)
+        Some(BiosColourScene::MainMenu)
     } else if signature_matches(
         framebuffer,
         &LOGO_SIGNATURE,
         LOGO_SIGNATURE_BLOCK_SIZE,
         LOGO_SIGNATURE_MIN_MATCHES,
     ) {
-        Some(BiosColorScene::StartupLogo)
+        Some(BiosColourScene::StartupLogo)
     } else if owner != FrameOwner::Bios {
         None
     } else if let Some(app) = app_scene(framebuffer) {
         Some(app)
     } else if intro_frame(framebuffer) {
-        Some(BiosColorScene::Intro)
+        Some(BiosColourScene::Intro)
     } else {
-        Some(BiosColorScene::BiosUi)
+        Some(BiosColourScene::BiosUi)
     }
 }
 
 /// The frame in the LCD palette, or in BIOS colour when `enabled` and the
 /// frame is a recognised BIOS scene.
-pub fn framebuffer_rgba_with_bios_color(
+pub fn framebuffer_rgba_with_bios_colour(
     framebuffer: &[u8; FRAMEBUFFER_SIZE],
     bios: BiosInfo,
     enabled: bool,
@@ -217,15 +217,15 @@ pub fn framebuffer_rgba_with_bios_color(
     framebuffer_rgba_with_owner(framebuffer, bios, FrameOwner::Unknown, enabled)
 }
 
-/// As [`framebuffer_rgba_with_bios_color`] for a frame whose producer is known.
+/// As [`framebuffer_rgba_with_bios_colour`] for a frame whose producer is known.
 pub fn framebuffer_rgba_with_owner(
     framebuffer: &[u8; FRAMEBUFFER_SIZE],
     bios: BiosInfo,
     owner: FrameOwner,
-    bios_color_enabled: bool,
+    bios_colour_enabled: bool,
 ) -> Vec<u8> {
-    match bios_color_enabled
-        .then(|| bios_color_scene_for_owner(framebuffer, bios, owner))
+    match bios_colour_enabled
+        .then(|| bios_colour_scene_for_owner(framebuffer, bios, owner))
         .flatten()
     {
         Some(scene) => bios_scene_rgba(framebuffer, scene),
@@ -241,7 +241,7 @@ fn carry_launch(
     last_bios: &[u8; FRAMEBUFFER_SIZE],
     bios: BiosInfo,
 ) {
-    if let Some(scene) = bios_color_scene_for_owner(last_bios, bios, FrameOwner::Bios) {
+    if let Some(scene) = bios_colour_scene_for_owner(last_bios, bios, FrameOwner::Bios) {
         let last_rgba = bios_scene_rgba(last_bios, scene);
         carry_launch_columns(rgba, framebuffer, last_bios, &last_rgba);
     }
@@ -363,12 +363,12 @@ const SOLITAIRE_ANCHORS: [AnchorBlock; 16] = [
     (184, 24, 0x8ABC_4A7D),
 ];
 
-const APP_ROUTES: [(BiosColorScene, &[AnchorBlock]); 5] = [
-    (BiosColorScene::PhoneBook, &PHONE_BOOK_ANCHORS),
-    (BiosColorScene::Calendar, &CALENDAR_ANCHORS),
-    (BiosColorScene::Calculator, &CALCULATOR_ANCHORS),
-    (BiosColorScene::HighScore, &HIGH_SCORE_ANCHORS),
-    (BiosColorScene::Solitaire, &SOLITAIRE_ANCHORS),
+const APP_ROUTES: [(BiosColourScene, &[AnchorBlock]); 5] = [
+    (BiosColourScene::PhoneBook, &PHONE_BOOK_ANCHORS),
+    (BiosColourScene::Calendar, &CALENDAR_ANCHORS),
+    (BiosColourScene::Calculator, &CALCULATOR_ANCHORS),
+    (BiosColourScene::HighScore, &HIGH_SCORE_ANCHORS),
+    (BiosColourScene::Solitaire, &SOLITAIRE_ANCHORS),
 ];
 
 /// Default BIOS theme (loading animation, flashes, dialogs and any screen
@@ -458,7 +458,7 @@ const HIGH_SCORE_STARS: Rect = Rect {
     bottom: SCREEN_HEIGHT - 1,
 };
 /// The built-in application whose fixed chrome is on screen, if any.
-fn app_scene(framebuffer: &[u8; FRAMEBUFFER_SIZE]) -> Option<BiosColorScene> {
+fn app_scene(framebuffer: &[u8; FRAMEBUFFER_SIZE]) -> Option<BiosColourScene> {
     APP_ROUTES.iter().find_map(|&(scene, anchors)| {
         let matches = anchors
             .iter()
@@ -475,16 +475,16 @@ fn intro_frame(framebuffer: &[u8; FRAMEBUFFER_SIZE]) -> bool {
 }
 
 /// Colours a frame already classified as a BIOS scene.
-fn bios_scene_rgba(framebuffer: &[u8; FRAMEBUFFER_SIZE], scene: BiosColorScene) -> Vec<u8> {
+fn bios_scene_rgba(framebuffer: &[u8; FRAMEBUFFER_SIZE], scene: BiosColourScene) -> Vec<u8> {
     let dialog = matches!(
         scene,
-        BiosColorScene::PhoneBook
-            | BiosColorScene::Calendar
-            | BiosColorScene::Calculator
-            | BiosColorScene::HighScore
-            | BiosColorScene::Solitaire
+        BiosColourScene::PhoneBook
+            | BiosColourScene::Calendar
+            | BiosColourScene::Calculator
+            | BiosColourScene::HighScore
+            | BiosColourScene::Solitaire
     ) && exit_dialog_visible(framebuffer);
-    let solitaire = (scene == BiosColorScene::Solitaire).then(|| solitaire_table(framebuffer));
+    let solitaire = (scene == BiosColourScene::Solitaire).then(|| solitaire_table(framebuffer));
 
     let mut output = Vec::with_capacity(FRAMEBUFFER_SIZE * 4);
     for (index, &pen) in framebuffer.iter().enumerate() {
@@ -495,25 +495,25 @@ fn bios_scene_rgba(framebuffer: &[u8; FRAMEBUFFER_SIZE], scene: BiosColorScene) 
             BIOS_UI_PALETTE[pen]
         } else {
             match scene {
-                BiosColorScene::StartupLogo | BiosColorScene::Intro => LOGO_PALETTE[pen],
-                BiosColorScene::MainMenu => MENU_PALETTES[menu_icon_region(x, y)][pen],
-                BiosColorScene::PhoneBook if PHONE_BOOK_SMILEYS.contains(x, y) => GOLD_PALETTE[pen],
-                BiosColorScene::PhoneBook => PHONE_BOOK_PALETTE[pen],
-                BiosColorScene::Calendar if CALENDAR_SUNDAY.contains(x, y) => SUNDAY_PALETTE[pen],
-                BiosColorScene::Calendar => CALENDAR_PALETTE[pen],
-                BiosColorScene::Calculator if CALCULATOR_LCD.contains(x, y) => {
+                BiosColourScene::StartupLogo | BiosColourScene::Intro => LOGO_PALETTE[pen],
+                BiosColourScene::MainMenu => MENU_PALETTES[menu_icon_region(x, y)][pen],
+                BiosColourScene::PhoneBook if PHONE_BOOK_SMILEYS.contains(x, y) => GOLD_PALETTE[pen],
+                BiosColourScene::PhoneBook => PHONE_BOOK_PALETTE[pen],
+                BiosColourScene::Calendar if CALENDAR_SUNDAY.contains(x, y) => SUNDAY_PALETTE[pen],
+                BiosColourScene::Calendar => CALENDAR_PALETTE[pen],
+                BiosColourScene::Calculator if CALCULATOR_LCD.contains(x, y) => {
                     CALCULATOR_LCD_PALETTE[pen]
                 }
-                BiosColorScene::Calculator => CALCULATOR_PALETTE[pen],
-                BiosColorScene::HighScore if HIGH_SCORE_STARS.contains(x, y) => GOLD_PALETTE[pen],
-                BiosColorScene::HighScore => HIGH_SCORE_PALETTE[pen],
-                BiosColorScene::Solitaire => match solitaire.as_ref().map(|t| t[index]) {
+                BiosColourScene::Calculator => CALCULATOR_PALETTE[pen],
+                BiosColourScene::HighScore if HIGH_SCORE_STARS.contains(x, y) => GOLD_PALETTE[pen],
+                BiosColourScene::HighScore => HIGH_SCORE_PALETTE[pen],
+                BiosColourScene::Solitaire => match solitaire.as_ref().map(|t| t[index]) {
                     Some(TableCell::Felt) => FELT,
                     Some(TableCell::Slot) => FELT_SLOT,
                     Some(TableCell::Card) => CARD_PALETTE[pen],
                     _ => SOLITAIRE_PALETTE[pen],
                 },
-                BiosColorScene::BiosUi => BIOS_UI_PALETTE[pen],
+                BiosColourScene::BiosUi => BIOS_UI_PALETTE[pen],
             }
         };
         output.extend_from_slice(&[rgb[0], rgb[1], rgb[2], 0xFF]);
@@ -593,14 +593,14 @@ mod tests {
             .collect();
 
         assert_eq!(
-            framebuffer_rgba_with_bios_color(&framebuffer, known_bios_info(), false),
+            framebuffer_rgba_with_bios_colour(&framebuffer, known_bios_info(), false),
             expected
         );
         assert_eq!(
-            framebuffer_rgba_with_bios_color(&framebuffer, known_bios_info(), true),
+            framebuffer_rgba_with_bios_colour(&framebuffer, known_bios_info(), true),
             expected
         );
-        assert_eq!(bios_color_scene(&framebuffer, known_bios_info()), None);
+        assert_eq!(bios_colour_scene(&framebuffer, known_bios_info()), None);
     }
 
     #[test]
@@ -611,11 +611,11 @@ mod tests {
             kernel_crc: KERNEL_CRC,
         };
 
-        assert!(!bios_color_supported(unknown));
-        assert_eq!(bios_color_scene(&framebuffer, unknown), None);
+        assert!(!bios_colour_supported(unknown));
+        assert_eq!(bios_colour_scene(&framebuffer, unknown), None);
         assert_eq!(
-            framebuffer_rgba_with_bios_color(&framebuffer, unknown, true),
-            framebuffer_rgba_with_bios_color(&framebuffer, unknown, false)
+            framebuffer_rgba_with_bios_colour(&framebuffer, unknown, true),
+            framebuffer_rgba_with_bios_colour(&framebuffer, unknown, false)
         );
     }
 
@@ -669,7 +669,7 @@ mod tests {
             }
         }
         assert!(exit_dialog_visible(&framebuffer));
-        let rgba = bios_scene_rgba(&framebuffer, BiosColorScene::Calendar);
+        let rgba = bios_scene_rgba(&framebuffer, BiosColourScene::Calendar);
         let pixel = |x: usize, y: usize| {
             let i = (y * SCREEN_WIDTH + x) * 4;
             [rgba[i], rgba[i + 1], rgba[i + 2]]
@@ -698,7 +698,7 @@ mod tests {
                 framebuffer[y * SCREEN_WIDTH + x] = 2;
             }
         }
-        let rgba = bios_scene_rgba(&framebuffer, BiosColorScene::Solitaire);
+        let rgba = bios_scene_rgba(&framebuffer, BiosColourScene::Solitaire);
         let pixel = |x: usize, y: usize| {
             let i = (y * SCREEN_WIDTH + x) * 4;
             [rgba[i], rgba[i + 1], rgba[i + 2]]

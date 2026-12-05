@@ -22,7 +22,7 @@ pub enum FrameOwner {
 
 /// Whether this is the BIOS pair whose screens are recognised (BIOS colour,
 /// game colour, launch tracking and the auto power-off option).
-pub fn bios_color_supported(bios: BiosInfo) -> bool {
+pub fn bios_colour_supported(bios: BiosInfo) -> bool {
     bios.internal_crc == INTERNAL_CRC && bios.kernel_crc == KERNEL_CRC
 }
 
@@ -112,7 +112,7 @@ mod tests {
             internal_crc: INTERNAL_CRC ^ 1,
             kernel_crc: KERNEL_CRC,
         };
-        assert!(!bios_color_supported(unknown));
+        assert!(!bios_colour_supported(unknown));
         assert!(!bios_menu_visible(&[4; FRAMEBUFFER_SIZE]));
     }
 }

@@ -31,7 +31,7 @@ cheats = []
 overclock = "1"
 dma_timing = false
 mame_irq = false
-bios_color = false                     # present with BIOS colour (affects rgba_hash)
+bios_colour = false                     # present with BIOS colour (affects rgba_hash); bios_color also accepted
 
 [[check]]
 frame = 2700          # frames from start (or from the loaded state), >= 1
