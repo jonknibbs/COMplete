@@ -18,7 +18,7 @@ fn cheats_menu_only_shows_matching_definitions_and_toggles_them() {
     other.id = "other/lives".into();
     other.name = "Other game".into();
     other.cart_crc ^= 1;
-    app.cheats = vec![
+    *app.cheats = vec![
         DesktopCheat {
             definition: cheat,
             enabled: false,
@@ -64,12 +64,12 @@ fn reload_cheats_rejects_bad_files_without_disabling_existing_cheats() {
     fs::write(&path, "bad definition").unwrap();
     app.reload_cheats();
     assert!(app.cheats[user].enabled);
-    assert!(app.cheats_error.as_ref().unwrap().contains("line 1"));
+    assert!(app.cheats.error.as_ref().unwrap().contains("line 1"));
     fs::write(&path, "test|12345678|8000|E123|05|Test\n").unwrap();
     app.reload_cheats();
     assert!(!app.cheats[user].enabled);
     assert_eq!(app.cheats[user].definition.value, 5);
-    assert!(app.cheats_error.is_none());
+    assert!(app.cheats.error.is_none());
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
 }
@@ -136,7 +136,7 @@ fn cartridge_panel_tracks_both_slots_and_state_loads() {
     // The state's layout no longer matches: it is rejected with a warning.
     app.load_state_from(&state, "test state");
     assert!(app.status.contains("Could not load"), "{}", app.status);
-    let warning = app.slot_warning.clone().expect("a layout warning");
+    let warning = app.carts.warning.clone().expect("a layout warning");
     assert!(
         warning.contains(&format!("slot 2 needs CRC32 {beta_crc:08X} but has Empty")),
         "{warning}"
@@ -150,7 +150,7 @@ fn cartridge_panel_tracks_both_slots_and_state_loads() {
     app.running = false;
     app.load_state_from(&state, "test state");
     assert!(app.status.starts_with("Loaded"), "{}", app.status);
-    assert_eq!(app.slot_warning, None);
+    assert_eq!(app.carts.warning, None);
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "ALPHA").is_some());
     assert!(visible_text_position(&output, "BETA").is_some());
@@ -221,8 +221,14 @@ fn sibling_patch_file_is_applied_in_memory_only() {
     ips.extend_from_slice(b"EOF");
     fs::write(directory.join("game.ips"), &ips).unwrap();
     app.insert_cart_file(0, &cart).unwrap();
-    assert!(app.status.contains("applied patch file game.ips"), "{}", app.status);
-    let inserted = app.system.as_ref().unwrap().bus().carts()[0].clone().unwrap();
+    assert!(
+        app.status.contains("applied patch file game.ips"),
+        "{}",
+        app.status
+    );
+    let inserted = app.system.as_ref().unwrap().bus().carts()[0]
+        .clone()
+        .unwrap();
     assert_eq!(inserted.file_bytes()[0x100], 0x99);
     assert_ne!(inserted.file_crc, crc);
     // The file on disk and the remembered CRC are the unpatched image.

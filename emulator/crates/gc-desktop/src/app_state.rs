@@ -1,0 +1,138 @@
+//! Groups of [`crate::DesktopApp`] state that belong together, and
+//! [`ConfigFile`], a value kept in a file in the configuration directory.
+
+use std::ops::{Deref, DerefMut};
+use std::path::{Path, PathBuf};
+
+use eframe::egui::TextureHandle;
+
+use crate::controls::{Control, KeyBindings, KeyboardState};
+use crate::session::{AutoLaunch, CartPrompt};
+use crate::{audio, rewind, state_preview};
+
+/// A value loaded from (and saved to) a file in the configuration
+/// directory. It derefs to the value. `path` is an error when there is no
+/// configuration directory; `error` says why the file is not in use or
+/// could not be saved, for the UI.
+pub(crate) struct ConfigFile<T> {
+    value: T,
+    pub(crate) path: Result<PathBuf, String>,
+    pub(crate) error: Option<String>,
+}
+
+impl<T> ConfigFile<T> {
+    /// Reads the file at `path` with `read`; falls back to `fallback()` when
+    /// it cannot be read (or there is no path), keeping the reason in `error`.
+    pub(crate) fn load(
+        path: Result<PathBuf, String>,
+        read: impl FnOnce(&Path) -> Result<T, String>,
+        fallback: impl FnOnce() -> T,
+    ) -> Self {
+        let (value, error) = match &path {
+            Ok(file) => match read(file) {
+                Ok(value) => (value, None),
+                Err(error) => (fallback(), Some(error)),
+            },
+            Err(error) => (fallback(), Some(error.clone())),
+        };
+        ConfigFile { value, path, error }
+    }
+
+    /// Writes the value with `write`; a failure, described by `failed`, is
+    /// kept in `error`. Without a path, `error` becomes the path's error.
+    pub(crate) fn store(
+        &mut self,
+        write: impl FnOnce(&T, &Path) -> std::io::Result<()>,
+        failed: impl FnOnce(&Path, std::io::Error) -> String,
+    ) {
+        self.error = match &self.path {
+            Ok(path) => write(&self.value, path)
+                .err()
+                .map(|error| failed(path, error)),
+            Err(error) => Some(error.clone()),
+        };
+    }
+}
+
+impl<T> Deref for ConfigFile<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> DerefMut for ConfigFile<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.value
+    }
+}
+
+/// The host audio device and the user's sound options.
+pub(crate) struct AudioState {
+    pub(crate) output: Option<audio::AudioOutput>,
+    pub(crate) error: Option<String>,
+    pub(crate) muted: bool,
+    pub(crate) volume: f32,
+}
+
+impl Default for AudioState {
+    fn default() -> Self {
+        AudioState {
+            output: None,
+            error: None,
+            muted: false,
+            volume: 0.5,
+        }
+    }
+}
+
+/// Save-state slots, the slot preview and the rewind buffer.
+pub(crate) struct SaveStates {
+    pub(crate) dir: Result<PathBuf, String>,
+    pub(crate) slot: u8,
+    pub(crate) preview: Option<(PathBuf, Result<Option<state_preview::Preview>, String>)>,
+    pub(crate) preview_texture: Option<TextureHandle>,
+    /// Recent in-memory snapshots for rewinding.
+    pub(crate) rewind: rewind::RewindBuffer,
+    /// Set while the rewind key is held.
+    pub(crate) rewind_hold: Option<rewind::Hold>,
+}
+
+impl SaveStates {
+    pub(crate) fn new(dir: Result<PathBuf, String>) -> Self {
+        SaveStates {
+            dir,
+            slot: 1,
+            preview: None,
+            preview_texture: None,
+            rewind: rewind::RewindBuffer::default(),
+            rewind_hold: None,
+        }
+    }
+}
+
+/// Which cartridges are in the slots and how they got there: the startup
+/// choice, prompts, the files they came from and the boot-into-game launch.
+#[derive(Default)]
+pub(crate) struct CartSlots {
+    /// The startup cartridge has not been chosen yet; happens once a BIOS is available.
+    pub(crate) startup_pending: bool,
+    pub(crate) command_line: Option<PathBuf>,
+    pub(crate) prompt: Option<CartPrompt>,
+    /// File each slot's cartridge was loaded from, with its CRC32.
+    pub(crate) files: [Option<(u32, PathBuf)>; 2],
+    pub(crate) warning: Option<String>,
+    pub(crate) auto_launch: Option<AutoLaunch>,
+    /// Boot into game: run the BIOS boot and auto-launch unthrottled and
+    /// silent while `auto_launch` is armed.
+    pub(crate) fast_launch: bool,
+}
+
+/// Keyboard bindings, the keys held and the Controls window.
+pub(crate) struct ControlsState {
+    pub(crate) bindings: ConfigFile<KeyBindings>,
+    pub(crate) keyboard: KeyboardState,
+    pub(crate) open: bool,
+    pub(crate) rebinding: Option<Control>,
+    pub(crate) notice: String,
+}

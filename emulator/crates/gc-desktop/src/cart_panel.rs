@@ -91,7 +91,8 @@ impl DesktopApp {
 
     pub(crate) fn reload_cheats(&mut self) {
         let result = self
-            .cheats_path
+            .cheats
+            .path
             .as_ref()
             .map_err(Clone::clone)
             .and_then(|path| read_cheats(path));
@@ -102,14 +103,14 @@ impl DesktopApp {
                         .set_cheats(Vec::new())
                         .expect("empty cheat list is valid");
                 }
-                self.cheats = cheats;
-                self.cheats_error = None;
+                *self.cheats = cheats;
+                self.cheats.error = None;
                 self.status = "Cheats reloaded; all cheats are disabled".to_owned();
             }
             Err(error) => {
                 self.status =
                     format!("Could not reload cheats; previous cheats remain active: {error}");
-                self.cheats_error = Some(error);
+                self.cheats.error = Some(error);
             }
         }
     }
@@ -136,7 +137,7 @@ impl DesktopApp {
                 .collect();
             match cart.with_patches(&chosen) {
                 Ok(cart) => {
-                    if let Some((crc, _)) = &mut self.slot_files[slot] {
+                    if let Some((crc, _)) = &mut self.carts.files[slot] {
                         *crc = cart.file_crc;
                     }
                     system.insert_cart(slot, cart);
@@ -201,8 +202,7 @@ impl DesktopApp {
                                 let title = ui.label(cart.title());
                                 match gc_enhance::compat::for_cart(cart) {
                                     Some(entry) => {
-                                        let mut text =
-                                            format!("Pacing: {}", entry.pacing.label());
+                                        let mut text = format!("Pacing: {}", entry.pacing.label());
                                         for note in entry.notes {
                                             text.push('\n');
                                             text.push_str(note);
@@ -213,7 +213,7 @@ impl DesktopApp {
                                         title.on_hover_text("Not in the compatibility database");
                                     }
                                 }
-                                let file = self.slot_files[slot]
+                                let file = self.carts.files[slot]
                                     .as_ref()
                                     .filter(|(crc, _)| *crc == cart.file_crc)
                                     .map(|(_, path)| path);
@@ -264,7 +264,7 @@ impl DesktopApp {
                         ui.end_row();
                     }
                 });
-            if let Some(warning) = &self.slot_warning {
+            if let Some(warning) = &self.carts.warning {
                 ui.colored_label(egui::Color32::YELLOW, warning);
             }
         });
@@ -272,7 +272,7 @@ impl DesktopApp {
     }
 
     pub(crate) fn show_cart_prompt(&self, ctx: &egui::Context) -> Option<PromptChoice> {
-        let prompt = self.cart_prompt.as_ref()?;
+        let prompt = self.carts.prompt.as_ref()?;
         let mut choice = None;
         let response = egui::Modal::new(egui::Id::new("cartridge_prompt")).show(ctx, |ui| {
             ui.set_max_width(460.0);

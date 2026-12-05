@@ -11,14 +11,15 @@ pub(crate) fn overclock_label(percent: u32) -> String {
 
 impl DesktopApp {
     pub(crate) fn save_settings(&mut self) {
-        if let Ok(path) = &self.settings_path {
-            self.settings_error = self.settings.save(path).err().map(|error| {
-                format!(
-                    "Could not save desktop settings to {}: {error}; cartridge choices last only for this session.",
-                    path.display()
-                )
-            });
+        if self.settings.path.is_err() {
+            return;
         }
+        self.settings.store(DesktopSettings::save, |path, error| {
+            format!(
+                "Could not save desktop settings to {}: {error}; cartridge choices last only for this session.",
+                path.display()
+            )
+        });
     }
 
     pub(crate) fn effective_overclock(&self) -> u32 {
@@ -50,12 +51,9 @@ impl DesktopApp {
         if system.patch_overclock().is_some() {
             return None;
         }
-        system
-            .bus()
-            .carts()
-            .iter()
-            .flatten()
-            .find_map(|cart| gc_enhance::compat::for_cart(cart)?.overclock_warning(system.overclock()))
+        system.bus().carts().iter().flatten().find_map(|cart| {
+            gc_enhance::compat::for_cart(cart)?.overclock_warning(system.overclock())
+        })
     }
 
     /// Switches DMA timing on the running machine and remembers it.

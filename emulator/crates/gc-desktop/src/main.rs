@@ -1,3 +1,4 @@
+mod app_state;
 mod audio;
 mod battery;
 mod cart_panel;
@@ -8,6 +9,7 @@ mod graphics_viewer;
 mod input;
 mod memory_viewer;
 mod menus;
+mod modem_window;
 mod options;
 mod rewind;
 mod session;
@@ -15,13 +17,14 @@ mod settings;
 mod state_preview;
 mod typing;
 mod ui;
-mod modem_window;
 mod web_link_window;
 
 use cart_panel::*;
 use options::*;
 use session::*;
 use ui::*;
+
+use app_state::{AudioState, CartSlots, ConfigFile, ControlsState, SaveStates};
 
 use memory_viewer::{MemoryHost, MemoryRegion, MemoryTab, MemoryViewer, memory_viewport_id};
 
@@ -32,9 +35,9 @@ use std::time::{Duration, Instant};
 use controls::{Capture, Control, KeyBindings, KeyboardState};
 use eframe::egui;
 use egui::{ColorImage, TextureHandle, TextureOptions, Vec2};
+use gc_core::bus::{BankSource, GRID_COLUMNS, GRID_ROWS, InputState};
 use gc_core::cheats::Cheat;
 use gc_core::cpu::{decode, format_instr};
-use gc_core::bus::{BankSource, GRID_COLUMNS, GRID_ROWS, InputState};
 use gc_core::patches::Patch;
 use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK, SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Bios, Cart, StopReason, System, savestate};
@@ -43,10 +46,7 @@ use settings::{DesktopSettings, RememberedCart};
 const USAGE: &str = "usage: gc-desktop [[--cart] CARTRIDGE.tgc]";
 
 struct DesktopApp {
-    audio: Option<audio::AudioOutput>,
-    audio_error: Option<String>,
-    audio_muted: bool,
-    audio_volume: f32,
+    audio: AudioState,
     system: Option<System>,
     screen: Option<TextureHandle>,
     screen_rect: Option<egui::Rect>,
@@ -58,39 +58,12 @@ struct DesktopApp {
     cartridge_tap: CartridgeTap,
     emu_fps: FpsCounter,
     ui_fps: FpsCounter,
-    bindings: KeyBindings,
-    bindings_path: Result<PathBuf, String>,
-    bindings_error: Option<String>,
-    keyboard: KeyboardState,
+    controls: ControlsState,
     typing: typing::Typing,
-    controls_open: bool,
-    rebinding: Option<Control>,
-    controls_notice: String,
-    states_dir: Result<PathBuf, String>,
-    state_slot: u8,
-    state_preview: Option<(PathBuf, Result<Option<state_preview::Preview>, String>)>,
-    state_preview_texture: Option<TextureHandle>,
-    /// Recent in-memory snapshots for rewinding.
-    rewind: rewind::RewindBuffer,
-    /// Set while the rewind key is held.
-    rewind_hold: Option<rewind::Hold>,
-    settings: DesktopSettings,
-    settings_path: Result<PathBuf, String>,
-    settings_error: Option<String>,
-    cheats_path: Result<PathBuf, String>,
-    cheats_error: Option<String>,
-    cheats: Vec<DesktopCheat>,
-    /// The startup cartridge has not been chosen yet; happens once a BIOS is available.
-    startup_pending: bool,
-    command_line_cart: Option<PathBuf>,
-    cart_prompt: Option<CartPrompt>,
-    /// File each slot's cartridge was loaded from, with its CRC32.
-    slot_files: [Option<(u32, PathBuf)>; 2],
-    slot_warning: Option<String>,
-    auto_launch: Option<AutoLaunch>,
-    /// Boot into game: run the BIOS boot and auto-launch unthrottled and
-    /// silent while `auto_launch` is armed.
-    fast_launch: bool,
+    states: SaveStates,
+    settings: ConfigFile<DesktopSettings>,
+    cheats: ConfigFile<Vec<DesktopCheat>>,
+    carts: CartSlots,
     graphics: graphics_viewer::GraphicsViewer,
     colourizer: colourizer::Colourizer,
     memory: MemoryViewer,
@@ -103,15 +76,15 @@ struct DesktopApp {
 
 impl DesktopApp {
     fn open_audio(&mut self) {
-        self.audio = None;
+        self.audio.output = None;
         match audio::AudioOutput::new() {
             Ok(output) => {
-                self.audio = Some(output);
-                self.audio_error = None;
+                self.audio.output = Some(output);
+                self.audio.error = None;
             }
             Err(error) => {
                 eprintln!("{error}");
-                self.audio_error = Some(error);
+                self.audio.error = Some(error);
             }
         }
     }
@@ -120,7 +93,7 @@ impl DesktopApp {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
         let mut app = Self::with_settings(None, String::new(), controls::settings_path());
         app.open_audio();
-        app.command_line_cart = command_line_cart;
+        app.carts.command_line = command_line_cart;
         app.load_startup_bios();
         app
     }
@@ -131,16 +104,11 @@ impl DesktopApp {
         bindings_path: Result<PathBuf, String>,
     ) -> Self {
         let running = system.is_some();
-        let (bindings, bindings_error) = match &bindings_path {
-            Ok(path) => match KeyBindings::load(path) {
-                Ok(bindings) => (bindings, None),
-                Err(error) => (
-                    KeyBindings::default(),
-                    Some(format!("{error}; using defaults.")),
-                ),
-            },
-            Err(error) => (KeyBindings::default(), Some(error.clone())),
-        };
+        let bindings = ConfigFile::load(
+            bindings_path.clone(),
+            |path| KeyBindings::load(path).map_err(|error| format!("{error}; using defaults.")),
+            KeyBindings::default,
+        );
         let states_dir = match &bindings_path {
             Ok(path) => Ok(path.with_file_name("states")),
             Err(_) => Err(
@@ -155,34 +123,29 @@ impl DesktopApp {
                     .to_owned(),
             ),
         };
-        let (settings, settings_error) = match &settings_path {
-            Ok(path) => match DesktopSettings::load(path) {
-                Ok(settings) => (settings, None),
-                Err(error) => (
-                    DesktopSettings::default(),
-                    Some(format!("{error}; using defaults.")),
-                ),
-            },
-            Err(_) => (DesktopSettings::default(), None),
-        };
+        let mut settings = ConfigFile::load(
+            settings_path,
+            |path| DesktopSettings::load(path).map_err(|error| format!("{error}; using defaults.")),
+            DesktopSettings::default,
+        );
+        if settings.path.is_err() {
+            // Without a configuration directory, settings just last for the session.
+            settings.error = None;
+        }
         let battery_path = bindings_path
             .as_ref()
             .map(|path| path.with_file_name(battery::FILE_NAME))
-            .map_err(|_| "No configuration directory was found; high scores last only for this session.".to_owned());
+            .map_err(|_| {
+                "No configuration directory was found; high scores last only for this session."
+                    .to_owned()
+            });
         let cheats_path = bindings_path
             .as_ref()
             .map(|path| path.with_file_name("cheats.txt"))
             .map_err(|_| "No configuration directory was found for cheats.".to_owned());
-        let (cheats, cheats_error) = match &cheats_path {
-            Ok(path) => match read_cheats(path) {
-                Ok(cheats) => (cheats, None),
-                Err(error) => (disabled_cheats(gc_host::cheats::builtin()), Some(error)),
-            },
-            Err(error) => (
-                disabled_cheats(gc_host::cheats::builtin()),
-                Some(error.clone()),
-            ),
-        };
+        let cheats = ConfigFile::load(cheats_path, read_cheats, || {
+            disabled_cheats(gc_host::cheats::builtin())
+        });
         let mut system = system;
         if let Some(system) = &mut system {
             system.set_overclock(settings.overclock);
@@ -193,11 +156,11 @@ impl DesktopApp {
             system.set_auto_power_off_disabled(settings.disable_auto_power_off);
         }
         Self {
-            audio: None,
-            audio_error: None,
-            audio_muted: false,
-            audio_volume: 0.5,
-            startup_pending: system.is_none(),
+            audio: AudioState::default(),
+            carts: CartSlots {
+                startup_pending: system.is_none(),
+                ..CartSlots::default()
+            },
             system,
             screen: None,
             screen_rect: None,
@@ -209,32 +172,17 @@ impl DesktopApp {
             cartridge_tap: CartridgeTap::default(),
             emu_fps: FpsCounter::new(Instant::now()),
             ui_fps: FpsCounter::new(Instant::now()),
-            bindings,
-            bindings_path,
-            bindings_error,
-            keyboard: KeyboardState::default(),
+            controls: ControlsState {
+                bindings,
+                keyboard: KeyboardState::default(),
+                open: false,
+                rebinding: None,
+                notice: String::new(),
+            },
             typing: typing::Typing::default(),
-            controls_open: false,
-            rebinding: None,
-            controls_notice: String::new(),
-            states_dir,
-            state_slot: 1,
-            state_preview: None,
-            state_preview_texture: None,
-            rewind: rewind::RewindBuffer::default(),
-            rewind_hold: None,
+            states: SaveStates::new(states_dir),
             settings,
-            settings_path,
-            settings_error,
-            cheats_path,
-            cheats_error,
             cheats,
-            command_line_cart: None,
-            cart_prompt: None,
-            slot_files: [None, None],
-            slot_warning: None,
-            auto_launch: None,
-            fast_launch: false,
             graphics: graphics_viewer::GraphicsViewer::default(),
             colourizer: colourizer::Colourizer::default(),
             web_link: web_link_window::WebLinkWindow::default(),
@@ -250,7 +198,7 @@ impl DesktopApp {
         let host = MemoryHost {
             system: &mut self.system,
             running: self.running,
-            states_dir: &self.states_dir,
+            states_dir: &self.states.dir,
         };
         (&mut self.memory, host)
     }

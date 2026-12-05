@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::web_link_window::{read_record, to_game_text};
-use gc_host::link::web_link::{Command, REPLY_TIMEOUT_FRAMES, RECORD_SIZE};
+use gc_host::link::web_link::{Command, RECORD_SIZE, REPLY_TIMEOUT_FRAMES};
 
 #[test]
 fn web_link_window_opens_from_tools_and_sends_a_message() {
@@ -17,8 +17,11 @@ fn web_link_window_opens_from_tools_and_sends_a_message() {
         assert!(visible_text_position(&output, text).is_some(), "{text:?}");
     }
     assert!(
-        visible_text_position(&output, "Tiger Web Link is not inserted; nothing will answer.")
-            .is_some()
+        visible_text_position(
+            &output,
+            "Tiger Web Link is not inserted; nothing will answer."
+        )
+        .is_some()
     );
 
     // The message goes out after an automatic hello; with no cart nothing answers.
@@ -26,7 +29,15 @@ fn web_link_window_opens_from_tools_and_sends_a_message() {
     let _ = click_text(&ctx, &mut app, &output, "Send message");
     app.run_one_frame();
     assert_eq!(app.web_link.pc.current(), Some(&Command::Hello));
-    assert_eq!(app.system.as_ref().unwrap().bus().uart().pending_to_console(), 2);
+    assert_eq!(
+        app.system
+            .as_ref()
+            .unwrap()
+            .bus()
+            .uart()
+            .pending_to_console(),
+        2
+    );
     for _ in 0..REPLY_TIMEOUT_FRAMES {
         app.run_one_frame();
     }
@@ -50,7 +61,14 @@ fn web_link_cable_drops_when_the_machine_goes_back_in_time() {
     app.system.as_mut().unwrap().load_state(&state).unwrap();
     app.web_link.frame_completed(app.system.as_mut().unwrap());
     assert!(!app.web_link.pc.busy());
-    assert!(app.web_link.status.as_ref().unwrap().0.contains("Link dropped"));
+    assert!(
+        app.web_link
+            .status
+            .as_ref()
+            .unwrap()
+            .0
+            .contains("Link dropped")
+    );
     let _ = std::fs::remove_dir_all(directory);
 }
 

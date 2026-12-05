@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, ColorImage, Sense, TextureHandle, TextureOptions, Vec2};
-use gc_host::colour_pack::{ColourPack, Origin, PackSource, Ramp, ramp_char};
 use gc_core::{SCREEN_HEIGHT, SCREEN_WIDTH, System};
+use gc_host::colour_pack::{ColourPack, Origin, PackSource, Ramp, ramp_char};
 
 use crate::settings::{DesktopSettings, write_atomic};
 
@@ -1207,7 +1207,10 @@ mod tests {
         assert_eq!(pack.painted_pixels(), 1);
         assert!(colourizer.dirty);
         colourizer.sync(&mut system, &settings, Some(&settings_path));
-        assert_eq!(gc_host::colour_pack::installed(&system), colourizer.pack.as_ref());
+        assert_eq!(
+            gc_host::colour_pack::installed(&system),
+            colourizer.pack.as_ref()
+        );
 
         // Undo and redo restore whole strokes.
         // The first stroke also created the pack, so undo removes it.
@@ -1237,7 +1240,10 @@ mod tests {
         let mut fresh = drawn_system();
         reloaded.sync(&mut fresh, &settings, Some(&settings_path));
         assert!(!reloaded.dirty);
-        assert_eq!(gc_host::colour_pack::installed(&fresh), colourizer.pack.as_ref());
+        assert_eq!(
+            gc_host::colour_pack::installed(&fresh),
+            colourizer.pack.as_ref()
+        );
 
         // Turning the cartridge's pack off uninstalls it but keeps the file.
         let crc = fresh.bus().carts()[0].as_ref().unwrap().original_crc;

@@ -38,8 +38,11 @@ pub(crate) fn test_directory(name: &str) -> PathBuf {
 
 pub(crate) fn test_app(path: PathBuf) -> DesktopApp {
     let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
-    let mut app =
-        DesktopApp::with_settings(Some(System::with_registry(bios, gc_enhance::REGISTRY)), "Test machine".to_owned(), Ok(path));
+    let mut app = DesktopApp::with_settings(
+        Some(System::with_registry(bios, gc_enhance::REGISTRY)),
+        "Test machine".to_owned(),
+        Ok(path),
+    );
     app.running = false;
     app
 }
@@ -173,10 +176,10 @@ pub(crate) fn write_cart(dir: &Path, file: &str, title: &[u8; 9], fill: u8) -> (
 /// A new session whose BIOS becomes available, as at startup.
 pub(crate) fn launch(dir: &Path, command_line_cart: Option<PathBuf>) -> DesktopApp {
     let mut app = DesktopApp::with_settings(None, String::new(), Ok(dir.join("controls.txt")));
-    assert!(app.startup_pending);
-    app.command_line_cart = command_line_cart;
+    assert!(app.carts.startup_pending);
+    app.carts.command_line = command_line_cart;
     app.install_bios(zero_bios(), None, "Test BIOS");
-    assert!(!app.startup_pending);
+    assert!(!app.carts.startup_pending);
     app
 }
 
@@ -187,7 +190,8 @@ pub(crate) fn slot_crc(app: &DesktopApp, slot: usize) -> Option<u32> {
 }
 
 pub(crate) fn prompt_message(app: &DesktopApp) -> Option<&str> {
-    app.cart_prompt
+    app.carts
+        .prompt
         .as_ref()
         .expect("the cartridge prompt should be open")
         .message

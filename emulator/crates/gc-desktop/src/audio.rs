@@ -195,7 +195,12 @@ mod tests {
     fn device_consumes_pcm() {
         let output = AudioOutput::new().unwrap();
         output
-            .submit(std::iter::repeat_n(0, 2400), true, 0.5, OutputProfile::Accurate)
+            .submit(
+                std::iter::repeat_n(0, 2400),
+                true,
+                0.5,
+                OutputProfile::Accurate,
+            )
             .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(output.error().is_none());

@@ -53,7 +53,11 @@ fn battery_file_of_the_wrong_size_is_ignored_with_a_notice() {
     fs::write(directory.join(crate::battery::FILE_NAME), [1, 2, 3]).unwrap();
     let app = launch(&directory, None);
     assert!(ext_ram(&app).iter().all(|&b| b == 0));
-    assert!(app.status.contains("3 bytes instead of 8192"), "{}", app.status);
+    assert!(
+        app.status.contains("3 bytes instead of 8192"),
+        "{}",
+        app.status
+    );
     let _ = fs::remove_dir_all(directory);
 }
 

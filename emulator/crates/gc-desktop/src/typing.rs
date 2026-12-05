@@ -25,13 +25,20 @@ impl Typing {
             .unwrap_or_default();
         let same = |t: &Typist| {
             t.profiles().len() == profiles.len()
-                && t.profiles().iter().zip(&profiles).all(|(a, b)| std::ptr::eq(*a, *b))
+                && t.profiles()
+                    .iter()
+                    .zip(&profiles)
+                    .all(|(a, b)| std::ptr::eq(*a, *b))
         };
         if profiles.is_empty() {
             self.typist = None;
             return None;
         }
-        let names = profiles.iter().map(|p| p.name).collect::<Vec<_>>().join(" / ");
+        let names = profiles
+            .iter()
+            .map(|p| p.name)
+            .collect::<Vec<_>>()
+            .join(" / ");
         if !self.typist.as_ref().is_some_and(same) {
             self.typist = Some(Typist::with_profiles(profiles));
         }

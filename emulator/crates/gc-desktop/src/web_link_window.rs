@@ -3,10 +3,10 @@
 
 use eframe::egui;
 use gc_core::System;
-use gc_host::link::{LinkPeer, LinkPort};
 use gc_host::link::web_link::{
     Command, LogEntry, MAX_NAME, MAX_TEXT, Outcome, RECORD_SIZE, Record, WebLinkPc,
 };
+use gc_host::link::{LinkPeer, LinkPort};
 use std::path::Path;
 
 /// Header title of the Tiger Web Link cartridge.
@@ -54,7 +54,10 @@ impl WebLinkWindow {
         let was_active = self.pc.busy() || self.pc.connected();
         self.pc.unplug();
         if was_active {
-            self.status = Some(("Link dropped: the machine was reset or rewound".into(), true));
+            self.status = Some((
+                "Link dropped: the machine was reset or rewound".into(),
+                true,
+            ));
         }
     }
 
@@ -177,8 +180,7 @@ impl WebLinkWindow {
             .desired_width(f32::INFINITY);
         let response = ui.add(message);
         ui.horizontal(|ui| {
-            let submitted =
-                response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if (ui.button("Send message").clicked() || submitted) && !self.message.is_empty() {
                 self.send(Command::Text(to_game_text(&self.message)));
             }
@@ -282,7 +284,10 @@ impl WebLinkWindow {
                 ui.end_row();
                 for (i, record) in records.iter().enumerate().filter(|(_, r)| r.in_use()) {
                     let selected = self.selected == Some(i);
-                    if ui.selectable_label(selected, format!("{}", i + 1)).clicked() {
+                    if ui
+                        .selectable_label(selected, format!("{}", i + 1))
+                        .clicked()
+                    {
                         self.selected = Some(i);
                     }
                     ui.monospace(format!("{:04X}", record.id()));
@@ -326,12 +331,19 @@ impl WebLinkWindow {
 /// and symbols), anything else as `?`.
 pub(crate) fn to_game_text(text: &str) -> Vec<u8> {
     text.chars()
-        .map(|c| if (' '..='~').contains(&c) { c as u8 } else { b'?' })
+        .map(|c| {
+            if (' '..='~').contains(&c) {
+                c as u8
+            } else {
+                b'?'
+            }
+        })
         .collect()
 }
 
 pub(crate) fn read_record(path: &Path) -> Result<Record, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    let bytes =
+        std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
     let bytes: [u8; RECORD_SIZE] = bytes.try_into().map_err(|b: Vec<u8>| {
         format!(
             "{} is {} bytes; a record is {RECORD_SIZE}",
@@ -347,7 +359,11 @@ fn file_stem(name: &str) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    if stem.is_empty() { "record".into() } else { stem }
+    if stem.is_empty() {
+        "record".into()
+    } else {
+        stem
+    }
 }
 
 /// Hex for the log, long replies shortened.

@@ -287,16 +287,16 @@ impl DesktopApp {
             .system
             .as_ref()
             .ok_or("Load a BIOS before using save states")?;
-        let dir = self.states_dir.as_ref().map_err(Clone::clone)?;
+        let dir = self.states.dir.as_ref().map_err(Clone::clone)?;
         Ok(dir.join(game_state_key(system)).join(format!(
             "slot{}.{}",
-            self.state_slot,
+            self.states.slot,
             savestate::EXTENSION
         )))
     }
 
     pub(crate) fn quick_save(&mut self) {
-        let label = format!("slot {}", self.state_slot);
+        let label = format!("slot {}", self.states.slot);
         match self.slot_path() {
             Ok(path) => {
                 if let Some(dir) = path.parent()
@@ -312,7 +312,7 @@ impl DesktopApp {
     }
 
     pub(crate) fn quick_load(&mut self) {
-        let label = format!("slot {}", self.state_slot);
+        let label = format!("slot {}", self.states.slot);
         match self.slot_path() {
             Ok(path) if !path.exists() => {
                 self.status = format!("{label} is empty for this game");
@@ -332,7 +332,7 @@ impl DesktopApp {
             &system.framebuffer_rgba_with_bios_color(self.settings.bios_color),
             &state,
         );
-        self.state_preview = None;
+        self.states.preview = None;
         self.status = match savestate::write_file(path, &state) {
             Ok(()) => {
                 let image_path = path.with_extension("gcs.png");
@@ -369,12 +369,13 @@ impl DesktopApp {
             }
         };
         if self
-            .state_preview
+            .states
+            .preview
             .as_ref()
             .is_none_or(|(cached, _)| cached != &path)
         {
             let preview = state_preview::read(&path);
-            self.state_preview_texture = preview
+            self.states.preview_texture = preview
                 .as_ref()
                 .ok()
                 .and_then(|preview| preview.as_ref())
@@ -383,12 +384,12 @@ impl DesktopApp {
                     ui.ctx()
                         .load_texture("state-preview", image, TextureOptions::NEAREST)
                 });
-            self.state_preview = Some((path, preview));
+            self.states.preview = Some((path, preview));
         }
-        match &self.state_preview.as_ref().unwrap().1 {
+        match &self.states.preview.as_ref().unwrap().1 {
             Ok(Some(preview)) => {
                 ui.label(format!("Saved: {}", preview.saved_at));
-                if let Some(texture) = &self.state_preview_texture {
+                if let Some(texture) = &self.states.preview_texture {
                     ui.image((
                         texture.id(),
                         Vec2::new(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32),
@@ -415,13 +416,13 @@ impl DesktopApp {
         if let Ok(data) = &data
             && let Ok(info) = savestate::inspect(data)
         {
-            self.slot_warning =
+            self.carts.warning =
                 slot_layout_warning(&info.machine.carts, &system.machine_id().carts);
         }
         let result = data.and_then(|data| system.load_state(&data));
         self.status = match result {
             Ok(()) => {
-                self.rewind.clear();
+                self.states.rewind.clear();
                 self.state_restored();
                 format!(
                     "Loaded {label} at frame {}",
@@ -437,14 +438,14 @@ impl DesktopApp {
         self.memory.heatmap.reset();
         self.web_link.unplug();
         self.modem.unplug();
-        if let Some(audio) = &self.audio {
-            self.audio_error = audio.clear().err();
+        if let Some(audio) = &self.audio.output {
+            self.audio.error = audio.clear().err();
         }
         if let Some(system) = &mut self.system {
             self.cartridge_tap.cancel(system.input_mut());
         }
-        self.auto_launch = None;
-        self.fast_launch = false;
+        self.carts.auto_launch = None;
+        self.carts.fast_launch = false;
         self.next_frame_at = Instant::now();
     }
 
@@ -454,7 +455,7 @@ impl DesktopApp {
             return;
         };
         let now = system.frame();
-        let Some(snapshot) = self.rewind.rewind(now) else {
+        let Some(snapshot) = self.states.rewind.rewind(now) else {
             self.status = "Nothing to rewind to yet".to_owned();
             return;
         };
@@ -468,11 +469,11 @@ impl DesktopApp {
                 self.status = format!(
                     "Rewound {:.1} s ({:.0} s of history left)",
                     (now - target) as f64 / TARGET_FPS,
-                    self.rewind.seconds_available(target, TARGET_FPS)
+                    self.states.rewind.seconds_available(target, TARGET_FPS)
                 );
             }
             Err(error) => {
-                self.rewind.clear();
+                self.states.rewind.clear();
                 self.status = format!("Could not rewind: {error}");
             }
         }
@@ -482,7 +483,7 @@ impl DesktopApp {
     /// one every [`rewind::HOLD_STEP`]. Emulation waits until it is released.
     pub(crate) fn update_rewind_hold(&mut self, held: bool, now: Instant) {
         if !held {
-            if self.rewind_hold.take().is_some() {
+            if self.states.rewind_hold.take().is_some() {
                 self.next_frame_at = Instant::now();
             }
             return;
@@ -490,7 +491,7 @@ impl DesktopApp {
         let Some(frame) = self.system.as_ref().map(System::frame) else {
             return;
         };
-        let hold = self.rewind_hold.get_or_insert(rewind::Hold {
+        let hold = self.states.rewind_hold.get_or_insert(rewind::Hold {
             start_frame: frame,
             next_step: now,
         });
@@ -509,8 +510,8 @@ impl DesktopApp {
             return;
         };
         let frame = system.frame();
-        if self.rewind.due(frame) {
-            self.rewind.push(frame, system.save_state());
+        if self.states.rewind.due(frame) {
+            self.states.rewind.push(frame, system.save_state());
         }
     }
 
@@ -575,8 +576,8 @@ impl DesktopApp {
             .map(|cheat| cheat.definition.clone())
             .collect();
         if let Err(error) = system.set_cheats(cheats) {
-            self.cheats_error = Some(error);
-            for cheat in &mut self.cheats {
+            self.cheats.error = Some(error);
+            for cheat in self.cheats.iter_mut() {
                 cheat.enabled = false;
             }
         }
@@ -587,7 +588,7 @@ impl DesktopApp {
             }
         }
         self.system = Some(system);
-        self.rewind.clear();
+        self.states.rewind.clear();
         self.graphics.clear_capture();
         self.memory.heatmap.reset();
         self.cartridge_tap = CartridgeTap::default();
@@ -599,7 +600,7 @@ impl DesktopApp {
             }
         }
         self.status = status.to_owned();
-        if self.startup_pending {
+        if self.carts.startup_pending {
             self.begin_startup();
         } else {
             self.boot();
@@ -612,8 +613,8 @@ impl DesktopApp {
 
     /// Power-cycles the machine and arms auto-launch for a slot 1 cartridge.
     pub(crate) fn boot(&mut self) {
-        if let Some(audio) = &self.audio {
-            self.audio_error = audio.clear().err();
+        if let Some(audio) = &self.audio.output {
+            self.audio.error = audio.clear().err();
         }
         let Some(system) = &mut self.system else {
             return;
@@ -623,13 +624,12 @@ impl DesktopApp {
         system.power_on();
         self.web_link.unplug();
         self.modem.unplug();
-        self.rewind.clear();
+        self.states.rewind.clear();
         self.memory.heatmap.reset();
         self.cartridge_tap.cancel(system.input_mut());
-        self.auto_launch =
-            (self.settings.auto_launch && system.bus().carts()[0].is_some())
-                .then(|| AutoLaunch::for_boot(system));
-        self.fast_launch = false;
+        self.carts.auto_launch = (self.settings.auto_launch && system.bus().carts()[0].is_some())
+            .then(|| AutoLaunch::for_boot(system));
+        self.carts.fast_launch = false;
         self.next_frame_at = Instant::now();
     }
 
@@ -645,8 +645,8 @@ impl DesktopApp {
             return;
         }
         self.boot();
-        self.auto_launch = self.system.as_ref().map(AutoLaunch::for_boot);
-        self.fast_launch = true;
+        self.carts.auto_launch = self.system.as_ref().map(AutoLaunch::for_boot);
+        self.carts.fast_launch = true;
         self.running = true;
         self.status = "Booting into the cartridge…".to_owned();
     }
@@ -656,7 +656,7 @@ impl DesktopApp {
     /// already counts the BIOS probing the cartridge as success, but the BIOS
     /// still plays its own cartridge animation after that.)
     pub(crate) fn fast_launching(&self) -> bool {
-        self.fast_launch
+        self.carts.fast_launch
             && self.system.as_ref().is_some_and(|system| {
                 system.frame_owner() != FrameOwner::Cartridge
                     && system.frame() < FAST_LAUNCH_FRAME_LIMIT
@@ -671,8 +671,8 @@ impl DesktopApp {
         while self.running && self.fast_launching() && started.elapsed() < budget {
             self.run_one_frame();
         }
-        if self.fast_launch && !self.fast_launching() {
-            self.fast_launch = false;
+        if self.carts.fast_launch && !self.fast_launching() {
+            self.carts.fast_launch = false;
             if let Some(system) = &self.system
                 && system.frame_owner() == FrameOwner::Cartridge
             {
@@ -681,8 +681,8 @@ impl DesktopApp {
             if let Some(system) = &mut self.system {
                 system.audio_mut().clear_samples();
             }
-            if let Some(audio) = &self.audio {
-                self.audio_error = audio.clear().err();
+            if let Some(audio) = &self.audio.output {
+                self.audio.error = audio.clear().err();
             }
             self.next_frame_at = Instant::now();
         }
@@ -694,7 +694,7 @@ impl DesktopApp {
             return;
         };
         self.cartridge_tap.apply(system.input_mut());
-        if let Some(auto) = &mut self.auto_launch {
+        if let Some(auto) = &mut self.carts.auto_launch {
             let frame = system.frame();
             auto.apply(frame, system.input_mut());
         }
@@ -707,32 +707,34 @@ impl DesktopApp {
         self.emu_fps
             .record(system.frame().saturating_sub(previous_frame) as u32);
         if system.frame() != previous_frame {
-            if self.cartridge_tap.frame_completed(system.input_mut()) && self.auto_launch.is_none()
+            if self.cartridge_tap.frame_completed(system.input_mut())
+                && self.carts.auto_launch.is_none()
             {
                 self.status =
                     "Cartridge selection sent; if still in the BIOS menu, try again".to_owned();
             }
             let event = self
+                .carts
                 .auto_launch
                 .as_mut()
                 .and_then(|auto| auto.frame_completed(system, &mut self.cartridge_tap));
             match event {
                 Some(AutoLaunchEvent::Attempt(attempt)) => {
-                    if !self.fast_launch {
+                    if !self.carts.fast_launch {
                         self.status = format!(
                             "Auto-launching the cartridge from the BIOS menu (attempt {attempt} of {AUTO_LAUNCH_ATTEMPTS})"
                         );
                     }
                 }
                 Some(AutoLaunchEvent::Launched) => {
-                    self.auto_launch = None;
-                    if !self.fast_launch {
+                    self.carts.auto_launch = None;
+                    if !self.carts.fast_launch {
                         self.status = "Cartridge launched".to_owned();
                     }
                 }
                 Some(AutoLaunchEvent::GaveUp) => {
-                    self.auto_launch = None;
-                    self.fast_launch = false;
+                    self.carts.auto_launch = None;
+                    self.carts.fast_launch = false;
                     self.status =
                         "Auto-launch did not start the cartridge; select Launch cart on the BIOS menu"
                             .to_owned();
@@ -744,7 +746,7 @@ impl DesktopApp {
             } else {
                 self.web_link.frame_completed(system);
             }
-            let cart = self.slot_files[0].as_ref().map(|(_, path)| path.as_path());
+            let cart = self.carts.files[0].as_ref().map(|(_, path)| path.as_path());
             self.cpu.frame_completed(system, cart);
             if system.frame() % battery::SAVE_EVERY_FRAMES == 0 {
                 self.battery.save(system);
@@ -762,8 +764,8 @@ impl DesktopApp {
 
     /// Inserts the command-line or remembered cartridges, or asks for one.
     pub(crate) fn begin_startup(&mut self) {
-        self.startup_pending = false;
-        let command_line = self.command_line_cart.take();
+        self.carts.startup_pending = false;
+        let command_line = self.carts.command_line.take();
         let mut carts = [None, None];
         let remembered = [self.settings.cart.clone(), self.settings.cart2.clone()];
         for (slot, remembered) in remembered.into_iter().enumerate() {
@@ -825,7 +827,7 @@ impl DesktopApp {
         self.status = message
             .clone()
             .unwrap_or_else(|| "Choose a cartridge to start".to_owned());
-        self.cart_prompt = Some(CartPrompt { message });
+        self.carts.prompt = Some(CartPrompt { message });
     }
 
     /// Inserts `cart`, loaded from `path`, after applying a patch file found
@@ -835,9 +837,9 @@ impl DesktopApp {
         let (cart, note) = soft_patch(cart, path);
         let cart = self.with_enabled_patches(cart);
         if let Some(system) = &mut self.system {
-            self.slot_files[slot] = Some((cart.file_crc, absolute(path)));
+            self.carts.files[slot] = Some((cart.file_crc, absolute(path)));
             system.insert_cart(slot, cart);
-            self.slot_warning = None;
+            self.carts.warning = None;
         }
         note
     }
@@ -862,7 +864,7 @@ impl DesktopApp {
         self.save_settings();
         self.boot();
         self.running = true;
-        self.status = match (slot, self.auto_launch.is_some()) {
+        self.status = match (slot, self.carts.auto_launch.is_some()) {
             (0, true) => {
                 format!("Loaded {title} into slot 1; it will be launched from the BIOS menu")
             }
@@ -899,8 +901,8 @@ impl DesktopApp {
         if system.eject_cart(slot).is_none() {
             return;
         }
-        self.slot_files[slot] = None;
-        self.slot_warning = None;
+        self.carts.files[slot] = None;
+        self.carts.warning = None;
         // Slot 1 stays remembered as the startup cartridge; an ejected
         // slot 2 cartridge stays out on the next launch.
         if slot == 1 && self.settings.cart2.take().is_some() {
@@ -914,9 +916,9 @@ impl DesktopApp {
     /// drag-and-drop into slot 1, closing the prompt on success.
     pub(crate) fn choose_startup_cart(&mut self, path: &Path) {
         match self.insert_cart_file(0, path) {
-            Ok(()) => self.cart_prompt = None,
+            Ok(()) => self.carts.prompt = None,
             Err(error) => {
-                if let Some(prompt) = &mut self.cart_prompt {
+                if let Some(prompt) = &mut self.carts.prompt {
                     prompt.message = Some(error.clone());
                 }
                 self.status = error;
@@ -946,7 +948,7 @@ impl DesktopApp {
                         self.save_settings();
                     }
                 }
-                self.cart_prompt = None;
+                self.carts.prompt = None;
                 self.boot();
                 self.running = true;
                 self.status = if forget {
@@ -1006,6 +1008,9 @@ pub(crate) fn soft_patch(cart: Cart, path: &Path) -> (Cart, Option<String>) {
             let note = format!("applied patch file {name} (CRC32 {:08X})", patched.file_crc);
             (patched, Some(note))
         }
-        Err(error) => (cart, Some(format!("patch file {name} not applied: {error}"))),
+        Err(error) => (
+            cart,
+            Some(format!("patch file {name} not applied: {error}")),
+        ),
     }
 }

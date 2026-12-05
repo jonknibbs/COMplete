@@ -126,7 +126,7 @@ impl DesktopApp {
     }
 
     pub(crate) fn update_ui(&mut self, ctx: &egui::Context) {
-        let controls_were_open = self.controls_open;
+        let controls_were_open = self.controls.open;
         let keyboard_was_focused = ctx.wants_keyboard_input();
         if controls_were_open {
             self.capture_controls(ctx);
@@ -153,7 +153,7 @@ impl DesktopApp {
         if requests.cart_action.is_some() {
             cart_action = requests.cart_action;
         }
-        if self.controls_open {
+        if self.controls.open {
             self.show_controls(ctx);
         }
         if let Some(action) = cart_action.take() {
@@ -198,7 +198,7 @@ impl DesktopApp {
             self.colourizer.flush_draft();
         }
         if let Some(system) = &mut self.system {
-            let settings_path = self.settings_path.as_ref().ok().cloned();
+            let settings_path = self.settings.path.as_ref().ok().cloned();
             self.colourizer
                 .sync(system, &self.settings, settings_path.as_deref());
             let outcome = self.colourizer.show(
@@ -220,14 +220,14 @@ impl DesktopApp {
         }
 
         let keyboard_enabled = !controls_were_open
-            && !self.controls_open
-            && self.cart_prompt.is_none()
+            && !self.controls.open
+            && self.carts.prompt.is_none()
             && !keyboard_was_focused
             && !ctx.wants_keyboard_input();
         self.typing
             .sync(self.settings.keyboard_typing, self.system.as_ref());
         let typing = self.typing.active();
-        self.keyboard.typing = typing;
+        self.controls.keyboard.typing = typing;
         let (
             buttons,
             toggle_key,
@@ -247,8 +247,9 @@ impl DesktopApp {
                 self.typing.collect(input);
             }
             (
-                self.keyboard
-                    .update(input, keyboard_enabled, &self.bindings),
+                self.controls
+                    .keyboard
+                    .update(input, keyboard_enabled, &self.controls.bindings),
                 shortcut(egui::Key::F5),
                 shortcut(egui::Key::F10),
                 shortcut(egui::Key::F2),
@@ -286,15 +287,15 @@ impl DesktopApp {
             ctx.request_repaint();
         }
         self.update_rewind_hold(rewind_key, Instant::now());
-        if self.rewind_hold.is_some() {
+        if self.states.rewind_hold.is_some() {
             ctx.request_repaint();
         }
         if let Some(system) = &mut self.system {
             system.input_mut().buttons = buttons;
         }
         if controls_were_open
-            || self.controls_open
-            || self.cart_prompt.is_some()
+            || self.controls.open
+            || self.carts.prompt.is_some()
             || self.graphics.blocks_pointer(ctx)
             || self.colourizer.blocks_pointer(ctx)
             || self.web_link.blocks_pointer(ctx)
@@ -309,8 +310,8 @@ impl DesktopApp {
         }
 
         if toggle_requested || toggle_key {
-            if let Some(audio) = &self.audio {
-                self.audio_error = audio.clear().err();
+            if let Some(audio) = &self.audio.output {
+                self.audio.error = audio.clear().err();
             }
             self.running = !self.running;
             if self.running {
@@ -325,15 +326,15 @@ impl DesktopApp {
             && let Some(system) = &mut self.system
         {
             system.reset();
-            self.rewind.clear();
+            self.states.rewind.clear();
             self.memory.heatmap.reset();
             ctx.request_repaint();
-            if let Some(audio) = &self.audio {
-                self.audio_error = audio.clear().err();
+            if let Some(audio) = &self.audio.output {
+                self.audio.error = audio.clear().err();
             }
             self.cartridge_tap.cancel(system.input_mut());
-            self.auto_launch = None;
-            self.fast_launch = false;
+            self.carts.auto_launch = None;
+            self.carts.fast_launch = false;
             self.status = "Machine reset".to_owned();
         }
 
@@ -359,7 +360,7 @@ impl DesktopApp {
                 .map_or(Duration::ZERO, |interval| (interval / 2).min(period / 2));
             let mut frames_run = 0;
             while self.running
-                && self.rewind_hold.is_none()
+                && self.states.rewind_hold.is_none()
                 && !self.fast_launching()
                 && frames_run < MAX_FRAMES_PER_UPDATE
                 && present + lead >= self.next_frame_at
@@ -373,25 +374,25 @@ impl DesktopApp {
             if let Some(system) = &mut self.system {
                 let dropped = system.audio_mut().take_dropped_samples();
                 if dropped != 0 {
-                    self.audio_error = Some(format!(
+                    self.audio.error = Some(format!(
                         "Audio synthesis overrun: dropped {dropped} samples"
                     ));
                 }
-                if let Some(audio) = &self.audio {
+                if let Some(audio) = &self.audio.output {
                     if let Err(error) = audio.submit(
                         system.audio_mut().drain_speaker_samples(),
                         self.running
-                            && !self.audio_muted
-                            && self.cart_prompt.is_none()
+                            && !self.audio.muted
+                            && self.carts.prompt.is_none()
                             && !fast_launching
-                            && self.rewind_hold.is_none(),
-                        self.audio_volume,
+                            && self.states.rewind_hold.is_none(),
+                        self.audio.volume,
                         self.settings.audio_profile,
                     ) {
-                        self.audio_error = Some(error);
+                        self.audio.error = Some(error);
                     }
                     if let Some(error) = audio.error() {
-                        self.audio_error = Some(error);
+                        self.audio.error = Some(error);
                     }
                 } else {
                     system.audio_mut().clear_samples();
@@ -416,7 +417,7 @@ impl DesktopApp {
                 ui.label(&self.status);
                 self.show_typing_badge(ui);
             });
-            for error in [&self.bindings_error, &self.settings_error]
+            for error in [&self.controls.bindings.error, &self.settings.error]
                 .into_iter()
                 .flatten()
             {
@@ -458,13 +459,13 @@ impl DesktopApp {
                             self.hovered_touch_cell(ui.ctx()),
                         );
                     }
-                    if let Some(hold) = &self.rewind_hold {
+                    if let Some(hold) = &self.states.rewind_hold {
                         let frame = system.frame();
                         rewind::paint_overlay(
                             ui.painter(),
                             response.rect,
                             hold.start_frame.saturating_sub(frame) as f64 / TARGET_FPS,
-                            self.rewind.seconds_available(frame, TARGET_FPS),
+                            self.states.rewind.seconds_available(frame, TARGET_FPS),
                         );
                     }
                 } else {

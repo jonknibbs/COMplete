@@ -38,7 +38,10 @@ fn modem_call_drops_when_the_machine_goes_back_in_time() {
     // Dial as the cart would; the mock service answers.
     let window = &mut app.modem;
     let uart = app.system.as_mut().unwrap().link_mut();
-    window.link.modem.frame(b"atdt12\r", uart, &mut window.link.service);
+    window
+        .link
+        .modem
+        .frame(b"atdt12\r", uart, &mut window.link.service);
     for _ in 0..DIAL_FRAMES {
         app.run_one_frame();
     }

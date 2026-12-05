@@ -30,7 +30,7 @@ fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
 
     // Dropping a cartridge answers the prompt and remembers it.
     let _ = drop_file(&ctx, &mut app, game.clone());
-    assert!(app.cart_prompt.is_none(), "{}", app.status);
+    assert!(app.carts.prompt.is_none(), "{}", app.status);
     assert!(app.running);
     assert_eq!(slot_crc(&app, 0), Some(crc));
     let remembered = RememberedCart::new(&game, crc);
@@ -48,19 +48,19 @@ fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
 
     // Later launches insert it automatically.
     let app = launch(&directory, None);
-    assert!(app.cart_prompt.is_none(), "{}", app.status);
+    assert!(app.carts.prompt.is_none(), "{}", app.status);
     assert!(app.running);
     assert_eq!(slot_crc(&app, 0), Some(crc));
     assert!(app.status.contains("GAME ONE"), "{}", app.status);
     assert_eq!(
-        app.slot_files[0].as_ref().map(|(_, path)| path.clone()),
+        app.carts.files[0].as_ref().map(|(_, path)| path.clone()),
         Some(remembered.path.clone())
     );
 
     // A command-line cartridge skips the auto-load and is not remembered.
     let (other, other_crc) = write_cart(&roms, "other.tgc", b"OTHER    ", 0x33);
     let app = launch(&directory, Some(other.clone()));
-    assert!(app.cart_prompt.is_none(), "{}", app.status);
+    assert!(app.carts.prompt.is_none(), "{}", app.status);
     assert_eq!(slot_crc(&app, 0), Some(other_crc));
     assert_eq!(app.settings.cart.as_ref(), Some(&remembered));
 
@@ -78,7 +78,7 @@ fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, prompt_message(&app).unwrap()).is_some());
     let _ = click_text(&ctx, &mut app, &output, "game one.tgc");
-    assert!(app.cart_prompt.is_none(), "{}", app.status);
+    assert!(app.carts.prompt.is_none(), "{}", app.status);
     assert_eq!(slot_crc(&app, 0), Some(changed_crc));
     assert_eq!(
         app.settings.cart.as_ref().map(|cart| cart.crc),
@@ -96,7 +96,7 @@ fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
     let _ = click_text(&ctx, &mut app, &output, "Start without cartridge");
-    assert!(app.cart_prompt.is_none());
+    assert!(app.carts.prompt.is_none());
     assert!(app.running);
     assert_eq!(slot_crc(&app, 0), None);
     assert_eq!(app.settings.cart, None);
@@ -111,7 +111,7 @@ fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
     let _ = click_text(&ctx, &mut app, &output, "Cancel");
-    assert!(app.cart_prompt.is_none());
+    assert!(app.carts.prompt.is_none());
     assert!(app.running);
     assert_eq!(DesktopSettings::load(&settings_file).unwrap(), saved);
 
@@ -144,7 +144,7 @@ fn ejecting_slot_2_is_remembered_across_launches() {
     assert_eq!(saved.cart, Some(RememberedCart::new(&alpha, alpha_crc)));
 
     let app = launch(&directory, None);
-    assert!(app.cart_prompt.is_none(), "{}", app.status);
+    assert!(app.carts.prompt.is_none(), "{}", app.status);
     assert_eq!(slot_crc(&app, 0), Some(alpha_crc));
     assert_eq!(slot_crc(&app, 1), None);
 }
@@ -165,11 +165,11 @@ fn startup_remembers_both_cartridge_slots() {
     assert_eq!(saved.recent[0].crc, beta_crc);
 
     let mut app = launch(&directory, None);
-    assert!(app.cart_prompt.is_none(), "{}", app.status);
+    assert!(app.carts.prompt.is_none(), "{}", app.status);
     assert!(app.running);
     assert_eq!(slot_crc(&app, 0), Some(alpha_crc));
     assert_eq!(slot_crc(&app, 1), Some(beta_crc));
-    assert_eq!(app.slot_files[1], Some((beta_crc, absolute(&beta))));
+    assert_eq!(app.carts.files[1], Some((beta_crc, absolute(&beta))));
     app.running = false;
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
@@ -199,14 +199,14 @@ fn startup_remembers_both_cartridge_slots() {
     second_only.cart = None;
     second_only.save(&settings_file).unwrap();
     let mut app = launch(&directory, None);
-    assert!(app.cart_prompt.is_none(), "{}", app.status);
+    assert!(app.carts.prompt.is_none(), "{}", app.status);
     assert!(app.running);
     assert_eq!(slot_crc(&app, 0), None);
     assert_eq!(slot_crc(&app, 1), Some(beta_crc));
     app.settings.auto_launch = true;
     app.boot();
     assert!(
-        app.auto_launch.is_none(),
+        app.carts.auto_launch.is_none(),
         "auto-launch still requires slot 1"
     );
 
@@ -264,7 +264,7 @@ fn remembered_bios_paths_are_saved_and_reloaded() {
         app.load_startup_bios();
         assert!(app.system.is_some(), "{}", app.status);
         assert!(
-            app.cart_prompt.is_some(),
+            app.carts.prompt.is_some(),
             "the startup prompt follows the BIOS"
         );
     }
@@ -337,11 +337,11 @@ fn auto_launch_setting_arms_on_slot_1_boot_and_reset_cancels_it() {
     let (game, _) = write_cart(&directory, "game.tgc", b"GAME     ", 0x11);
     let mut app = test_app(directory.join("controls.txt"));
     app.insert_cart_file(0, &game).unwrap();
-    assert!(app.auto_launch.is_none());
+    assert!(app.carts.auto_launch.is_none());
 
     app.settings.auto_launch = true;
     app.insert_cart_file(0, &game).unwrap();
-    assert!(app.auto_launch.is_some());
+    assert!(app.carts.auto_launch.is_some());
     assert!(
         app.status.contains("launched from the BIOS menu"),
         "{}",
@@ -350,11 +350,11 @@ fn auto_launch_setting_arms_on_slot_1_boot_and_reset_cancels_it() {
     app.running = false;
     let ctx = egui::Context::default();
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F2, true)]);
-    assert!(app.auto_launch.is_none());
+    assert!(app.carts.auto_launch.is_none());
 
     app.eject_cart(0);
     assert!(
-        app.auto_launch.is_none(),
+        app.carts.auto_launch.is_none(),
         "an empty slot 1 cannot be launched"
     );
     fs::remove_dir_all(&directory).unwrap();
@@ -419,12 +419,12 @@ fn quick_save_and_load_use_per_game_slots() {
     assert_eq!(fs::read(&slot1).unwrap(), saved);
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F6, false)]);
 
-    app.state_slot = 2;
+    app.states.slot = 2;
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, true)]);
     assert!(app.status.contains("slot 2 is empty"), "{}", app.status);
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, false)]);
 
-    app.state_slot = 1;
+    app.states.slot = 1;
     for _ in 0..2 {
         app.system.as_mut().unwrap().run_frame();
     }
@@ -480,7 +480,7 @@ fn state_preview_saves_exact_screen_and_timestamp_and_refreshes_slots() {
     let _ = click_text(&ctx, &mut app, &output, "States (slot 1)");
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, &format!("Saved: {}", preview.saved_at)).is_some());
-    let texture = app.state_preview_texture.as_ref().unwrap().id();
+    let texture = app.states.preview_texture.as_ref().unwrap().id();
     assert!(
         output.shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Rect(rect)
@@ -497,18 +497,18 @@ fn state_preview_saves_exact_screen_and_timestamp_and_refreshes_slots() {
         .unwrap();
     let _ = click_at(&ctx, &mut app, slot2);
     let mut output = ui_frame(&ctx, &mut app, vec![]);
-    assert_eq!(app.state_slot, 2);
-    if app.state_preview.is_none() {
+    assert_eq!(app.states.slot, 2);
+    if app.states.preview.is_none() {
         let _ = click_text(&ctx, &mut app, &output, "States (slot 2)");
         output = ui_frame(&ctx, &mut app, vec![]);
     }
     assert!(visible_text_position(&output, "Empty slot for this game").is_some());
-    assert!(app.state_preview_texture.is_none());
+    assert!(app.states.preview_texture.is_none());
 
-    app.state_slot = 1;
+    app.states.slot = 1;
     app.system.as_mut().unwrap().test_framebuffer_mut()[0] = 0;
     app.quick_save();
-    assert!(app.state_preview.is_none());
+    assert!(app.states.preview.is_none());
     let updated = state_preview::read(&path).unwrap().unwrap();
     assert_ne!(updated.image, preview.image);
     fs::remove_dir_all(&directory).unwrap();
@@ -581,14 +581,16 @@ fn save_failure_is_visible_and_keeps_session_binding() {
     let blocked = directory.join("not-a-directory");
     fs::write(&blocked, "not a directory").unwrap();
     let mut app = test_app(blocked.join("controls.txt"));
-    assert!(app.bindings_error.is_some());
-    app.controls_open = true;
-    app.rebinding = Some(Control::A);
+    assert!(app.controls.bindings.error.is_some());
+    app.controls.open = true;
+    app.controls.rebinding = Some(Control::A);
     let ctx = egui::Context::default();
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Q, true)]);
-    assert_eq!(app.bindings.key(Control::A), egui::Key::Q);
+    assert_eq!(app.controls.bindings.key(Control::A), egui::Key::Q);
     assert!(
-        app.bindings_error
+        app.controls
+            .bindings
+            .error
             .as_deref()
             .unwrap()
             .contains("changes last only for this session")
@@ -745,7 +747,7 @@ fn boot_into_game_fast_forwards_into_the_cartridge() {
         system.frame()
     );
     assert!(
-        app.auto_launch.is_none(),
+        app.carts.auto_launch.is_none(),
         "no further taps once in the game"
     );
     eprintln!("boot into game reached frame {}", system.frame());
@@ -760,7 +762,7 @@ fn holding_backspace_rewinds_continuously_with_an_overlay() {
     }
     let frame = |app: &DesktopApp| app.system.as_ref().unwrap().frame();
     let before = frame(&app);
-    assert_eq!(app.rewind.len(), 4, "one snapshot every interval");
+    assert_eq!(app.states.rewind.len(), 4, "one snapshot every interval");
 
     // Pressing steps back at once, past the too-recent newest snapshot.
     let ctx = egui::Context::default();
@@ -771,7 +773,7 @@ fn holding_backspace_rewinds_continuously_with_an_overlay() {
         (interval..interval + 20).contains(&(before - first)),
         "{before} -> {first}"
     );
-    assert!(app.rewind_hold.is_some());
+    assert!(app.states.rewind_hold.is_some());
     assert!(
         output
             .shapes
@@ -788,7 +790,7 @@ fn holding_backspace_rewinds_continuously_with_an_overlay() {
 
     // Releasing ends the hold and the overlay.
     let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Backspace, false)]);
-    assert!(app.rewind_hold.is_none());
+    assert!(app.states.rewind_hold.is_none());
     assert!(
         !output
             .shapes
@@ -798,7 +800,7 @@ fn holding_backspace_rewinds_continuously_with_an_overlay() {
 
     // Resetting the machine forgets the history.
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F2, true)]);
-    assert_eq!(app.rewind.len(), 0);
+    assert_eq!(app.states.rewind.len(), 0);
     app.rewind();
     assert_eq!(app.status, "Nothing to rewind to yet");
 }

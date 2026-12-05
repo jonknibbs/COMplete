@@ -258,7 +258,7 @@ fn colourize_window_opens_for_a_cartridge_and_view_menu_toggles_packs() {
     assert!(!app.system.as_ref().unwrap().colour_tracking());
     click_menu_item(&ctx, &mut app, &output, "View", "Colour packs");
     assert!(!app.settings.colour_packs);
-    let saved = std::fs::read_to_string(app.settings_path.as_ref().unwrap()).unwrap();
+    let saved = std::fs::read_to_string(app.settings.path.as_ref().unwrap()).unwrap();
     assert!(saved.contains("colour_packs=false"), "{saved}");
 
     app.system

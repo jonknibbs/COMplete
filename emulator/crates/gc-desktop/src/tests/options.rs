@@ -28,11 +28,7 @@ fn high_refresh_patch_overrides_speed_without_persisting_it() {
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Speed (6×)", size);
     assert!(
-        visible_text_position(
-            &output,
-            "An enabled patch has set the CPU speed to 6×."
-        )
-        .is_some()
+        visible_text_position(&output, "An enabled patch has set the CPU speed to 6×.").is_some()
     );
     assert!(visible_text_position(&output, "Disable the patch to restore 2.5×.").is_some());
 

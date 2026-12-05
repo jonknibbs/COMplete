@@ -109,7 +109,9 @@ impl CpuWindow {
     }
 
     fn refresh_symbols(&mut self, cart: Option<&Path>) {
-        let auto = cart.map(|p| p.with_extension("sym")).filter(|p| p.is_file());
+        let auto = cart
+            .map(|p| p.with_extension("sym"))
+            .filter(|p| p.is_file());
         if auto == self.auto_symbols && !self.symbols_dirty {
             return;
         }
@@ -120,7 +122,12 @@ impl CpuWindow {
         let mut errors = Vec::new();
         for path in self.auto_symbols.iter().chain(&self.extra_symbols) {
             match self.symbols.load_file(path) {
-                Ok(()) => loaded.push(path.file_name().unwrap_or_default().to_string_lossy().into_owned()),
+                Ok(()) => loaded.push(
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned(),
+                ),
                 Err(e) => errors.push(e),
             }
         }
@@ -171,12 +178,18 @@ impl CpuWindow {
             .routines
             .iter()
             .map(|(&key, now)| {
-                let before = base.and_then(|b| b.routines.get(&key)).copied().unwrap_or_default();
-                (key, RoutineStats {
-                    self_cycles: now.self_cycles - before.self_cycles,
-                    incl_cycles: now.incl_cycles - before.incl_cycles,
-                    calls: now.calls - before.calls,
-                })
+                let before = base
+                    .and_then(|b| b.routines.get(&key))
+                    .copied()
+                    .unwrap_or_default();
+                (
+                    key,
+                    RoutineStats {
+                        self_cycles: now.self_cycles - before.self_cycles,
+                        incl_cycles: now.incl_cycles - before.incl_cycles,
+                        calls: now.calls - before.calls,
+                    },
+                )
             })
             .filter(|(_, r)| r.self_cycles > 0)
             .collect();
@@ -205,7 +218,10 @@ impl CpuWindow {
             .map(|(loc, h)| HotRow {
                 location: format!("{} {:04X}", loc.label(), h.pc),
                 instruction: disasm(&system.decode_with_banks(h.pc, h.banks)),
-                routine: self.symbols.named(loc).unwrap_or_else(|| self.symbols.key(h.routine)),
+                routine: self
+                    .symbols
+                    .named(loc)
+                    .unwrap_or_else(|| self.symbols.key(h.routine)),
                 pct: 100.0 * h.cycles as f64 / all as f64,
             })
             .collect();
@@ -214,7 +230,12 @@ impl CpuWindow {
     pub(crate) fn blocks_pointer(&self, ctx: &egui::Context) -> bool {
         self.open
             && self.rect.is_some_and(|rect| {
-                ctx.input(|input| input.pointer.interact_pos().is_some_and(|pos| rect.contains(pos)))
+                ctx.input(|input| {
+                    input
+                        .pointer
+                        .interact_pos()
+                        .is_some_and(|pos| rect.contains(pos))
+                })
             })
     }
 
@@ -255,7 +276,9 @@ impl CpuWindow {
             ui.small("running");
             ui.colored_label(IRQ_COLOUR, "■");
             ui.small("in interrupts");
-            ui.small("· one bar per frame; a full bar never halted (a busy-wait loop counts as running)");
+            ui.small(
+                "· one bar per frame; a full bar never halted (a busy-wait loop counts as running)",
+            );
         });
         ui.separator();
         ui.horizontal(|ui| {
@@ -291,8 +314,10 @@ impl CpuWindow {
                     .striped(true)
                     .num_columns(4)
                     .show(ui, |ui| {
-                        ui.strong("Self %").on_hover_text("Cycles in the routine's own code");
-                        ui.strong("Incl %").on_hover_text("Cycles in the routine and what it called");
+                        ui.strong("Self %")
+                            .on_hover_text("Cycles in the routine's own code");
+                        ui.strong("Incl %")
+                            .on_hover_text("Cycles in the routine and what it called");
                         ui.strong("Calls");
                         ui.strong("Routine");
                         ui.end_row();
@@ -327,8 +352,7 @@ impl CpuWindow {
 /// One bar per frame: running share, with the interrupt share at its foot.
 fn load_graph(ui: &mut egui::Ui, frames: &[FrameLoad]) {
     let width = ui.available_width().max(GRAPH_FRAMES as f32);
-    let (response, painter) =
-        ui.allocate_painter(egui::vec2(width, 72.0), egui::Sense::hover());
+    let (response, painter) = ui.allocate_painter(egui::vec2(width, 72.0), egui::Sense::hover());
     let rect = response.rect;
     painter.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
     let bar = rect.width() / GRAPH_FRAMES as f32;

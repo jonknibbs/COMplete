@@ -63,7 +63,7 @@ impl DesktopApp {
                 let overclock = self.effective_overclock();
                 let patch_overclock = self.system.as_ref().and_then(System::patch_overclock);
                 let system_label = match (
-                    self.audio_error.is_some(),
+                    self.audio.error.is_some(),
                     overclock != OVERCLOCK_STOCK,
                 ) {
                     (false, false) => "System".to_owned(),
@@ -94,7 +94,7 @@ impl DesktopApp {
                     });
                     if ui.button("Controls...").clicked() {
                         ui.close_menu();
-                        self.set_controls_open(!self.controls_open, ctx);
+                        self.set_controls_open(!self.controls.open, ctx);
                     }
                     let mut disable_auto_power_off = self.settings.disable_auto_power_off;
                     if ui
@@ -123,15 +123,15 @@ impl DesktopApp {
                     }
                     ui.separator();
                     ui.menu_button(
-                        if self.audio_error.is_some() {
+                        if self.audio.error.is_some() {
                             "Audio (!)"
                         } else {
                             "Audio"
                         },
                         |ui| {
-                            ui.checkbox(&mut self.audio_muted, "Mute");
+                            ui.checkbox(&mut self.audio.muted, "Mute");
                             ui.add(
-                                egui::Slider::new(&mut self.audio_volume, 0.0..=1.0).text("Volume"),
+                                egui::Slider::new(&mut self.audio.volume, 0.0..=1.0).text("Volume"),
                             );
                             let mut smooth = self.settings.smooth_sample_starts;
                             if ui
@@ -157,7 +157,7 @@ impl DesktopApp {
                             }
                             ui.separator();
                             ui.label("SG2 noise is experimental (unverified feedback circuit).");
-                            if let Some(error) = &self.audio_error {
+                            if let Some(error) = &self.audio.error {
                                 ui.colored_label(egui::Color32::YELLOW, error);
                             }
                             if ui.button("Restart audio device").clicked() {
@@ -385,8 +385,8 @@ impl DesktopApp {
                     {
                         changed = true;
                         if !self.settings.auto_launch {
-                            self.auto_launch = None;
-                            self.fast_launch = false;
+                            self.carts.auto_launch = None;
+                            self.carts.fast_launch = false;
                         }
                     }
                     if changed {
@@ -434,7 +434,7 @@ impl DesktopApp {
                         }
                     });
                     ui.menu_button("Cheats", |ui| {
-                        if let Ok(path) = &self.cheats_path {
+                        if let Ok(path) = &self.cheats.path {
                             ui.label(format!("Definitions: {}", path.display()));
                         }
                         if let Some(system) = &self.system {
@@ -450,7 +450,7 @@ impl DesktopApp {
                             }
                         }
                         ui.label("Cheats are off by default and apply only while cartridge code runs.");
-                        if let Some(error) = &self.cheats_error {
+                        if let Some(error) = &self.cheats.error {
                             ui.colored_label(egui::Color32::YELLOW, error);
                         }
                         if ui.button("Reload cheats").clicked() {
@@ -488,10 +488,10 @@ impl DesktopApp {
                     });
                 });
                 let mut states_open = false;
-                ui.menu_button(format!("States (slot {})", self.state_slot), |ui| {
+                ui.menu_button(format!("States (slot {})", self.states.slot), |ui| {
                     states_open = true;
                     for slot in 1..=STATE_SLOTS {
-                        ui.radio_value(&mut self.state_slot, slot, format!("Slot {slot}"));
+                        ui.radio_value(&mut self.states.slot, slot, format!("Slot {slot}"));
                     }
                     ui.separator();
                     self.show_state_preview(ui);
@@ -505,11 +505,11 @@ impl DesktopApp {
                         ui.close_menu();
                     }
                     let history = self.system.as_ref().map_or(0.0, |system| {
-                        self.rewind.seconds_available(system.frame(), TARGET_FPS)
+                        self.states.rewind.seconds_available(system.frame(), TARGET_FPS)
                     });
                     if ui
                         .add_enabled(
-                            self.rewind.len() > 0,
+                            self.states.rewind.len() > 0,
                             egui::Button::new(format!("Rewind (hold Backspace) — {history:.0} s kept")),
                         )
                         .clicked()
@@ -528,8 +528,8 @@ impl DesktopApp {
                     }
                 });
                 if !states_open {
-                    self.state_preview = None;
-                    self.state_preview_texture = None;
+                    self.states.preview = None;
+                    self.states.preview_texture = None;
                 }
                 if ui
                     .button(if self.running {
@@ -557,8 +557,8 @@ impl DesktopApp {
                     .on_disabled_hover_text("Insert a cartridge into slot 1 to launch it")
                     .clicked()
                 {
-                    self.auto_launch = None;
-                    self.fast_launch = false;
+                    self.carts.auto_launch = None;
+                    self.carts.fast_launch = false;
                     self.cartridge_tap.start();
                     self.running = true;
                     self.next_frame_at = Instant::now();

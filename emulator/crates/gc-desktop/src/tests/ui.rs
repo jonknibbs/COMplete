@@ -33,7 +33,7 @@ fn toolbar_wraps_without_hiding_controls_on_a_small_display() {
     let directory = test_directory("small-toolbar");
     let mut app = test_app(directory.join("controls.txt"));
     app.set_overclock(OVERCLOCK_MAX);
-    app.audio_error = Some("Test audio failure".to_owned());
+    app.audio.error = Some("Test audio failure".to_owned());
     let ctx = egui::Context::default();
     let output = ui_frame_at_size(&ctx, &mut app, vec![], Vec2::new(800.0, 400.0));
     let fps_text = format!("Emu {:5.1} FPS ({:3.0}%)  UI {:5.1} FPS", 0.0, 0.0, 0.0);
@@ -85,7 +85,7 @@ fn system_menu_groups_settings_and_keeps_status_indicators_visible() {
     let size = Vec2::new(1100.0, 720.0);
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "System (1.5×)").is_some());
-    app.audio_error = Some("Test audio failure".to_owned());
+    app.audio.error = Some("Test audio failure".to_owned());
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "System (!, 1.5×)").is_some());
     for text in [
@@ -118,7 +118,7 @@ fn system_menu_groups_settings_and_keeps_status_indicators_visible() {
     assert!(visible_text_position(&output, "Test audio failure").is_some());
     assert!(visible_text_position(&output, "Restart audio device").is_some());
     click_text(&ctx, &mut app, &output, "Mute");
-    assert!(app.audio_muted);
+    assert!(app.audio.muted);
 
     let output = ui_frame(&ctx, &mut app, vec![]);
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Speed (1.5×)", size);
@@ -181,7 +181,7 @@ fn system_menu_groups_settings_and_keeps_status_indicators_visible() {
     assert_eq!(app.system.as_ref().unwrap().overclock(), OVERCLOCK_STOCK);
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "System (!)").is_some());
-    app.audio_error = None;
+    app.audio.error = None;
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "System").is_some());
 

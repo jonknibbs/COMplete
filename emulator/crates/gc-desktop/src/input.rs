@@ -79,9 +79,9 @@ impl DesktopApp {
     }
 
     pub(crate) fn set_controls_open(&mut self, open: bool, ctx: &egui::Context) {
-        if self.controls_open != open {
-            self.controls_open = open;
-            self.rebinding = None;
+        if self.controls.open != open {
+            self.controls.open = open;
+            self.controls.rebinding = None;
             if let Some(id) = ctx.memory(|memory| memory.focused()) {
                 ctx.memory_mut(|memory| memory.surrender_focus(id));
             }
@@ -90,19 +90,16 @@ impl DesktopApp {
     }
 
     pub(crate) fn save_controls(&mut self) {
-        self.bindings_error = match &self.bindings_path {
-            Ok(path) => self.bindings.save(path).err().map(|error| {
-                format!(
-                    "Could not save keyboard settings to {}: {error}; changes last only for this session.",
-                    path.display()
-                )
-            }),
-            Err(error) => Some(error.clone()),
-        };
+        self.controls.bindings.store(KeyBindings::save, |path, error| {
+            format!(
+                "Could not save keyboard settings to {}: {error}; changes last only for this session.",
+                path.display()
+            )
+        });
     }
 
     pub(crate) fn capture_controls(&mut self, ctx: &egui::Context) {
-        let Some(control) = self.rebinding else {
+        let Some(control) = self.controls.rebinding else {
             return;
         };
         let captured = ctx.input_mut(|input| {
@@ -127,16 +124,16 @@ impl DesktopApp {
         });
         match captured {
             Some(Capture::Cancel) => {
-                self.rebinding = None;
-                self.controls_notice = "Remapping cancelled.".to_owned();
+                self.controls.rebinding = None;
+                self.controls.notice = "Remapping cancelled.".to_owned();
             }
-            Some(Capture::Rejected(reason)) => self.controls_notice = reason.to_owned(),
+            Some(Capture::Rejected(reason)) => self.controls.notice = reason.to_owned(),
             Some(Capture::Key(key)) => {
-                let previous = self.bindings.key(control);
-                match self.bindings.bind(control, key) {
+                let previous = self.controls.bindings.key(control);
+                match self.controls.bindings.bind(control, key) {
                     Ok(swapped) => {
-                        self.rebinding = None;
-                        self.controls_notice = match swapped {
+                        self.controls.rebinding = None;
+                        self.controls.notice = match swapped {
                             Some(other) => format!(
                                 "{} is {}; {} was moved to {}.",
                                 control.label(),
@@ -148,7 +145,7 @@ impl DesktopApp {
                         };
                         self.save_controls();
                     }
-                    Err(reason) => self.controls_notice = reason.to_owned(),
+                    Err(reason) => self.controls.notice = reason.to_owned(),
                 }
             }
             None => {}
@@ -156,7 +153,7 @@ impl DesktopApp {
     }
 
     pub(crate) fn show_controls(&mut self, ctx: &egui::Context) {
-        let mut open = self.controls_open;
+        let mut open = self.controls.open;
         let mut close_requested = false;
         let mut restore_requested = false;
         let mut cancel_requested = false;
@@ -181,10 +178,10 @@ impl DesktopApp {
                     .show(ui, |ui| {
                         for control in Control::ALL {
                             ui.label(control.label());
-                            let label = if self.rebinding == Some(control) {
+                            let label = if self.controls.rebinding == Some(control) {
                                 "Press a key..."
                             } else {
-                                self.bindings.key(control).name()
+                                self.controls.bindings.key(control).name()
                             };
                             if ui
                                 .add(egui::Button::new(label).min_size(Vec2::new(120.0, 0.0)))
@@ -195,17 +192,17 @@ impl DesktopApp {
                             ui.end_row();
                         }
                     });
-                if !self.controls_notice.is_empty() {
-                    ui.label(&self.controls_notice);
+                if !self.controls.notice.is_empty() {
+                    ui.label(&self.controls.notice);
                 }
-                if let Some(error) = &self.bindings_error {
+                if let Some(error) = &self.controls.bindings.error {
                     ui.colored_label(egui::Color32::LIGHT_RED, error);
                 }
                 ui.horizontal(|ui| {
                     if ui.button("Restore defaults").clicked() {
                         restore_requested = true;
                     }
-                    if self.rebinding.is_some() && ui.button("Cancel").clicked() {
+                    if self.controls.rebinding.is_some() && ui.button("Cancel").clicked() {
                         cancel_requested = true;
                     }
                     if ui.button("Close").clicked() {
@@ -217,16 +214,16 @@ impl DesktopApp {
         if !open || close_requested {
             self.set_controls_open(false, ctx);
         } else if restore_requested {
-            self.bindings = KeyBindings::default();
-            self.rebinding = None;
-            self.controls_notice = "Default keyboard controls restored.".to_owned();
+            *self.controls.bindings = KeyBindings::default();
+            self.controls.rebinding = None;
+            self.controls.notice = "Default keyboard controls restored.".to_owned();
             self.save_controls();
         } else if cancel_requested {
-            self.rebinding = None;
-            self.controls_notice = "Remapping cancelled.".to_owned();
+            self.controls.rebinding = None;
+            self.controls.notice = "Remapping cancelled.".to_owned();
         } else if let Some(control) = selected {
-            self.rebinding = Some(control);
-            self.controls_notice = format!("Press a key for {}.", control.label());
+            self.controls.rebinding = Some(control);
+            self.controls.notice = format!("Press a key for {}.", control.label());
         }
         if restore_requested || cancel_requested || selected.is_some() {
             ctx.request_repaint();

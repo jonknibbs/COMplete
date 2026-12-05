@@ -6,9 +6,9 @@
 use std::collections::HashSet;
 
 use eframe::egui::{self, Color32, ColorImage, Sense, TextureOptions, Vec2};
-use gc_host::colour_pack::{ColourPack, Origin, PackSource, ramp_char};
 use gc_core::system::{PENS, lcd_palette};
 use gc_core::{System, regs};
+use gc_host::colour_pack::{ColourPack, Origin, PackSource, ramp_char};
 
 use super::{Colourizer, Tool, current_cart, flood, frames};
 

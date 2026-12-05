@@ -8,12 +8,12 @@
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, Color32, ColorImage, Sense, TextureHandle, TextureOptions, Vec2};
+use gc_core::system::{PENS, lcd_palette};
+use gc_core::{SCREEN_HEIGHT, SCREEN_WIDTH, System, regs};
 use gc_host::colour_pack::{
     Cel, ColourPack, Group, Origin, PackSource, SHEET_ROW, ramp_char, source_value,
 };
 use gc_host::sprite_frames::FrameLog;
-use gc_core::system::{PENS, lcd_palette};
-use gc_core::{SCREEN_HEIGHT, SCREEN_WIDTH, System, regs};
 
 use super::sheet::{BANK, source_bytes};
 use super::{Colourizer, Tool, View, color, current_cart};

@@ -130,7 +130,7 @@ fn touch_grid_can_be_toggled_from_view_menu() {
 fn controls_window_scrolls_on_a_small_display() {
     let directory = test_directory("small-window");
     let mut app = test_app(directory.join("controls.txt"));
-    app.controls_open = true;
+    app.controls.open = true;
     let ctx = egui::Context::default();
     let size = Vec2::new(800.0, 400.0);
     let mut output = ui_frame_at_size(&ctx, &mut app, vec![], size);
@@ -177,7 +177,7 @@ fn controls_window_remaps_swaps_saves_and_restores_defaults() {
     assert_eq!(buttons(&app), button::A | button::UP);
 
     let _ = click_menu_item(&ctx, &mut app, &output, "System", "Controls...");
-    assert!(app.controls_open);
+    assert!(app.controls.open);
     assert_eq!(buttons(&app), 0);
     let output = ui_frame(
         &ctx,
@@ -188,7 +188,7 @@ fn controls_window_remaps_swaps_saves_and_restores_defaults() {
         ],
     );
     let output = click_text(&ctx, &mut app, &output, "Z");
-    assert_eq!(app.rebinding, Some(Control::A));
+    assert_eq!(app.controls.rebinding, Some(Control::A));
     assert_eq!(
         output.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
         Duration::ZERO,
@@ -197,26 +197,29 @@ fn controls_window_remaps_swaps_saves_and_restores_defaults() {
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Press a key...").is_some());
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
-    assert_eq!(app.rebinding, Some(Control::A));
+    assert_eq!(app.controls.rebinding, Some(Control::A));
     assert!(!app.running);
-    assert!(app.controls_notice.contains("reserved"));
+    assert!(app.controls.notice.contains("reserved"));
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, false)]);
     let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, true)]);
-    assert_eq!(app.rebinding, None);
-    assert_eq!(app.bindings.key(Control::A), egui::Key::X);
-    assert_eq!(app.bindings.key(Control::B), egui::Key::Z);
-    assert_eq!(KeyBindings::load(&path).unwrap(), app.bindings);
-    assert_eq!(test_app(path.clone()).bindings, app.bindings);
+    assert_eq!(app.controls.rebinding, None);
+    assert_eq!(app.controls.bindings.key(Control::A), egui::Key::X);
+    assert_eq!(app.controls.bindings.key(Control::B), egui::Key::Z);
+    assert_eq!(KeyBindings::load(&path).unwrap(), *app.controls.bindings);
+    assert_eq!(
+        *test_app(path.clone()).controls.bindings,
+        *app.controls.bindings
+    );
     assert_eq!(buttons(&app), 0);
 
     let _ = click_text(&ctx, &mut app, &output, "Z");
-    assert_eq!(app.rebinding, Some(Control::B));
+    assert_eq!(app.controls.rebinding, Some(Control::B));
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Escape, true)]);
-    assert_eq!(app.rebinding, None);
-    assert_eq!(app.bindings.key(Control::B), egui::Key::Z);
+    assert_eq!(app.controls.rebinding, None);
+    assert_eq!(app.controls.bindings.key(Control::B), egui::Key::Z);
     let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Escape, false)]);
     let _ = click_text(&ctx, &mut app, &output, "Close");
-    assert!(!app.controls_open);
+    assert!(!app.controls.open);
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, true)]);
     assert_eq!(buttons(&app), 0, "a held remapping key must not leak");
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, false)]);
@@ -224,10 +227,10 @@ fn controls_window_remaps_swaps_saves_and_restores_defaults() {
     assert_eq!(buttons(&app), button::A);
     let output = click_menu_item(&ctx, &mut app, &output, "System", "Controls...");
     let output = click_text(&ctx, &mut app, &output, "Restore defaults");
-    assert_eq!(app.bindings, KeyBindings::default());
+    assert_eq!(*app.controls.bindings, KeyBindings::default());
     assert_eq!(KeyBindings::load(&path).unwrap(), KeyBindings::default());
     let _ = click_text(&ctx, &mut app, &output, "Close");
-    assert!(!app.controls_open);
+    assert!(!app.controls.open);
 
     fs::remove_file(path).unwrap();
     fs::remove_dir(directory).unwrap();

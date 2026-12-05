@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gc_core::Cart;
-use gc_host::audio_output::OutputProfile;
 use gc_core::patches::Patch;
 use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK};
+use gc_host::audio_output::OutputProfile;
 
 pub(crate) const FILE_NAME: &str = "desktop.txt";
 pub(crate) const MAX_RECENT: usize = 8;
@@ -266,9 +266,10 @@ impl DesktopSettings {
                 "dma_timing" => settings.dma_timing = flag(value)?,
                 "smooth_sample_starts" => settings.smooth_sample_starts = flag(value)?,
                 "audio_profile" => {
-                    settings.audio_profile = OutputProfile::parse(value.trim()).ok_or_else(|| {
-                        format!("line {line_no} must be accurate, speaker or clean")
-                    })?;
+                    settings.audio_profile =
+                        OutputProfile::parse(value.trim()).ok_or_else(|| {
+                            format!("line {line_no} must be accurate, speaker or clean")
+                        })?;
                 }
                 "colour_packs" => settings.colour_packs = flag(value)?,
                 "colour_pack" => {
@@ -664,7 +665,10 @@ mod tests {
             ("version=1\noverclock=2x\n", "percentage from 100 to 800"),
             ("version=1\ndma_timing=on\n", "true or false"),
             ("version=1\nsmooth_sample_starts=on\n", "true or false"),
-            ("version=1\naudio_profile=loud\n", "accurate, speaker or clean"),
+            (
+                "version=1\naudio_profile=loud\n",
+                "accurate, speaker or clean",
+            ),
             ("version=1\nbios_color=on\n", "true or false"),
             ("version=1\ndisable_auto_power_off=on\n", "true or false"),
         ] {

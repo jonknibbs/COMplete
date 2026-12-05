@@ -13,7 +13,12 @@ fn cpu_profiler_runs_only_while_its_window_is_open() {
     for _ in 0..30 {
         app.run_one_frame();
     }
-    let profiler = app.system.as_ref().unwrap().profiler().expect("profiling while open");
+    let profiler = app
+        .system
+        .as_ref()
+        .unwrap()
+        .profiler()
+        .expect("profiling while open");
     assert!(profiler.total_cycles() > 0);
     assert!(!app.cpu.rows.is_empty());
     let (running, _, halted) = app.cpu.shares.unwrap();
