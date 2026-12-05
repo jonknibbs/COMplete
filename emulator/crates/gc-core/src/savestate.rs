@@ -38,7 +38,7 @@ use crate::presentation::FrameOwner;
 use crate::system::{CPU_HZ, LaunchState, PENS, REFRESH_UHZ, SCREEN_HEIGHT, SCREEN_WIDTH, System};
 
 pub const MAGIC: [u8; 8] = *b"GCSTATE\x1A";
-pub const VERSION: u32 = 12;
+pub const VERSION: u32 = 13;
 /// Oldest format version [`System::load_state`] still accepts. Version 2 lacks
 /// the outstanding DMA transfer time and loads with none. In version 3 that
 /// time delayed the DMA completion interrupt; such a state loads with the
@@ -54,7 +54,8 @@ pub const VERSION: u32 = 12;
 /// also preserves the current loop's native-rate logic tick. Version 12 moves
 /// enhancement state into tagged sections (see [`StateSection`]); the Sonic
 /// fields of versions 7-11 are handed to enhancements as a
-/// [`LEGACY_TAG`] section.
+/// [`LEGACY_TAG`] section. Version 13 adds the overclock's sub-cycle
+/// remainder (with the overclock it belongs to); older states load it as zero.
 pub const MIN_VERSION: u32 = 2;
 /// Upper bound on accepted state files; a version 12 state is about 58 KiB.
 pub const MAX_STATE_SIZE: u64 = 256 * 1024;
@@ -199,6 +200,8 @@ struct Snapshot {
     framebuffer: Box<[u8; FRAMEBUFFER_LEN]>,
     launch: LaunchState,
     frame_owner: FrameOwner,
+    /// The overclock percentage in use at save time and its remainder.
+    overclock: (u32, u32),
     sections: Vec<StateSection>,
 }
 
@@ -367,6 +370,8 @@ impl System {
         w.bytes(&self.machine.framebuffer[..]);
         w.u8(launch_code(self.machine.launch));
         w.u8(owner_code(self.machine.frame_owner));
+        w.u16(self.overclock() as u16);
+        w.u16(self.overclock_remainder as u16);
         let sections: Vec<_> = self
             .enhancements()
             .iter()
@@ -434,12 +439,18 @@ impl System {
         );
         self.machine.cycles = snap.cycles;
         self.machine.frame = snap.frame;
-        // The overclock is a host setting and is kept; the sub-cycle
-        // remainder is not saved (it is always zero at stock speed).
-        self.overclock_remainder = 0;
         self.machine.framebuffer = snap.framebuffer;
         self.display_hold = None;
         self.load_enhancement_states(&snap.sections, snap.frame, snap.cycles);
+        // The overclock is a host (or patch) setting and is kept. Its sub-cycle
+        // remainder carries into the next step; it only means something at the
+        // overclock it was saved with.
+        let (saved_overclock, remainder) = snap.overclock;
+        self.overclock_remainder = if saved_overclock == self.overclock() {
+            remainder
+        } else {
+            0
+        };
         self.machine.launch = snap.launch;
         self.machine.frame_owner = snap.frame_owner;
         // The launch carry-over is not resumed.
@@ -752,6 +763,19 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
     } else {
         (LaunchState::Unknown, FrameOwner::Unknown)
     };
+    let overclock = if version >= 13 {
+        let percent = u32::from(r.u16()?);
+        let remainder = u32::from(r.u16()?);
+        let range = crate::system::OVERCLOCK_MIN..=crate::system::OVERCLOCK_MAX;
+        if !range.contains(&percent) || remainder >= percent {
+            return Err(invalid(format!(
+                "overclock {percent}% with remainder {remainder} is invalid"
+            )));
+        }
+        (percent, remainder)
+    } else {
+        (crate::system::OVERCLOCK_STOCK, 0)
+    };
     // Versions 7-11 stored Sonic Jam state after the machine fields; it is
     // handed on, uninterpreted, to whichever enhancement wrote it.
     let mut sections = Vec::new();
@@ -811,6 +835,7 @@ fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         framebuffer,
         launch,
         frame_owner,
+        overclock,
         sections,
     })
 }

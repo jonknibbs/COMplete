@@ -285,66 +285,347 @@ impl Enhancement for BatmanHighRefresh {
         *self = Self::new(self.slot);
     }
 
-    /// Only a state saved during a render has a section: the RAM then holds
-    /// drawn (not true) positions, which loading puts back.
+    /// The run history (last flip, page, update clock and the last two
+    /// updates' positions) always, so that extra renders and smoothing resume
+    /// exactly; and the render in progress, if any: the RAM then holds drawn
+    /// (not true) positions, which loading puts back.
     fn save_state(&self) -> Option<(&'static str, Vec<u8>)> {
-        let render = self.render.as_ref()?;
-        let mut data = vec![STATE_VERSION, u8::from(render.call.draw_only)];
-        data.extend_from_slice(&render.call.entry_sp.to_be_bytes());
-        data.push(render.truth.words.len() as u8);
-        for &(addr, value) in &render.truth.words {
-            data.extend_from_slice(&addr.to_be_bytes());
-            data.extend_from_slice(&value.to_be_bytes());
-        }
-        Some((STATE_TAG, data))
+        let saved = Saved {
+            last_flip: self.last_flip,
+            last_page: self.last_page,
+            clock: self.clock,
+            current: self.current.clone(),
+            previous: self.previous.clone(),
+            render: self.render.clone(),
+            legacy: false,
+        };
+        Some((STATE_TAG, saved.encode()))
     }
 
-    fn check_state(&self, sections: &[StateSection], _: u64, _: u64) -> Result<(), String> {
+    fn check_state(&self, sections: &[StateSection], frame: u64, cycles: u64) -> Result<(), String> {
         match sections.iter().find(|section| section.tag == STATE_TAG) {
-            Some(section) => decode(&section.data).map(|_| ()),
+            Some(section) => decode(&section.data, frame, cycles).map(|_| ()),
             None => Ok(()),
         }
     }
 
     fn load_state(&mut self, sections: &[StateSection], frame: u64, cycles: u64) {
         self.reset();
-        let saved = sections
+        let Some(saved) = sections
             .iter()
             .find(|section| section.tag == STATE_TAG)
-            .and_then(|section| decode(&section.data).ok());
-        if let Some((extra, sp, truth)) = saved {
-            // The undo log is not saved: an extra render resumed here keeps
-            // its writes, and on return only clears the update flag.
-            self.render = Some(Render {
-                call: DrawOnlyCall {
-                    entry_sp: sp,
-                    start_frame: frame,
-                    start_cycle: cycles,
-                    draw_only: extra,
-                },
-                truth,
-            });
-            self.restore_pending = true;
-        }
+            .and_then(|section| decode(&section.data, frame, cycles).ok())
+        else {
+            return;
+        };
+        self.last_flip = saved.last_flip;
+        self.last_page = saved.last_page;
+        self.clock = saved.clock;
+        self.current = saved.current;
+        self.previous = saved.previous;
+        // A resumed render puts the true positions back when it returns, as
+        // in the uninterrupted run. The undo log is not saved: an extra render
+        // resumed here keeps its writes, and on return only clears the update
+        // flag.
+        self.restore_pending = saved.legacy && saved.render.is_some();
+        self.render = saved.render;
     }
 }
 
 const STATE_TAG: &str = "batman-and-robin";
-const STATE_VERSION: u8 = 1;
+/// Version 1 held only a render in progress; version 2 adds the run history.
+const STATE_VERSION: u8 = 2;
+/// Most position words one update can hold.
+const MAX_WORDS: usize = FIXED_WORDS.len() + 2 * MAX_OBJECTS;
 
-fn decode(data: &[u8]) -> Result<(bool, u16, Positions), String> {
-    let bad = || "bad batman-and-robin section".to_string();
-    let [version, extra, sp_high, sp_low, count, rest @ ..] = data else {
-        return Err(bad());
+/// Everything [`BatmanHighRefresh`] keeps across a save state.
+#[derive(Debug, Default)]
+struct Saved {
+    last_flip: Option<u64>,
+    last_page: u8,
+    clock: TickClock,
+    current: Option<Positions>,
+    previous: Option<Positions>,
+    render: Option<Render>,
+    /// A version 1 section: the render's start is a guess and RAM holds drawn
+    /// positions, so the true ones are put back at once.
+    legacy: bool,
+}
+
+impl Saved {
+    /// Layout: version, render flag (byte 1, so tools can tell whether a
+    /// render was in progress), page, last flip, tick, period, current and
+    /// previous positions, then the render if flagged.
+    fn encode(&self) -> Vec<u8> {
+        let mut data = vec![STATE_VERSION, u8::from(self.render.is_some()), self.last_page];
+        put_option(&mut data, self.last_flip);
+        put_option(&mut data, self.clock.tick_cycle);
+        put_option(&mut data, self.clock.period);
+        put_positions(&mut data, self.current.as_ref());
+        put_positions(&mut data, self.previous.as_ref());
+        match &self.render {
+            None => {}
+            Some(render) => {
+                data.push(u8::from(render.call.draw_only));
+                data.extend_from_slice(&render.call.entry_sp.to_be_bytes());
+                data.extend_from_slice(&render.call.start_frame.to_be_bytes());
+                data.extend_from_slice(&render.call.start_cycle.to_be_bytes());
+                put_positions(&mut data, Some(&render.truth));
+            }
+        }
+        data
+    }
+}
+
+fn put_option(data: &mut Vec<u8>, value: Option<u64>) {
+    data.push(u8::from(value.is_some()));
+    data.extend_from_slice(&value.unwrap_or(0).to_be_bytes());
+}
+
+fn put_positions(data: &mut Vec<u8>, positions: Option<&Positions>) {
+    let Some(positions) = positions else {
+        data.push(0xFF);
+        return;
     };
-    if *version != STATE_VERSION || rest.len() != usize::from(*count) * 4 {
+    data.push(positions.words.len() as u8);
+    for &(addr, value) in &positions.words {
+        data.extend_from_slice(&addr.to_be_bytes());
+        data.extend_from_slice(&value.to_be_bytes());
+    }
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (head, rest) = self.0.split_first_chunk::<N>()?;
+        self.0 = rest;
+        Some(*head)
+    }
+
+    fn u8(&mut self) -> Option<u8> {
+        self.take::<1>().map(|[b]| b)
+    }
+
+    fn u16(&mut self) -> Option<u16> {
+        self.take().map(u16::from_be_bytes)
+    }
+
+    fn u64(&mut self) -> Option<u64> {
+        self.take().map(u64::from_be_bytes)
+    }
+
+    fn flag(&mut self) -> Option<bool> {
+        match self.u8()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+
+    fn option(&mut self) -> Option<Option<u64>> {
+        let present = self.flag()?;
+        let value = self.u64()?;
+        match (present, value) {
+            (false, 0) => Some(None),
+            (true, value) => Some(Some(value)),
+            (false, _) => None,
+        }
+    }
+
+    /// Positions with `count` words already read.
+    fn words(&mut self, count: u8) -> Option<Positions> {
+        if usize::from(count) > MAX_WORDS {
+            return None;
+        }
+        let words = (0..count)
+            .map(|_| Some((self.u16()?, self.u16()?)))
+            .collect::<Option<_>>()?;
+        Some(Positions { words })
+    }
+
+    fn positions(&mut self) -> Option<Option<Positions>> {
+        match self.u8()? {
+            0xFF => Some(None),
+            count => self.words(count).map(Some),
+        }
+    }
+}
+
+/// Parses a section of a state at `frame`/`cycles`.
+fn decode(data: &[u8], frame: u64, cycles: u64) -> Result<Saved, String> {
+    let bad = || "bad batman-and-robin section".to_string();
+    let mut r = Reader(data);
+    let saved = match r.u8() {
+        Some(1) => decode_v1(&mut r, frame, cycles),
+        Some(STATE_VERSION) => decode_v2(&mut r),
+        _ => None,
+    }
+    .ok_or_else(bad)?;
+    let render_ok = saved.render.as_ref().is_none_or(|render| {
+        render.call.start_frame <= frame && render.call.start_cycle <= cycles
+    });
+    if !r.0.is_empty()
+        || saved.last_flip.is_some_and(|flip| flip > frame)
+        || saved.clock.tick_cycle.is_some_and(|tick| tick > cycles)
+        || !render_ok
+    {
         return Err(bad());
     }
-    let words = rest
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|&[a, b, c, d]| (u16::from_be_bytes([a, b]), u16::from_be_bytes([c, d])))
-        .collect();
-    Ok((*extra != 0, u16::from_be_bytes([*sp_high, *sp_low]), Positions { words }))
+    Ok(saved)
+}
+
+/// Version 1: a render in progress only, assumed to have started at load.
+fn decode_v1(r: &mut Reader, frame: u64, cycles: u64) -> Option<Saved> {
+    let extra = r.u8()? != 0;
+    let entry_sp = r.u16()?;
+    let count = r.u8()?;
+    let truth = r.words(count)?;
+    Some(Saved {
+        render: Some(Render {
+            call: DrawOnlyCall {
+                entry_sp,
+                start_frame: frame,
+                start_cycle: cycles,
+                draw_only: extra,
+            },
+            truth,
+        }),
+        legacy: true,
+        ..Saved::default()
+    })
+}
+
+fn decode_v2(r: &mut Reader) -> Option<Saved> {
+    let rendering = r.flag()?;
+    let last_page = r.u8()?;
+    let last_flip = r.option()?;
+    let clock = TickClock {
+        tick_cycle: r.option()?,
+        period: r.option()?,
+    };
+    let current = r.positions()?;
+    let previous = r.positions()?;
+    let render = if rendering {
+        let draw_only = r.flag()?;
+        let entry_sp = r.u16()?;
+        let start_frame = r.u64()?;
+        let start_cycle = r.u64()?;
+        let truth = r.positions()??;
+        Some(Render {
+            call: DrawOnlyCall {
+                entry_sp,
+                start_frame,
+                start_cycle,
+                draw_only,
+            },
+            truth,
+        })
+    } else {
+        None
+    };
+    if last_page > 1 {
+        return None;
+    }
+    Some(Saved {
+        last_flip,
+        last_page,
+        clock,
+        current,
+        previous,
+        render,
+        legacy: false,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn positions(base: u16) -> Positions {
+        Positions {
+            words: FIXED_WORDS.iter().map(|&addr| (addr, base + addr)).collect(),
+        }
+    }
+
+    fn sample(render: bool) -> Saved {
+        Saved {
+            last_flip: Some(90),
+            last_page: 1,
+            clock: TickClock {
+                tick_cycle: Some(1_000),
+                period: Some(400),
+            },
+            current: Some(positions(7)),
+            previous: None,
+            render: render.then(|| Render {
+                call: DrawOnlyCall {
+                    entry_sp: 0x01F0,
+                    start_frame: 99,
+                    start_cycle: 1_100,
+                    draw_only: true,
+                },
+                truth: positions(3),
+            }),
+            legacy: false,
+        }
+    }
+
+    fn same(a: &Saved, b: &Saved) -> bool {
+        a.encode() == b.encode() && a.legacy == b.legacy
+    }
+
+    #[test]
+    fn version_2_round_trips_with_and_without_a_render() {
+        for render in [false, true] {
+            let saved = sample(render);
+            let data = saved.encode();
+            assert_eq!(data[1], u8::from(render), "render flag is byte 1");
+            let back = decode(&data, 100, 2_000).unwrap();
+            assert!(same(&saved, &back));
+        }
+    }
+
+    #[test]
+    fn version_1_is_a_render_started_at_load() {
+        let mut data = vec![1, 1, 0x01, 0xF0, 1];
+        data.extend_from_slice(&[0x00, 0xC4, 0x12, 0x34]);
+        let saved = decode(&data, 50, 5_000).unwrap();
+        assert!(saved.legacy);
+        let render = saved.render.unwrap();
+        assert!(render.call.draw_only);
+        assert_eq!((render.call.start_frame, render.call.start_cycle), (50, 5_000));
+        assert_eq!(render.truth.get(0xC4), Some(0x1234));
+        assert_eq!(saved.last_flip, None);
+    }
+
+    #[test]
+    fn rejects_bad_sections() {
+        let good = sample(true).encode();
+        assert!(decode(&good, 100, 2_000).is_ok());
+        let mut cases = vec![
+            good[..good.len() - 1].to_vec(),
+            [good.as_slice(), &[0]].concat(),
+        ];
+        let mut version = good.clone();
+        version[0] = 3;
+        cases.push(version);
+        let mut page = good.clone();
+        page[2] = 2;
+        cases.push(page);
+        let mut flag = good.clone();
+        flag[1] = 2;
+        cases.push(flag);
+        let mut many = sample(false).encode();
+        many.truncate(3 + 27);
+        many.push((MAX_WORDS + 1) as u8);
+        cases.push(many);
+        for (i, data) in cases.iter().enumerate() {
+            assert!(decode(data, 100, 2_000).is_err(), "case {i}");
+        }
+        // Times after the state's own frame or cycle.
+        assert!(decode(&good, 98, 2_000).is_err());
+        assert!(decode(&good, 100, 1_050).is_err());
+        assert!(decode(&sample(false).encode(), 89, 2_000).is_err());
+    }
 }

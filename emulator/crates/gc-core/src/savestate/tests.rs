@@ -8,10 +8,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const CODE: u16 = 0x1020;
 /// Launch state and owner bytes.
 const LAUNCH_LEN: usize = 2;
+/// Overclock and its sub-cycle remainder (version 13).
+const OVERCLOCK_LEN: usize = 4;
 /// Section count byte of a state with no enhancement sections.
 const SECTIONS_LEN: usize = 1;
 /// Everything after the framebuffer in a state without enhancements.
-const FRAME_TAIL_LEN: usize = LAUNCH_LEN + SECTIONS_LEN;
+const FRAME_TAIL_LEN: usize = LAUNCH_LEN + OVERCLOCK_LEN + SECTIONS_LEN;
 /// (vector, RAM counter incremented by its handler).
 const COUNTERS: [(u16, u16); 5] = [
     (0x1000, 0x80), // DMA
@@ -273,6 +275,47 @@ fn mid_frame_state_replays_identically() {
     assert_eq!(b.machine.bus.input, a.machine.bus.input);
     assert_eq!(b.machine.framebuffer, a.machine.framebuffer);
     assert_lockstep(&mut a, &mut b, 400_000);
+}
+
+#[test]
+fn overclocked_state_replays_identically() {
+    let mut a = fixture();
+    a.set_overclock(125);
+    for _ in 0..20 {
+        a.run_frame();
+    }
+    // Step until the sub-cycle remainder is non-zero, so the test covers it.
+    for _ in 0..12_345 {
+        a.step();
+    }
+    while a.overclock_remainder == 0 {
+        a.step();
+    }
+    let state = a.save_state();
+    let mut b = fixture();
+    b.set_overclock(125);
+    b.load_state(&state).unwrap();
+    assert_eq!(b.overclock_remainder, a.overclock_remainder);
+    assert!(b.save_state() == state, "save after load must round-trip");
+    assert_lockstep(&mut a, &mut b, 400_000);
+
+    // At another overclock the remainder does not apply.
+    let mut c = fixture();
+    c.set_overclock(150);
+    c.load_state(&state).unwrap();
+    assert_eq!(c.overclock_remainder, 0);
+}
+
+#[test]
+fn rejects_a_remainder_outside_its_overclock() {
+    let mut sys = fixture();
+    sys.set_overclock(125);
+    let mut state = sys.save_state();
+    // The remainder is the u16 just before the (empty) section list.
+    let at = state.len() - TRAILER_LEN - SECTIONS_LEN - 2;
+    state[at..at + 2].copy_from_slice(&125u16.to_le_bytes());
+    let state = reseal(state);
+    assert!(matches!(sys.load_state(&state), Err(StateError::Invalid(_))));
 }
 
 #[test]
@@ -940,9 +983,10 @@ fn host_settings_are_kept_across_power_on_and_loads() {
 }
 
 /// Replaces a state's trailing section list with `tail` and relabels it as
-/// `version`.
+/// `version` (dropping the overclock fields before version 13).
 fn with_tail(state: &[u8], version: u32, tail: &[u8]) -> Vec<u8> {
-    let body = &state[..state.len() - TRAILER_LEN - SECTIONS_LEN];
+    let overclock = if version < 13 { OVERCLOCK_LEN } else { 0 };
+    let body = &state[..state.len() - TRAILER_LEN - SECTIONS_LEN - overclock];
     let mut out = [body, tail, &[0; TRAILER_LEN]].concat();
     out[8..12].copy_from_slice(&version.to_le_bytes());
     let len = (out.len() - HEADER_LEN - TRAILER_LEN) as u32;

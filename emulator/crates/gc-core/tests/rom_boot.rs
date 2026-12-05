@@ -614,8 +614,9 @@ fn bios_colour_stops_at_cartridge_launch() {
 
     // A version 5 state has no launch tracking or enhancement sections:
     // its frames stay uncoloured unless they show the exact menu or logo.
-    // Tail since v6: launch/owner (2), then (v12, no sections) a zero count.
-    let payload_end = game_state.len() - 4 - 3;
+    // Tail since v6: launch/owner (2), then (v13) overclock and remainder
+    // (4), then (v12, no sections) a zero count.
+    let payload_end = game_state.len() - 4 - 2 - 4 - 1;
     let mut legacy = game_state[..payload_end].to_vec();
     legacy[8..12].copy_from_slice(&5u32.to_le_bytes());
     let payload_len = (payload_end - 16) as u32;
@@ -1008,6 +1009,54 @@ fn page_flips(system: &mut System, frames: usize) -> usize {
         page = now;
     }
     flipped
+}
+
+#[test]
+fn batman_high_refresh_state_resumes_identically() {
+    let Some(stock) = batman_route(true) else {
+        return;
+    };
+    let start = stock.save_state();
+    let cart = gc_core::Cart::load(&rom_dir().join(BATMAN)).unwrap();
+    let patch = gc_enhance::patches::find("batman-and-robin/high-refresh").unwrap();
+    let cart = cart.with_patches(&[patch]).unwrap();
+    let fresh = || {
+        let mut system = System::with_registry(known_bios().unwrap(), gc_enhance::REGISTRY);
+        system.insert_cart(0, cart.clone());
+        system.set_dma_timing(true);
+        system
+    };
+    let mut system = fresh();
+    system.load_state(&start).unwrap();
+    system.bus_mut().input_mut().buttons = gc_core::button::RIGHT;
+    for _ in 0..60 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    // A vblank with no render in progress (a render's undo log is not saved,
+    // so a state saved mid extra render does not replay exactly). The render
+    // flag is byte 1 of the Batman section, after its tag and u32 length.
+    let rendering = |state: &[u8]| {
+        let tag = b"batman-and-robin";
+        let at = state.windows(tag.len()).position(|w| w == tag).expect("Batman section");
+        state[at + tag.len() + 4 + 1] != 0
+    };
+    let state = (0..120)
+        .find_map(|_| {
+            assert_eq!(system.run_frame(), StopReason::Done);
+            let state = system.save_state();
+            (!rendering(&state)).then_some(state)
+        })
+        .expect("a vblank with no render in progress");
+    let mut restored = fresh();
+    restored.load_state(&state).unwrap();
+    assert!(restored.save_state() == state, "save after load must round-trip");
+    for _ in 0..60 {
+        assert_eq!(system.run_frame(), restored.run_frame());
+    }
+    assert!(
+        system.save_state() == restored.save_state(),
+        "the loaded run diverged from the uninterrupted one"
+    );
 }
 
 #[test]
