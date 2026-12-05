@@ -41,6 +41,16 @@ pub(crate) fn read_cheats(path: &Path) -> Result<Vec<DesktopCheat>, String> {
         .map_err(|error| format!("Invalid cheats in {}: {error}", path.display()))
 }
 
+/// Registers the patches defined in `dir/*.toml` (format in
+/// `gc_host::patch_defs`) alongside the built-in ones. Returns why they were
+/// not loaded; then none of them are.
+pub(crate) fn register_patch_files(dir: &Path) -> Option<String> {
+    gc_host::patch_defs::load_dir(dir)
+        .and_then(gc_enhance::patches::register)
+        .err()
+        .map(|error| format!("Patch definitions not loaded: {error}"))
+}
+
 impl DesktopApp {
     pub(crate) fn apply_cart_action(&mut self, action: CartAction) {
         match action {
@@ -144,6 +154,9 @@ impl DesktopApp {
                     swapped = true;
                 }
                 Err(error) => {
+                    // Keep the setting as it was, so the next load is not refused too.
+                    self.settings.set_patch(patch, !enabled);
+                    self.save_settings();
                     self.status = format!("Could not apply {}: {error}", patch.id);
                     return;
                 }
@@ -163,17 +176,30 @@ impl DesktopApp {
         };
     }
 
-    /// Applies the patches enabled in the settings to a freshly loaded cartridge.
-    pub(crate) fn with_enabled_patches(&self, cart: Cart) -> Cart {
-        let chosen: Vec<_> = gc_enhance::patches::available(&cart)
-            .filter(|p| self.settings.patch_enabled(p))
-            .collect();
-        if chosen.is_empty() {
-            return cart;
+    /// Applies the patches enabled in the settings to a freshly loaded
+    /// cartridge. A patch that cannot be applied (its expected bytes differ,
+    /// or it edits the same bytes as one before it, which patch files make
+    /// possible) is left out; the others still apply. Returns a note naming
+    /// the patches left out.
+    pub(crate) fn with_enabled_patches(&self, cart: Cart) -> (Cart, Option<String>) {
+        let mut kept: Vec<&'static Patch> = Vec::new();
+        let mut refused = Vec::new();
+        for patch in gc_enhance::patches::available(&cart).filter(|p| self.settings.patch_enabled(p))
+        {
+            kept.push(patch);
+            if let Err(error) = cart.with_patches(&kept) {
+                kept.pop();
+                refused.push(error.to_string());
+            }
         }
-        // The CRC already matched the patch target, so this cannot fail in
-        // practice; fall back to the unpatched image if it does.
-        cart.with_patches(&chosen).unwrap_or(cart)
+        let note = (!refused.is_empty()).then(|| format!("patch left out: {}", refused.join("; ")));
+        if kept.is_empty() {
+            return (cart, note);
+        }
+        match cart.with_patches(&kept) {
+            Ok(patched) => (patched, note),
+            Err(_) => (cart, note),
+        }
     }
 
     /// Always-visible summary of both cartridge slots, read from the running machine.

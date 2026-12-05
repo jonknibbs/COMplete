@@ -64,6 +64,9 @@ struct DesktopApp {
     states: SaveStates,
     settings: ConfigFile<DesktopSettings>,
     cheats: ConfigFile<Vec<DesktopCheat>>,
+    /// Why the patch definition files (`patches/*.toml` beside the settings)
+    /// were not loaded.
+    patch_files_error: Option<String>,
     carts: CartSlots,
     debugger: Debugger,
     colourizer: colourizer::Colourizer,
@@ -91,7 +94,12 @@ impl DesktopApp {
 
     fn new(cc: &eframe::CreationContext<'_>, command_line_cart: Option<PathBuf>) -> Self {
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
-        let mut app = Self::with_settings(None, String::new(), controls::settings_path());
+        let settings_path = controls::settings_path();
+        let mut app = Self::with_settings(None, String::new(), settings_path.clone());
+        // Before any cartridge goes in, so its file patches are offered.
+        if let Ok(path) = &settings_path {
+            app.patch_files_error = cart_panel::register_patch_files(&path.with_file_name("patches"));
+        }
         app.open_audio();
         app.carts.command_line = command_line_cart;
         app.load_startup_bios();
@@ -187,6 +195,7 @@ impl DesktopApp {
             states: SaveStates::new(states_dir),
             settings,
             cheats,
+            patch_files_error: None,
             debugger: Debugger::default(),
             colourizer: colourizer::Colourizer::default(),
             web_link: web_link_window::WebLinkWindow::default(),

@@ -80,6 +80,74 @@ impl Patch {
     pub fn changes_rom(&self) -> bool {
         !self.rom_edits.is_empty()
     }
+
+    /// Checks that the patch is well formed on its own (it does not look at a
+    /// cartridge image): a valid cartridge size, at least one change, ROM
+    /// edits of matching length inside the image that do not overlap each
+    /// other, display holds in the cartridge window, and a supported speed.
+    pub fn check(&self) -> Result<(), String> {
+        let id = self.id;
+        if id.is_empty() {
+            return Err("a patch has an empty id".to_owned());
+        }
+        if !crate::cart::VALID_SIZES.contains(&self.cart_size) {
+            return Err(format!(
+                "patch '{id}': {:X} is not a cartridge size",
+                self.cart_size
+            ));
+        }
+        if self.rom_edits.is_empty()
+            && self.display_holds.is_empty()
+            && self.enhancement.is_none()
+            && self.overclock.is_none()
+        {
+            return Err(format!("patch '{id}' changes nothing"));
+        }
+        let mut spans: Vec<(usize, usize)> = Vec::with_capacity(self.rom_edits.len());
+        for edit in self.rom_edits {
+            if edit.original.is_empty() || edit.original.len() != edit.patched.len() {
+                return Err(format!(
+                    "patch '{id}': the edit at offset {:X} must replace {} bytes with as many",
+                    edit.offset,
+                    edit.original.len()
+                ));
+            }
+            let end = edit.offset + edit.original.len();
+            if end > self.cart_size {
+                return Err(format!(
+                    "patch '{id}' edits offset {:X}, past the end of the image",
+                    edit.offset
+                ));
+            }
+            if let Some(&(start, _)) = spans.iter().find(|&&(s, e)| edit.offset < e && s < end) {
+                return Err(format!(
+                    "patch '{id}': the edits at offsets {start:X} and {:X} overlap",
+                    edit.offset
+                ));
+            }
+            spans.push((edit.offset, end));
+        }
+        for hold in self.display_holds {
+            if !(0x2000..0xA000).contains(&hold.entry) || hold.mmu < 0x20 {
+                return Err(format!(
+                    "patch '{id}': display hold {:02X}:{:04X} is not in a cartridge bank \
+                     (entry 2000-9FFF, MMU value 20 or above)",
+                    hold.mmu, hold.entry
+                ));
+            }
+        }
+        if let Some(percent) = self.overclock {
+            let range = crate::system::OVERCLOCK_MIN..=crate::system::OVERCLOCK_MAX;
+            if !range.contains(&percent) {
+                return Err(format!(
+                    "patch '{id}': overclock {percent}% is outside {}-{}%",
+                    range.start(),
+                    range.end()
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 

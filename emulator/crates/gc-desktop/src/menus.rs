@@ -482,11 +482,17 @@ impl DesktopApp {
         if available.is_empty() {
             ui.label("No patches for the inserted cartridges");
         }
+        if let Some(error) = &self.patch_files_error {
+            ui.colored_label(egui::Color32::YELLOW, error);
+        }
         for patch in available {
             let mut enabled = self.settings.patch_enabled(patch);
             let mut label = patch.name.to_owned();
             if patch.experimental {
                 label.push_str(" (experimental)");
+            }
+            if !gc_enhance::patches::is_builtin(patch) {
+                label.push_str(" (from file)");
             }
             let effect = if patch.changes_rom() {
                 "Edits ROM bytes in memory (the file is untouched); toggling power-cycles the machine and save states are kept separate."

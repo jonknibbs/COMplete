@@ -1497,6 +1497,7 @@ name = "gc-host"
 version = "0.1.0"
 dependencies = [
  "gc-core",
+ "toml_edit",
 ]
 
 [[package]]

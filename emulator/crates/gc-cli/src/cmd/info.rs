@@ -70,7 +70,7 @@ pub fn patches(cart: Option<&Path>) -> AnyResult<()> {
             &Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?,
         )
         .collect(),
-        None => gc_enhance::patches::PATCHES.iter().collect(),
+        None => gc_enhance::patches::all(),
     };
     if list.is_empty() {
         println!("no patches");
@@ -202,6 +202,9 @@ pub fn patch_tags(p: &patches::Patch) -> String {
     });
     if p.experimental {
         tags.push("experimental");
+    }
+    if !gc_enhance::patches::is_builtin(p) {
+        tags.push("from file");
     }
     format!(" [{}]", tags.join(", "))
 }

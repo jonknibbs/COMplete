@@ -241,3 +241,77 @@ fn sibling_patch_file_is_applied_in_memory_only() {
     assert!(app.status.contains("not applied"), "{}", app.status);
     assert_eq!(slot_crc(&app, 0), Some(crc));
 }
+
+#[test]
+fn patch_files_register_or_report_why_not() {
+    let dir = test_directory("patch-files");
+    let patches = dir.join("patches");
+    fs::create_dir_all(&patches).unwrap();
+    assert_eq!(crate::cart_panel::register_patch_files(&dir.join("missing")), None);
+    let head = "[[patch]]\ngame = \"Lights Out\"\nname = \"T\"\ncart_crc = 0x496EFA62\n\
+                cart_size = 0x8000\n";
+    fs::write(
+        patches.join("a.toml"),
+        format!(
+            "{head}id = \"desktop-test/hold\"\n[[patch.display_hold]]\nmmu = 0x40\nentry = 0x55D0\n"
+        ),
+    )
+    .unwrap();
+    fs::write(patches.join("notes.txt"), "not a definition").unwrap();
+    assert_eq!(crate::cart_panel::register_patch_files(&patches), None);
+    let patch = gc_enhance::patches::find("desktop-test/hold").unwrap();
+    assert!(!gc_enhance::patches::is_builtin(patch));
+
+    fs::write(patches.join("b.toml"), format!("{head}id = \"desktop-test/empty\"\n")).unwrap();
+    let error = crate::cart_panel::register_patch_files(&patches).unwrap();
+    assert!(error.contains("b.toml") && error.contains("changes nothing"), "{error}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_patch_that_cannot_apply_is_left_out_and_not_kept_enabled() {
+    let directory = test_directory("patch-refused");
+    let mut app = test_app(directory.join("controls.txt"));
+    let hold = gc_enhance::patches::find("lights-out/no-flicker").unwrap();
+    let file = gc_enhance::patches::register(vec![Patch {
+        id: "desktop-test/wrong-bytes",
+        game: "Lights Out",
+        name: "Wrong bytes",
+        description: "",
+        cart_crc: hold.cart_crc,
+        cart_size: 0x8000,
+        default_enabled: false,
+        experimental: false,
+        rom_edits: &[gc_core::patches::RomEdit {
+            offset: 0,
+            original: &[0x11, 0x22],
+            patched: &[0x33, 0x44],
+        }],
+        display_holds: &[],
+        enhancement: None,
+        runtime: false,
+        overclock: None,
+    }])
+    .unwrap()[0];
+    let blank = || {
+        let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
+        cart.original_crc = hold.cart_crc;
+        cart
+    };
+
+    // Enabled in the settings (say, by an earlier version of the file): the
+    // other patches still apply and the note names the one left out.
+    app.settings.set_patch(hold, true);
+    app.settings.set_patch(file, true);
+    let (cart, note) = app.with_enabled_patches(blank());
+    assert!(cart.has_patch(hold.id) && !cart.has_patch(file.id));
+    assert!(note.unwrap().contains("desktop-test/wrong-bytes"));
+
+    // Switching it on from the menu fails and leaves it off.
+    app.settings.set_patch(file, false);
+    app.system.as_mut().unwrap().insert_cart(0, blank());
+    app.set_patch(file, true);
+    assert!(!app.settings.patch_enabled(file));
+    assert!(app.status.contains("Could not apply"), "{}", app.status);
+    fs::remove_dir_all(directory).unwrap();
+}

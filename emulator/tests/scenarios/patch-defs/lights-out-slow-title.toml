@@ -1,0 +1,15 @@
+# Example patch definition file, loaded by the lights-out-patch-defs scenario
+# (format: gc_host::patch_defs). Offsets and bytes only, no ROM data.
+[[patch]]
+id = "lights-out/slow-title"
+game = "Lights Out"
+name = "Slower title animation"
+description = "Doubles the title animation's timer (ld rr0,2 -> 4 at file offset 0317), halving its page-flip rate. A test of patch definition files; see docs/lights-out-design.md."
+cart_crc = 0x496EFA62
+cart_size = 0x8000
+experimental = true
+
+[[patch.rom_edit]]
+offset = 0x0317
+original = "78 00 02"
+patched = "78 00 04"

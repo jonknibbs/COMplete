@@ -38,6 +38,7 @@ const TOP_KEYS: &[&str] = &[
     "modem",
     "patches",
     "no_patches",
+    "patch_defs",
     "cheats",
     "overclock",
     "dma_timing",
@@ -54,6 +55,7 @@ const MACHINE_KEYS: &[&str] = &[
     "load_state",
     "patches",
     "no_patches",
+    "patch_defs",
     "cheats",
     "overclock",
     "dma_timing",
@@ -123,7 +125,12 @@ pub fn run(
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         let t = Instant::now();
-        match run_one(roms, path, &name, bless, &out) {
+        // Patches a scenario registers from `patch_defs` are its own: later
+        // scenarios must not see them, so a full run matches single runs.
+        let registered = gc_enhance::patches::registered_count();
+        let result = run_one(roms, path, &name, bless, &out);
+        gc_enhance::patches::unregister_after(registered);
+        match result {
             Ok(r) if r.failures.is_empty() => println!(
                 "PASS {name}  {}f {} checks {:.1}s{}",
                 r.frames,
@@ -338,6 +345,10 @@ pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> A
             enable: strings(top, "patches")?,
             disable: strings(top, "no_patches")?,
             files: Vec::new(),
+            defs: strings(top, "patch_defs")?
+                .into_iter()
+                .map(|f| base.join(f))
+                .collect(),
         },
         cheats: strings(top, "cheats")?,
         overclock: parse_overclock(top.get("overclock").and_then(Item::as_str).unwrap_or("1"))?,

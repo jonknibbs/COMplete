@@ -51,6 +51,7 @@ impl StateArgs {
                 enable: Vec::new(),
                 disable: Vec::new(),
                 files: Vec::new(),
+                defs: Vec::new(),
             },
             cheats: Vec::new(),
             overclock: gc_core::system::OVERCLOCK_STOCK,
@@ -101,6 +102,27 @@ pub struct PatchArgs {
     /// its own CRC32; built-in patches for the original no longer apply.
     #[arg(long = "patch-file", value_name = "FILE")]
     pub files: Vec<std::path::PathBuf>,
+    /// Load patch definitions from a TOML file (repeatable), adding them to
+    /// the built-in patches so --patch can enable them; format in
+    /// `gc_host::patch_defs`.
+    #[arg(long = "patch-defs", value_name = "FILE")]
+    pub defs: Vec<std::path::PathBuf>,
+}
+
+impl PatchArgs {
+    /// Registers the patches in the --patch-defs files.
+    pub fn register_defs(&self) -> Result<(), String> {
+        register_patch_defs(&self.defs)
+    }
+}
+
+/// Parses patch definition files and registers their patches.
+pub fn register_patch_defs(files: &[std::path::PathBuf]) -> Result<(), String> {
+    for file in files {
+        let patches = gc_host::patch_defs::load_file(file)?;
+        gc_enhance::patches::register(patches).map_err(|e| format!("{}: {e}", file.display()))?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy, Debug)]

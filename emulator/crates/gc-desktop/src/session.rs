@@ -834,11 +834,15 @@ impl DesktopApp {
     }
 
     /// Inserts `cart`, loaded from `path`, after applying a patch file found
-    /// next to it (see [`soft_patch`]) and the enabled built-in patches.
-    /// Returns a note about the patch file, if there is one.
+    /// next to it (see [`soft_patch`]) and the enabled patches. Returns a
+    /// note about the patch file, or about enabled patches left out.
     pub(crate) fn put_cart(&mut self, slot: usize, cart: Cart, path: &Path) -> Option<String> {
         let (cart, note) = soft_patch(cart, path);
-        let cart = self.with_enabled_patches(cart);
+        let (cart, patch_note) = self.with_enabled_patches(cart);
+        let note = match (note, patch_note) {
+            (Some(a), Some(b)) => Some(format!("{a}; {b}")),
+            (a, b) => a.or(b),
+        };
         if let Some(system) = &mut self.system {
             self.carts.files[slot] = Some((cart.file_crc, absolute(path)));
             system.insert_cart(slot, cart);

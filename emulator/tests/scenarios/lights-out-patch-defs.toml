@@ -1,0 +1,10 @@
+description = "Lights Out with a patch loaded from a definition file (patch-defs/lights-out-slow-title.toml): the title animation runs at half speed, so frame 1900 shows what stock shows at 1880 (stock 1900 is BF89E09E)."
+cart = "Lights Out (1997) (71-735).tgc"
+tap = ["1200:30:40:60"]
+patch_defs = ["patch-defs/lights-out-slow-title.toml"]
+patches = ["lights-out/slow-title"]
+
+[[check]]
+frame = 1900
+not_blank = true
+hash = "D6868D79"

@@ -8,6 +8,7 @@
 //! - [`cheats`]: cheat definitions, their file format and the built-in list
 //! - [`typing`]: typing text on a cartridge's on-screen keyboard
 //! - [`softpatch`]: IPS/BPS patch files applied to ROM bytes before loading
+//! - [`patch_defs`]: built-in style patch definitions read from TOML files
 //! - [`audio_output`]: resampling and filtering sound for a host device
 //! - [`png`]: a minimal PNG encoder
 
@@ -15,6 +16,7 @@ pub mod audio_output;
 pub mod cheats;
 pub mod colour_pack;
 pub mod link;
+pub mod patch_defs;
 pub mod png;
 pub mod softpatch;
 pub mod sprite_frames;

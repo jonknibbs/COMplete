@@ -27,6 +27,8 @@ type = ['1110:Hi\n']                   # FRAME:TEXT on the cart's on-screen keyb
 link_send = ["60:01 FE"]               # FRAME:HEX bytes the link-port host sends, as `run --link-send`
 patches = []                           # patch ids to enable (`gc-cli patches`)
 no_patches = []                        # default-on patch ids to disable
+patch_defs = ["patch-defs/x.toml"]     # patch definition files, relative to this file
+                                       # (as `run --patch-defs`); their ids can go in `patches`
 cheats = []
 overclock = "1"
 dma_timing = false

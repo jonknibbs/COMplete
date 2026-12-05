@@ -59,6 +59,30 @@ default). Patches are applied in memory only; the ROM file is never changed.
 A patch is refused if the cartridge CRC or the expected bytes do not match.
 Display-only patches, such as `lights-out/no-flicker`, leave the cartridge
 CRC unchanged. ROM-edit patches change it, so their save states are separate.
+
+New patches of the same kind (ROM edits with the bytes they expect, display
+holds) can be written as TOML definition files and loaded with
+`--patch-defs FILE` (repeatable; `patches --patch-defs FILE` lists them).
+They are then enabled with `--patch ID` like built-in patches. The format is
+documented in `crates/gc-host/src/patch_defs.rs`, and
+`tests/scenarios/patch-defs/lights-out-slow-title.toml` is an example:
+
+```toml
+[[patch]]
+id = "lights-out/slow-title"
+game = "Lights Out"
+name = "Slower title animation"
+cart_crc = 0x496EFA62      # CRC32 and size of the unpatched cartridge file
+cart_size = 0x8000
+
+[[patch.rom_edit]]
+offset = 0x0317            # file offset
+original = "78 00 02"      # bytes expected there; the patch is refused otherwise
+patched = "78 00 04"
+```
+
+Patch ids must not reuse a built-in id. Files hold offsets and bytes only:
+share patches, never ROMs.
 Games are coloured by colour packs (`colour-packs/*.gcpack`, `--colour-pack`
 or the desktop Colourizer), Lights Out included.
 `cheats [CART]` lists the built-in RAM-freeze cheats; `--cheat ID`
@@ -601,6 +625,10 @@ cartridges, with a description on hover. The choices are saved in
 immediately. This includes the opt-in **Colour the puzzle screen** patch
 for verified Lights Out gameplay. Patches that edit ROM bytes power-cycle
 the machine. Patches are applied in memory only; the ROM file is never changed.
+Patch definition files (see above) placed in a `patches` folder in the
+configuration directory (on Windows, `%APPDATA%\Game.comPLETE\patches\*.toml`)
+are loaded at startup and listed with the built-in patches, marked
+**(from file)**. If any file is invalid, none are loaded and the menu says why.
 
 Loading a cartridge into slot 1 through the menu, the prompt, or by dropping a
 file on the window makes it the remembered cartridge and adds it to the recent

@@ -47,8 +47,13 @@ enum Cmd {
     Info { cart: PathBuf },
     /// List every cartridge in a directory (default: the ROM directory).
     Scan { dir: Option<PathBuf> },
-    /// List built-in cartridge patches, optionally only those for one cart.
-    Patches { cart: Option<PathBuf> },
+    /// List cartridge patches, optionally only those for one cart.
+    Patches {
+        cart: Option<PathBuf>,
+        /// Also list the patches in this definition file (repeatable).
+        #[arg(long = "patch-defs", value_name = "FILE")]
+        defs: Vec<PathBuf>,
+    },
     /// List built-in RAM-freeze cheats, optionally only those for one cart.
     Cheats { cart: Option<PathBuf> },
     /// Linear disassembly of ROM bytes.
@@ -131,7 +136,10 @@ fn run(cli: Cli) -> AnyResult<()> {
         Cmd::Bios => cmd::info::bios(roms),
         Cmd::Info { cart } => cmd::info::info(&cart),
         Cmd::Scan { dir } => cmd::info::scan(roms, dir),
-        Cmd::Patches { cart } => cmd::info::patches(cart.as_deref()),
+        Cmd::Patches { cart, defs } => {
+            args::register_patch_defs(&defs)?;
+            cmd::info::patches(cart.as_deref())
+        }
         Cmd::Cheats { cart } => cmd::info::cheats(cart.as_deref()),
         Cmd::State { file } => cmd::info::state(roms, &file),
         Cmd::Disasm(args) => cmd::disasm::run(roms, args),

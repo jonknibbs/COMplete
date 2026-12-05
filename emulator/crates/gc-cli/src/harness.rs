@@ -36,6 +36,7 @@ pub fn start_system_with_carts(
     carts: [Option<PathBuf>; 2],
     state: &StateArgs,
 ) -> AnyResult<(System, u64)> {
+    state.patches.register_defs()?;
     if let Some(name) = &state.fixture {
         if carts.iter().any(Option::is_some)
             || !state.patches.enable.is_empty()
