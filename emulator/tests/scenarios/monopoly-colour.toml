@@ -1,0 +1,25 @@
+description = "Monopoly colour pack from boot: red MONOPOLY title with Mr. Monopoly, player setup and name entry on board green, and token select with the pewter tokens."
+cart = "Monopoly (1999) (71-752) [!].tgc"
+colour_pack = "../../colour-packs/monopoly.gcpack"
+tap = ["700:30:40:30", "2620:105:115:6", "4100:97:88:6", "4400:40:36:6", "4600:97:88:6"]
+press = ["2800:a:6:250:5", "5000:a:6", "5250:right:6"]
+
+[[check]]
+frame = 2100  # title: red MONOPOLY banner, red START / OPTIONS buttons
+not_blank = true
+hash = "8B303A1B"
+
+[[check]]
+frame = 2800  # HOW MANY PLAYERS?: the green Mr. Monopoly picture with the player counts
+not_blank = true
+hash = "0E0738F1"
+
+[[check]]
+frame = 4400  # name entry: white letters on board green, Mr. Monopoly in black and white
+not_blank = true
+hash = "56A25DCE"
+
+[[check]]
+frame = 5300  # CHOOSE YOUR TOKEN: pewter tokens, dimmed ones dithered on dark green
+not_blank = true
+hash = "3CC62BB4"

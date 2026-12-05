@@ -1,0 +1,5 @@
+description = "Monopoly, two human players (AA with the car, B with the dog), on the board at player one's first turn."
+fixture = "monopoly-title"
+frames = 3300
+tap = ["20:105:115:6", "1500:97:88:6", "1800:40:36:6", "2000:97:88:6"]
+press = ["200:a:6:250:5", "2400:a:6", "2650:right:6", "2800:a:6"]
