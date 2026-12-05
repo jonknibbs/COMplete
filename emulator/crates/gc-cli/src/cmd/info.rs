@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use gc_core::{Bios, Cart, System, patches, savestate};
+use gc_enhance::compat;
 
 use crate::args::AnyResult;
 use crate::harness::{load_bios, rom_dir};
@@ -45,10 +46,10 @@ pub fn info(cart: &Path) -> AnyResult<()> {
         }
         None => println!("header    not found"),
     }
-    for p in c.available_patches() {
+    for p in gc_enhance::patches::available(&c) {
         println!("patch     {}{}", p.id, patch_tags(p));
     }
-    match c.compat() {
+    match compat::for_cart(&c) {
         Some(e) => {
             println!("compat    {} (pacing: {})", e.title, e.pacing.label());
             if let Some(percent) = e.overclock {
@@ -65,11 +66,11 @@ pub fn info(cart: &Path) -> AnyResult<()> {
 
 pub fn patches(cart: Option<&Path>) -> AnyResult<()> {
     let list: Vec<&patches::Patch> = match cart {
-        Some(path) => Cart::load(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?
-            .available_patches()
-            .collect(),
-        None => patches::PATCHES.iter().collect(),
+        Some(path) => gc_enhance::patches::available(
+            &Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?,
+        )
+        .collect(),
+        None => gc_enhance::patches::PATCHES.iter().collect(),
     };
     if list.is_empty() {
         println!("no patches");

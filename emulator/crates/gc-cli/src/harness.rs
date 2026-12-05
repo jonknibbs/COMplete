@@ -5,7 +5,8 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
-use gc_core::{Bios, Cart, System, patches, savestate};
+use gc_core::{Bios, Cart, System, savestate};
+use gc_enhance::patches;
 
 use crate::args::{AnyResult, Press, StateArgs, Tap};
 use crate::fixture;
@@ -77,8 +78,7 @@ pub fn start_system_with_carts(
             } else {
                 Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?
             };
-            let chosen: Vec<_> = cart
-                .available_patches()
+            let chosen: Vec<_> = patches::available(&cart)
                 .filter(|p| {
                     (p.default_enabled || enable.iter().any(|e| e.id == p.id))
                         && !disable.iter().any(|d| d.id == p.id)
@@ -92,7 +92,7 @@ pub fn start_system_with_carts(
                     note!("patch {} enabled on {}", p.id, path.display());
                 }
             }
-            used.extend(cart.available_patches().map(|p| p.id));
+            used.extend(patches::available(&cart).map(|p| p.id));
             sys.insert_cart(slot, cart);
         }
     }
@@ -113,7 +113,7 @@ pub fn start_system_with_carts(
     } else if sys.overclock() != gc_core::system::OVERCLOCK_STOCK {
         note!("CPU overclock {}%", sys.overclock());
         for cart in sys.bus().carts().iter().flatten() {
-            if let Some(warning) = cart.compat().and_then(|e| e.overclock_warning(sys.overclock())) {
+            if let Some(warning) = gc_enhance::compat::for_cart(cart).and_then(|e| e.overclock_warning(sys.overclock())) {
                 note!("warning: {warning}");
             }
         }

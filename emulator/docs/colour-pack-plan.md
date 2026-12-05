@@ -64,7 +64,7 @@ drawn.
   and packing, lists each frame's blits with source address and destination
   bounds, distinguishes CPU and DMA writes, and exports PNGs. It is read-only.
 - Presentation patches exist (`PresentationEffect` in
-  [`patches.rs`](../crates/gc-core/src/patches.rs)), but patches are static
+  [`patches.rs`](../crates/gc-enhance/src/patches.rs)), but patches are static
   Rust data; a colour pack is user data loaded at runtime.
 - `gc-core` has no dependencies and the desktop settings file is a hand-parsed
   text format. The pack format follows that convention.

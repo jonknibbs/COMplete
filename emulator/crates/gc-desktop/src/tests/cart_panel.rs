@@ -182,7 +182,7 @@ fn cartridge_patch_submenu_still_applies_and_saves_choices() {
     let directory = test_directory("patch-menu");
     let path = directory.join("controls.txt");
     let mut app = test_app(path.clone());
-    let patch = gc_core::patches::find("lights-out/no-flicker").unwrap();
+    let patch = gc_enhance::patches::find("lights-out/no-flicker").unwrap();
     let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
     cart.original_crc = patch.cart_crc;
     app.system.as_mut().unwrap().insert_cart(0, cart);

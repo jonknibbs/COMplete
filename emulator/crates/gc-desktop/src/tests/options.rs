@@ -7,7 +7,7 @@ fn high_refresh_patch_overrides_speed_without_persisting_it() {
     let directory = test_directory("high-refresh-speed");
     let path = directory.join("controls.txt");
     let mut app = test_app(path.clone());
-    let patch = gc_core::patches::find("sonic-jam/high-refresh-movement").unwrap();
+    let patch = gc_enhance::patches::find("sonic-jam/high-refresh-movement").unwrap();
     let mut cart = Cart::from_bytes(&vec![0; patch.cart_size]).unwrap();
     cart.original_crc = patch.cart_crc;
     app.system.as_mut().unwrap().insert_cart(0, cart);

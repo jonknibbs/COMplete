@@ -128,11 +128,10 @@ impl DesktopApp {
             let Some(cart) = &system.bus().carts()[slot] else {
                 continue;
             };
-            if !cart.available_patches().any(|p| p.id == patch.id) {
+            if !gc_enhance::patches::available(cart).any(|p| p.id == patch.id) {
                 continue;
             }
-            let chosen: Vec<_> = cart
-                .available_patches()
+            let chosen: Vec<_> = gc_enhance::patches::available(cart)
                 .filter(|p| self.settings.patch_enabled(p))
                 .collect();
             match cart.with_patches(&chosen) {
@@ -165,8 +164,7 @@ impl DesktopApp {
 
     /// Applies the patches enabled in the settings to a freshly loaded cartridge.
     pub(crate) fn with_enabled_patches(&self, cart: Cart) -> Cart {
-        let chosen: Vec<_> = cart
-            .available_patches()
+        let chosen: Vec<_> = gc_enhance::patches::available(&cart)
             .filter(|p| self.settings.patch_enabled(p))
             .collect();
         if chosen.is_empty() {
@@ -201,7 +199,7 @@ impl DesktopApp {
                         match cart {
                             Some(cart) => {
                                 let title = ui.label(cart.title());
-                                match cart.compat() {
+                                match gc_enhance::compat::for_cart(cart) {
                                     Some(entry) => {
                                         let mut text =
                                             format!("Pacing: {}", entry.pacing.label());

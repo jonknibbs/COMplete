@@ -20,7 +20,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(percent) = args.get(5) {
         system.set_overclock(percent.parse()?);
     }
-    let patches = gc_core::patches::resolve(args.get(6..).unwrap_or_default())?;
+    let patches = gc_enhance::patches::resolve(args.get(6..).unwrap_or_default())?;
     system.insert_cart(0, Cart::load(Path::new(&args[2]))?.with_patches(&patches)?);
     system.load_state(&std::fs::read(&args[3])?)?;
     system.input_mut().buttons = match args[4].as_str() {

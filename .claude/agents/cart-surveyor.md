@@ -19,7 +19,7 @@ You survey one Game.com cartridge in the emulator (`emulator/`, ROMs in `Roms/`)
 ## Method
 
 1. Read `emulator/tests/scenarios/README.md` (scenario and fixture format) and
-   `emulator/docs/cartridge-survey.md` / `crates/gc-core/src/compat.rs` for what is already known
+   `emulator/docs/cartridge-survey.md` / `crates/gc-enhance/src/compat.rs` for what is already known
    about the cart.
 2. Explore with contact sheets, not single screenshots:
    `agent-cli.sh run --cart "../Roms/<cart>.tgc" --frames N --sheet out.png --every K --press .. --tap ..`.

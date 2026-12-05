@@ -1370,6 +1370,69 @@ mod tests {
         }
     }
 
+    /// Stand-ins for built-in patches (the table is in `gc-enhance`): the
+    /// same targets and effects, so the core's handling of them is tested.
+    fn test_patch(
+        id: &'static str,
+        crc: u32,
+        size: usize,
+        enhancement: Option<&'static str>,
+        display_holds: &'static [crate::patches::DisplayHold],
+    ) -> &'static crate::patches::Patch {
+        Box::leak(Box::new(crate::patches::Patch {
+            id,
+            game: "Test",
+            name: id,
+            description: "",
+            cart_crc: crc,
+            cart_size: size,
+            default_enabled: false,
+            experimental: false,
+            rom_edits: &[],
+            display_holds,
+            enhancement,
+            runtime: enhancement.is_some_and(|e| e.starts_with("sonic")),
+            overclock: None,
+        }))
+    }
+
+    fn patch(id: &str) -> &'static crate::patches::Patch {
+        const SONIC: (u32, usize) = (0x8B4A_63F9, 0x20_0000);
+        const LIGHTS_OUT: (u32, usize) = (0x496E_FA62, 0x8000);
+        match id {
+            "sonic-jam/high-refresh-movement" => {
+                test_patch(
+                    "sonic-jam/high-refresh-movement",
+                    SONIC.0,
+                    SONIC.1,
+                    Some("sonic-jam/high-refresh"),
+                    &[],
+                )
+            }
+            "sonic-jam/physics" => {
+                test_patch("sonic-jam/physics", SONIC.0, SONIC.1, Some("sonic-jam/physics"), &[])
+            }
+            "lights-out/colour" => test_patch(
+                "lights-out/colour",
+                LIGHTS_OUT.0,
+                LIGHTS_OUT.1,
+                Some("lights-out/colour"),
+                &[],
+            ),
+            "lights-out/no-flicker" => test_patch(
+                "lights-out/no-flicker",
+                LIGHTS_OUT.0,
+                LIGHTS_OUT.1,
+                None,
+                &[crate::patches::DisplayHold {
+                    mmu: 0x40,
+                    entry: 0x55D0,
+                }],
+            ),
+            _ => unreachable!("{id}"),
+        }
+    }
+
     const STUB_REGISTRY: crate::enhance::Registry = crate::enhance::Registry {
         create: |request| {
             (request.id == "sonic-jam/high-refresh")
@@ -1379,7 +1442,7 @@ mod tests {
     };
 
     fn sonic_speed_cart() -> Cart {
-        let patch = crate::patches::find("sonic-jam/high-refresh-movement").unwrap();
+        let patch = patch("sonic-jam/high-refresh-movement");
         let mut cart = Cart::from_bytes(&vec![0; patch.cart_size]).unwrap();
         cart.original_crc = patch.cart_crc;
         cart
@@ -1387,7 +1450,7 @@ mod tests {
 
     #[test]
     fn high_refresh_overclock_restores_configured_speed_and_dma_cost() {
-        let patch = crate::patches::find("sonic-jam/high-refresh-movement").unwrap();
+        let patch = patch("sonic-jam/high-refresh-movement");
         let original = sonic_speed_cart();
         for slot in 0..2 {
             for speed in [OVERCLOCK_STOCK, 250, 800] {
@@ -1433,8 +1496,8 @@ mod tests {
     fn high_refresh_overclock_keeps_machine_and_halted_time_unscaled() {
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
         let mut system = System::with_registry(bios, STUB_REGISTRY);
-        let patch = crate::patches::find("sonic-jam/high-refresh-movement").unwrap();
-        let physics = crate::patches::find("sonic-jam/physics").unwrap();
+        let physics = patch("sonic-jam/physics");
+        let patch = patch("sonic-jam/high-refresh-movement");
         let original = sonic_speed_cart();
         system.insert_cart(0, original.clone().with_patches(&[physics]).unwrap());
         assert_eq!(system.overclock(), OVERCLOCK_STOCK);
@@ -1533,7 +1596,7 @@ mod tests {
     fn lights_out_presentation_patch_is_scoped_to_inserted_carts() {
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
         let mut system = System::with_registry(bios, STUB_REGISTRY);
-        let patch = crate::patches::find("lights-out/colour").unwrap();
+        let patch = patch("lights-out/colour");
 
         let requested = |s: &System| s.requested_enhancements().collect::<Vec<_>>();
         assert!(requested(&system).is_empty());
@@ -1552,8 +1615,8 @@ mod tests {
     fn presentation_patch_toggle_preserves_an_active_unchanged_display_hold() {
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
         let mut system = System::with_registry(bios, STUB_REGISTRY);
-        let no_flicker = crate::patches::find("lights-out/no-flicker").unwrap();
-        let color = crate::patches::find("lights-out/colour").unwrap();
+        let no_flicker = patch("lights-out/no-flicker");
+        let color = patch("lights-out/colour");
 
         let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
         cart.original_crc = no_flicker.cart_crc;

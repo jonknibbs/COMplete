@@ -55,7 +55,7 @@ impl DesktopApp {
             .carts()
             .iter()
             .flatten()
-            .find_map(|cart| cart.compat()?.overclock_warning(system.overclock()))
+            .find_map(|cart| gc_enhance::compat::for_cart(cart)?.overclock_warning(system.overclock()))
     }
 
     /// Switches DMA timing on the running machine and remembers it.

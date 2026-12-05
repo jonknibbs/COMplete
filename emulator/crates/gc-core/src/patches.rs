@@ -1,4 +1,7 @@
-//! Optional, per-game patches. They are never applied unless explicitly enabled.
+//! The patch mechanism: what a per-game patch can contain and how it is
+//! applied. The built-in table of patches names games, so it lives outside
+//! the core (`gc_enhance::patches`). Patches are never applied unless
+//! explicitly enabled.
 //!
 //! A patch is bound to one cartridge image by file size and CRC-32 and may
 //! contain three kinds of change:
@@ -79,218 +82,6 @@ impl Patch {
     }
 }
 
-/// Every built-in patch, in the order they are applied.
-pub static PATCHES: &[Patch] = &[
-    Patch {
-        id: "lights-out/no-flicker",
-        game: "Lights Out",
-        name: "Hide board redraw flicker",
-        description: "The game clears and redraws the whole board on the visible \
-            LCD page, so a frame can show the lower rows blank. This holds the \
-            previous frame on screen while the board redraw routine (40:55D0) \
-            runs. Display-only: game logic and timing are unchanged.",
-        cart_crc: 0x496E_FA62,
-        cart_size: 0x8000,
-        default_enabled: false,
-        experimental: false,
-        rom_edits: &[],
-        display_holds: &[DisplayHold {
-            mmu: 0x40,
-            entry: 0x55D0,
-        }],
-        enhancement: None,
-        runtime: false,
-        overclock: None,
-    },
-    Patch {
-        id: "lights-out/colour",
-        game: "Lights Out",
-        name: "Colour the puzzle screen",
-        description: "Colours verified gameplay screens with red and grey \
-            buttons, a grey surround and gold control accents. Ambiguous \
-            scenes and incomplete redraws retain the LCD palette. Display-only.",
-        cart_crc: 0x496E_FA62,
-        cart_size: 0x8000,
-        default_enabled: false,
-        experimental: false,
-        rom_edits: &[],
-        display_holds: &[],
-        enhancement: Some("lights-out/colour"),
-        runtime: false,
-        overclock: None,
-    },
-    Patch {
-        id: "lights-out/fast-title",
-        game: "Lights Out",
-        name: "Faster title animation",
-        description: "Halves the title animation's timer (ld rr0,2 -> 1 at file \
-            offset 0317), doubling its page-flip rate and speed. Experimental; \
-            see docs/lights-out-design.md.",
-        cart_crc: 0x496E_FA62,
-        cart_size: 0x8000,
-        default_enabled: false,
-        experimental: true,
-        rom_edits: &[RomEdit {
-            offset: 0x0317,
-            original: &[0x78, 0x00, 0x02],
-            patched: &[0x78, 0x00, 0x01],
-        }],
-        display_holds: &[],
-        enhancement: None,
-        runtime: false,
-        overclock: None,
-    },
-    Patch {
-        id: "batman-and-robin/high-refresh",
-        game: "Batman and Robin",
-        name: "60 fps rendering (prototype)",
-        description: "Experimental emulator-only prototype: game logic keeps \
-            its native rate (about 21 updates/s, set by the game's Timer 1 \
-            gate), and the renderer (28:6017) also runs on the passes in \
-            between, once per vblank, with its RAM writes undone apart from \
-            the page flip. Automatically runs the CPU at 6x; vblank, timers \
-            and sound remain at real time. See docs/batman-and-robin-design.md.",
-        cart_crc: 0xB336_E530,
-        cart_size: 0x20_0000,
-        default_enabled: false,
-        experimental: true,
-        rom_edits: &[],
-        display_holds: &[],
-        enhancement: Some("batman-and-robin/high-refresh"),
-        runtime: true,
-        overclock: None,
-    },
-    Patch {
-        id: "centipede/two-cart-input",
-        game: "Centipede",
-        name: "Fix freeze with a second cartridge",
-        description: "Centipede reads keys every frame through the BIOS key \
-            call (kernel function 2F) and relies on the BIOS's power-on input \
-            mode, in which that call returns at once when no key is waiting \
-            ($BD bit 2). With two cartridges inserted, the BIOS cartridge \
-            chooser switches to the waiting mode and never switches back, so \
-            the game halts on GET READY until a button is pressed. This makes \
-            the game's key-call wrapper (20:46D7) set $BD bit 2 before each \
-            call, through a 9-byte stub in unused bank-0 padding (20:5CB0). \
-            With only Centipede inserted, behaviour is unchanged.",
-        cart_crc: 0x1A04_1FF0,
-        cart_size: 0x4_0000,
-        default_enabled: true,
-        experimental: false,
-        rom_edits: &[
-            RomEdit {
-                // pushw rr6 / mov r7,... -> jmp $5CB0
-                offset: 0x06D7,
-                original: &[0x1E, 0x06, 0xC7],
-                patched: &[0x98, 0x5C, 0xB0],
-            },
-            RomEdit {
-                // bset $BD,#2 / pushw rr6 / mov r7,#$2F / jmp $20F1
-                offset: 0x1CB0,
-                original: &[0xFF; 9],
-                patched: &[0xAA, 0xBD, 0x1E, 0x06, 0xC7, 0x2F, 0x98, 0x20, 0xF1],
-            },
-        ],
-        display_holds: &[],
-        enhancement: None,
-        runtime: false,
-        overclock: None,
-    },
-    Patch {
-        id: "frogger/vblank-gate",
-        game: "Frogger",
-        name: "60 fps update gate",
-        description: "Frogger has no frame limiter: the main loop (23:6019) \
-            runs one game update and page flip per pass as fast as the CPU \
-            allows, so play is uneven (with DMA timing some vblanks get two \
-            updates and others none) and about 1.6x too fast with instant \
-            DMA. This makes the loop's flip call (23:602F) first wait for the \
-            latched LCDC (vblank) request bit IR0.0, through an 8-byte stub \
-            in unused bank padding (23:7F00), so there is exactly one update \
-            per vblank (59.7/s). Runs the CPU at 1.5x while enabled so that \
-            every vblank gets an update; game speed then matches stock with \
-            DMA timing (about 58 updates/s). Experimental; see \
-            docs/frogger-design.md.",
-        cart_crc: 0x10E4_C5CD,
-        cart_size: 0x10_0000,
-        default_enabled: false,
-        experimental: true,
-        rom_edits: &[
-            RomEdit {
-                // main loop 23:602F: call $4553 (page flip) -> call $7F00
-                offset: 0x04602F,
-                original: &[0x49, 0x45, 0x53],
-                patched: &[0x49, 0x7F, 0x00],
-            },
-            RomEdit {
-                // bbc IR0,#0,$7F00 / bclr IR0,#0 / jmp $4553
-                offset: 0x047F00,
-                original: &[0xFF; 8],
-                patched: &[0x80, 0x12, 0xFD, 0xA0, 0x12, 0x98, 0x45, 0x53],
-            },
-        ],
-        display_holds: &[],
-        enhancement: None,
-        runtime: false,
-        overclock: Some(150),
-    },
-    Patch {
-        id: "sonic-jam/physics",
-        game: "Sonic Jam",
-        name: "Momentum-based physics (prototype)",
-        description: "Experimental emulator-only prototype: applies fixed-point \
-            ground and air movement hooks and paces gameplay to at least five \
-            vblanks per loop. The high-refresh movement patch uses the same \
-            hooks and overrides this pacing. It does not modify the ROM and \
-            will not work in other emulators or on flash carts. Constants use \
-            a provisional 0.5 spatial scale; collision and level compatibility \
-            still need playtesting.",
-        cart_crc: 0x8B4A_63F9,
-        cart_size: 0x20_0000,
-        default_enabled: false,
-        experimental: true,
-        rom_edits: &[],
-        display_holds: &[],
-        enhancement: Some("sonic-jam/physics"),
-        runtime: true,
-        overclock: None,
-    },
-    Patch {
-        id: "sonic-jam/high-refresh-movement",
-        game: "Sonic Jam",
-        name: "Higher-refresh movement (prototype)",
-        description: "Experimental emulator-only prototype: applies the \
-            physics patch's movement hooks with machine-time substeps, paces \
-            player and scene animations, and removes page-flip pacing. Logical speed \
-            stays separate from fractional movement. The physics patch need \
-            not be enabled separately. Original spring/knockback forces and \
-            the object dispatcher run at native cadence while drawing stays \
-            frequent. Full-game timing and level compatibility remain experimental. \
-            Automatically runs the CPU at 8x to target the display refresh rate; \
-            disabling the patch restores the configured speed. Vblank, timers \
-            and sound remain at real time. See docs/sonic-jam-performance-plan.md.",
-        cart_crc: 0x8B4A_63F9,
-        cart_size: 0x20_0000,
-        default_enabled: false,
-        experimental: true,
-        rom_edits: &[],
-        display_holds: &[],
-        enhancement: Some("sonic-jam/high-refresh"),
-        runtime: true,
-        overclock: None,
-    },
-];
-
-pub fn find(id: &str) -> Option<&'static Patch> {
-    PATCHES.iter().find(|patch| patch.id == id)
-}
-
-/// Patches that target an unpatched cartridge with this CRC-32 and size.
-pub fn for_cart(cart_crc: u32, cart_size: usize) -> impl Iterator<Item = &'static Patch> {
-    PATCHES
-        .iter()
-        .filter(move |patch| patch.applies_to(cart_crc, cart_size))
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PatchError {
@@ -367,28 +158,17 @@ impl fmt::Display for PatchError {
 
 impl std::error::Error for PatchError {}
 
-/// Looks up patch identifiers, rejecting unknown ones.
-pub fn resolve<S: AsRef<str>>(ids: &[S]) -> Result<Vec<&'static Patch>, PatchError> {
-    ids.iter()
-        .map(|id| find(id.as_ref()).ok_or_else(|| PatchError::Unknown(id.as_ref().to_owned())))
-        .collect()
-}
-
 /// Applies the ROM edits of `patches` to an unpatched cartridge file image.
 ///
-/// Patches are applied in [`PATCHES`] order and duplicates are ignored, so
-/// the result does not depend on the order they were requested in.
+/// Patches are applied in the given order and duplicates are ignored. The
+/// built-in table (`gc_enhance::patches`) hands them out in a fixed order.
 pub(crate) fn apply(
     data: &mut [u8],
     crc: u32,
     patches: &[&'static Patch],
 ) -> Result<Vec<&'static Patch>, PatchError> {
-    let mut ordered: Vec<&'static Patch> = PATCHES
-        .iter()
-        .filter(|known| patches.iter().any(|p| p.id == known.id))
-        .collect();
-    // Patches built outside the registry (e.g. in tests) keep their given order.
-    for patch in patches {
+    let mut ordered: Vec<&'static Patch> = Vec::with_capacity(patches.len());
+    for &patch in patches {
         if !ordered.iter().any(|p| p.id == patch.id) {
             ordered.push(patch);
         }
@@ -445,31 +225,6 @@ pub(crate) fn apply(
 mod tests {
     use super::*;
     use crate::crc32::crc32;
-
-    #[test]
-    fn registry_is_consistent() {
-        for (i, patch) in PATCHES.iter().enumerate() {
-            assert!(
-                PATCHES[..i].iter().all(|p| p.id != patch.id),
-                "duplicate id {}",
-                patch.id
-            );
-            assert!(crate::cart::VALID_SIZES.contains(&patch.cart_size));
-            assert!(
-                !patch.rom_edits.is_empty()
-                    || !patch.display_holds.is_empty()
-                    || patch.enhancement.is_some()
-            );
-            for edit in patch.rom_edits {
-                assert_eq!(edit.original.len(), edit.patched.len(), "{}", patch.id);
-                assert!(edit.offset + edit.original.len() <= patch.cart_size);
-            }
-            for hold in patch.display_holds {
-                assert!((0x2000..0xA000).contains(&hold.entry), "{}", patch.id);
-                assert!(hold.mmu >= 0x20, "{} must map the cartridge", patch.id);
-            }
-        }
-    }
 
     fn leaked(patch: Patch) -> &'static Patch {
         Box::leak(Box::new(patch))
@@ -544,17 +299,5 @@ mod tests {
         assert_eq!(copy, data);
         assert_eq!(apply(&mut copy, crc, &[ok, ok]).unwrap().len(), 1);
         assert_eq!(copy[0x100], 0xBB);
-    }
-
-    #[test]
-    fn resolve_rejects_unknown_ids() {
-        assert_eq!(
-            resolve(&["lights-out/no-flicker"]).unwrap()[0].id,
-            "lights-out/no-flicker"
-        );
-        assert_eq!(
-            resolve(&["nope"]).unwrap_err(),
-            PatchError::Unknown("nope".to_owned())
-        );
     }
 }

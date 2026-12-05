@@ -691,7 +691,7 @@ mod tests {
 
     #[test]
     fn patch_overrides_only_store_changes_from_default() {
-        let patch = gc_core::patches::find("lights-out/no-flicker").unwrap();
+        let patch = gc_enhance::patches::find("lights-out/no-flicker").unwrap();
         let mut settings = DesktopSettings::default();
         assert_eq!(settings.patch_enabled(patch), patch.default_enabled);
         settings.set_patch(patch, !patch.default_enabled);

@@ -10,7 +10,7 @@ pub mod bus;
 pub mod cart;
 pub mod cheats;
 pub mod colour_pack;
-pub mod compat;
+
 pub mod cpu;
 pub mod crc32;
 pub mod enhance;

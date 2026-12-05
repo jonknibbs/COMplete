@@ -120,7 +120,7 @@ photographed toy.
 - The optional `lights-out/no-flicker` display patch holds the completed
   framebuffer during a redraw. Patch selection is already per cartridge and
   persists in desktop settings; patches do not modify the ROM file on disk.
-  See [`patches.rs`](../crates/gc-core/src/patches.rs) and
+  See [`patches.rs`](../crates/gc-enhance/src/patches.rs) and
   [README.md](../README.md).
 - The graphics viewer can inspect VRAM, DMA sources and blits. Its trace is
   diagnostic, optional and cleared on reset and state load, so it is useful for

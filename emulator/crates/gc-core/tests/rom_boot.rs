@@ -187,7 +187,7 @@ fn sonic_jam_spin_dash_hooks_launch_once_and_preserve_momentum() {
             for left in [false, true] {
                 let patches: Vec<_> = patch_ids
                     .iter()
-                    .map(|id| gc_core::patches::find(id).unwrap())
+                    .map(|id| gc_enhance::patches::find(id).unwrap())
                     .collect();
                 let mut system = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
                 system.insert_cart(0, cart.with_patches(&patches).unwrap());
@@ -288,7 +288,7 @@ fn sonic_jam_physics_keeps_the_jump_on_ee_bit5_tiles() {
     };
     let cart = Cart::load(&rom_dir().join("Sonic Jam (1998) (71-734).tgc")).unwrap();
     for patch_id in ["sonic-jam/physics", "sonic-jam/high-refresh-movement"] {
-        let patch = gc_core::patches::find(patch_id).unwrap();
+        let patch = gc_enhance::patches::find(patch_id).unwrap();
         let mut system = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
         system.insert_cart(0, cart.with_patches(&[patch]).unwrap());
         system.poke(regs::SYS, 0x40);
@@ -345,7 +345,7 @@ fn sonic_jam_physics_prototype_paces_and_updates_gameplay() {
         Err(error) => panic!("failed to load {}: {error}", cart_path.display()),
     };
     assert_eq!(cart.original_crc, 0x8B4A_63F9);
-    let patch = gc_core::patches::find("sonic-jam/physics").unwrap();
+    let patch = gc_enhance::patches::find("sonic-jam/physics").unwrap();
     let patched_cart = cart.with_patches(&[patch]).unwrap();
     let mut system = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
     system.insert_cart(0, cart);
@@ -944,8 +944,8 @@ fn lights_out_no_flicker_hides_half_drawn_boards_only() {
     let Some((bios, cart)) = lights_out() else {
         return;
     };
-    let patch = gc_core::patches::find("lights-out/no-flicker").unwrap();
-    let color_patch = gc_core::patches::find("lights-out/colour").unwrap();
+    let patch = gc_enhance::patches::find("lights-out/no-flicker").unwrap();
+    let color_patch = gc_enhance::patches::find("lights-out/colour").unwrap();
     let patched_cart = cart.with_patches(&[patch, color_patch]).unwrap();
     assert_eq!(patched_cart.file_crc, cart.file_crc, "display-only patch");
 
@@ -1003,7 +1003,7 @@ fn lights_out_colour_patch_colours_every_verified_cart_screen() {
     let Some((bios, cart)) = lights_out() else {
         return;
     };
-    let patch = gc_core::patches::find("lights-out/colour").unwrap();
+    let patch = gc_enhance::patches::find("lights-out/colour").unwrap();
     let colored_cart = cart.with_patches(&[patch]).unwrap();
     assert_eq!(colored_cart.file_crc, cart.file_crc, "display-only patch");
 
@@ -1263,7 +1263,7 @@ fn batman_high_refresh_keeps_game_speed() {
     };
     let start = stock.save_state();
     let cart = gc_core::Cart::load(&rom_dir().join(BATMAN)).unwrap();
-    let patch = gc_core::patches::find("batman-and-robin/high-refresh").unwrap();
+    let patch = gc_enhance::patches::find("batman-and-robin/high-refresh").unwrap();
     // (game updates, Batman X, page flips, distinct frames) over 120 vblanks
     // walking right from the same state.
     let run = |patched: bool| {
@@ -1415,7 +1415,7 @@ fn lights_out_fast_title_patch_matches_documented_image() {
     let Some((bios, cart)) = lights_out() else {
         return;
     };
-    let patch = gc_core::patches::find("lights-out/fast-title").unwrap();
+    let patch = gc_enhance::patches::find("lights-out/fast-title").unwrap();
     let patched = cart.with_patches(&[patch]).unwrap();
     assert_eq!(patched.original_crc, 0x496E_FA62);
     assert_eq!(patched.file_crc, 0xA4F0_D774);

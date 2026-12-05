@@ -397,7 +397,7 @@ impl DesktopApp {
                         let mut available: Vec<&'static Patch> = Vec::new();
                         if let Some(system) = &self.system {
                             for cart in system.bus().carts().iter().flatten() {
-                                for patch in cart.available_patches() {
+                                for patch in gc_enhance::patches::available(cart) {
                                     if !available.iter().any(|p| p.id == patch.id) {
                                         available.push(patch);
                                     }

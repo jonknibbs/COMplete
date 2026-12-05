@@ -189,8 +189,13 @@ charge, and that state is saved.
 
 ### 2.5 Patches and the registry
 
-A `Patch` in `patches.rs` is pure data, matched to a cartridge by CRC-32
-and size:
+A `Patch` (`gc_core::patches`) is pure data, matched to a cartridge by
+CRC-32 and size. The core holds the type and applies patches
+(`Cart::with_patches`, in the order given). The built-in table names games,
+so it lives in `gc-enhance/src/patches.rs` next to the enhancements it turns
+on, with `find`, `resolve` (table order) and `available(&cart)`; the
+per-cart compatibility database is beside it in `gc-enhance/src/compat.rs`.
+A `Patch` has these fields:
 
 | Field | Effect |
 |---|---|
@@ -336,7 +341,7 @@ colour enhancements use them.
 2. Add an arm for its id to `gc_enhance::create` and add the id to `IDS`.
    The unit test `every_patch_enhancement_is_known` checks that every patch
    id is buildable.
-3. Add or extend a `Patch` in `gc-core/src/patches.rs` with
+3. Add or extend a `Patch` in `gc-enhance/src/patches.rs` with
    `enhancement: Some("<id>")`, and `runtime: true` if it changes gameplay.
 4. If it keeps state, return a tagged section from `save_state` and
    validate it in `check_state`. No core format change is needed.

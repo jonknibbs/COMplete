@@ -99,7 +99,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .collect::<Result<_, Box<dyn Error>>>()?;
 
     let mut system = System::new(Bios::find_in_dir(Path::new(&args[1]))?);
-    let patches = gc_core::patches::resolve(args.get(9..).unwrap_or_default())?;
+    let patches = gc_enhance::patches::resolve(args.get(9..).unwrap_or_default())?;
     system.insert_cart(0, Cart::load(Path::new(&args[2]))?.with_patches(&patches)?);
     system.load_state(&std::fs::read(&args[3])?)?;
     system.set_overclock(args[5].parse()?);

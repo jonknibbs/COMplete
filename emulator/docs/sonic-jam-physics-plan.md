@@ -3,7 +3,7 @@
 A plan for an optional patch that makes Sonic's movement in the Game.com
 *Sonic Jam* feel closer to the Mega Drive games. It builds on the
 [Sonic Jam design notes](sonic-jam-design.md) and the runtime patch system in
-[`patches.rs`](../crates/gc-core/src/patches.rs); the hooks live in
+[`patches.rs`](../crates/gc-enhance/src/patches.rs); the hooks live in
 [`gc-enhance/src/sonic_jam/`](../crates/gc-enhance/src/sonic_jam/mod.rs). Addresses are hexadecimal;
 `29:6871` means bank `29` mapped at CPU `6871` (file offset `(bank << 13) +
 (pc & 1FFF)`, so `29:6871` is file offset `052871`).

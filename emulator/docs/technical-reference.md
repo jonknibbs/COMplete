@@ -640,7 +640,7 @@ crates/
       enhance.rs      Enhancement trait, hook context, registry, state sections
       graphics_trace.rs Per-frame DMA and CPU VRAM write trace (debug viewer)
       lcd.rs          LCD pens and VRAM scan-out to the framebuffer
-      patches.rs      Built-in per-cartridge ROM edits, display holds, enhancement ids
+      patches.rs      Patch type (ROM edits, display holds, enhancement id) and applying it
       presentation.rs Frame ownership, BIOS menu signature, LCD palette
       regs.rs         On-chip register addresses and names
       savestate.rs    Versioned state serialization and validation
@@ -651,6 +651,16 @@ crates/
       lights_out.rs   Lights Out colour
       sonic_jam/      Sonic Jam physics, high refresh, state section
       detect.rs       Shared frame-recognition helpers
+      batman.rs       Batman & Robin high refresh
+      patches.rs      Built-in per-cartridge patches (ROM edits, display holds, enhancement ids)
+      compat.rs       Per-cartridge compatibility database
+  gc-host/
+    src/
+      link/           LinkPeer, LinkPort; modem, mock online service, Web Link PC
+      typing.rs       On-screen keyboard typing; typing/profiles.rs per cart
+      softpatch.rs    IPS/BPS soft patches
+      audio_output.rs Host audio output stages
+      png.rs          PNG encoder
   gc-cli/
     src/
       main.rs         Command list and dispatch

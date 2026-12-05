@@ -188,16 +188,6 @@ impl Cart {
         data
     }
 
-    /// Built-in patches that target this cartridge, enabled or not.
-    pub fn available_patches(&self) -> impl Iterator<Item = &'static Patch> + use<> {
-        patches::for_cart(self.original_crc, self.file_size)
-    }
-
-    /// This cartridge's entry in the compatibility database.
-    pub fn compat(&self) -> Option<&'static crate::compat::Entry> {
-        crate::compat::lookup(self.original_crc, self.file_size)
-    }
-
     pub fn has_patch(&self, id: &str) -> bool {
         self.patches.iter().any(|patch| patch.id == id)
     }

@@ -7,8 +7,10 @@
 
 pub mod batman;
 pub mod bios_colour;
+pub mod compat;
 pub mod detect;
 pub mod lights_out;
+pub mod patches;
 pub mod sonic_jam;
 
 use gc_core::enhance::{Enhancement, Registry, Request};
@@ -76,7 +78,7 @@ mod tests {
 
     #[test]
     fn every_patch_enhancement_is_known() {
-        for patch in gc_core::patches::PATCHES {
+        for patch in patches::PATCHES {
             if let Some(id) = patch.enhancement {
                 assert!(IDS.contains(&id), "{} names unknown {id}", patch.id);
             }

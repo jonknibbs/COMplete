@@ -10,8 +10,9 @@
 //! 2× (`docs/cartridge-survey.md`, "CPU load and frame pacing") and from the
 //! per-game design notes. Entries hold no ROM data.
 
-use crate::patches::{self, Patch};
-use crate::system::OVERCLOCK_STOCK;
+use crate::patches;
+use gc_core::patches::Patch;
+use gc_core::system::OVERCLOCK_STOCK;
 
 /// How a game decides when to run its next update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -280,6 +281,11 @@ pub fn lookup(cart_crc: u32, cart_size: usize) -> Option<&'static Entry> {
     ENTRIES
         .iter()
         .find(|e| e.cart_crc == cart_crc && e.cart_size == cart_size)
+}
+
+/// `cart`'s entry (by its unpatched image).
+pub fn for_cart(cart: &gc_core::Cart) -> Option<&'static Entry> {
+    lookup(cart.original_crc, cart.file_size)
 }
 
 #[cfg(test)]
