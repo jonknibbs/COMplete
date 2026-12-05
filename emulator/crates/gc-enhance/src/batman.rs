@@ -78,6 +78,83 @@ const STREAK_MAX_STEP: i32 = 64;
 /// stock speed) are not smoothed.
 const MAX_PERIOD: u64 = 930_000;
 
+/// The update gate's software timer: `$021C` is its slot in the BIOS timer
+/// table at `$0150` (three bytes per slot: state, big-endian count). The
+/// Timer 1 handler counts every active timer down once per ten interrupts
+/// (`$B4` counts the interrupts left), and the first main-loop pass after the
+/// timer expires is the next update.
+const GATE_SLOT: usize = 0x021C;
+const TIMER_TABLE: usize = 0x0150;
+const TIMER_SLOTS: usize = 8;
+const INTERRUPTS_PER_TICK: u64 = 10;
+/// Plausible Timer 1 interrupt periods (machine cycles); about 23,800 in
+/// gameplay. Gaps outside this range (state loads, pauses) are not used.
+const IRQ_PERIOD_RANGE: std::ops::RangeInclusive<u64> = 2_000..=200_000;
+
+/// Game time as the update gate sees it, from watching `$B4`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct GateTimer {
+    /// `$B4` after the last step, or `None` before the first.
+    last_count: Option<u8>,
+    /// Cycle of the last Timer 1 interrupt (a change of `$B4`).
+    last_irq: Option<u64>,
+    /// Cycles between the last two interrupts that each counted down once.
+    irq_period: Option<u64>,
+    /// Cycle of the last tick (`$B4` reloaded).
+    last_tick: Option<u64>,
+    /// When the current slide started: the tick that opened the update, or
+    /// the moment positions were found moved outside an update.
+    slide_start: Option<u64>,
+}
+
+impl GateTimer {
+    fn observe(&mut self, count: u8, cycle: u64) {
+        let Some(last) = self.last_count.replace(count) else {
+            return;
+        };
+        if count == last {
+            return;
+        }
+        if count == last.wrapping_sub(1) {
+            if let Some(irq) = self.last_irq {
+                let gap = cycle.saturating_sub(irq);
+                if IRQ_PERIOD_RANGE.contains(&gap) {
+                    self.irq_period = Some(gap);
+                }
+            }
+        } else if count > last {
+            self.last_tick = Some(cycle);
+        }
+        self.last_irq = Some(cycle);
+    }
+
+    /// How far (0.0 to 1.0) `cycle` is through the current slide, which ends
+    /// when the gate timer expires: `(count - 1) * 10 + $B4` interrupts after
+    /// the last one, or at once if it has expired.
+    fn fraction(&self, ram: &[u8], cycle: u64) -> Option<f64> {
+        let (start, irq, period) = (self.slide_start?, self.last_irq?, self.irq_period?);
+        let slot = usize::from(ram[GATE_SLOT]);
+        if slot >= TIMER_SLOTS {
+            return None;
+        }
+        let entry = TIMER_TABLE + 3 * slot;
+        let count = u64::from(u16::from_be_bytes([ram[entry + 1], ram[entry + 2]]));
+        let remaining = if ram[entry] == 0 || count == 0 {
+            0
+        } else {
+            (count - 1) * INTERRUPTS_PER_TICK + u64::from(ram[TICK_DIVIDER])
+        };
+        if remaining == 0 {
+            return Some(1.0);
+        }
+        let end = irq.checked_add(remaining.checked_mul(period)?)?;
+        if end <= start || end - start > MAX_PERIOD {
+            return None;
+        }
+        Some((cycle.saturating_sub(start) as f64 / (end - start) as f64).min(1.0))
+    }
+}
+
 /// The positions one update left behind: (address, value) per word.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Positions {
@@ -172,6 +249,7 @@ pub struct BatmanHighRefresh {
     current: Option<Positions>,
     previous: Option<Positions>,
     clock: TickClock,
+    gate: GateTimer,
     /// A state loaded mid-render: put the true positions back on the next step.
     restore_pending: bool,
     /// Switched off mid-render: only that render is followed to its end.
@@ -188,6 +266,7 @@ impl BatmanHighRefresh {
             current: None,
             previous: None,
             clock: TickClock::default(),
+            gate: GateTimer::default(),
             restore_pending: false,
             detached: false,
         }
@@ -231,10 +310,21 @@ impl BatmanHighRefresh {
         // passed, a visible step back.
         let skipped_update = extra && self.current.as_ref().is_some_and(|c| *c != truth);
         if extra && !skipped_update {
-            let fraction = self.clock.fraction(ctx.cycles, MAX_PERIOD).unwrap_or(1.0);
+            // Slide in game time, towards when the gate timer will open the
+            // next update; the last update gap is the fallback.
+            let fraction = self
+                .gate
+                .fraction(ctx.game.ram(), ctx.cycles)
+                .or_else(|| self.clock.fraction(ctx.cycles, MAX_PERIOD))
+                .unwrap_or(1.0);
             self.draw_between(&mut ctx.game, &truth, fraction);
         } else {
             // A new update: shift the history and draw where the last one was.
+            self.gate.slide_start = if skipped_update {
+                Some(ctx.cycles)
+            } else {
+                self.gate.last_tick
+            };
             self.clock.tick(ctx.cycles);
             self.previous = self.current.replace(truth.clone());
             if self.clock.smoothable(MAX_PERIOD) {
@@ -302,6 +392,7 @@ impl Enhancement for BatmanHighRefresh {
     }
 
     fn after_step(&mut self, ctx: &mut StepCtx, _info: &StepInfo) {
+        self.gate.observe(ctx.game.ram()[TICK_DIVIDER], ctx.cycles);
         if let Some(render) = &self.render {
             if ctx.cpu.irq_depth == 0
                 && ctx.cpu.pc == RENDER_RETURN
@@ -337,6 +428,7 @@ impl Enhancement for BatmanHighRefresh {
             last_flip: self.last_flip,
             last_page: self.last_page,
             clock: self.clock,
+            gate: self.gate,
             current: self.current.clone(),
             previous: self.previous.clone(),
             render: self.render.clone(),
@@ -369,6 +461,7 @@ impl Enhancement for BatmanHighRefresh {
         self.last_flip = saved.last_flip;
         self.last_page = saved.last_page;
         self.clock = saved.clock;
+        self.gate = saved.gate;
         self.current = saved.current;
         self.previous = saved.previous;
         // A resumed render puts the true positions back when it returns, as
@@ -401,8 +494,9 @@ impl Enhancement for BatmanHighRefresh {
 }
 
 const STATE_TAG: &str = "batman-and-robin";
-/// Version 1 held only a render in progress; version 2 adds the run history.
-const STATE_VERSION: u8 = 2;
+/// Version 1 held only a render in progress; version 2 adds the run history;
+/// version 3 the gate timer.
+const STATE_VERSION: u8 = 3;
 /// Most position words one update can hold.
 const MAX_WORDS: usize = FIXED_WORDS.len() + 1 + 2 * MAX_OBJECTS;
 
@@ -412,6 +506,7 @@ struct Saved {
     last_flip: Option<u64>,
     last_page: u8,
     clock: TickClock,
+    gate: GateTimer,
     current: Option<Positions>,
     previous: Option<Positions>,
     render: Option<Render>,
@@ -423,7 +518,9 @@ struct Saved {
 impl Saved {
     /// Layout: version, render flag (byte 1, so tools can tell whether a
     /// render was in progress), page, last flip, tick, period, current and
-    /// previous positions, then the render if flagged.
+    /// previous positions, the render if flagged, then (version 3) the gate
+    /// timer: `$B4` flag and value, last interrupt, interrupt period, last
+    /// tick and slide start.
     fn encode(&self) -> Vec<u8> {
         let mut data = vec![
             STATE_VERSION,
@@ -444,6 +541,17 @@ impl Saved {
                 data.extend_from_slice(&render.call.start_cycle.to_be_bytes());
                 put_positions(&mut data, Some(&render.truth));
             }
+        }
+        let gate = &self.gate;
+        data.push(u8::from(gate.last_count.is_some()));
+        data.push(gate.last_count.unwrap_or(0));
+        for value in [
+            gate.last_irq,
+            gate.irq_period,
+            gate.last_tick,
+            gate.slide_start,
+        ] {
+            put_option(&mut data, value);
         }
         data
     }
@@ -530,7 +638,8 @@ fn decode(data: &[u8], frame: u64, cycles: u64) -> Result<Saved, String> {
     let mut r = Reader(data);
     let saved = match r.u8() {
         Some(1) => decode_v1(&mut r, frame, cycles),
-        Some(STATE_VERSION) => decode_v2(&mut r),
+        Some(2) => decode_v2(&mut r),
+        Some(STATE_VERSION) => decode_v2(&mut r).and_then(|saved| decode_gate(&mut r, saved)),
         _ => None,
     }
     .ok_or_else(bad)?;
@@ -541,6 +650,13 @@ fn decode(data: &[u8], frame: u64, cycles: u64) -> Result<Saved, String> {
     if !r.0.is_empty()
         || saved.last_flip.is_some_and(|flip| flip > frame)
         || saved.clock.tick_cycle.is_some_and(|tick| tick > cycles)
+        || [
+            saved.gate.last_irq,
+            saved.gate.last_tick,
+            saved.gate.slide_start,
+        ]
+        .iter()
+        .any(|time| time.is_some_and(|time| time > cycles))
         || !render_ok
     {
         return Err(bad());
@@ -567,6 +683,27 @@ fn decode_v1(r: &mut Reader, frame: u64, cycles: u64) -> Option<Saved> {
         legacy: true,
         ..Saved::default()
     })
+}
+
+/// The gate timer a version 3 section adds after the version 2 fields.
+fn decode_gate(r: &mut Reader, saved: Saved) -> Option<Saved> {
+    let has_count = r.flag()?;
+    let count = r.u8()?;
+    if !has_count && count != 0 {
+        return None;
+    }
+    let gate = GateTimer {
+        last_count: has_count.then_some(count),
+        last_irq: r.option()?,
+        irq_period: r.option()?,
+        last_tick: r.option()?,
+        slide_start: r.option()?,
+    };
+    // `observe` stores only periods in this range.
+    if gate.irq_period.is_some_and(|p| !IRQ_PERIOD_RANGE.contains(&p)) {
+        return None;
+    }
+    Some(Saved { gate, ..saved })
 }
 
 fn decode_v2(r: &mut Reader) -> Option<Saved> {
@@ -604,6 +741,7 @@ fn decode_v2(r: &mut Reader) -> Option<Saved> {
         last_flip,
         last_page,
         clock,
+        gate: GateTimer::default(),
         current,
         previous,
         render,
@@ -631,6 +769,13 @@ mod tests {
             clock: TickClock {
                 tick_cycle: Some(1_000),
                 period: Some(400),
+            },
+            gate: GateTimer {
+                last_count: Some(4),
+                last_irq: Some(1_500),
+                irq_period: Some(23_800),
+                last_tick: Some(900),
+                slide_start: Some(900),
             },
             current: Some(positions(7)),
             previous: None,
@@ -663,6 +808,53 @@ mod tests {
     }
 
     #[test]
+    fn version_2_loads_without_a_gate_timer() {
+        // A version 2 section is the version 3 one without the gate timer.
+        let saved = sample(true);
+        let mut data = saved.encode();
+        data.truncate(data.len() - 2 - 4 * 9);
+        data[0] = 2;
+        let back = decode(&data, 100, 2_000).unwrap();
+        assert_eq!(back.gate, GateTimer::default());
+        assert_eq!(back.current, saved.current);
+    }
+
+    #[test]
+    fn gate_timer_predicts_the_next_update() {
+        let mut gate = GateTimer::default();
+        // Interrupts every 10,000 cycles count $B4 down; a tick reloads it.
+        for (count, cycle) in [
+            (3, 0),
+            (2, 10_000),
+            (1, 20_000),
+            (10, 30_000),
+            (9, 40_000),
+            (8, 50_000),
+        ] {
+            gate.observe(count, cycle);
+        }
+        assert_eq!(
+            (gate.last_tick, gate.irq_period, gate.last_irq),
+            (Some(30_000), Some(10_000), Some(50_000))
+        );
+        gate.slide_start = gate.last_tick;
+        let mut ram = vec![0u8; 0x400];
+        ram[GATE_SLOT] = 2;
+        let entry = TIMER_TABLE + 3 * 2;
+        ram[entry..entry + 3].copy_from_slice(&[1, 0, 1]);
+        ram[TICK_DIVIDER] = 8;
+        // The timer expires 8 interrupts after the last one, at 130,000.
+        assert_eq!(gate.fraction(&ram, 50_000), Some(0.2));
+        assert_eq!(gate.fraction(&ram, 80_000), Some(0.5));
+        // A count of 2 adds a tick of 10 interrupts: expiry at 230,000.
+        ram[entry + 2] = 2;
+        assert_eq!(gate.fraction(&ram, 80_000), Some(0.25));
+        // Expired: the update is due, so the slide is complete.
+        ram[entry..entry + 3].copy_from_slice(&[0, 0, 0]);
+        assert_eq!(gate.fraction(&ram, 80_000), Some(1.0));
+    }
+
+    #[test]
     fn version_1_is_a_render_started_at_load() {
         let mut data = vec![1, 1, 0x01, 0xF0, 1];
         data.extend_from_slice(&[0x00, 0xC4, 0x12, 0x34]);
@@ -687,7 +879,7 @@ mod tests {
             [good.as_slice(), &[0]].concat(),
         ];
         let mut version = good.clone();
-        version[0] = 3;
+        version[0] = 4;
         cases.push(version);
         let mut page = good.clone();
         page[2] = 2;
@@ -699,6 +891,9 @@ mod tests {
         many.truncate(3 + 27);
         many.push((MAX_WORDS + 1) as u8);
         cases.push(many);
+        let mut period = sample(true);
+        period.gate.irq_period = Some(u64::MAX);
+        cases.push(period.encode());
         for (i, data) in cases.iter().enumerate() {
             assert!(decode(data, 100, 2_000).is_err(), "case {i}");
         }

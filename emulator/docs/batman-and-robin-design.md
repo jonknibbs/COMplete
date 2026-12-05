@@ -621,14 +621,17 @@ default and marked experimental. Enable it with
      px per update.
 
    Each native render draws the previous update's positions. Extra renders
-   slide towards the current ones by the machine time elapsed as a fraction
-   of the last update period. The true values are written back when the
+   slide towards the current ones by the fraction of the game's own update
+   gate that has run (see "Timing slides from the update gate" below), or,
+   when that cannot be read, by the time elapsed as a fraction of the last
+   update period. The true values are written back when the
    renderer returns. The picture therefore lags the game by one update
    (about 50 ms), as with Sonic's high refresh. Steps over 24 px, new
    objects and gaps over about 10 vblanks are not smoothed.
 6. **Save states.** Every save writes a `batman-and-robin` section (layout
-   version 2). It holds the last flip, the page, the update clock, the last
-   two updates' positions, and any render in progress with its start time and
+   version 3). It holds the last flip, the page, the update clock, the gate
+   timer's history (last interrupt, interrupt period, last tick and slide
+   start), the last two updates' positions, and any render in progress with its start time and
    true positions. A load restores that run history, so extra renders and
    smoothing resume as they would in the uninterrupted run. A render in
    progress puts the true positions back on its return. The core saves the
@@ -687,9 +690,28 @@ a new slide, like an update. Scenario `batman-hr-off-update-moves` covers it.
 (The game also skips an update's render while `$CA` bit 7 is set, at
 `21:6018`, but no pass took that path in 25,000 frames of the fixture route.)
 
-When an update takes longer than the one before (5-6 vblanks instead of 3,
-for example during a knock-down), extra renders reach the new positions
-early and hold them for the remaining vblanks.
+### Timing slides from the update gate
+
+Updates are not evenly spaced: the gate waits for a BIOS software timer, and
+some updates take 5-6 vblanks instead of 3 (during a knock-down, for
+example). Slides timed by the last update period therefore reached the new
+positions early and held them for the remaining vblanks. Extra renders now
+predict when the next update will come from the game's own state:
+
+- At each update `20:41F7` starts a 1-unit timer. Its slot number is in
+  `$021C`, and the slot is 3 bytes in the table at `$0150` (state, then a
+  big-endian count). The Timer 1 handler counts the timers down once every
+  10 interrupts; `$B4` holds the interrupts left until that tick.
+- The patch watches `$B4`: a single decrement gives the interrupt period
+  (about 23,800 cycles), and a reload marks a tick.
+- Interrupts left until the gate opens = `(count - 1) * 10 + $B4` (0 once
+  the slot is free or its count is 0). With the last interrupt's time this
+  gives the gate's end. A slide runs from the last tick before the update
+  (or, for an off-update move, from that render) to that end.
+
+On the `batman-hr-cheats` route (2,119 extra renders), extra renders that
+held a position already reached while the game was still before its next
+update fell from 72 to 0, and renders far behind the truth from 74 to 0.
 
 ### Where the original code is slow (for a ROM-only patch)
 
