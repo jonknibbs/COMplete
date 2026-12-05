@@ -1,4 +1,4 @@
-description = "Batman and Robin (cheats on): the sewer stage after the museum, lit by a spotlight that follows Batman (frame 45000 from power-on)."
+description = "Batman and Robin (cheats on): the sewer stage after the museum, with a fixed spotlight vignette over the scrolling wall (frame 45000 from power-on)."
 fixture = "batman-museum"
 frames = 9000
 press = [

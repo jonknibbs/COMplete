@@ -1,4 +1,4 @@
-description = "Batman and Robin (high refresh, cheats on): end of level 1's street stage, in front of the Gotham City Museum (frame 36000 from power-on). Route: walk right punching (B) to the car, grapple up (C) and drop back, then walk right throwing the weapon (D) to both sides."
+description = "Batman and Robin (high refresh, cheats on): batman-museum's input under the high-refresh patch. The patched game gets further on the same input; with the current build it ends at the start of the sewer stage, just past the museum (frame 36000 from power-on). Route: walk right punching (B) to the car, grapple up (C) and drop back, then walk right throwing the weapon (D) to both sides."
 fixture = "batman-hr-cheats"
 frames = 32300
 press = [

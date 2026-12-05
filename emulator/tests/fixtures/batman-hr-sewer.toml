@@ -1,4 +1,4 @@
-description = "Batman and Robin (high refresh, cheats on): the sewer stage after the museum, lit by a spotlight that follows Batman (frame 45000 from power-on)."
+description = "Batman and Robin (high refresh, cheats on): batman-sewer's input under the high-refresh patch, in a fight in the sewer stage (frame 45000 from power-on)."
 fixture = "batman-hr-museum"
 frames = 9000
 press = [

@@ -166,20 +166,23 @@ frames, D twice, then Right for 40 frames (walking) with D twice.
 |---|---:|---|
 | `batman-cheats` | 3,700 | Level 1, first scene (as `batman-level1`, plus cheats) |
 | `batman-museum` | 36,000 | End of the street stage, at the Gotham City Museum (score about 46,000) |
-| `batman-sewer` | 45,000 | The sewer stage, lit by a spotlight that follows Batman |
+| `batman-sewer` | 45,000 | The sewer stage: a fixed spotlight vignette over the scrolling wall |
 
 `batman-hr-cheats`, `batman-hr-museum` and `batman-hr-sewer` are the same
-route with the high-refresh patch. The patched game reaches the same places,
-slightly further along, but takes about 4.5 minutes to build at 6x CPU. On the
+input with the high-refresh patch. The patched game gets further on it (with
+the current build, `batman-hr-museum` ends just inside the sewer, and changes
+to the patch's rendering shift this), and they take about 4.5 minutes to build
+at 6x CPU. On the
 way the street stage passes the car, a shopfront, a "GO" arrow into an alley
 with a truck and scaffolding, a stone-walled street and a row of parked cars.
 None of these scenes, nor the sewer, uses the renderer's alternate path
 (`$C1` bit 3 stayed clear).
 
-In the sewer with high refresh, the spotlight's shading alternates between a
-lighter and a darker tone on every frame. It probably alternates between two
-pages to fake an extra shade; drawing on every vblank makes that alternation
-faster. Not yet investigated.
+The sewer's spotlight is a fixed vignette: its edges are at the same columns
+in every frame, stock or high refresh, and the pen counts barely change
+between frames, so it does not flicker. An apparent tone flicker in a
+downscaled contact sheet came from the dithered wall scrolling under it, 1 px
+per frame with high refresh against 2 px every two or three frames in stock.
 
 | Frame | Observed screen / checkpoint | Framebuffer CRC32 |
 |---:|---|---|
@@ -674,6 +677,16 @@ went `78`, `A0`, then `C8` (off screen) in one stock run, and `6A`, `92`,
 Not yet covered: other levels and bosses, Robin, scenes where `$C1` bit 3
 sends `28:6017` into its alternate path at `28:6000` (which draws through
 `6226`, `626D` and `62A1` without the layer loop), and host speed at 6×.
+Some positions change outside the update passes: the camera X right after
+the `batman-hr-sewer` state loads, and Batman's and the camera's Y in the
+fight at the car and during the grappling-hook climb. The patch records
+positions only at update renders, so the next update used to draw a position
+the extra renders had already passed (the camera went `A8`, `A6`, `AA`). An
+extra render that finds positions different from the last update's now starts
+a new slide, like an update. Scenario `batman-hr-off-update-moves` covers it.
+(The game also skips an update's render while `$CA` bit 7 is set, at
+`21:6018`, but no pass took that path in 25,000 frames of the fixture route.)
+
 When an update takes longer than the one before (5-6 vblanks instead of 3,
 for example during a knock-down), extra renders reach the new positions
 early and hold them for the remaining vblanks.

@@ -79,7 +79,7 @@ const STREAK_MAX_STEP: i32 = 64;
 const MAX_PERIOD: u64 = 930_000;
 
 /// The positions one update left behind: (address, value) per word.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Positions {
     words: Vec<(u16, u16)>,
 }
@@ -224,7 +224,13 @@ impl BatmanHighRefresh {
             ctx.game.ram_mut()[UPDATE_FLAGS] |= UPDATE_BIT;
         }
         let call = DrawOnlyCall::begin(ctx, extra);
-        if extra {
+        // Positions that differ from the last update's were moved by game
+        // code outside the update passes (camera corrections, the grappling
+        // hook climb). That starts a new slide, like an update: otherwise the
+        // next update would draw a position the extra renders had already
+        // passed, a visible step back.
+        let skipped_update = extra && self.current.as_ref().is_some_and(|c| *c != truth);
+        if extra && !skipped_update {
             let fraction = self.clock.fraction(ctx.cycles, MAX_PERIOD).unwrap_or(1.0);
             self.draw_between(&mut ctx.game, &truth, fraction);
         } else {
