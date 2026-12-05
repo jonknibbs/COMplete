@@ -27,7 +27,7 @@ revisions keep the original LCD palette.
 | Main menu | Muted neutral background; distinguish the six icons with complementary accent colours while keeping labels readable | `#D6D9D4`, `#568AC0`, `#D89754`, `#77A77E` |
 | Phone book, calendar, calculator, high score, solitaire | The matching menu icon's palette over the whole screen, plus object accents: gold phone-book smileys and high-score stars, a red calendar Sunday column, a green calculator LCD, green solitaire felt with red/white cards | Menu icon palettes; `#D8A020`, `#B03030`, `#6E8470`, `#C82434` |
 | Default BIOS theme: loading animation, white flashes, Exit dialog, two-cartridge chooser, part-drawn transitions | The menu's cartridge blue, with a near-white pen 4 so fades stay continuous | `#162839`, `#4D8AC0`, `#AAC6DB`, `#EEF0EA` |
-| Cartridge-drawn frames | Never BIOS-coloured; the game's own option (e.g. Lights Out) or the LCD palette | Existing LCD palette |
+| Cartridge-drawn frames | Never BIOS-coloured; the cartridge's colour pack, if one is installed (e.g. Lights Out), or the LCD palette | Existing LCD palette |
 
 These are starting suggestions, not final artwork. Colours should follow the
 existing image's shapes and shades; do not replace the BIOS screens, invent
@@ -169,7 +169,8 @@ is presented, and the image decides the scene.
 
 ### 2. Choose a safe presentation method
 
-Start with the approach proposed for Lights Out: apply verified scene-specific
+Start with the approach the hand-coded Lights Out colouring used (since
+replaced by a colour pack, 2026-12-05): apply verified scene-specific
 colour rules to the **presented pen-index frame**, without modifying machine
 state. Identify scenes from conservative visual signatures and apply colour
 only to verified regions, preserving outlines and per-shade detail. Design
@@ -192,8 +193,8 @@ held image, even while the machine advances.
 
 ### 3. Shared feature and activation
 
-- Extract or reuse a shared presentation conversion with the Lights Out
-  enhancement rather than duplicating RGB conversion in each frontend.
+- Extract or reuse a shared presentation conversion with the other colouring
+  (today, colour packs) rather than duplicating RGB conversion in each frontend.
   Preserve the existing pen-index framebuffer, hardware palette, game logic,
   timing, sound and ROM/BIOS bytes. The only save-state change is the
   version 6 launch tracking described above.
@@ -206,10 +207,12 @@ held image, even while the machine advances.
   unverified revisions. A mismatch or unsupported revision should be clearly
   communicated in the desktop and CLI rather than reporting colour as active
   when it cannot apply. Missing BIOS files continue to use existing errors.
-- Keep BIOS and Lights Out settings independent: BIOS colour can remain on
-  while the game option is off, and vice versa. On transitions, select a rule
-  only when its matching scene is verified. For ambiguous overlaps, default to
-  the original palette instead of applying both rules or guessing.
+- Keep BIOS colour and colour packs independent: BIOS colour can stay on
+  with no pack installed, and a pack can colour a cartridge with BIOS colour
+  off. BIOS colour applies only to BIOS-owned frames and packs only to
+  cartridge frames. On transitions, select a rule only when its matching
+  scene is verified. For ambiguous overlaps, default to the original palette
+  instead of applying both rules or guessing.
 - Desktop output and CLI PPM screenshots must use the same presentation
   result for the same frame and settings. Existing graphics diagnostics retain
   their LCD palette unless a future change explicitly adds colour support.
