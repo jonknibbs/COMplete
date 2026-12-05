@@ -113,7 +113,7 @@ pub fn run(roms: &Option<PathBuf>, args: CoverageArgs) -> AnyResult<()> {
         apply_input(&mut sys, start, &press, &tap);
         // The instruction executes under the banks in force before the step
         // (an interrupt entry does not remap).
-        let banks = sys.bus().banks;
+        let banks = *sys.bus().banks();
         let info = sys.step();
         let _ = sys.take_watch_hit();
         let writes = sys.take_write_log();

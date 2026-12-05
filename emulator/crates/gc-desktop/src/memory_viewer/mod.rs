@@ -83,12 +83,12 @@ impl MemoryRegion {
             Self::Ram => gc_core::bus::RAM_SIZE,
             Self::Vram => gc_core::bus::VRAM_SIZE,
             Self::ExtendedRam => gc_core::bus::EXT_RAM_SIZE,
-            Self::InternalBios => system.bus().bios.internal.len(),
-            Self::KernelBios => system.bus().bios.kernel.len(),
-            Self::Cart1 => system.bus().carts[0]
+            Self::InternalBios => system.bus().bios().internal.len(),
+            Self::KernelBios => system.bus().bios().kernel.len(),
+            Self::Cart1 => system.bus().carts()[0]
                 .as_ref()
                 .map_or(0, |cart| cart.rom.len()),
-            Self::Cart2 => system.bus().carts[1]
+            Self::Cart2 => system.bus().carts()[1]
                 .as_ref()
                 .map_or(0, |cart| cart.rom.len()),
         }
@@ -97,16 +97,16 @@ impl MemoryRegion {
     pub(crate) fn read(self, system: &System, offset: usize) -> Option<u8> {
         match self {
             Self::Cpu => Some(system.peek(offset as u16)),
-            Self::Ram => system.bus().ram.get(offset).copied(),
-            Self::Vram => system.bus().vram.get(offset).copied(),
-            Self::ExtendedRam => system.bus().ext_ram.get(offset).copied(),
-            Self::InternalBios => system.bus().bios.internal.get(offset).copied(),
-            Self::KernelBios => system.bus().bios.kernel.get(offset).copied(),
-            Self::Cart1 => system.bus().carts[0]
+            Self::Ram => system.bus().ram().get(offset).copied(),
+            Self::Vram => system.bus().vram().get(offset).copied(),
+            Self::ExtendedRam => system.bus().ext_ram().get(offset).copied(),
+            Self::InternalBios => system.bus().bios().internal.get(offset).copied(),
+            Self::KernelBios => system.bus().bios().kernel.get(offset).copied(),
+            Self::Cart1 => system.bus().carts()[0]
                 .as_ref()
                 .and_then(|cart| cart.rom.get(offset))
                 .copied(),
-            Self::Cart2 => system.bus().carts[1]
+            Self::Cart2 => system.bus().carts()[1]
                 .as_ref()
                 .and_then(|cart| cart.rom.get(offset))
                 .copied(),
@@ -241,7 +241,7 @@ pub(crate) fn vram_tile_image(
             if address >= page_end {
                 continue;
             }
-            let packed = system.bus().vram[address];
+            let packed = system.bus().vram()[address];
             let value = usize::from((packed >> (6 - 2 * (y % 4))) & 3);
             let color = if use_lcd_palette {
                 let [r, g, b] = gc_core::system::PENS[lcd_palette[value] as usize];
@@ -571,7 +571,7 @@ impl MemoryViewer {
             if region == MemoryRegion::Cpu {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("MMU banks:");
-                    for (index, bank) in system.bus().banks.iter().enumerate() {
+                    for (index, bank) in system.bus().banks().iter().enumerate() {
                         let source = match bank.source {
                             BankSource::Kernel => "BIOS".to_owned(),
                             BankSource::Cart(slot) => format!("cart {}", slot + 1),
@@ -1029,7 +1029,7 @@ impl MemoryViewer {
                             self.selected_offset = Some(offset);
                             self.start = offset;
                             self.address = format!("{:04X}", 0xA000 + offset);
-                            self.edit_value = format!("{:02X}", system.bus().vram[offset]);
+                            self.edit_value = format!("{:02X}", system.bus().vram()[offset]);
                             self.hex_reset_scroll = true;
                             self.tab = MemoryTab::Hex;
                         }
@@ -1221,9 +1221,9 @@ mod tests {
 
     #[test]
     fn memory_vram_decode_uses_column_major_pixels_and_palettes() {
-        let mut system = System::new(zero_bios());
-        system.bus_mut().vram[0] = 0b00_01_10_11;
-        system.bus_mut().vram[0x2000] = 0b11_10_01_00;
+        let mut system = System::with_registry(zero_bios(), gc_enhance::REGISTRY);
+        system.bus_mut().vram_mut()[0] = 0b00_01_10_11;
+        system.bus_mut().vram_mut()[0x2000] = 0b11_10_01_00;
 
         let lcd = vram_tile_image(&system, 0, 0, 1, 4, true);
         assert_eq!(lcd.size, [1, 4]);
@@ -1246,14 +1246,14 @@ mod tests {
 
     #[test]
     fn memory_search_finds_and_narrows_values() {
-        let mut system = System::new(zero_bios());
-        system.bus_mut().ram[0x90] = 0x20;
-        system.bus_mut().ram[0x91] = 0x12;
-        system.bus_mut().ram[0x92] = 0x34;
+        let mut system = System::with_registry(zero_bios(), gc_enhance::REGISTRY);
+        system.bus_mut().ram_mut()[0x90] = 0x20;
+        system.bus_mut().ram_mut()[0x91] = 0x12;
+        system.bus_mut().ram_mut()[0x92] = 0x34;
 
         let mut candidates = find_memory_values(&system, MemoryRegion::Ram, 0x20, false);
         assert_eq!(candidates, [(0x90, 0x20)]);
-        system.bus_mut().ram[0x90] = 0x25;
+        system.bus_mut().ram_mut()[0x90] = 0x25;
         narrow_memory_values(
             &system,
             MemoryRegion::Ram,
@@ -1262,7 +1262,7 @@ mod tests {
             &mut candidates,
         );
         assert_eq!(candidates, [(0x90, 0x25)]);
-        system.bus_mut().ram[0x90] = 0x30;
+        system.bus_mut().ram_mut()[0x90] = 0x30;
         narrow_memory_values(
             &system,
             MemoryRegion::Ram,

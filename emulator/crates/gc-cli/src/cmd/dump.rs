@@ -91,13 +91,13 @@ fn dump_memory(
 ) -> AnyResult<Vec<u8>> {
     let length = match region {
         DumpRegion::Cpu => 0x1_0000,
-        DumpRegion::Ram => sys.bus().ram.len(),
-        DumpRegion::Vram => sys.bus().vram.len(),
-        DumpRegion::Ext => sys.bus().ext_ram.len(),
-        DumpRegion::Internal => sys.bus().bios.internal.len(),
-        DumpRegion::Kernel => sys.bus().bios.kernel.len(),
-        DumpRegion::Cart1 => sys.bus().carts[0].as_ref().map_or(0, |cart| cart.rom.len()),
-        DumpRegion::Cart2 => sys.bus().carts[1].as_ref().map_or(0, |cart| cart.rom.len()),
+        DumpRegion::Ram => sys.bus().ram().len(),
+        DumpRegion::Vram => sys.bus().vram().len(),
+        DumpRegion::Ext => sys.bus().ext_ram().len(),
+        DumpRegion::Internal => sys.bus().bios().internal.len(),
+        DumpRegion::Kernel => sys.bus().bios().kernel.len(),
+        DumpRegion::Cart1 => sys.bus().carts()[0].as_ref().map_or(0, |cart| cart.rom.len()),
+        DumpRegion::Cart2 => sys.bus().carts()[1].as_ref().map_or(0, |cart| cart.rom.len()),
     };
     let end = offset
         .checked_add(count)
@@ -113,14 +113,14 @@ fn dump_memory(
         DumpRegion::Cpu => (offset..end)
             .map(|address| sys.peek(address as u16))
             .collect(),
-        DumpRegion::Ram => sys.bus().ram[offset..end].to_vec(),
-        DumpRegion::Vram => sys.bus().vram[offset..end].to_vec(),
-        DumpRegion::Ext => sys.bus().ext_ram[offset..end].to_vec(),
-        DumpRegion::Internal => sys.bus().bios.internal[offset..end].to_vec(),
-        DumpRegion::Kernel => sys.bus().bios.kernel[offset..end].to_vec(),
+        DumpRegion::Ram => sys.bus().ram()[offset..end].to_vec(),
+        DumpRegion::Vram => sys.bus().vram()[offset..end].to_vec(),
+        DumpRegion::Ext => sys.bus().ext_ram()[offset..end].to_vec(),
+        DumpRegion::Internal => sys.bus().bios().internal[offset..end].to_vec(),
+        DumpRegion::Kernel => sys.bus().bios().kernel[offset..end].to_vec(),
         DumpRegion::Cart1 | DumpRegion::Cart2 => {
             let slot = usize::from(region == DumpRegion::Cart2);
-            let cart = sys.bus().carts[slot]
+            let cart = sys.bus().carts()[slot]
                 .as_ref()
                 .ok_or_else(|| format!("cartridge slot {} is empty", slot + 1))?;
             cart.rom[offset..end].to_vec()

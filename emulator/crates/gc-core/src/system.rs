@@ -126,8 +126,11 @@ pub struct System {
     last_bios_frame: Box<[u8; SCREEN_WIDTH * SCREEN_HEIGHT]>,
     /// Host-only colour pack applied to cartridge frames; not machine state.
     colour_pack: Option<crate::colour_pack::ColourPack>,
+    /// Builds the enhancements; [`Registry::NONE`](crate::enhance::Registry::NONE) unless
+    /// given to [`Self::with_registry`].
+    registry: crate::enhance::Registry,
     /// Always-on enhancements, then those the inserted carts' patches request,
-    /// built by the installed registry. Rebuilt by [`Self::insert_cart`] and [`Self::eject_cart`].
+    /// built by `registry`. Rebuilt by [`Self::insert_cart`] and [`Self::eject_cart`].
     enhancements: Vec<Box<dyn crate::enhance::Enhancement>>,
     /// `(id, slot)` each entry of `enhancements` was built for.
     enhancement_keys: Vec<(&'static str, Option<usize>)>,
@@ -346,7 +349,14 @@ impl System {
 }
 
 impl System {
+    /// A powered-on console with no enhancements (homebrew, accuracy tests).
     pub fn new(bios: Bios) -> Self {
+        Self::with_registry(bios, crate::enhance::Registry::NONE)
+    }
+
+    /// A powered-on console whose carts' patches can request the
+    /// enhancements `registry` builds (frontends pass `gc_enhance::REGISTRY`).
+    pub fn with_registry(bios: Bios, registry: crate::enhance::Registry) -> Self {
         let auto_power_off_disable_supported =
             crate::presentation::bios_color_supported(bios.info());
         let mut s = System {
@@ -373,6 +383,7 @@ impl System {
             frames_since_launch: 0,
             last_bios_frame: Box::new([4; SCREEN_WIDTH * SCREEN_HEIGHT]),
             colour_pack: None,
+            registry,
             enhancements: Vec::new(),
             enhancement_keys: Vec::new(),
             cpu_hooks: false,
@@ -631,7 +642,9 @@ impl System {
     /// change. An enhancement still wanted for the same id and slot keeps its
     /// state; new ones start fresh.
     fn refresh_enhancements(&mut self) {
-        let mut wanted: Vec<(&'static str, Option<usize>)> = crate::enhance::always_on()
+        let mut wanted: Vec<(&'static str, Option<usize>)> = self
+            .registry
+            .always_on
             .iter()
             .map(|&id| (id, None))
             .collect();
@@ -651,7 +664,7 @@ impl System {
                 slot,
                 requested: &ids,
             };
-            let Some(fresh) = crate::enhance::create(&request) else {
+            let Some(fresh) = (self.registry.create)(&request) else {
                 continue;
             };
             let kept = old
@@ -1085,12 +1098,12 @@ impl System {
         if info.halted {
             // A transfer is pending when DMC bit 7 is set.
             if self.cpu_hooks && self.machine.bus.ram[regs::DMC as usize] & 0x80 != 0 {
-                let mut ctx = StepCtx {
-                    cpu: &mut self.machine.cpu,
-                    bus: &mut self.machine.bus,
-                    cycles: self.machine.cycles,
-                    frame: self.machine.frame,
-                };
+                let mut ctx = StepCtx::new(
+                    &mut self.machine.cpu,
+                    &mut self.machine.bus,
+                    self.machine.cycles,
+                    self.machine.frame,
+                );
                 for &index in &self.cpu_hook_indices {
                     self.enhancements[index].before_dma(&mut ctx);
                 }
@@ -1121,12 +1134,7 @@ impl System {
     #[inline(always)]
     fn step_with_hooks(&mut self) -> StepInfo {
         let (cycles, frame) = (self.machine.cycles, self.machine.frame);
-        let mut ctx = StepCtx {
-            cpu: &mut self.machine.cpu,
-            bus: &mut self.machine.bus,
-            cycles,
-            frame,
-        };
+        let mut ctx = StepCtx::new(&mut self.machine.cpu, &mut self.machine.bus, cycles, frame);
         let mut action = (StepAction::Run, 0);
         for &index in &self.cpu_hook_indices {
             let wanted = self.enhancements[index].before_step(&mut ctx);
@@ -1142,16 +1150,11 @@ impl System {
                 self.machine
                     .cpu
                     .step_with_opcode(&mut self.machine.bus, opcode, |cpu, bus| {
-                        enhancement.execute(cpu, bus, cycles, frame);
+                        enhancement.execute(&mut StepCtx::new(cpu, bus, cycles, frame));
                     })
             }
         };
-        let mut ctx = StepCtx {
-            cpu: &mut self.machine.cpu,
-            bus: &mut self.machine.bus,
-            cycles,
-            frame,
-        };
+        let mut ctx = StepCtx::new(&mut self.machine.cpu, &mut self.machine.bus, cycles, frame);
         for &index in &self.cpu_hook_indices {
             self.enhancements[index].after_step(&mut ctx, &info);
         }
@@ -1383,18 +1386,15 @@ mod tests {
         }
     }
 
-    fn install_stub_registry() {
-        crate::enhance::set_registry(crate::enhance::Registry {
-            create: |request| {
-                (request.id == "sonic-jam/high-refresh")
-                    .then(|| Box::new(StubOverclock) as Box<dyn crate::enhance::Enhancement>)
-            },
-            always_on: &[],
-        });
-    }
+    const STUB_REGISTRY: crate::enhance::Registry = crate::enhance::Registry {
+        create: |request| {
+            (request.id == "sonic-jam/high-refresh")
+                .then(|| Box::new(StubOverclock) as Box<dyn crate::enhance::Enhancement>)
+        },
+        always_on: &[],
+    };
 
     fn sonic_speed_cart() -> Cart {
-        install_stub_registry();
         let patch = crate::patches::find("sonic-jam/high-refresh-movement").unwrap();
         let mut cart = Cart::from_bytes(&vec![0; patch.cart_size]).unwrap();
         cart.original_crc = patch.cart_crc;
@@ -1408,7 +1408,7 @@ mod tests {
         for slot in 0..2 {
             for speed in [OVERCLOCK_STOCK, 250, 800] {
                 let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
-                let mut system = System::new(bios);
+                let mut system = System::with_registry(bios, STUB_REGISTRY);
                 system.set_dma_timing(true);
                 system.set_overclock(speed);
                 system.overclock_remainder = 1;
@@ -1448,7 +1448,7 @@ mod tests {
     #[test]
     fn high_refresh_overclock_keeps_machine_and_halted_time_unscaled() {
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
-        let mut system = System::new(bios);
+        let mut system = System::with_registry(bios, STUB_REGISTRY);
         let patch = crate::patches::find("sonic-jam/high-refresh-movement").unwrap();
         let physics = crate::patches::find("sonic-jam/physics").unwrap();
         let original = sonic_speed_cart();
@@ -1478,7 +1478,7 @@ mod tests {
     #[test]
     fn auto_power_off_override_only_targets_the_verified_kernel_counter_read() {
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
-        let mut system = System::new(bios);
+        let mut system = System::with_registry(bios, STUB_REGISTRY);
         // Exercise address scoping without requiring local BIOS ROM files.
         system.auto_power_off_disable_supported = true;
         system.set_auto_power_off_disabled(true);
@@ -1526,7 +1526,7 @@ mod tests {
 
     fn cheat_test_system() -> (System, Cheat) {
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
-        let mut system = System::new(bios);
+        let mut system = System::with_registry(bios, STUB_REGISTRY);
         let cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
         let cheat = Cheat {
             id: "test".into(),
@@ -1548,7 +1548,7 @@ mod tests {
     #[test]
     fn lights_out_presentation_patch_is_scoped_to_inserted_carts() {
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
-        let mut system = System::new(bios);
+        let mut system = System::with_registry(bios, STUB_REGISTRY);
         let patch = crate::patches::find("lights-out/colour").unwrap();
 
         let requested = |s: &System| s.requested_enhancements().collect::<Vec<_>>();
@@ -1567,7 +1567,7 @@ mod tests {
     #[test]
     fn presentation_patch_toggle_preserves_an_active_unchanged_display_hold() {
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
-        let mut system = System::new(bios);
+        let mut system = System::with_registry(bios, STUB_REGISTRY);
         let no_flicker = crate::patches::find("lights-out/no-flicker").unwrap();
         let color = crate::patches::find("lights-out/colour").unwrap();
 

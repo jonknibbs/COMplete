@@ -2,11 +2,14 @@
 //!
 //! The core never names a game. A cartridge patch may name an enhancement id
 //! ([`crate::patches::Patch::enhancement`]); when that cartridge is inserted,
-//! [`crate::System`] asks the installed [`Registry`] to build it and then
-//! calls it at fixed points. The registry may also name enhancements that are
-//! always built (such as BIOS colour, which a host option switches on). The
-//! game code itself lives outside the core (the `gc-enhance` crate), which
-//! installs its registry with [`set_registry`].
+//! [`crate::System`] asks its [`Registry`] to build it and then calls it at
+//! fixed points. The registry may also name enhancements that are always
+//! built (such as BIOS colour, which a host option switches on). The game
+//! code itself lives outside the core (the `gc-enhance` crate, whose registry
+//! a frontend passes to [`crate::System::with_registry`]).
+//!
+//! The CPU-step hooks see the machine through [`StepCtx`]: the CPU, and a
+//! [`GameView`] of the bus that exposes only what enhancements need.
 //!
 //! Hooks, in the order they run:
 //!
@@ -20,14 +23,12 @@
 //!   never changes the core state format.
 //!
 //! Accuracy stays the default: enhancements are display-only or opt-in, and
-//! without a registry the list is empty.
-
-use std::sync::OnceLock;
+//! with [`Registry::NONE`] the list is empty.
 
 use crate::bios::BiosInfo;
+use crate::bus::{Bank, EXT_RAM_SIZE, GameComBus, RAM_SIZE};
 use crate::cpu::{Cpu, StepInfo};
 use crate::crc32::crc32;
-use crate::bus::GameComBus;
 use crate::presentation::FrameOwner;
 use crate::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
@@ -53,10 +54,78 @@ pub struct PresentCtx<'a> {
 /// The machine as the CPU-step hooks see it.
 pub struct StepCtx<'a> {
     pub cpu: &'a mut Cpu,
-    pub bus: &'a mut GameComBus,
+    pub game: GameView<'a>,
     /// Machine-clock cycles and vblanks so far (before this step's cycles).
     pub cycles: u64,
     pub frame: u64,
+}
+
+impl<'a> StepCtx<'a> {
+    pub(crate) fn new(cpu: &'a mut Cpu, bus: &'a mut GameComBus, cycles: u64, frame: u64) -> Self {
+        StepCtx {
+            cpu,
+            game: GameView { bus },
+            cycles,
+            frame,
+        }
+    }
+}
+
+/// What an enhancement may see and change of the bus: general RAM, the
+/// bank mapping, the undo log and a presentation-only blit shift. Writes
+/// through it do not go through the CPU, so they skip the CPU's copy of the
+/// register file (`00`-`0F`) and every probe.
+pub struct GameView<'a> {
+    bus: &'a mut GameComBus,
+}
+
+impl GameView<'_> {
+    /// On-chip RAM `0000`-`03FF`, register area included.
+    pub fn ram(&self) -> &[u8; RAM_SIZE] {
+        &self.bus.ram
+    }
+
+    pub fn ram_mut(&mut self) -> &mut [u8; RAM_SIZE] {
+        &mut self.bus.ram
+    }
+
+    /// Extended RAM `E000`-`FFFF`.
+    pub fn ext_ram(&self) -> &[u8; EXT_RAM_SIZE] {
+        &self.bus.ext_ram
+    }
+
+    pub fn ext_ram_mut(&mut self) -> &mut [u8; EXT_RAM_SIZE] {
+        &mut self.bus.ext_ram
+    }
+
+    /// What bank window `window` (0-3, for `2000`-`9FFF`) maps.
+    pub fn bank(&self, window: usize) -> Bank {
+        self.bus.banks[window]
+    }
+
+    /// Starts recording general-RAM writes (on-chip `0080`-`03FF` and
+    /// extended RAM, interrupt handlers' writes excluded) so they can be
+    /// undone with [`Self::undo_writes`].
+    pub fn begin_undo(&mut self) {
+        self.bus.begin_undo();
+    }
+
+    /// Stops recording and keeps every write made since [`Self::begin_undo`].
+    pub fn discard_undo(&mut self) {
+        self.bus.discard_undo();
+    }
+
+    /// Restores every recorded byte (the oldest value wins) and stops
+    /// recording.
+    pub fn undo_writes(&mut self) {
+        self.bus.undo_writes();
+    }
+
+    /// Moves the next VRAM blit's destination by `(x, y)` pixels, clipped to
+    /// the page. Presentation only; `None` cancels a pending shift.
+    pub fn shift_next_blit(&mut self, shift: Option<(i32, i32)>) {
+        self.bus.shift_next_blit(shift);
+    }
 }
 
 /// What [`Enhancement::before_step`] asks the CPU to do for this step.
@@ -101,7 +170,7 @@ pub trait Enhancement: Send {
     }
 
     /// Runs in place of the instruction after a [`StepAction::Replace`].
-    fn execute(&mut self, _cpu: &mut Cpu, _bus: &mut GameComBus, _cycles: u64, _frame: u64) {}
+    fn execute(&mut self, _ctx: &mut StepCtx) {}
 
     /// After each CPU step, before timers and vblank advance.
     fn after_step(&mut self, _ctx: &mut StepCtx, _info: &StepInfo) {}
@@ -161,7 +230,9 @@ pub struct Request<'a> {
     pub requested: &'a [&'static str],
 }
 
-/// The enhancements a frontend makes available.
+/// The enhancements a frontend makes available, passed to
+/// [`crate::System::with_registry`].
+#[derive(Clone, Copy)]
 pub struct Registry {
     /// Builds the requested enhancement, or `None` for an unknown or
     /// superseded id.
@@ -170,22 +241,12 @@ pub struct Registry {
     pub always_on: &'static [&'static str],
 }
 
-static REGISTRY: OnceLock<Registry> = OnceLock::new();
-
-/// Installs the process-wide enhancement registry. Only the first call takes
-/// effect; frontends call this once at startup, before creating a `System`.
-pub fn set_registry(registry: Registry) {
-    let _ = REGISTRY.set(registry);
-}
-
-pub(crate) fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
-    REGISTRY
-        .get()
-        .and_then(|registry| (registry.create)(request))
-}
-
-pub(crate) fn always_on() -> &'static [&'static str] {
-    REGISTRY.get().map_or(&[], |registry| registry.always_on)
+impl Registry {
+    /// No enhancements: what [`crate::System::new`] uses.
+    pub const NONE: Registry = Registry {
+        create: |_| None,
+        always_on: &[],
+    };
 }
 
 /// A square framebuffer block at (x, y) and the CRC-32 of its pens.

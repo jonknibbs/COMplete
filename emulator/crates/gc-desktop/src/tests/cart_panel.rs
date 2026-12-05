@@ -32,7 +32,7 @@ fn cheats_menu_only_shows_matching_definitions_and_toggles_them() {
     system.insert_cart(0, cart);
     system.insert_cart(1, Cart::from_bytes(&[1; 0x8000]).unwrap());
     system.cpu_mut().pc = 0x2000;
-    system.bus_mut().banks[0].source = BankSource::Cart(0);
+    system.bus_mut().banks_mut()[0].source = BankSource::Cart(0);
 
     let ctx = egui::Context::default();
     let size = Vec2::new(800.0, 400.0);
@@ -44,7 +44,7 @@ fn cheats_menu_only_shows_matching_definitions_and_toggles_them() {
     click_text_at_size(&ctx, &mut app, &output, "Test lives", size);
     assert!(app.cheats[0].enabled);
     app.system.as_mut().unwrap().step();
-    assert_eq!(app.system.as_ref().unwrap().bus().ext_ram[0x123], 9);
+    assert_eq!(app.system.as_ref().unwrap().bus().ext_ram()[0x123], 9);
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
     click_text_at_size(&ctx, &mut app, &output, "Test lives", size);
     assert!(!app.cheats[0].enabled);
@@ -196,7 +196,7 @@ fn cartridge_patch_submenu_still_applies_and_saves_choices() {
     click_text_at_size(&ctx, &mut app, &output, patch.name, size);
     assert!(app.settings.patch_enabled(patch));
     assert!(
-        app.system.as_ref().unwrap().bus().carts[0]
+        app.system.as_ref().unwrap().bus().carts()[0]
             .as_ref()
             .unwrap()
             .has_patch(patch.id)
@@ -222,7 +222,7 @@ fn sibling_patch_file_is_applied_in_memory_only() {
     fs::write(directory.join("game.ips"), &ips).unwrap();
     app.insert_cart_file(0, &cart).unwrap();
     assert!(app.status.contains("applied patch file game.ips"), "{}", app.status);
-    let inserted = app.system.as_ref().unwrap().bus().carts[0].clone().unwrap();
+    let inserted = app.system.as_ref().unwrap().bus().carts()[0].clone().unwrap();
     assert_eq!(inserted.file_bytes()[0x100], 0x99);
     assert_ne!(inserted.file_crc, crc);
     // The file on disk and the remembered CRC are the unpatched image.

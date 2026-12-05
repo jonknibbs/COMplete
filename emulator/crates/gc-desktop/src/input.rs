@@ -33,7 +33,7 @@ impl DesktopApp {
         if let Some((column, row)) = self
             .system
             .as_ref()
-            .and_then(|system| system.bus().input.stylus)
+            .and_then(|system| system.bus().input().stylus)
             .map(|(column, row)| (column as usize, row as usize))
         {
             painter.rect_filled(

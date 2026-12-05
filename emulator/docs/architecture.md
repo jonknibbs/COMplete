@@ -36,7 +36,7 @@ Five rules hold the design together:
           gc-cli                         gc-desktop
      (clap, hound, toml_edit)        (eframe/egui, rfd, png)
               \                            /
-               \     gc_enhance::install() at startup
+               \  System::with_registry(bios, gc_enhance::REGISTRY)
                 v                          v
            gc-enhance  ── Enhancement impls ──>  gc-core
    (BIOS colour, Lights Out,                 (no third-party crates)
@@ -93,7 +93,8 @@ and `gc-cli --link-send` queues raw bytes.
 
 | Purpose | Methods |
 |---|---|
-| Read the machine | `cpu()`, `bus()`, `framebuffer()`, `cycles()`, `frame()`, `frame_owner()`, `machine_id()` |
+| Build | `new(bios)` (no enhancements), `with_registry(bios, registry)` |
+| Read the machine | `cpu()`, `bus()` (fields are crate-private; read accessors such as `ram()`, `vram()`, `carts()`, `banks()`, `bios()`), `framebuffer()`, `cycles()`, `frame()`, `frame_owner()`, `machine_id()` |
 | Change what a frontend legitimately changes | `input_mut()`, `audio_mut()`, `peek(addr)`, `poke(addr, value)` |
 | Debugger | `breakpoints()`, `set_breakpoints`, `breakpoints_mut`, `set_break_on_unknown`, `set_write_watches`, `add_write_watch`, `write_watches`, `watch_hit`, `take_watch_hit` |
 | Instrumentation logs | `set_write_log`/`take_write_log` (every watched write), `set_kernel_read_log`/`take_kernel_reads` (kernel ROM reads), `with_banks(banks, f)` (read through a recorded bank mapping) |
@@ -144,9 +145,10 @@ step_inner
  └─ vblank when the frame boundary is crossed
 ```
 
-`StepCtx` gives the hooks `&mut Cpu`, `&mut GameComBus` and the current
-`cycles` and `frame`. The bus offers two generic mechanisms that the hooks
-build on:
+`StepCtx` gives the hooks `&mut Cpu`, a `GameView` of the bus and the
+current `cycles` and `frame`. `GameView` is the whole of what an enhancement
+may touch on the bus: `ram()`/`ram_mut()`, `ext_ram()`/`ext_ram_mut()`,
+`bank(window)`, and the two generic mechanisms that the hooks build on:
 
 - **Write undo.** `begin_undo`, `undo_writes` and `discard_undo` record
   general-RAM writes and can roll them back. Writes inside interrupt
@@ -197,10 +199,14 @@ and size:
 | `batman-and-robin/high-refresh` | `batman-and-robin/high-refresh` |
 | `lights-out/no-flicker`, `lights-out/fast-title`, `frogger/vblank-gate` | none (ROM edits or display holds only) |
 
-Frontends call `gc_enhance::install()` once at startup. That installs a
-`Registry`:
+Each `System` holds the `Registry` it was built with. Frontends build
+systems with `System::with_registry(bios, gc_enhance::REGISTRY)`;
+`System::new(bios)` uses `Registry::NONE` (no enhancements), which suits
+homebrew and accuracy tests. There is no process-wide state, so two systems
+(or two tests) can use different registries.
 
 ```rust
+#[derive(Clone, Copy)]
 pub struct Registry {
     pub create: fn(&Request) -> Option<Box<dyn Enhancement>>,
     pub always_on: &'static [&'static str],   // ["bios/colour"]
@@ -274,7 +280,7 @@ pub trait Enhancement: Send {
     // CPU step (only if uses_cpu_hooks() is true when built)
     fn uses_cpu_hooks(&self) -> bool { false }
     fn before_step(&mut self, ctx: &mut StepCtx) -> StepAction { Run }
-    fn execute(&mut self, cpu: &mut Cpu, bus: &mut GameComBus, cycles: u64, frame: u64) {}
+    fn execute(&mut self, ctx: &mut StepCtx) {}
     fn after_step(&mut self, ctx: &mut StepCtx, info: &StepInfo) {}
     fn before_dma(&mut self, ctx: &mut StepCtx) {}
     fn overclock(&self) -> Option<u32> { None }

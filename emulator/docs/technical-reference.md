@@ -23,8 +23,8 @@ The workspace has four crates:
 | `gc-desktop` | Interactive eframe/egui frontend, controller input, and debugger UI |
 
 The core never names a game: a cartridge patch names an enhancement id, and
-`System` builds it through the registry that `gc_enhance::install()` sets up
-at startup. Frontends use `System`'s narrow API (`cpu()`, `bus()`,
+`System` builds it through the registry the frontend passed to
+`System::with_registry` (`gc_enhance::REGISTRY`). Frontends use `System`'s narrow API (`cpu()`, `bus()`,
 `framebuffer()`, `input_mut()`, `poke()`, debugger methods) rather than its
 fields. The core has no third-party crate dependencies. The CLI uses `clap`; the
 desktop frontend uses `eframe`/egui and `rfd` for native file dialogs.

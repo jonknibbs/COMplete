@@ -53,7 +53,7 @@ pub fn run(roms: &Option<PathBuf>, args: AudioProfileArgs) -> AnyResult<()> {
         let measuring = sys.frame() - start >= from_frame;
         let hits = sys.take_write_log();
         if measuring {
-            profile.observe_state(elapsed, &sys.bus().ram);
+            profile.observe_state(elapsed, sys.bus().ram());
             for hit in hits {
                 let (source, source_offset) = mapped_memory_location(&sys, sys.cpu().last_pc);
                 let (data_source, data_offset) = mapped_memory_location(&sys, sys.cpu().rr(2));
@@ -68,13 +68,13 @@ pub fn run(roms: &Option<PathBuf>, args: AudioProfileArgs) -> AnyResult<()> {
                         rr2_source: data_source,
                         rr2_offset: data_offset,
                     },
-                    &sys.bus().ram,
+                    sys.bus().ram(),
                 );
             }
         }
         let _ = sys.take_watch_hit();
     }
-    let loaded_cart = sys.bus().carts[0]
+    let loaded_cart = sys.bus().carts()[0]
         .as_ref()
         .ok_or("audio-profile requires a cartridge in slot 1")?;
     profile.print(loaded_cart, frames, sys.frame() - start, from_frame);
@@ -391,7 +391,7 @@ fn mapped_memory_location(sys: &System, addr: u16) -> (String, u32) {
     match addr {
         0x1000..=0x1FFF => ("Internal BIOS".to_owned(), (addr - 0x1000) as u32),
         0x2000..=0x9FFF => {
-            let bank = sys.bus().banks[((addr - 0x2000) / 0x2000) as usize];
+            let bank = sys.bus().banks()[((addr - 0x2000) / 0x2000) as usize];
             let offset = bank.offset + u32::from(addr & 0x1FFF);
             match bank.source {
                 gc_core::bus::BankSource::Kernel => ("Kernel BIOS".to_owned(), offset),

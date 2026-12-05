@@ -141,7 +141,7 @@ impl AutoLaunch {
 pub(crate) fn running_cart_code(system: &System) -> bool {
     let pc = system.cpu().pc;
     (0x2000..0xA000).contains(&pc)
-        && system.bus().banks[usize::from((pc - 0x2000) >> 13)].source == BankSource::Cart(0)
+        && system.bus().banks()[usize::from((pc - 0x2000) >> 13)].source == BankSource::Cart(0)
 }
 
 /// The startup cartridge prompt; `message` explains why it is shown.
@@ -213,7 +213,7 @@ pub(crate) fn format_size(bytes: usize) -> String {
 pub(crate) fn game_state_key(system: &System) -> String {
     let parts: Vec<String> = system
         .bus()
-        .carts
+        .carts()
         .iter()
         .enumerate()
         .filter_map(|(slot, cart)| {
@@ -550,9 +550,9 @@ impl DesktopApp {
         let carts = self
             .system
             .as_ref()
-            .map(|system| system.bus().carts.clone())
+            .map(|system| system.bus().carts().clone())
             .unwrap_or([None, None]);
-        let mut system = System::new(bios);
+        let mut system = System::with_registry(bios, gc_enhance::REGISTRY);
         // The console's RAM outlives a BIOS change, and the last session.
         system.set_battery_ram(true);
         let kept = match &self.system {
@@ -627,7 +627,7 @@ impl DesktopApp {
         self.memory.heatmap.reset();
         self.cartridge_tap.cancel(system.input_mut());
         self.auto_launch =
-            (self.settings.auto_launch && system.bus().carts[0].is_some())
+            (self.settings.auto_launch && system.bus().carts()[0].is_some())
                 .then(|| AutoLaunch::for_boot(system));
         self.fast_launch = false;
         self.next_frame_at = Instant::now();
@@ -639,7 +639,7 @@ impl DesktopApp {
         if !self
             .system
             .as_ref()
-            .is_some_and(|system| system.bus().carts[0].is_some())
+            .is_some_and(|system| system.bus().carts()[0].is_some())
         {
             self.status = "Insert a cartridge into slot 1 to boot into it".to_owned();
             return;

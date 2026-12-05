@@ -52,7 +52,7 @@ impl DesktopApp {
         }
         system
             .bus()
-            .carts
+            .carts()
             .iter()
             .flatten()
             .find_map(|cart| cart.compat()?.overclock_warning(system.overclock()))

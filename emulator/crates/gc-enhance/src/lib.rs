@@ -2,8 +2,8 @@
 //!
 //! Each enhancement implements [`gc_core::enhance::Enhancement`]. BIOS colour
 //! is built for every system (a host option switches it on); the others are
-//! requested by a cartridge patch that names their id. Frontends call
-//! [`install`] once at startup so `System` can build them.
+//! requested by a cartridge patch that names their id. Frontends build their
+//! systems with `System::with_registry(bios, gc_enhance::REGISTRY)`.
 
 pub mod batman;
 pub mod bios_colour;
@@ -40,13 +40,11 @@ pub fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
     }
 }
 
-/// Installs this crate's registry in the core. Idempotent.
-pub fn install() {
-    gc_core::enhance::set_registry(Registry {
-        create,
-        always_on: ALWAYS_ON,
-    });
-}
+/// This crate's enhancements, for [`gc_core::System::with_registry`].
+pub const REGISTRY: Registry = Registry {
+    create,
+    always_on: ALWAYS_ON,
+};
 
 #[cfg(test)]
 mod tests {

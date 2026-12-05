@@ -398,13 +398,12 @@ mod tests {
     /// A blank machine with a Sonic Jam-sized cart that has the high-refresh
     /// patch, so the enhancement (and its state section) is active.
     fn sonic_system() -> System {
-        crate::install();
         let patch = gc_core::patches::find("sonic-jam/high-refresh-movement").unwrap();
         let mut cart = Cart::from_bytes(&vec![0; patch.cart_size]).unwrap();
         cart.original_crc = patch.cart_crc;
         cart.patches.push(patch);
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
-        let mut system = System::new(bios);
+        let mut system = System::with_registry(bios, crate::REGISTRY);
         system.insert_cart(0, cart);
         system.run_frame();
         system

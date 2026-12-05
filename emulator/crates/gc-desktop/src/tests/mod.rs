@@ -37,10 +37,9 @@ pub(crate) fn test_directory(name: &str) -> PathBuf {
 }
 
 pub(crate) fn test_app(path: PathBuf) -> DesktopApp {
-    gc_enhance::install();
     let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
     let mut app =
-        DesktopApp::with_settings(Some(System::new(bios)), "Test machine".to_owned(), Ok(path));
+        DesktopApp::with_settings(Some(System::with_registry(bios, gc_enhance::REGISTRY)), "Test machine".to_owned(), Ok(path));
     app.running = false;
     app
 }
@@ -153,7 +152,7 @@ pub(crate) fn click_menu_item(
 }
 
 pub(crate) fn buttons(app: &DesktopApp) -> u16 {
-    app.system.as_ref().unwrap().bus().input.buttons
+    app.system.as_ref().unwrap().bus().input().buttons
 }
 
 pub(crate) fn zero_bios() -> Bios {
@@ -182,7 +181,7 @@ pub(crate) fn launch(dir: &Path, command_line_cart: Option<PathBuf>) -> DesktopA
 }
 
 pub(crate) fn slot_crc(app: &DesktopApp, slot: usize) -> Option<u32> {
-    app.system.as_ref().unwrap().bus().carts[slot]
+    app.system.as_ref().unwrap().bus().carts()[slot]
         .as_ref()
         .map(|cart| cart.file_crc)
 }

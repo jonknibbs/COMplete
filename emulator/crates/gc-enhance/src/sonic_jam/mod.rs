@@ -12,9 +12,9 @@
 mod sonic_physics;
 mod state;
 
-use gc_core::cpu::{Cpu, StepInfo};
+use gc_core::cpu::StepInfo;
 use gc_core::enhance::{Enhancement, StateSection, StepAction, StepCtx};
-use gc_core::bus::{Bank, BankSource, GameComBus, RAM_SIZE};
+use gc_core::bus::{Bank, BankSource, RAM_SIZE};
 use gc_core::regs;
 use gc_core::system::vblank_cycle;
 
@@ -271,7 +271,7 @@ impl SonicJam {
             return false;
         }
         let window = usize::from((pc - 0x2000) >> 13);
-        ctx.bus.banks[window]
+        ctx.game.bank(window)
             == (Bank {
                 source: BankSource::Cart(self.slot),
                 offset: u32::from(bank_number) << 13,
@@ -281,7 +281,7 @@ impl SonicJam {
     fn should_wait_for_sonic_flip(&self, ctx: &StepCtx, pc: u16) -> bool {
         let vblanks_per_loop = if !self.high_refresh {
             PHYSICS_VBLANKS_PER_LOOP
-        } else if ctx.bus.ram[0xDF] == 0x0D && !self.sonic_death.active {
+        } else if ctx.game.ram()[0xDF] == 0x0D && !self.sonic_death.active {
             // The rest of the death sequence (`23:7EBD`, `$DF` 0D) has its own
             // flip loops outside the substepped movement; at the high-refresh
             // CPU speed they would play several times too fast. The arc
@@ -326,7 +326,7 @@ impl SonicJam {
                 objects: Vec::new(),
             });
             if draw_only {
-                ctx.bus.begin_undo();
+                ctx.game.begin_undo();
             }
         }
     }
@@ -334,7 +334,7 @@ impl SonicJam {
     /// A dispatcher blit is about to run: note whose it is and, on an extra
     /// render, draw it part of the way back to where the last tick drew it.
     fn track_sonic_enemy_blit(&mut self, ctx: &mut StepCtx) {
-        let ram = &ctx.bus.ram;
+        let ram = ctx.game.ram();
         let position = (
             u16::from_be_bytes([ram[0xF4], ram[0xF5]]),
             u16::from_be_bytes([ram[0xF6], ram[0xF7]]),
@@ -370,7 +370,7 @@ impl SonicJam {
         // Blit X runs down the screen (world Y), blit Y across it (world X).
         let (shift_x, shift_y) = (shift(back_y), shift(back_x));
         if (shift_x, shift_y) != (0, 0) {
-            ctx.bus.shift_next_blit(Some((shift_x, shift_y)));
+            ctx.game.shift_next_blit(Some((shift_x, shift_y)));
         }
     }
 
@@ -401,9 +401,9 @@ impl SonicJam {
             // native ticks, or extra renders bleed momentum on landing.
             if matches!(pc, 0x6850 | 0x6860)
                 && self.sonic_bank_mapped(ctx, pc, 0x29)
-                && !sonic_ground_mode(&ctx.bus.ram)
-                && !(ctx.bus.ram[0xEC] & 0x08 != 0
-                    && sonic_physics::owns_vertical(&self.sonic_physics, &ctx.bus.ram))
+                && !sonic_ground_mode(ctx.game.ram())
+                && !(ctx.game.ram()[0xEC] & 0x08 != 0
+                    && sonic_physics::owns_vertical(&self.sonic_physics, ctx.game.ram()))
             {
                 return Some(SonicPhysicsHook::SkipAnimation);
             }
@@ -421,9 +421,9 @@ impl SonicJam {
             // jump launch (`$DF` 07) is not one: `23:616B` sets airborne before
             // our `68A0` hook takes the arc, and skipping that path lets the
             // floor snap (`23:7290`) cancel the jump into the ROM's own arc.
-            if ctx.bus.ram[0xEC] & 0x08 != 0
-                && ctx.bus.ram[0xDF] != 0x07
-                && !sonic_physics::owns_vertical(&self.sonic_physics, &ctx.bus.ram)
+            if ctx.game.ram()[0xEC] & 0x08 != 0
+                && ctx.game.ram()[0xDF] != 0x07
+                && !sonic_physics::owns_vertical(&self.sonic_physics, ctx.game.ram())
                 && matches!(pc, 0x676A | 0x6980)
                 && self.sonic_bank_mapped(ctx, pc, 0x29)
             {
@@ -449,14 +449,14 @@ impl SonicJam {
                 }
                 0x64FE
                     if self.sonic_physics.horizontal_initialized
-                        && (sonic_ground_mode(&ctx.bus.ram)
-                            || sonic_roll_mode(&ctx.bus.ram)
-                            || ctx.bus.ram[0xEC] & 0x09 == 0x08
-                            || sonic_physics::owns_vertical(&self.sonic_physics, &ctx.bus.ram)) =>
+                        && (sonic_ground_mode(ctx.game.ram())
+                            || sonic_roll_mode(ctx.game.ram())
+                            || ctx.game.ram()[0xEC] & 0x09 == 0x08
+                            || sonic_physics::owns_vertical(&self.sonic_physics, ctx.game.ram())) =>
                 {
                     return Some(SonicPhysicsHook::ContinuousHorizontal);
                 }
-                0x653F if ctx.bus.ram[0xEC] & 0x09 == 0x08 => {
+                0x653F if ctx.game.ram()[0xEC] & 0x09 == 0x08 => {
                     return Some(SonicPhysicsHook::ContinuousVertical);
                 }
                 0x651A => return Some(SonicPhysicsHook::HorizontalMotion),
@@ -473,58 +473,58 @@ impl SonicJam {
             return None;
         }
 
-        let owns_vertical = sonic_physics::owns_vertical(&self.sonic_physics, &ctx.bus.ram);
+        let owns_vertical = sonic_physics::owns_vertical(&self.sonic_physics, ctx.game.ram());
         match pc {
-            0x67F4 if sonic_roll_mode(&ctx.bus.ram) => Some(SonicPhysicsHook::SpinDash),
-            0x6816 if sonic_roll_mode(&ctx.bus.ram) => Some(SonicPhysicsHook::Roll),
+            0x67F4 if sonic_roll_mode(ctx.game.ram()) => Some(SonicPhysicsHook::SpinDash),
+            0x6816 if sonic_roll_mode(ctx.game.ram()) => Some(SonicPhysicsHook::Roll),
             // Friction (6850) and decelerate-to-4 (6860) also run while
             // airborne; skip them for our own arcs so momentum carries.
             0x6850 | 0x6860
-                if sonic_ground_mode(&ctx.bus.ram)
-                    || ctx.bus.ram[0xEC] & 0x08 != 0 && owns_vertical =>
+                if sonic_ground_mode(ctx.game.ram())
+                    || ctx.game.ram()[0xEC] & 0x08 != 0 && owns_vertical =>
             {
                 Some(SonicPhysicsHook::Ground)
             }
             0x6871
-                if sonic_ground_mode(&ctx.bus.ram) && matches!(ctx.bus.ram[0xDF], 0x01 | 0x1A) =>
+                if sonic_ground_mode(ctx.game.ram()) && matches!(ctx.game.ram()[0xDF], 0x01 | 0x1A) =>
             {
                 Some(SonicPhysicsHook::Ground)
             }
-            0x6831 if sonic_ground_mode(&ctx.bus.ram) => {
+            0x6831 if sonic_ground_mode(ctx.game.ram()) => {
                 Some(SonicPhysicsHook::PreserveGroundVelocity)
             }
             // The game's own spin dash release (`$DF` 09, table speed with
             // bit 5 set) under high refresh: launch a little faster.
-            0x6831 if self.high_refresh && ctx.bus.ram[0xDF] == 0x09 => {
+            0x6831 if self.high_refresh && ctx.game.ram()[0xDF] == 0x09 => {
                 Some(SonicPhysicsHook::BoostSpinDashLaunch)
             }
             // Tree loop path (`$EC` bit 0, `$023C` = 1), reached from `6737`
             // with a direction held; released, the game coasts without friction.
             0x6740
-                if ctx.bus.ram[0xEC] & 0x09 == 0x01
-                    && ctx.bus.ram[0x023C] == 1
-                    && ctx.bus.ram[0xEA] & 0x0C != 0 =>
+                if ctx.game.ram()[0xEC] & 0x09 == 0x01
+                    && ctx.game.ram()[0x023C] == 1
+                    && ctx.game.ram()[0xEA] & 0x0C != 0 =>
             {
                 Some(SonicPhysicsHook::LoopRun)
             }
             // `add $E3, r0; ret`: replaced by `ret` when the slide hinders.
             0x6968
-                if (sonic_ground_mode(&ctx.bus.ram) || sonic_roll_mode(&ctx.bus.ram))
-                    && sonic_physics::slope_slide_hinders(&ctx.bus.ram) =>
+                if (sonic_ground_mode(ctx.game.ram()) || sonic_roll_mode(ctx.game.ram()))
+                    && sonic_physics::slope_slide_hinders(ctx.game.ram()) =>
             {
                 Some(SonicPhysicsHook::CancelSlopeSlide)
             }
             // The launch runs twice in `$DF` 07; keep the second pass ours even
             // if jump was already let go, so a tap still gives a short hop.
             0x68A0
-                if ctx.bus.ram[0xEA] & 0x80 != 0 || owns_vertical && ctx.bus.ram[0xDF] == 0x07 =>
+                if ctx.game.ram()[0xEA] & 0x80 != 0 || owns_vertical && ctx.game.ram()[0xDF] == 0x07 =>
             {
                 Some(SonicPhysicsHook::Jump)
             }
             0x69CF
                 if owns_vertical
-                    && ctx.bus.ram[0xDF] < 0x21
-                    && !matches!(ctx.bus.ram[0xDF], 0x09 | 0x0B) =>
+                    && ctx.game.ram()[0xDF] < 0x21
+                    && !matches!(ctx.game.ram()[0xDF], 0x09 | 0x0B) =>
             {
                 Some(SonicPhysicsHook::AirControl)
             }
@@ -532,7 +532,7 @@ impl SonicJam {
             // `69DC: add $E4, #8`. Hook both: the physics applies water gravity
             // itself, and letting the `dec` run would change `$E4` behind its
             // back, which reads as a game-written speed and drops the jump.
-            0x69DA | 0x69DC if owns_vertical && ctx.bus.ram[0xDF] != 0x24 => {
+            0x69DA | 0x69DC if owns_vertical && ctx.game.ram()[0xDF] != 0x24 => {
                 Some(SonicPhysicsHook::Gravity)
             }
             // Spring launch stores (`29:73FB`, `7451`, `7459`, `7461`, `747C`,
@@ -569,7 +569,7 @@ impl Enhancement for SonicJam {
     fn before_step(&mut self, ctx: &mut StepCtx) -> StepAction {
         let pc = ctx.cpu.pc;
         if self.sonic_physics.vertical_initialized
-            && !sonic_physics::owns_vertical(&self.sonic_physics, &ctx.bus.ram)
+            && !sonic_physics::owns_vertical(&self.sonic_physics, ctx.game.ram())
         {
             sonic_physics::release_vertical(&mut self.sonic_physics);
         }
@@ -589,10 +589,13 @@ impl Enhancement for SonicJam {
         }
     }
 
-    fn execute(&mut self, cpu: &mut Cpu, bus: &mut GameComBus, cycles: u64, frame: u64) {
+    fn execute(&mut self, ctx: &mut StepCtx) {
         let Some(hook) = self.step.hook else {
             return;
         };
+        let (cycles, frame) = (ctx.cycles, ctx.frame);
+        let cpu = &mut *ctx.cpu;
+        let bus = &mut ctx.game;
         let physics = &mut self.sonic_physics;
         let timing = &mut self.sonic_timing;
         let death = &mut self.sonic_death;
@@ -602,9 +605,9 @@ impl Enhancement for SonicJam {
         match hook {
             SonicPhysicsHook::Ground => {
                 if high_refresh {
-                    sonic_physics::update_ground_substep(physics, &mut bus.ram, physics_timestep);
+                    sonic_physics::update_ground_substep(physics, bus.ram_mut(), physics_timestep);
                 } else {
-                    sonic_physics::update_ground_scaled(physics, &mut bus.ram, physics_timestep);
+                    sonic_physics::update_ground_scaled(physics, bus.ram_mut(), physics_timestep);
                 }
             }
             SonicPhysicsHook::PreserveGroundVelocity => {
@@ -619,60 +622,60 @@ impl Enhancement for SonicJam {
             }
             SonicPhysicsHook::SpringLaunch(value) => {
                 cpu.pc = cpu.pc.wrapping_add(3);
-                bus.ram[0xE4] = sonic_physics::boost_spring_launch(value);
+                bus.ram_mut()[0xE4] = sonic_physics::boost_spring_launch(value);
             }
             SonicPhysicsHook::SpinDash => {
                 // After the ROM copies the launch direction to
                 // facing, preserve its sound setup and launch once.
                 cpu.set_r(5, 0x81);
                 cpu.pc = cpu.pc.wrapping_add(2);
-                sonic_physics::start_spin_dash(physics, &mut bus.ram);
+                sonic_physics::start_spin_dash(physics, bus.ram_mut());
                 timing.horizontal_fraction = 0;
             }
             SonicPhysicsHook::Roll => {
                 sonic_physics::update_roll_scaled(
                     physics,
-                    &mut bus.ram,
+                    bus.ram_mut(),
                     physics_timestep,
                     high_refresh,
                 );
                 cpu.pc = 0x6839;
             }
             SonicPhysicsHook::CancelSlopeSlide => {
-                sonic_physics::cancel_slope_slide(&mut bus.ram);
+                sonic_physics::cancel_slope_slide(bus.ram_mut());
             }
             SonicPhysicsHook::Jump => {
                 cpu.pc = cpu.pc.wrapping_add(3);
                 // The launch animation spans several substeps;
                 // repeated launch calls must not restart the arc.
-                if !high_refresh || !sonic_physics::owns_vertical(physics, &bus.ram) {
+                if !high_refresh || !sonic_physics::owns_vertical(physics, bus.ram()) {
                     if high_refresh {
-                        sonic_physics::start_boosted_jump(physics, &mut bus.ram);
+                        sonic_physics::start_boosted_jump(physics, bus.ram_mut());
                         timing.vertical_fraction = 0;
                     } else {
-                        sonic_physics::start_jump(physics, &mut bus.ram);
+                        sonic_physics::start_jump(physics, bus.ram_mut());
                     }
                 }
             }
             SonicPhysicsHook::AirControl => {
                 cpu.pc = cpu.pc.wrapping_add(3);
                 if high_refresh {
-                    sonic_physics::update_air_substep(physics, &mut bus.ram, physics_timestep);
+                    sonic_physics::update_air_substep(physics, bus.ram_mut(), physics_timestep);
                 } else {
-                    sonic_physics::update_air_scaled(physics, &mut bus.ram, physics_timestep);
+                    sonic_physics::update_air_scaled(physics, bus.ram_mut(), physics_timestep);
                 }
             }
             SonicPhysicsHook::Gravity => {
                 if high_refresh {
-                    sonic_physics::update_vertical_substep(physics, &mut bus.ram, physics_timestep);
+                    sonic_physics::update_vertical_substep(physics, bus.ram_mut(), physics_timestep);
                 } else {
-                    sonic_physics::update_vertical_scaled(physics, &mut bus.ram, physics_timestep);
+                    sonic_physics::update_vertical_scaled(physics, bus.ram_mut(), physics_timestep);
                 }
             }
             // `23:6986`: keep path mode (skip to `69BE`) or drop
             // it (`6990: bclr $EC,#0`).
             SonicPhysicsHook::LoopSpeedCheck => {
-                cpu.pc = if sonic_physics::loop_speed_reached(&bus.ram) {
+                cpu.pc = if sonic_physics::loop_speed_reached(bus.ram()) {
                     0x69BE
                 } else {
                     0x6990
@@ -684,9 +687,9 @@ impl Enhancement for SonicJam {
             SonicPhysicsHook::LoopRun => {
                 cpu.pc = 0x6839;
                 if high_refresh {
-                    sonic_physics::update_ground_substep(physics, &mut bus.ram, physics_timestep);
+                    sonic_physics::update_ground_substep(physics, bus.ram_mut(), physics_timestep);
                 } else {
-                    sonic_physics::update_ground_scaled(physics, &mut bus.ram, physics_timestep);
+                    sonic_physics::update_ground_scaled(physics, bus.ram_mut(), physics_timestep);
                 }
             }
             SonicPhysicsHook::BeginSubstep => {
@@ -715,24 +718,24 @@ impl Enhancement for SonicJam {
             }
             SonicPhysicsHook::HorizontalMotion => {
                 let velocity =
-                    sonic_physics::horizontal_velocity(physics, &bus.ram, cpu.r(1) as i8);
+                    sonic_physics::horizontal_velocity(physics, bus.ram(), cpu.r(1) as i8);
                 cpu.set_r(1, timing.horizontal_delta(velocity) as u8);
                 cpu.pc = cpu.pc.wrapping_add(1);
             }
             SonicPhysicsHook::VerticalMotion => {
-                let velocity = sonic_physics::vertical_velocity(physics, &bus.ram, cpu.r(1) as i8);
+                let velocity = sonic_physics::vertical_velocity(physics, bus.ram(), cpu.r(1) as i8);
                 cpu.set_r(1, timing.vertical_delta(velocity) as u8);
                 cpu.pc = cpu.pc.wrapping_add(1);
             }
             // `7EDA: mov $E4, #$24` / `7EF3: clr $E9; clr $E4`.
             SonicPhysicsHook::DeathStart(rising) => {
                 let (speed, position) = if rising {
-                    (0x24, bus.ram[0xE9])
+                    (0x24, bus.ram()[0xE9])
                 } else {
                     (0, 0)
                 };
-                bus.ram[0xE4] = speed;
-                bus.ram[0xE9] = position;
+                bus.ram_mut()[0xE4] = speed;
+                bus.ram_mut()[0xE9] = position;
                 let after_rise = (!rising && death.active && death.rising && death.exit_pending)
                     .then(|| {
                         (
@@ -754,21 +757,21 @@ impl Enhancement for SonicJam {
                 if !death.active || death.rising != rising {
                     *death = SonicDeath::start(
                         rising,
-                        bus.ram[0xE4],
-                        bus.ram[0xE9],
+                        bus.ram()[0xE4],
+                        bus.ram()[0xE9],
                         cycles,
                         death_period,
                     );
                 }
                 match death.advance(cycles, death_period) {
                     Ok(position) => {
-                        bus.ram[0xE4] = death.speed;
-                        bus.ram[0xE9] = position;
+                        bus.ram_mut()[0xE4] = death.speed;
+                        bus.ram_mut()[0xE9] = position;
                         cpu.pc = if rising { 0x7EE5 } else { 0x7EFF };
                     }
                     Err((speed, position)) => {
-                        bus.ram[0xE4] = speed;
-                        bus.ram[0xE9] = position;
+                        bus.ram_mut()[0xE4] = speed;
+                        bus.ram_mut()[0xE9] = position;
                         death.active = rising;
                         cpu.pc = if rising { 0x7EF3 } else { 0x7F0D };
                     }
@@ -779,9 +782,9 @@ impl Enhancement for SonicJam {
                 let done = if death.active && death.rising == rising {
                     death.exit_pending
                 } else if rising {
-                    bus.ram[0xE9] <= 0x14
+                    bus.ram()[0xE9] <= 0x14
                 } else {
-                    bus.ram[0xE9] >= 0xBA
+                    bus.ram()[0xE9] >= 0xBA
                 };
                 if done {
                     death.active = rising;
@@ -807,7 +810,7 @@ impl Enhancement for SonicJam {
             if ctx.cpu.irq_depth == 0 && ctx.cpu.sp > dispatch.entry_sp {
                 let dispatch = self.sonic_dispatch.take().expect("dispatch in progress");
                 if dispatch.draw_only {
-                    ctx.bus.undo_writes();
+                    ctx.game.undo_writes();
                 } else {
                     let motion = &mut self.sonic_enemy_motion;
                     motion.drawn = dispatch.objects;
@@ -819,14 +822,14 @@ impl Enhancement for SonicJam {
             } else if ctx.frame > dispatch.start_frame + 2 {
                 // Never returned (scene change or stack reset): keep its effects.
                 self.cancel_sonic_draw_only();
-                ctx.bus.discard_undo();
-                ctx.bus.shift_next_blit(None);
+                ctx.game.discard_undo();
+                ctx.game.shift_next_blit(None);
             }
         }
     }
 
     fn before_dma(&mut self, ctx: &mut StepCtx) {
-        if self.sonic_dispatch.is_some() && ctx.bus.ram[regs::DMC as usize] & 0x80 != 0 {
+        if self.sonic_dispatch.is_some() && ctx.game.ram()[regs::DMC as usize] & 0x80 != 0 {
             self.track_sonic_enemy_blit(ctx);
         }
     }

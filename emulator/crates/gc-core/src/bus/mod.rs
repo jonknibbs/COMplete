@@ -49,31 +49,31 @@ pub struct Bank {
 }
 
 pub struct GameComBus {
-    pub audio: crate::audio::Audio,
+    pub(crate) audio: crate::audio::Audio,
     /// 0x0000-0x03FF: on-chip RAM, including the register area.
-    pub ram: [u8; RAM_SIZE],
+    pub(crate) ram: [u8; RAM_SIZE],
     /// 0xA000-0xDFFF: write-only video RAM (two 8 KiB pages).
-    pub vram: Box<[u8; VRAM_SIZE]>,
+    pub(crate) vram: Box<[u8; VRAM_SIZE]>,
     /// 0xE000-0xFFFF: extended RAM.
-    pub ext_ram: Box<[u8; EXT_RAM_SIZE]>,
-    pub bios: Bios,
-    pub carts: [Option<Cart>; 2],
+    pub(crate) ext_ram: Box<[u8; EXT_RAM_SIZE]>,
+    pub(crate) bios: Bios,
+    pub(crate) carts: [Option<Cart>; 2],
     /// Slot selected by P3 bits 7-6 (MAME `m_cart_ptr`).
-    pub selected_cart: Option<usize>,
-    pub banks: [Bank; 4],
-    pub timers: [Timer; 2],
+    pub(crate) selected_cart: Option<usize>,
+    pub(crate) banks: [Bank; 4],
+    pub(crate) timers: [Timer; 2],
     /// Link-port UART; the host end is reached through it.
-    pub uart: crate::uart::Uart,
-    pub input: InputState,
+    pub(crate) uart: crate::uart::Uart,
+    pub(crate) input: InputState,
     /// Last P1/P2 key-matrix select written by the CPU.
     pub(crate) input_mux: u16,
     /// `input` as of the last P0/P1 latch; a mismatch re-latches on the next read.
     pub(crate) latched_input: InputState,
     /// Interrupt lines asserted by peripherals since the last drain (bit n = [`Irq`] n).
-    pub irq_requests: u16,
+    pub(crate) irq_requests: u16,
     /// Clock timer (CLKT) period in CPU cycles, when running.
-    pub clock_timer_period: Option<u64>,
-    pub clock_timer_count: u64,
+    pub(crate) clock_timer_period: Option<u64>,
+    pub(crate) clock_timer_count: u64,
     /// Host-only debug state: watches, logs, traces, provenance, undo.
     pub(crate) probes: Probes,
     /// Machine cycles of estimated DMA transfer time that the CPU has not yet
@@ -159,6 +159,107 @@ impl GameComBus {
         self.ram[addr as usize]
     }
 
+    /// On-chip RAM `0000`-`03FF`, register area included.
+    pub fn ram(&self) -> &[u8; RAM_SIZE] {
+        &self.ram
+    }
+
+    /// Both video RAM pages, `A000`-`DFFF`.
+    pub fn vram(&self) -> &[u8; VRAM_SIZE] {
+        &self.vram
+    }
+
+    /// Extended RAM, `E000`-`FFFF`.
+    pub fn ext_ram(&self) -> &[u8; EXT_RAM_SIZE] {
+        &self.ext_ram
+    }
+
+    pub fn bios(&self) -> &Bios {
+        &self.bios
+    }
+
+    /// The carts in slots 0 and 1.
+    pub fn carts(&self) -> &[Option<Cart>; 2] {
+        &self.carts
+    }
+
+    /// Slot selected by P3 bits 7-6.
+    pub fn selected_cart(&self) -> Option<usize> {
+        self.selected_cart
+    }
+
+    /// What the four bank windows at `2000`-`9FFF` map.
+    pub fn banks(&self) -> &[Bank; 4] {
+        &self.banks
+    }
+
+    pub fn timers(&self) -> &[Timer; 2] {
+        &self.timers
+    }
+
+    /// The link-port UART.
+    pub fn uart(&self) -> &crate::uart::Uart {
+        &self.uart
+    }
+
+    /// The pad and stylus state the game will read.
+    pub fn input(&self) -> &InputState {
+        &self.input
+    }
+
+    pub fn audio(&self) -> &crate::audio::Audio {
+        &self.audio
+    }
+
+    /// Interrupt lines asserted by peripherals since the last drain.
+    pub fn irq_requests(&self) -> u16 {
+        self.irq_requests
+    }
+
+    /// Clock timer (CLKT) period in CPU cycles, when running.
+    pub fn clock_timer_period(&self) -> Option<u64> {
+        self.clock_timer_period
+    }
+
+    pub fn clock_timer_count(&self) -> u64 {
+        self.clock_timer_count
+    }
+}
+
+/// Raw mutable access for tests that set up arbitrary state (see
+/// [`crate::System::bus_mut`]).
+#[cfg(any(test, feature = "test-support"))]
+impl GameComBus {
+    pub fn ram_mut(&mut self) -> &mut [u8; RAM_SIZE] {
+        &mut self.ram
+    }
+
+    pub fn vram_mut(&mut self) -> &mut [u8; VRAM_SIZE] {
+        &mut self.vram
+    }
+
+    pub fn ext_ram_mut(&mut self) -> &mut [u8; EXT_RAM_SIZE] {
+        &mut self.ext_ram
+    }
+
+    pub fn bios_mut(&mut self) -> &mut Bios {
+        &mut self.bios
+    }
+
+    pub fn carts_mut(&mut self) -> &mut [Option<Cart>; 2] {
+        &mut self.carts
+    }
+
+    pub fn input_mut(&mut self) -> &mut InputState {
+        &mut self.input
+    }
+
+    pub fn banks_mut(&mut self) -> &mut [Bank; 4] {
+        &mut self.banks
+    }
+}
+
+impl GameComBus {
     fn request_irq(&mut self, line: Irq) {
         self.irq_requests |= 1 << line as u8;
     }

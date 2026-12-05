@@ -26,7 +26,7 @@ fn web_link_window_opens_from_tools_and_sends_a_message() {
     let _ = click_text(&ctx, &mut app, &output, "Send message");
     app.run_one_frame();
     assert_eq!(app.web_link.pc.current(), Some(&Command::Hello));
-    assert_eq!(app.system.as_ref().unwrap().bus().uart.pending_to_console(), 2);
+    assert_eq!(app.system.as_ref().unwrap().bus().uart().pending_to_console(), 2);
     for _ in 0..REPLY_TIMEOUT_FRAMES {
         app.run_one_frame();
     }

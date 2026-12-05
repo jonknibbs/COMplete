@@ -264,7 +264,7 @@ fn tools_menu_requires_a_loaded_bios() {
     let output = click_menu_item(&ctx, &mut app, &output, "Tools", "Memory...");
     assert!(!app.memory.open);
     click_text(&ctx, &mut app, &output, "Graphics...");
-    app.system = Some(System::new(zero_bios()));
+    app.system = Some(System::with_registry(zero_bios(), gc_enhance::REGISTRY));
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(
         app.system

@@ -125,7 +125,7 @@ impl DesktopApp {
         };
         let mut swapped = false;
         for slot in 0..2 {
-            let Some(cart) = &system.bus().carts[slot] else {
+            let Some(cart) = &system.bus().carts()[slot] else {
                 continue;
             };
             if !cart.available_patches().any(|p| p.id == patch.id) {
@@ -189,7 +189,7 @@ impl DesktopApp {
                         let cart = self
                             .system
                             .as_ref()
-                            .and_then(|system| system.bus().carts[slot].as_ref());
+                            .and_then(|system| system.bus().carts()[slot].as_ref());
                         let name = format!("Slot {}", slot + 1);
                         if slot == 0 {
                             ui.strong(name).on_hover_text(

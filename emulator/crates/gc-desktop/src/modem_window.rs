@@ -73,7 +73,7 @@ impl ModemWindow {
             return;
         }
         let internet_inserted = system.is_some_and(|system| {
-            system.bus().carts.iter().flatten().any(|cart| {
+            system.bus().carts().iter().flatten().any(|cart| {
                 cart.header
                     .as_ref()
                     .is_some_and(|h| h.title.trim() == INTERNET_TITLE)

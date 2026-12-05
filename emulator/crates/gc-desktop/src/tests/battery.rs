@@ -8,13 +8,13 @@ const SIGNATURE: usize = (BATTERY_SIGNATURE_ADDR - 0xE000) as usize;
 const SCORE: usize = 0xFC60 - 0xE000;
 
 fn sign_and_mark(app: &mut DesktopApp, mark: u8) {
-    let ram = &mut app.system.as_mut().unwrap().bus_mut().ext_ram;
+    let ram = &mut app.system.as_mut().unwrap().bus_mut().ext_ram_mut();
     ram[SIGNATURE..SIGNATURE + 4].fill(0xAA);
     ram[SCORE] = mark;
 }
 
 fn ext_ram(app: &DesktopApp) -> &[u8] {
-    &app.system.as_ref().unwrap().bus().ext_ram[..]
+    &app.system.as_ref().unwrap().bus().ext_ram()[..]
 }
 
 #[test]
@@ -31,7 +31,7 @@ fn battery_ram_survives_power_cycles_and_new_sessions() {
     assert_eq!(fs::read(&file).unwrap(), ext_ram(&app));
 
     // Changes are saved on the periodic check.
-    app.system.as_mut().unwrap().bus_mut().ext_ram[SCORE] = 0x5B;
+    app.system.as_mut().unwrap().bus_mut().ext_ram_mut()[SCORE] = 0x5B;
     while app.system.as_ref().unwrap().frame() < crate::battery::SAVE_EVERY_FRAMES {
         app.run_one_frame();
     }
@@ -40,7 +40,7 @@ fn battery_ram_survives_power_cycles_and_new_sessions() {
     // A new session starts from the file, and so does a BIOS change.
     let mut app = launch(&directory, None);
     assert_eq!(ext_ram(&app)[SCORE], 0x5B);
-    app.system.as_mut().unwrap().bus_mut().ext_ram[SCORE] = 0x5C;
+    app.system.as_mut().unwrap().bus_mut().ext_ram_mut()[SCORE] = 0x5C;
     app.install_bios(zero_bios(), None, "Other BIOS");
     assert_eq!(ext_ram(&app)[SCORE], 0x5C);
     let _ = fs::remove_dir_all(directory);

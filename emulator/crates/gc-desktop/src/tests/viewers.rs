@@ -4,10 +4,10 @@ use super::*;
 
 #[test]
 fn memory_region_reads_are_side_effect_free() {
-    let mut system = System::new(zero_bios());
-    system.bus_mut().ram[0x30] = 0xA5;
-    system.bus_mut().vram[0] = 0x5A;
-    system.bus_mut().ext_ram[0] = 0xC3;
+    let mut system = System::with_registry(zero_bios(), gc_enhance::REGISTRY);
+    system.bus_mut().ram_mut()[0x30] = 0xA5;
+    system.bus_mut().vram_mut()[0] = 0x5A;
+    system.bus_mut().ext_ram_mut()[0] = 0xC3;
     system.add_write_watch((0xA000, 0xA000));
     let cycles = system.cycles();
     let frame = system.frame();
@@ -26,14 +26,14 @@ fn memory_region_reads_are_side_effect_free() {
 
 #[test]
 fn cpu_memory_view_tracks_active_mmu_bank_mapping() {
-    let mut system = System::new(zero_bios());
-    system.bus_mut().bios.kernel[0] = 0x19;
+    let mut system = System::with_registry(zero_bios(), gc_enhance::REGISTRY);
+    system.bus_mut().bios_mut().kernel[0] = 0x19;
     assert_eq!(MemoryRegion::Cpu.read(&system, 0x2000), Some(0x19));
 
     let mut cart = Cart::from_bytes(&vec![0; 0x8000]).unwrap();
     cart.rom[0] = 0xA7;
     system.insert_cart(0, cart);
-    system.bus_mut().banks[0] = gc_core::bus::Bank {
+    system.bus_mut().banks_mut()[0] = gc_core::bus::Bank {
         source: BankSource::Cart(0),
         offset: 0,
     };
@@ -120,7 +120,7 @@ fn memory_native_viewport_opens_refreshes_closes_and_reopens() {
     assert!(visible_text_position(&output, "ADDRESS").is_none());
     assert!(visible_text_position(child_outputs.borrow().last().unwrap(), "ADDRESS").is_some());
 
-    app.system.as_mut().unwrap().bus_mut().ram[0x30] = 0xA5;
+    app.system.as_mut().unwrap().bus_mut().ram_mut()[0x30] = 0xA5;
     app.memory.start = 0x30;
     send_keys.set(true);
     let frame = app.system.as_ref().unwrap().frame();
@@ -284,7 +284,7 @@ fn colourize_window_opens_for_a_cartridge_and_view_menu_toggles_packs() {
 fn graphics_browser_click_opens_memory_and_arrow_keys_do_not_press_game_controls() {
     let ctx = egui::Context::default();
     let mut app = test_app(test_directory("graphics-browser").join("settings"));
-    app.system.as_mut().unwrap().bus_mut().vram[801] = 0xA5;
+    app.system.as_mut().unwrap().bus_mut().vram_mut()[801] = 0xA5;
     let before = app.system.as_ref().unwrap().save_state();
 
     let output = ui_frame(&ctx, &mut app, vec![]);
@@ -327,7 +327,7 @@ fn graphics_browser_click_opens_memory_and_arrow_keys_do_not_press_game_controls
         &mut app,
         vec![egui::Event::PointerMoved(pos), pointer(true)],
     );
-    assert_eq!(app.system.as_ref().unwrap().bus().input.stylus, None);
+    assert_eq!(app.system.as_ref().unwrap().bus().input().stylus, None);
     ui_frame(&ctx, &mut app, vec![pointer(false)]);
     assert!(app.memory.open);
     assert_eq!(app.memory.region, MemoryRegion::Vram);
@@ -353,7 +353,7 @@ fn graphics_blit_log_freezes_outlines_and_opens_the_source() {
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics...");
     let system = app.system.as_mut().unwrap();
-    system.bus_mut().vram[0] = 0x1B;
+    system.bus_mut().vram_mut()[0] = 0x1B;
     for (reg, value) in [
         (gc_core::regs::DMDX, 3),
         (gc_core::regs::DMDY, 0),
@@ -374,7 +374,7 @@ fn graphics_blit_log_freezes_outlines_and_opens_the_source() {
     assert_eq!(app.graphics.frozen_vram_byte(0), Some(0x1B));
     let system = app.system.as_mut().unwrap();
     assert_eq!(system.run_frame(), StopReason::Done);
-    system.bus_mut().vram[0] = 0xFF;
+    system.bus_mut().vram_mut()[0] = 0xFF;
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Frame 1 (frozen) · 1 DMA transfers").is_some());
     assert_eq!(app.graphics.frozen_vram_byte(0), Some(0x1B));
@@ -416,7 +416,7 @@ fn heatmap_hover_and_click_open_the_correct_hex_byte() {
     app.memory.open = true;
     app.memory.region = MemoryRegion::Ram;
     app.memory.tab = MemoryTab::HeatMap;
-    app.system.as_mut().unwrap().bus_mut().ram[0xC5] = 0x5A;
+    app.system.as_mut().unwrap().bus_mut().ram_mut()[0xC5] = 0x5A;
     let cycles = app.system.as_ref().unwrap().cycles();
 
     let output = ui_frame(&ctx, &mut app, vec![]);
@@ -468,7 +468,7 @@ fn heatmap_paging_and_value_mode_follow_the_selected_region() {
     app.memory.open = true;
     app.memory.region = MemoryRegion::Vram;
     app.memory.tab = MemoryTab::HeatMap;
-    app.system.as_mut().unwrap().bus_mut().vram[0x1000] = 0xA5;
+    app.system.as_mut().unwrap().bus_mut().vram_mut()[0x1000] = 0xA5;
 
     let output = ui_frame(&ctx, &mut app, vec![]);
     let output = click_text(&ctx, &mut app, &output, "Next page");

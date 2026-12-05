@@ -147,7 +147,7 @@ impl Default for Colourizer {
 
 /// The cartridge a pack applies to: slot 1, else slot 2.
 fn current_cart(system: &System) -> Option<&gc_core::Cart> {
-    system.bus().carts.iter().flatten().next()
+    system.bus().carts().iter().flatten().next()
 }
 
 fn draft_path(path: &Path) -> PathBuf {
@@ -835,7 +835,7 @@ impl Colourizer {
             && let Some(tags) = system.screen_tags()
         {
             for (i, &tag) in tags.iter().enumerate() {
-                let tint = match probe.origin(tag, &system.bus().carts) {
+                let tint = match probe.origin(tag, system.bus().carts()) {
                     Origin::Unknown | Origin::OtherCart => Some([90u8, 90, 90]),
                     origin if !self.origin_coloured(origin) => Some([255, 0, 255]),
                     _ => None,
@@ -951,7 +951,7 @@ impl Colourizer {
                 })
         };
         let source_name = |source: PackSource| format!("{source:?}").to_lowercase();
-        let what = match probe.origin(tags[i], &system.bus().carts) {
+        let what = match probe.origin(tags[i], system.bus().carts()) {
             Origin::Unknown => "unknown origin (drawn before colour tracking started?)".to_owned(),
             Origin::OtherCart => "drawn from another cartridge".to_owned(),
             Origin::Pixel {
@@ -1006,7 +1006,7 @@ impl Colourizer {
             if let Some(ramp) = self
                 .pack
                 .as_ref()
-                .and_then(|p| p.tag_ramp(tag, &system.bus().carts))
+                .and_then(|p| p.tag_ramp(tag, system.bus().carts()))
             {
                 self.active_ramp = ramp;
             }
@@ -1015,7 +1015,7 @@ impl Colourizer {
                 source,
                 offset,
                 pixel,
-            } = system.origin_probe().origin(tag, &system.bus().carts)
+            } = system.origin_probe().origin(tag, system.bus().carts())
             {
                 self.sheet.jump_to(source, offset, pixel);
             }
@@ -1052,7 +1052,7 @@ impl Colourizer {
             return;
         }
         let ramp = (self.tool != Tool::Erase).then_some(self.active_ramp);
-        let carts = system.bus().carts.clone();
+        let carts = system.bus().carts().clone();
         let include_writers = self.include_writers;
         self.edit(system, stroke_start, ramp, |pack| {
             let mut changed = false;
@@ -1164,9 +1164,9 @@ mod tests {
     /// bottom) in screen column 0, with colour tracking on.
     fn drawn_system() -> System {
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
-        let mut system = System::new(bios);
+        let mut system = System::with_registry(bios, gc_enhance::REGISTRY);
         system.insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
-        system.bus_mut().carts[0].as_mut().unwrap().rom[0x40000] = 0x1B;
+        system.bus_mut().carts_mut()[0].as_mut().unwrap().rom[0x40000] = 0x1B;
         system.set_colour_tracking(true);
         system.set_source_blit_log(true);
         for (reg, value) in [
@@ -1220,7 +1220,7 @@ mod tests {
         colourizer.flush_draft();
         let default = settings.colour_pack_file(
             &settings_path,
-            system.bus().carts[0].as_ref().unwrap().original_crc,
+            system.bus().carts()[0].as_ref().unwrap().original_crc,
         );
         assert!(draft_path(&default).exists());
         let mut reloaded = Colourizer::default();
@@ -1240,7 +1240,7 @@ mod tests {
         assert_eq!(fresh.colour_pack(), colourizer.pack.as_ref());
 
         // Turning the cartridge's pack off uninstalls it but keeps the file.
-        let crc = fresh.bus().carts[0].as_ref().unwrap().original_crc;
+        let crc = fresh.bus().carts()[0].as_ref().unwrap().original_crc;
         settings.set_colour_pack_enabled(crc, false);
         reloaded.sync(&mut fresh, &settings, Some(&settings_path));
         assert!(fresh.colour_pack().is_none());
@@ -1291,7 +1291,7 @@ mod tests {
         let mut system = drawn_system();
         // `drawn_system` only set the mirror the DMA read; the sheet shows
         // the file image.
-        system.bus_mut().carts[0].as_mut().unwrap().rom[0] = 0x1B;
+        system.bus_mut().carts_mut()[0].as_mut().unwrap().rom[0] = 0x1B;
         let mut colourizer = Colourizer {
             open: true,
             view: View::Sheet,
@@ -1313,7 +1313,7 @@ mod tests {
         let pack = colourizer.pack.as_ref().unwrap();
         assert_eq!(pack.pixel_ramp(PackSource::Cart, 0, 2), Some(1));
         let tag = system.screen_tags().unwrap()[2 * SCREEN_WIDTH];
-        assert_eq!(pack.tag_ramp(tag, &system.bus().carts), Some(1));
+        assert_eq!(pack.tag_ramp(tag, system.bus().carts()), Some(1));
 
         // Fill covers the connected drawn pixels of the sprite only.
         colourizer.tool = Tool::Fill;
@@ -1340,7 +1340,7 @@ mod tests {
         use gc_core::colour_pack::Cel;
         let mut system = drawn_system();
         // The frame values come from the file image, like the sheet's.
-        system.bus_mut().carts[0].as_mut().unwrap().rom[0] = 0x1B;
+        system.bus_mut().carts_mut()[0].as_mut().unwrap().rom[0] = 0x1B;
         let mut colourizer = Colourizer {
             open: true,
             ..Default::default()

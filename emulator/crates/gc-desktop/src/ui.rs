@@ -274,7 +274,7 @@ impl DesktopApp {
             && self
                 .system
                 .as_ref()
-                .is_some_and(|system| system.bus().carts.iter().any(Option::is_some))
+                .is_some_and(|system| system.bus().carts().iter().any(Option::is_some))
         {
             self.colourizer.open(ctx);
         }

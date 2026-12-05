@@ -188,7 +188,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         let pack = ColourPack::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
         if !sys
             .bus()
-            .carts
+            .carts()
             .iter()
             .flatten()
             .any(|c| pack.matches_cart(c))
@@ -204,8 +204,8 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
     if bios_color && !sys.bios_color_supported() {
         eprintln!(
             "BIOS colour unavailable for internal/external BIOS CRC32 {:08X}/{:08X}; using the LCD palette",
-            sys.bus().bios.info().internal_crc,
-            sys.bus().bios.info().kernel_crc
+            sys.bus().bios().info().internal_crc,
+            sys.bus().bios().info().kernel_crc
         );
     }
     let mut frame_dump = dump_frames
@@ -247,7 +247,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         if let Some(log) = &mut frame_log {
             let probe = sys.origin_probe();
             for blit in sys.take_source_blits() {
-                log.record(&blit, &probe, &sys.bus().carts);
+                log.record(&blit, &probe, sys.bus().carts());
             }
         }
         if let Some(log) = &mut blit_log {
@@ -310,7 +310,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
             gc_core::hex::spaced(&modem.sent)
         );
     } else {
-        let sent = sys.bus().uart.sent();
+        let sent = sys.bus().uart().sent();
         if !sent.is_empty() || !link_send.is_empty() {
             println!("link: console sent {} bytes: {}", sent.len(), gc_core::hex::spaced(sent));
         }
@@ -371,7 +371,7 @@ fn print_origins(sys: &System, points: &[(usize, usize)]) {
     let probe = sys.colour_probe();
     for &(x, y) in points {
         let i = y * SCREEN_WIDTH + x;
-        let what = match probe.origin(tags[i], &sys.bus().carts) {
+        let what = match probe.origin(tags[i], sys.bus().carts()) {
             Origin::Pixel {
                 source,
                 offset,
@@ -382,7 +382,7 @@ fn print_origins(sys: &System, points: &[(usize, usize)]) {
                 format!(
                     "{source:?} artwork {offset:06X}.{pixel}: bank {:02X} sheet ({sheet_x}, {sheet_y}), ramp {:?}",
                     offset / 0x4000,
-                    probe.tag_ramp(tags[i], &sys.bus().carts)
+                    probe.tag_ramp(tags[i], sys.bus().carts())
                 )
                 .to_lowercase()
             }
@@ -417,7 +417,7 @@ fn print_sprite_frames(sys: &System, log: &FrameLog, points: &[(usize, usize)]) 
         let Some(i) = (x < SCREEN_WIDTH && y < SCREEN_HEIGHT).then_some(y * SCREEN_WIDTH + x) else {
             continue;
         };
-        let cel = match probe.origin(tags[i], &sys.bus().carts) {
+        let cel = match probe.origin(tags[i], sys.bus().carts()) {
             Origin::Pixel {
                 source,
                 offset,
@@ -452,7 +452,7 @@ fn write_blits(sys: &System, frame: u64, log: &mut impl Write) -> AnyResult<()> 
         let address = blit.source.address();
         let (source, offset) = match blit.source.region {
             DmaRegion::CartridgeRom(slot) => {
-                let Some(offset) = sys.bus().carts[slot]
+                let Some(offset) = sys.bus().carts()[slot]
                     .as_ref()
                     .and_then(|cart| cart.file_offset(address))
                 else {
@@ -489,7 +489,7 @@ fn write_tags(sys: &System, path: &Path) -> AnyResult<()> {
     )?;
     println!("wrote {}", path.display());
     let probe = sys.origin_probe();
-    let coverage = probe.coverage(tags, &sys.bus().carts);
+    let coverage = probe.coverage(tags, sys.bus().carts());
     let total = tags.len() as f64 / 100.0;
     println!(
         "colour coverage: {:.1}% coloured, {:.1}% known origin but uncoloured, {:.1}% unknown",
@@ -499,7 +499,7 @@ fn write_tags(sys: &System, path: &Path) -> AnyResult<()> {
     );
     let mut counts: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for &tag in tags {
-        let label = match probe.origin(tag, &sys.bus().carts) {
+        let label = match probe.origin(tag, sys.bus().carts()) {
             Origin::Unknown => "unknown".to_owned(),
             Origin::OtherCart => "other cartridge".to_owned(),
             // Group source pixels by their 64-byte artwork row.

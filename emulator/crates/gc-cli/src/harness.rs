@@ -52,7 +52,7 @@ pub fn start_system_with_carts(
         fixed.save_state = state.save_state.clone();
         return start_system_with_carts(dir, [setup.cart, setup.cart2], &fixed);
     }
-    let mut sys = System::new(load_bios(dir)?);
+    let mut sys = System::with_registry(load_bios(dir)?, gc_enhance::REGISTRY);
     sys.set_overclock(state.overclock);
     if state.dma_timing {
         sys.set_dma_timing(true);
@@ -112,7 +112,7 @@ pub fn start_system_with_carts(
         );
     } else if sys.overclock() != gc_core::system::OVERCLOCK_STOCK {
         note!("CPU overclock {}%", sys.overclock());
-        for cart in sys.bus().carts.iter().flatten() {
+        for cart in sys.bus().carts().iter().flatten() {
             if let Some(warning) = cart.compat().and_then(|e| e.overclock_warning(sys.overclock())) {
                 note!("warning: {warning}");
             }
@@ -122,7 +122,7 @@ pub fn start_system_with_carts(
     for cheat in &cheats {
         if !sys
             .bus()
-            .carts
+            .carts()
             .iter()
             .flatten()
             .any(|cart| cart.original_crc == cheat.cart_crc && cart.file_size == cheat.cart_size)
@@ -307,9 +307,9 @@ pub fn test_system() -> System {
     let internal = vec![0; gc_core::bios::INTERNAL_SIZE];
     let kernel = vec![0; gc_core::bios::KERNEL_SIZE];
     let mut system = System::new(Bios::from_bytes(&internal, &kernel).unwrap());
-    system.bus_mut().ram[0x30] = 0xA5;
-    system.bus_mut().vram[0] = 0x5A;
-    system.bus_mut().ext_ram[0] = 0xC3;
+    system.bus_mut().ram_mut()[0x30] = 0xA5;
+    system.bus_mut().vram_mut()[0] = 0x5A;
+    system.bus_mut().ext_ram_mut()[0] = 0xC3;
     system.insert_cart(1, Cart::from_bytes(&vec![0xA6; 0x8000]).unwrap());
     system
 }
@@ -332,10 +332,10 @@ mod tests {
         };
 
         apply_input(&mut system, 0, &[], &[tap]);
-        assert_eq!(system.bus().input.stylus, Some((1, 1)));
+        assert_eq!(system.bus().input().stylus, Some((1, 1)));
         system.test_set_frame(1);
         apply_input(&mut system, 0, &[], &[tap]);
-        assert_eq!(system.bus().input.stylus, None);
+        assert_eq!(system.bus().input().stylus, None);
     }
 
     #[test]
@@ -347,12 +347,12 @@ mod tests {
         system.test_set_frame(500);
         system.input_mut().buttons = 0xFFF;
         apply_input(&mut system, 500, &[press], &[]);
-        assert_eq!(system.bus().input.buttons, 0, "restored input is replaced");
+        assert_eq!(system.bus().input().buttons, 0, "restored input is replaced");
         system.test_set_frame(502);
         apply_input(&mut system, 500, &[press], &[]);
-        assert_eq!(system.bus().input.buttons, press.buttons);
+        assert_eq!(system.bus().input().buttons, press.buttons);
         system.test_set_frame(505);
         apply_input(&mut system, 500, &[press], &[]);
-        assert_eq!(system.bus().input.buttons, 0);
+        assert_eq!(system.bus().input().buttons, 0);
     }
 }

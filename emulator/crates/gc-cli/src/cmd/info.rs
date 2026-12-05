@@ -171,7 +171,7 @@ pub fn state(roms: &Option<PathBuf>, file: &Path) -> AnyResult<()> {
     );
     if let Some(dir) = roms {
         let bios = Bios::find_in_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
-        let sys = System::new(bios);
+        let sys = System::with_registry(bios, gc_enhance::REGISTRY);
         let ours = sys.machine_id();
         let ok = ours.internal_crc == m.internal_crc && ours.kernel_crc == m.kernel_crc;
         println!(

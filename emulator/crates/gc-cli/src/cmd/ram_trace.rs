@@ -96,7 +96,7 @@ fn write_ram_trace_row(
         sys.cpu().pc
     )?;
     for address in addresses {
-        write!(writer, ",{:02X}", sys.bus().ram[usize::from(*address)])?;
+        write!(writer, ",{:02X}", sys.bus().ram()[usize::from(*address)])?;
     }
     writeln!(writer)
 }
@@ -109,7 +109,7 @@ mod tests {
     #[test]
     fn ram_trace_writes_csv_header_and_values() {
         let mut system = test_system();
-        system.bus_mut().ram[0xE1] = 0xA5;
+        system.bus_mut().ram_mut()[0xE1] = 0xA5;
         let addresses = [0xE1];
         let mut csv = Vec::new();
         write_ram_trace_header(&mut csv, &addresses).unwrap();

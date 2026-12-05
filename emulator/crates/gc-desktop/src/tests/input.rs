@@ -24,20 +24,20 @@ fn stylus_is_released_when_main_window_loses_focus() {
         ..Default::default()
     };
     let _ = ctx.run(input, |ctx| app.update_stylus(ctx));
-    assert!(app.system.as_ref().unwrap().bus().input.stylus.is_some());
+    assert!(app.system.as_ref().unwrap().bus().input().stylus.is_some());
 
     let input = egui::RawInput {
         focused: false,
         ..Default::default()
     };
     let _ = ctx.run(input, |ctx| app.update_stylus(ctx));
-    assert_eq!(app.system.as_ref().unwrap().bus().input.stylus, None);
+    assert_eq!(app.system.as_ref().unwrap().bus().input().stylus, None);
 }
 
 #[test]
 fn touch_grid_uses_transparent_dark_gray() {
     let mut app = test_app(test_directory("touch-grid-colors").join("controls.txt"));
-    app.system.as_mut().unwrap().bus_mut().input.stylus = Some((1, 1));
+    app.system.as_mut().unwrap().bus_mut().input_mut().stylus = Some((1, 1));
     let ctx = egui::Context::default();
     let output = ctx.run(egui::RawInput::default(), |ctx| {
         let painter = ctx.layer_painter(egui::LayerId::background());

@@ -112,7 +112,6 @@ enum Cmd {
 }
 
 fn main() -> ExitCode {
-    gc_enhance::install();
     let mut cli = Cli::parse();
     if cli.roms.is_none() {
         cli.roms = gc_core::bios::default_rom_dir();

@@ -19,8 +19,8 @@
 //! as the renderer returns. See `docs/batman-and-robin-design.md`.
 
 use gc_core::cpu::StepInfo;
-use gc_core::enhance::{Enhancement, StateSection, StepAction, StepCtx};
-use gc_core::bus::{Bank, BankSource, GameComBus};
+use gc_core::enhance::{Enhancement, GameView, StateSection, StepAction, StepCtx};
+use gc_core::bus::{Bank, BankSource};
 
 /// Enhancement id of the `batman-and-robin/high-refresh` patch.
 pub const ID: &str = "batman-and-robin/high-refresh";
@@ -72,7 +72,7 @@ struct Positions {
 }
 
 impl Positions {
-    fn read(bus: &GameComBus) -> Self {
+    fn read(bus: &GameView) -> Self {
         let mut words: Vec<(u16, u16)> = FIXED_WORDS
             .iter()
             .map(|&addr| (addr, read_word(bus, addr)))
@@ -101,24 +101,24 @@ impl Positions {
     }
 }
 
-fn read_word(bus: &GameComBus, addr: u16) -> u16 {
+fn read_word(bus: &GameView, addr: u16) -> u16 {
     u16::from_be_bytes([read_byte(bus, addr), read_byte(bus, addr.wrapping_add(1))])
 }
 
-fn read_byte(bus: &GameComBus, addr: u16) -> u8 {
+fn read_byte(bus: &GameView, addr: u16) -> u8 {
     match addr {
-        0x0000..=0x03FF => bus.ram[usize::from(addr)],
-        0xE000..=0xFFFF => bus.ext_ram[usize::from(addr - 0xE000)],
+        0x0000..=0x03FF => bus.ram()[usize::from(addr)],
+        0xE000..=0xFFFF => bus.ext_ram()[usize::from(addr - 0xE000)],
         _ => 0,
     }
 }
 
-fn write_word(bus: &mut GameComBus, addr: u16, value: u16) {
+fn write_word(bus: &mut GameView, addr: u16, value: u16) {
     let [high, low] = value.to_be_bytes();
     for (addr, byte) in [(addr, high), (addr.wrapping_add(1), low)] {
         match addr {
-            0x0000..=0x03FF => bus.ram[usize::from(addr)] = byte,
-            0xE000..=0xFFFF => bus.ext_ram[usize::from(addr - 0xE000)] = byte,
+            0x0000..=0x03FF => bus.ram_mut()[usize::from(addr)] = byte,
+            0xE000..=0xFFFF => bus.ext_ram_mut()[usize::from(addr - 0xE000)] = byte,
             _ => {}
         }
     }
@@ -172,7 +172,7 @@ impl BatmanHighRefresh {
             return false;
         }
         let window = usize::from((pc - 0x2000) >> 13);
-        ctx.bus.banks[window]
+        ctx.game.bank(window)
             == (Bank {
                 source: BankSource::Cart(self.slot),
                 offset: u32::from(bank) << 13,
@@ -181,7 +181,7 @@ impl BatmanHighRefresh {
 
     /// Writes positions `fraction` of the way from the previous update's to
     /// `truth`. Words that jumped too far, or are new, stay as they are.
-    fn draw_between(&self, bus: &mut GameComBus, truth: &Positions, fraction: f64) {
+    fn draw_between(&self, bus: &mut GameView, truth: &Positions, fraction: f64) {
         let Some(previous) = &self.previous else {
             return;
         };
@@ -199,24 +199,24 @@ impl BatmanHighRefresh {
     }
 
     fn start_render(&mut self, ctx: &mut StepCtx, extra: bool) {
-        let truth = Positions::read(ctx.bus);
+        let truth = Positions::read(&ctx.game);
         if extra {
-            ctx.bus.ram[UPDATE_FLAGS] |= UPDATE_BIT;
-            ctx.bus.begin_undo();
+            ctx.game.ram_mut()[UPDATE_FLAGS] |= UPDATE_BIT;
+            ctx.game.begin_undo();
             let fraction = match (self.tick_cycle, self.period) {
                 (Some(tick), Some(period)) if period > 0 && period <= MAX_PERIOD => {
                     (ctx.cycles.saturating_sub(tick) as f64 / period as f64).min(1.0)
                 }
                 _ => 1.0,
             };
-            self.draw_between(ctx.bus, &truth, fraction);
+            self.draw_between(&mut ctx.game, &truth, fraction);
         } else {
             // A new update: shift the history and draw where the last one was.
             self.period = self.tick_cycle.map(|tick| ctx.cycles.saturating_sub(tick));
             self.tick_cycle = Some(ctx.cycles);
             self.previous = self.current.replace(truth.clone());
             if self.period.is_some_and(|period| period <= MAX_PERIOD) {
-                self.draw_between(ctx.bus, &truth, 0.0);
+                self.draw_between(&mut ctx.game, &truth, 0.0);
             }
         }
         self.render = Some(Render {
@@ -227,18 +227,18 @@ impl BatmanHighRefresh {
         });
     }
 
-    fn finish_render(&mut self, bus: &mut GameComBus, returned: bool) {
+    fn finish_render(&mut self, bus: &mut GameView, returned: bool) {
         let Some(render) = self.render.take() else {
             return;
         };
         if render.extra {
             if returned {
-                let page_flags = bus.ram[PAGE_FLAGS] & 0x01;
-                let bios_page = bus.ram[BIOS_PAGE];
+                let page_flags = bus.ram()[PAGE_FLAGS] & 0x01;
+                let bios_page = bus.ram()[BIOS_PAGE];
                 bus.undo_writes();
-                bus.ram[PAGE_FLAGS] = (bus.ram[PAGE_FLAGS] & !0x01) | page_flags;
-                bus.ram[BIOS_PAGE] = bios_page;
-                bus.ram[UPDATE_FLAGS] &= !UPDATE_BIT;
+                bus.ram_mut()[PAGE_FLAGS] = (bus.ram()[PAGE_FLAGS] & !0x01) | page_flags;
+                bus.ram_mut()[BIOS_PAGE] = bios_page;
+                bus.ram_mut()[UPDATE_FLAGS] &= !UPDATE_BIT;
             } else {
                 bus.discard_undo();
             }
@@ -263,7 +263,7 @@ impl Enhancement for BatmanHighRefresh {
             self.restore_pending = false;
             if let Some(render) = &self.render {
                 for &(addr, value) in &render.truth.words {
-                    write_word(ctx.bus, addr, value);
+                    write_word(&mut ctx.game, addr, value);
                 }
             }
         }
@@ -273,10 +273,10 @@ impl Enhancement for BatmanHighRefresh {
             && !ctx.cpu.halted
             && self.mapped(ctx, RENDER_CALL, STATE_BANK)
         {
-            if ctx.bus.ram[UPDATE_FLAGS] & UPDATE_BIT != 0 {
+            if ctx.game.ram()[UPDATE_FLAGS] & UPDATE_BIT != 0 {
                 self.start_render(ctx, false);
             } else if self.last_flip.is_some_and(|flip| ctx.frame > flip)
-                && ctx.bus.ram[TICK_DIVIDER] > UPDATE_SOON
+                && ctx.game.ram()[TICK_DIVIDER] > UPDATE_SOON
             {
                 self.start_render(ctx, true);
             }
@@ -287,13 +287,13 @@ impl Enhancement for BatmanHighRefresh {
     fn after_step(&mut self, ctx: &mut StepCtx, _info: &StepInfo) {
         if let Some(render) = &self.render {
             if ctx.cpu.irq_depth == 0 && ctx.cpu.pc == RENDER_RETURN && ctx.cpu.sp == render.sp {
-                self.finish_render(ctx.bus, true);
+                self.finish_render(&mut ctx.game, true);
             } else if ctx.frame > render.frame + 4 {
                 // Never returned (scene change or stack reset): keep its effects.
-                self.finish_render(ctx.bus, false);
+                self.finish_render(&mut ctx.game, false);
             }
         }
-        let page = ctx.bus.ram[PAGE_FLAGS] & 0x01;
+        let page = ctx.game.ram()[PAGE_FLAGS] & 0x01;
         if page != self.last_page {
             self.last_page = page;
             self.last_flip = Some(ctx.frame);

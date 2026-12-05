@@ -409,7 +409,7 @@ impl GraphicsViewer {
         if freeze {
             self.frozen = Some(Arc::new(FrozenCapture {
                 frame: live_frame.clone(),
-                vram: system.bus().vram.to_vec().into_boxed_slice(),
+                vram: system.bus().vram().to_vec().into_boxed_slice(),
                 lcdc: system.bus().reg(regs::LCDC),
                 in_progress: live_is_current,
                 revision: trace.revision(),
@@ -422,7 +422,7 @@ impl GraphicsViewer {
             .map_or(live_is_current, |capture| capture.in_progress);
         let vram = frozen
             .as_ref()
-            .map_or(&system.bus().vram[..], |capture| &capture.vram[..]);
+            .map_or(&system.bus().vram()[..], |capture| &capture.vram[..]);
         let lcdc = frozen
             .as_ref()
             .map_or_else(|| system.bus().reg(regs::LCDC), |capture| capture.lcdc);
@@ -1043,19 +1043,19 @@ mod tests {
 
     fn system() -> System {
         let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
-        System::new(bios)
+        System::with_registry(bios, gc_enhance::REGISTRY)
     }
 
     #[test]
     fn both_vram_pages_decode_in_lcd_order_and_match_the_renderer() {
         let mut system = system();
-        system.bus_mut().vram[0] = 0x1B;
-        system.bus_mut().vram[VRAM_PAGE_SIZE] = 0xE4;
-        system.bus_mut().vram[VRAM_PAGE_SIZE + 7999] = 0x03;
-        system.bus_mut().ram[regs::LCDC as usize] = 0xF0;
+        system.bus_mut().vram_mut()[0] = 0x1B;
+        system.bus_mut().vram_mut()[VRAM_PAGE_SIZE] = 0xE4;
+        system.bus_mut().vram_mut()[VRAM_PAGE_SIZE + 7999] = 0x03;
+        system.bus_mut().ram_mut()[regs::LCDC as usize] = 0xF0;
 
-        let first = page_image(&system.bus().vram[..], 0xF0, 0, true, None, false, false);
-        let second = page_image(&system.bus().vram[..], 0xF0, 1, true, None, false, false);
+        let first = page_image(&system.bus().vram()[..], 0xF0, 0, true, None, false, false);
+        let second = page_image(&system.bus().vram()[..], 0xF0, 1, true, None, false, false);
         for y in 0..4 {
             assert_eq!(
                 first.pixels[y * SCREEN_WIDTH],
@@ -1075,7 +1075,7 @@ mod tests {
             let [r, g, b] = PENS[usize::from(pen)];
             assert_eq!(*color, Color32::from_rgb(r, g, b));
         }
-        let gray = page_image(&system.bus().vram[..], 0xF0, 1, false, None, false, false);
+        let gray = page_image(&system.bus().vram()[..], 0xF0, 1, false, None, false, false);
         assert_eq!(gray.pixels[0], Color32::WHITE);
         assert_eq!(gray.pixels[SCREEN_WIDTH], Color32::from_gray(170));
     }
@@ -1084,7 +1084,7 @@ mod tests {
     fn browser_decodes_rom_banks_and_both_packing_orders() {
         let mut system = system();
         system.insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
-        let rom = &mut system.bus_mut().carts[0].as_mut().unwrap().rom;
+        let rom = &mut system.bus_mut().carts_mut()[0].as_mut().unwrap().rom;
         rom[0x40003] = 0x1B;
         rom[0x40005] = 0xE4;
         let mut browser = Browser::default();
@@ -1145,7 +1145,7 @@ mod tests {
     fn opening_a_blit_preserves_its_alignment_directions_stride_and_bank_wrap() {
         let mut system = system();
         system.insert_cart(1, Cart::from_bytes(&[0; 0x8000]).unwrap());
-        let rom = &mut system.bus_mut().carts[1].as_mut().unwrap().rom;
+        let rom = &mut system.bus_mut().carts_mut()[1].as_mut().unwrap().rom;
         rom[0x40000] = 0x1B;
         rom[0x43FFF] = 0x03;
         rom[0x43FC0] = 0xE4;
@@ -1212,9 +1212,9 @@ mod tests {
     #[test]
     fn write_overlays_distinguish_cpu_and_dma_without_changing_vram() {
         let mut system = system();
-        system.bus_mut().bios.internal[0x20..0x27]
+        system.bus_mut().bios_mut().internal[0x20..0x27]
             .copy_from_slice(&[0x7A, 0x00, 0x01, 0x39, 0x8A, 0xA0, 0x00]);
-        system.bus_mut().vram[0] = 0x1B;
+        system.bus_mut().vram_mut()[0] = 0x1B;
         system.set_graphics_tracing(true);
         system.step();
         system.step();
@@ -1229,7 +1229,7 @@ mod tests {
             system.bus_mut().write(reg, value);
         }
         system.bus_mut().handle_dma();
-        let before = system.bus().vram.to_vec();
+        let before = system.bus().vram().to_vec();
         let frame = system.bus().graphics_trace().unwrap().current();
         let plain0 = page_image(&before, 0x80, 0, true, None, false, false);
         let cpu0 = page_image(&before, 0x80, 0, true, Some(frame), true, false);
@@ -1255,7 +1255,7 @@ mod tests {
             cpu1.pixels[8 * SCREEN_WIDTH],
             plain1.pixels[8 * SCREEN_WIDTH]
         );
-        assert_eq!(&system.bus().vram[..], before);
+        assert_eq!(system.bus().vram()[..], before);
     }
 
     #[test]

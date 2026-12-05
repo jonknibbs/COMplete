@@ -436,7 +436,7 @@ fn run_one(
             if let Some(want) = &ck.link_sent {
                 let sent = match &modem {
                     Some(modem) => &modem.sent[..],
-                    None => sys.bus().uart.sent(),
+                    None => sys.bus().uart().sent(),
                 };
                 if sent != &want[..] {
                     errs.push(format!(

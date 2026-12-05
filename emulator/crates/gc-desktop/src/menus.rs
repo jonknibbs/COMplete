@@ -274,7 +274,7 @@ impl DesktopApp {
                     let has_cart = self
                         .system
                         .as_ref()
-                        .is_some_and(|system| system.bus().carts.iter().any(Option::is_some));
+                        .is_some_and(|system| system.bus().carts().iter().any(Option::is_some));
                     if ui
                         .add_enabled(
                             has_cart,
@@ -359,7 +359,7 @@ impl DesktopApp {
                         let inserted = self
                             .system
                             .as_ref()
-                            .is_some_and(|system| system.bus().carts[slot].is_some());
+                            .is_some_and(|system| system.bus().carts()[slot].is_some());
                         if ui
                             .add_enabled(inserted, egui::Button::new(format!("Eject slot {}", slot + 1)))
                             .clicked()
@@ -396,7 +396,7 @@ impl DesktopApp {
                     ui.menu_button("Patches", |ui| {
                         let mut available: Vec<&'static Patch> = Vec::new();
                         if let Some(system) = &self.system {
-                            for cart in system.bus().carts.iter().flatten() {
+                            for cart in system.bus().carts().iter().flatten() {
                                 for patch in cart.available_patches() {
                                     if !available.iter().any(|p| p.id == patch.id) {
                                         available.push(patch);
@@ -438,7 +438,7 @@ impl DesktopApp {
                             ui.label(format!("Definitions: {}", path.display()));
                         }
                         if let Some(system) = &self.system {
-                            for (slot, cart) in system.bus().carts.iter().enumerate() {
+                            for (slot, cart) in system.bus().carts().iter().enumerate() {
                                 if let Some(cart) = cart {
                                     ui.label(format!(
                                         "Slot {}: original CRC32 {:08X}, size {:X} hex",
@@ -461,7 +461,7 @@ impl DesktopApp {
                         let mut available = false;
                         for (index, cheat) in self.cheats.iter().enumerate() {
                             let matches_cart = self.system.as_ref().is_some_and(|system| {
-                                system.bus().carts.iter().flatten().any(|cart| {
+                                system.bus().carts().iter().flatten().any(|cart| {
                                     cart.original_crc == cheat.definition.cart_crc
                                         && cart.file_size == cheat.definition.cart_size
                                 })
@@ -550,7 +550,7 @@ impl DesktopApp {
                 let cart_loaded = self
                     .system
                     .as_ref()
-                    .is_some_and(|system| system.bus().carts[0].is_some());
+                    .is_some_and(|system| system.bus().carts()[0].is_some());
                 if ui
                     .add_enabled(cart_loaded, egui::Button::new("Launch cart"))
                     .on_hover_text("On the BIOS main menu, hold the Cartridge icon for one second")

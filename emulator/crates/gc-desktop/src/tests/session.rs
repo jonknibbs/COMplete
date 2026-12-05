@@ -273,7 +273,7 @@ fn remembered_bios_paths_are_saved_and_reloaded() {
 
 #[test]
 fn auto_launch_taps_after_the_menu_and_retries_until_cartridge_code_runs() {
-    let mut system = System::new(zero_bios());
+    let mut system = System::with_registry(zero_bios(), gc_enhance::REGISTRY);
     system.insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
     let mut tap = CartridgeTap::default();
     let mut input = InputState::default();
@@ -304,7 +304,7 @@ fn auto_launch_taps_after_the_menu_and_retries_until_cartridge_code_runs() {
     );
 
     system.cpu_mut().pc = 0x4020;
-    system.bus_mut().banks[1] = gc_core::bus::Bank {
+    system.bus_mut().banks_mut()[1] = gc_core::bus::Bank {
         source: BankSource::Cart(0),
         offset: 0,
     };
@@ -313,7 +313,7 @@ fn auto_launch_taps_after_the_menu_and_retries_until_cartridge_code_runs() {
         Some(AutoLaunchEvent::Launched)
     );
 
-    let mut system = System::new(zero_bios());
+    let mut system = System::with_registry(zero_bios(), gc_enhance::REGISTRY);
     let mut tap = CartridgeTap::default();
     let mut auto = AutoLaunch::new();
     for attempt in 1..=AUTO_LAUNCH_ATTEMPTS {
@@ -566,7 +566,7 @@ fn state_preview_handles_legacy_replaced_and_corrupt_sidecars() {
 fn state_slots_report_unavailable_config_directory() {
     let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
     let mut app = DesktopApp::with_settings(
-        Some(System::new(bios)),
+        Some(System::with_registry(bios, gc_enhance::REGISTRY)),
         String::new(),
         Err("no config".to_owned()),
     );
@@ -652,7 +652,7 @@ fn cartridge_tap_enters_real_cartridge_code() {
         }
         let cart = Cart::load(&path).expect("cartridge must load");
         assert_eq!(cart.file_crc, crc, "unexpected ROM: {name}");
-        let mut system = System::new(bios.clone());
+        let mut system = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
         system.insert_cart(0, cart);
         for _ in 0..1200 {
             assert_eq!(system.run_frame(), StopReason::Done);
@@ -668,8 +668,8 @@ fn cartridge_tap_enters_real_cartridge_code() {
                 let info = system.step();
                 if !info.halted
                     && system.cpu().last_pc == 0x4020
-                    && system.bus().banks[1].source == BankSource::Cart(0)
-                    && system.bus().banks[1].offset == offset
+                    && system.bus().banks()[1].source == BankSource::Cart(0)
+                    && system.bus().banks()[1].offset == offset
                 {
                     entered = true;
                 }
@@ -677,12 +677,12 @@ fn cartridge_tap_enters_real_cartridge_code() {
             tap.frame_completed(system.input_mut());
         }
         assert!(entered, "BIOS did not enter cartridge code: {name}");
-        assert_eq!(system.bus().input.stylus, None);
+        assert_eq!(system.bus().input().stylus, None);
 
         if name == "Lights Out (1997) (71-735).tgc" {
             while system.frame() < 2500 {
                 if (1900..1960).contains(&system.frame()) {
-                    system.bus_mut().input.set_stylus_pixel(100, 103);
+                    system.bus_mut().input_mut().set_stylus_pixel(100, 103);
                 } else {
                     system.input_mut().stylus = None;
                 }
@@ -717,9 +717,8 @@ fn boot_into_game_fast_forwards_into_the_cartridge() {
     let (Ok(bios), Ok(rom)) = (Bios::find_in_dir(&dir), fs::read(&cart_path)) else {
         return;
     };
-    gc_enhance::install();
     let mut app = DesktopApp::with_settings(
-        Some(System::new(bios)),
+        Some(System::with_registry(bios, gc_enhance::REGISTRY)),
         "Test machine".to_owned(),
         Ok(test_directory("boot-into-game").join("controls.txt")),
     );

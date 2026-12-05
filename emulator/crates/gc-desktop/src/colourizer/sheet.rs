@@ -64,7 +64,7 @@ impl Default for Sheet {
 pub(super) fn source_bytes(system: &System, source: PackSource) -> &[u8] {
     match source {
         PackSource::Cart => current_cart(system).map_or(&[], |cart| cart.file_bytes()),
-        PackSource::Kernel => &system.bus().bios.kernel[..],
+        PackSource::Kernel => &system.bus().bios().kernel[..],
         PackSource::Internal => &[],
     }
 }
@@ -153,7 +153,7 @@ impl Colourizer {
             return HashSet::new();
         };
         let probe = system.origin_probe();
-        let carts = &system.bus().carts;
+        let carts = system.bus().carts();
         tags.iter()
             .filter_map(|&tag| match probe.origin(tag, carts) {
                 Origin::Pixel {

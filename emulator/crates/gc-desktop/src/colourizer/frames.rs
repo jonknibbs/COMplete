@@ -106,7 +106,7 @@ impl Colourizer {
         };
         let probe = ColourPack::for_cart(cart);
         for blit in &blits {
-            self.frames.log.record(blit, &probe, &system.bus().carts);
+            self.frames.log.record(blit, &probe, system.bus().carts());
         }
     }
 
@@ -128,7 +128,7 @@ impl Colourizer {
     /// The frame drawn at a screen pixel.
     pub(super) fn frame_on_screen(&self, system: &System, x: usize, y: usize) -> Option<Cel> {
         let tag = *system.screen_tags()?.get(y * SCREEN_WIDTH + x)?;
-        match system.origin_probe().origin(tag, &system.bus().carts) {
+        match system.origin_probe().origin(tag, system.bus().carts()) {
             Origin::Pixel {
                 source,
                 offset,
@@ -147,7 +147,7 @@ impl Colourizer {
     ) -> Option<(usize, usize, usize, usize)> {
         let tags = system.screen_tags()?;
         let probe = system.origin_probe();
-        let carts = &system.bus().carts;
+        let carts = system.bus().carts();
         let mut bounds: Option<(usize, usize, usize, usize)> = None;
         let mut last = (u32::MAX, false);
         for (i, &tag) in tags.iter().enumerate() {

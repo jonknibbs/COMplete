@@ -39,7 +39,7 @@ fn mapped(system: &System, pc: u16, bank: u8) -> bool {
         return false;
     }
     let window = usize::from((pc - 0x2000) >> 13);
-    system.bus().banks[window]
+    system.bus().banks()[window]
         == (Bank {
             source: BankSource::Cart(0),
             offset: u32::from(bank) << 13,

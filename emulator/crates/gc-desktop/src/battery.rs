@@ -46,7 +46,7 @@ impl BatteryRam {
         match <[u8; EXT_RAM_SIZE]>::try_from(bytes.as_slice()) {
             Ok(ram) => {
                 let ram = Box::new(ram);
-                self.saved = Some(ram.clone());
+                self.saved = Some(Box::new(*ram));
                 Some(ram)
             }
             Err(_) => {
@@ -65,8 +65,8 @@ impl BatteryRam {
         let Ok(path) = &self.path else {
             return;
         };
-        let ram = &system.bus().ext_ram;
-        if self.saved.as_ref() == Some(ram) {
+        let ram = system.bus().ext_ram();
+        if self.saved.as_deref() == Some(ram) {
             return;
         }
         // Write a temporary file and rename it, so a crash mid-write cannot
@@ -79,7 +79,7 @@ impl BatteryRam {
             .and_then(|()| std::fs::rename(&temporary, path));
         match result {
             Ok(()) => {
-                self.saved = Some(ram.clone());
+                self.saved = Some(Box::new(*ram));
                 self.error = None;
             }
             Err(error) => {

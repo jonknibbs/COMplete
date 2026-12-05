@@ -33,7 +33,7 @@ fn system_with_web_link() -> Option<System> {
 fn launch_to_linking(system: &mut System, warm: bool) {
     let delay = if warm { 100 } else { 0 };
     for frame in 0..1900 + delay {
-        let input = &mut system.bus_mut().input;
+        let input = &mut system.bus_mut().input_mut();
         input.stylus = None;
         if (1200 + delay..1260 + delay).contains(&frame) {
             input.set_stylus_pixel(30, 40);
@@ -62,7 +62,7 @@ fn exchange(system: &mut System, pc: &mut WebLinkPc) -> Vec<Outcome> {
     let mut outcomes = Vec::new();
     for _ in 0..1200 {
         assert_eq!(system.run_frame(), StopReason::Done);
-        outcomes.extend(pc.frame(&mut system.bus_mut().uart));
+        outcomes.extend(pc.frame(system.link_mut()));
         if !pc.busy() {
             return outcomes;
         }
@@ -77,7 +77,7 @@ fn web_link_pc_lists_fetches_overwrites_and_messages() {
     };
     let sonic = record(0x1234, b"SONIC JAM", 0x55);
     let slot = TABLE + 2 * RECORD_SIZE;
-    system.bus_mut().ext_ram[slot..slot + RECORD_SIZE].copy_from_slice(&sonic.0);
+    system.bus_mut().ext_ram_mut()[slot..slot + RECORD_SIZE].copy_from_slice(&sonic.0);
 
     let mut pc = WebLinkPc::default();
     // No hello queued: the PC establishes the link itself.
@@ -115,7 +115,7 @@ fn web_link_pc_lists_fetches_overwrites_and_messages() {
     );
     assert_eq!(outcomes[0], Outcome::Connected);
     assert_eq!(
-        system.bus().ext_ram[slot..slot + RECORD_SIZE],
+        system.bus().ext_ram()[slot..slot + RECORD_SIZE],
         replacement.0,
         "09 should replace the record in the BIOS table"
     );
@@ -142,10 +142,10 @@ fn battery_ram_keeps_high_scores_through_power_on() {
     system.power_on();
     launch_to_linking(&mut system, false);
     let signature = 0xF3FC - 0xE000;
-    assert_eq!(system.bus().ext_ram[signature..signature + 4], [0xAA; 4]);
+    assert_eq!(system.bus().ext_ram()[signature..signature + 4], [0xAA; 4]);
     let sonic = record(0x1234, b"SONIC JAM", 0x55);
     let slot = TABLE + 5 * RECORD_SIZE;
-    system.bus_mut().ext_ram[slot..slot + RECORD_SIZE].copy_from_slice(&sonic.0);
+    system.bus_mut().ext_ram_mut()[slot..slot + RECORD_SIZE].copy_from_slice(&sonic.0);
 
     // Power-cycled with the batteries in: the BIOS finds its data, A keeps it.
     system.power_on();
