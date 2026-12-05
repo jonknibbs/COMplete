@@ -9,6 +9,7 @@ pub mod batman;
 pub mod bios_colour;
 pub mod compat;
 pub mod detect;
+pub mod high_refresh;
 pub mod lights_out;
 pub mod patches;
 pub mod sonic_jam;

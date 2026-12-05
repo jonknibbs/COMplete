@@ -20,7 +20,8 @@
 
 use gc_core::cpu::StepInfo;
 use gc_core::enhance::{Enhancement, GameView, StateSection, StepAction, StepCtx};
-use gc_core::bus::{Bank, BankSource};
+
+use crate::high_refresh::{DrawOnlyCall, TickClock, cart_bank_mapped, offset_back};
 
 /// Enhancement id of the `batman-and-robin/high-refresh` patch.
 pub const ID: &str = "batman-and-robin/high-refresh";
@@ -127,11 +128,8 @@ fn write_word(bus: &mut GameView, addr: u16, value: u16) {
 /// A render call in progress.
 #[derive(Debug, Clone)]
 struct Render {
-    /// Stack pointer before the call.
-    sp: u16,
-    frame: u64,
-    /// An extra render, whose RAM writes are undone.
-    extra: bool,
+    /// The call; an extra render is a draw-only one.
+    call: DrawOnlyCall,
     /// True positions to put back on return.
     truth: Positions,
 }
@@ -142,12 +140,11 @@ pub struct BatmanHighRefresh {
     /// Vblank of the most recent page flip, native or extra.
     last_flip: Option<u64>,
     last_page: u8,
-    /// Positions at the last update and at the one before, with the cycle
-    /// the last update's render started.
+    /// Positions at the last update and at the one before, and when the
+    /// updates' renders started.
     current: Option<Positions>,
     previous: Option<Positions>,
-    tick_cycle: Option<u64>,
-    period: Option<u64>,
+    clock: TickClock,
     /// A state loaded mid-render: put the true positions back on the next step.
     restore_pending: bool,
 }
@@ -161,22 +158,9 @@ impl BatmanHighRefresh {
             last_page: 0,
             current: None,
             previous: None,
-            tick_cycle: None,
-            period: None,
+            clock: TickClock::default(),
             restore_pending: false,
         }
-    }
-
-    fn mapped(&self, ctx: &StepCtx, pc: u16, bank: u8) -> bool {
-        if !(0x2000..0xA000).contains(&pc) {
-            return false;
-        }
-        let window = usize::from((pc - 0x2000) >> 13);
-        ctx.game.bank(window)
-            == (Bank {
-                source: BankSource::Cart(self.slot),
-                offset: u32::from(bank) << 13,
-            })
     }
 
     /// Writes positions `fraction` of the way from the previous update's to
@@ -193,7 +177,7 @@ impl BatmanHighRefresh {
             if step == 0 || step.abs() > MAX_STEP {
                 continue;
             }
-            let back = (f64::from(step) * (1.0 - fraction)).round() as i32;
+            let back = offset_back(step, fraction);
             write_word(bus, addr, now.wrapping_sub(back as u16));
         }
     }
@@ -202,46 +186,36 @@ impl BatmanHighRefresh {
         let truth = Positions::read(&ctx.game);
         if extra {
             ctx.game.ram_mut()[UPDATE_FLAGS] |= UPDATE_BIT;
-            ctx.game.begin_undo();
-            let fraction = match (self.tick_cycle, self.period) {
-                (Some(tick), Some(period)) if period > 0 && period <= MAX_PERIOD => {
-                    (ctx.cycles.saturating_sub(tick) as f64 / period as f64).min(1.0)
-                }
-                _ => 1.0,
-            };
+        }
+        let call = DrawOnlyCall::begin(ctx, extra);
+        if extra {
+            let fraction = self.clock.fraction(ctx.cycles, MAX_PERIOD).unwrap_or(1.0);
             self.draw_between(&mut ctx.game, &truth, fraction);
         } else {
             // A new update: shift the history and draw where the last one was.
-            self.period = self.tick_cycle.map(|tick| ctx.cycles.saturating_sub(tick));
-            self.tick_cycle = Some(ctx.cycles);
+            self.clock.tick(ctx.cycles);
             self.previous = self.current.replace(truth.clone());
-            if self.period.is_some_and(|period| period <= MAX_PERIOD) {
+            if self.clock.smoothable(MAX_PERIOD) {
                 self.draw_between(&mut ctx.game, &truth, 0.0);
             }
         }
-        self.render = Some(Render {
-            sp: ctx.cpu.sp,
-            frame: ctx.frame,
-            extra,
-            truth,
-        });
+        self.render = Some(Render { call, truth });
     }
 
     fn finish_render(&mut self, bus: &mut GameView, returned: bool) {
         let Some(render) = self.render.take() else {
             return;
         };
-        if render.extra {
-            if returned {
-                let page_flags = bus.ram()[PAGE_FLAGS] & 0x01;
-                let bios_page = bus.ram()[BIOS_PAGE];
-                bus.undo_writes();
-                bus.ram_mut()[PAGE_FLAGS] = (bus.ram()[PAGE_FLAGS] & !0x01) | page_flags;
-                bus.ram_mut()[BIOS_PAGE] = bios_page;
-                bus.ram_mut()[UPDATE_FLAGS] &= !UPDATE_BIT;
-            } else {
-                bus.discard_undo();
-            }
+        if render.call.draw_only && returned {
+            // Undo everything but the page state the extra render's flip set.
+            let page_flags = bus.ram()[PAGE_FLAGS] & 0x01;
+            let bios_page = bus.ram()[BIOS_PAGE];
+            render.call.finish(bus, true);
+            bus.ram_mut()[PAGE_FLAGS] = (bus.ram()[PAGE_FLAGS] & !0x01) | page_flags;
+            bus.ram_mut()[BIOS_PAGE] = bios_page;
+            bus.ram_mut()[UPDATE_FLAGS] &= !UPDATE_BIT;
+        } else {
+            render.call.finish(bus, returned);
         }
         for &(addr, value) in &render.truth.words {
             write_word(bus, addr, value);
@@ -271,7 +245,7 @@ impl Enhancement for BatmanHighRefresh {
             && ctx.cpu.pc == RENDER_CALL
             && ctx.cpu.irq_depth == 0
             && !ctx.cpu.halted
-            && self.mapped(ctx, RENDER_CALL, STATE_BANK)
+            && cart_bank_mapped(&ctx.game, self.slot, RENDER_CALL, STATE_BANK)
         {
             if ctx.game.ram()[UPDATE_FLAGS] & UPDATE_BIT != 0 {
                 self.start_render(ctx, false);
@@ -286,9 +260,12 @@ impl Enhancement for BatmanHighRefresh {
 
     fn after_step(&mut self, ctx: &mut StepCtx, _info: &StepInfo) {
         if let Some(render) = &self.render {
-            if ctx.cpu.irq_depth == 0 && ctx.cpu.pc == RENDER_RETURN && ctx.cpu.sp == render.sp {
+            if ctx.cpu.irq_depth == 0
+                && ctx.cpu.pc == RENDER_RETURN
+                && ctx.cpu.sp == render.call.entry_sp
+            {
                 self.finish_render(&mut ctx.game, true);
-            } else if ctx.frame > render.frame + 4 {
+            } else if render.call.abandoned(ctx.frame, 4) {
                 // Never returned (scene change or stack reset): keep its effects.
                 self.finish_render(&mut ctx.game, false);
             }
@@ -312,8 +289,8 @@ impl Enhancement for BatmanHighRefresh {
     /// drawn (not true) positions, which loading puts back.
     fn save_state(&self) -> Option<(&'static str, Vec<u8>)> {
         let render = self.render.as_ref()?;
-        let mut data = vec![STATE_VERSION, u8::from(render.extra)];
-        data.extend_from_slice(&render.sp.to_be_bytes());
+        let mut data = vec![STATE_VERSION, u8::from(render.call.draw_only)];
+        data.extend_from_slice(&render.call.entry_sp.to_be_bytes());
         data.push(render.truth.words.len() as u8);
         for &(addr, value) in &render.truth.words {
             data.extend_from_slice(&addr.to_be_bytes());
@@ -329,7 +306,7 @@ impl Enhancement for BatmanHighRefresh {
         }
     }
 
-    fn load_state(&mut self, sections: &[StateSection], frame: u64, _cycles: u64) {
+    fn load_state(&mut self, sections: &[StateSection], frame: u64, cycles: u64) {
         self.reset();
         let saved = sections
             .iter()
@@ -339,9 +316,12 @@ impl Enhancement for BatmanHighRefresh {
             // The undo log is not saved: an extra render resumed here keeps
             // its writes, and on return only clears the update flag.
             self.render = Some(Render {
-                sp,
-                frame,
-                extra,
+                call: DrawOnlyCall {
+                    entry_sp: sp,
+                    start_frame: frame,
+                    start_cycle: cycles,
+                    draw_only: extra,
+                },
                 truth,
             });
             self.restore_pending = true;
