@@ -62,4 +62,8 @@ every other command taking `--load-state`) starts from the same state.
 
 Hashes pin exact pixels, so blessing is the step that says "this output is
 correct": look at the PNG (`gc-cli run ... --screenshot x.png` or `--sheet`)
-before blessing a changed hash.
+before blessing a changed hash. `--bless` writes nothing for a scenario that
+fails any other way (a `ram`, `link_sent`, `not_blank` or `moving` check, a
+frame not reached, an emulator stop), so a broken run cannot pin its pixels.
+A check that asserts nothing (only `frame`) fails until `--bless` records its
+hash.
