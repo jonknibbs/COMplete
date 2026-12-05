@@ -9,6 +9,30 @@ pub(crate) const MAX_FRAMES_PER_UPDATE: u32 = 4;
 
 pub(crate) const FPS_WINDOW: Duration = Duration::from_millis(500);
 
+/// Run controls asked for this frame, from the toolbar, the Colourizer or
+/// the keyboard.
+#[derive(Default)]
+pub(crate) struct RunRequests {
+    pub(crate) toggle: bool,
+    pub(crate) step: bool,
+    pub(crate) reset: bool,
+}
+
+/// One frame's keyboard state: the console buttons held and the shortcuts
+/// pressed.
+pub(crate) struct Shortcuts {
+    pub(crate) buttons: u16,
+    pub(crate) toggle: bool,
+    pub(crate) step: bool,
+    pub(crate) reset: bool,
+    pub(crate) save: bool,
+    pub(crate) load: bool,
+    pub(crate) touch_grid: bool,
+    pub(crate) colourize: bool,
+    pub(crate) rewind: bool,
+    pub(crate) typing: bool,
+}
+
 /// Frame rate averaged over [`FPS_WINDOW`]-long windows.
 pub(crate) struct FpsCounter {
     pub(crate) window_start: Instant,
@@ -133,9 +157,7 @@ impl DesktopApp {
             self.capture_controls(ctx);
         }
 
-        let mut toggle_requested = false;
-        let mut step_requested = false;
-        let mut reset_requested = false;
+        let mut run = RunRequests::default();
         let mut cart_action = None;
         let dropped = ctx.input(|input| {
             input
@@ -149,9 +171,9 @@ impl DesktopApp {
         }
         for request in self.show_toolbar(ctx) {
             match request {
-                ToolbarRequest::Toggle => toggle_requested = true,
-                ToolbarRequest::Step => step_requested = true,
-                ToolbarRequest::Reset => reset_requested = true,
+                ToolbarRequest::Toggle => run.toggle = true,
+                ToolbarRequest::Step => run.step = true,
+                ToolbarRequest::Reset => run.reset = true,
                 ToolbarRequest::Cart(action) => cart_action = Some(action),
                 request => self.apply_toolbar_request(ctx, request),
             }
@@ -162,7 +184,43 @@ impl DesktopApp {
         if let Some(action) = cart_action.take() {
             self.apply_cart_action(action);
         }
+        run.toggle |= self.show_tool_windows(ctx);
 
+        let keyboard_enabled = !controls_were_open
+            && !self.controls.open
+            && self.carts.prompt.is_none()
+            && !keyboard_was_focused
+            && !ctx.wants_keyboard_input();
+        let keys = self.read_keyboard(ctx, keyboard_enabled);
+        run.toggle |= keys.toggle;
+        run.step |= keys.step;
+        run.reset |= keys.reset;
+        self.apply_shortcuts(ctx, &keys);
+        self.route_stylus(ctx, controls_were_open);
+        self.apply_run_requests(ctx, &run);
+        self.advance_emulation(ctx, run.step);
+
+        let now = Instant::now();
+        self.ui_fps.record(1);
+        self.ui_fps.update(now);
+        self.emu_fps.update(now);
+
+        self.show_status_bar(ctx);
+        if let Some(action) = self.show_cartridge_panel(ctx) {
+            self.apply_cart_action(action);
+            ctx.request_repaint();
+        }
+        self.show_screen(ctx);
+        if let Some(choice) = self.show_cart_prompt(ctx) {
+            self.resolve_cart_prompt(choice);
+            ctx.request_repaint();
+        }
+        self.request_next_repaint(ctx);
+    }
+
+    /// The debugger panel and the tool windows. Returns whether the
+    /// Colourizer asked to toggle pause.
+    fn show_tool_windows(&mut self, ctx: &egui::Context) -> bool {
         let (add_breakpoint, remove_breakpoint) = self.show_debugger_panel(ctx);
         if add_breakpoint {
             self.add_breakpoint();
@@ -175,29 +233,19 @@ impl DesktopApp {
         if let Some(system) = &mut self.system
             && let Some(jump) = self.debugger.graphics.show(ctx, system)
         {
-            self.debugger.memory.region = jump.region;
-            self.debugger.memory.start = jump.offset;
-            self.debugger.memory.selected_offset = Some(jump.offset);
-            self.debugger.memory.address =
-                format!("{:04X}", jump.region.base_address() + jump.offset);
-            self.debugger.memory.edit_value = format!(
-                "{:02X}",
-                jump.region
-                    .read(system, jump.offset)
-                    .expect("graphics viewer selected a valid memory address")
-            );
-            self.debugger.memory.tab = MemoryTab::Hex;
-            self.debugger.memory.hex_reset_scroll = true;
-            self.debugger.memory.heatmap.reset();
-            self.debugger.memory.error = None;
-            self.debugger.memory.open = true;
-            ctx.send_viewport_cmd_to(memory_viewport_id(), egui::ViewportCommand::Focus);
+            self.debugger.memory.jump_to(ctx, jump, system);
         }
         let (memory, mut host) = self.memory_and_host();
         memory.show(ctx, &mut host);
         self.web_link.show(ctx, self.system.as_ref());
         self.modem.show(ctx, self.system.as_ref());
         self.debugger.cpu.show(ctx, self.system.as_ref());
+        self.show_colourizer(ctx)
+    }
+
+    /// The Colourizer window. Returns whether it asked to toggle pause.
+    fn show_colourizer(&mut self, ctx: &egui::Context) -> bool {
+        let mut toggle = false;
         if ctx.input(|input| input.viewport().close_requested()) {
             self.colourizer.flush_draft();
         }
@@ -216,66 +264,62 @@ impl DesktopApp {
                 self.save_settings();
             }
             if outcome.toggle_pause {
-                toggle_requested = true;
+                toggle = true;
             }
             if let Some(status) = outcome.status {
                 self.status = status;
             }
         }
+        toggle
+    }
 
-        let keyboard_enabled = !controls_were_open
-            && !self.controls.open
-            && self.carts.prompt.is_none()
-            && !keyboard_was_focused
-            && !ctx.wants_keyboard_input();
+    /// Reads this frame's keyboard: the console buttons held, typing, and
+    /// the function-key shortcuts.
+    fn read_keyboard(&mut self, ctx: &egui::Context, keyboard_enabled: bool) -> Shortcuts {
         self.typing
             .sync(self.settings.keyboard_typing, self.system.as_ref());
         let typing = self.typing.active();
         self.controls.keyboard.typing = typing;
-        let (
-            buttons,
-            toggle_key,
-            step_key,
-            reset_key,
-            save_key,
-            load_key,
-            touch_grid_key,
-            colourize_key,
-            rewind_key,
-            typing_key,
-        ) = ctx.input(|input| {
+        ctx.input(|input| {
             let shortcuts_enabled = keyboard_enabled && input.focused;
             let shortcut =
                 |key| shortcuts_enabled && controls::shortcut_pressed(&input.events, key);
             if shortcuts_enabled {
                 self.typing.collect(input);
             }
-            (
-                self.controls
-                    .keyboard
-                    .update(input, keyboard_enabled, &self.controls.bindings),
-                shortcut(egui::Key::F5),
-                shortcut(egui::Key::F10),
-                shortcut(egui::Key::F2),
-                shortcut(egui::Key::F6),
-                shortcut(egui::Key::F9),
-                shortcut(egui::Key::F3),
-                shortcut(egui::Key::F7),
-                shortcuts_enabled
+            Shortcuts {
+                buttons: self.controls.keyboard.update(
+                    input,
+                    keyboard_enabled,
+                    &self.controls.bindings,
+                ),
+                toggle: shortcut(egui::Key::F5),
+                step: shortcut(egui::Key::F10),
+                reset: shortcut(egui::Key::F2),
+                save: shortcut(egui::Key::F6),
+                load: shortcut(egui::Key::F9),
+                touch_grid: shortcut(egui::Key::F3),
+                colourize: shortcut(egui::Key::F7),
+                rewind: shortcuts_enabled
                     && !typing
                     && input.modifiers.is_none()
                     && input.key_down(egui::Key::Backspace),
-                shortcut(egui::Key::F8),
-            )
-        });
-        if typing_key {
+                typing: shortcut(egui::Key::F8),
+            }
+        })
+    }
+
+    /// Acts on the shortcuts other than run controls, and passes the held
+    /// buttons to the console.
+    fn apply_shortcuts(&mut self, ctx: &egui::Context, keys: &Shortcuts) {
+        if keys.typing {
             self.toggle_keyboard_typing();
         }
-        if touch_grid_key {
+        if keys.touch_grid {
             self.settings.show_touch_grid = !self.settings.show_touch_grid;
             self.save_settings();
         }
-        if colourize_key
+        if keys.colourize
             && self
                 .system
                 .as_ref()
@@ -283,20 +327,25 @@ impl DesktopApp {
         {
             self.colourizer.open(ctx);
         }
-        if save_key {
+        if keys.save {
             self.quick_save();
         }
-        if load_key {
+        if keys.load {
             self.quick_load();
             ctx.request_repaint();
         }
-        self.update_rewind_hold(rewind_key, Instant::now());
+        self.update_rewind_hold(keys.rewind, Instant::now());
         if self.states.rewind_hold.is_some() {
             ctx.request_repaint();
         }
         if let Some(system) = &mut self.system {
-            system.input_mut().buttons = buttons;
+            system.input_mut().buttons = keys.buttons;
         }
+    }
+
+    /// Sends the pointer to the console's touch screen, unless a window
+    /// over the screen is using it.
+    fn route_stylus(&mut self, ctx: &egui::Context, controls_were_open: bool) {
         if controls_were_open
             || self.controls.open
             || self.carts.prompt.is_some()
@@ -312,8 +361,11 @@ impl DesktopApp {
         } else {
             self.update_stylus(ctx);
         }
+    }
 
-        if toggle_requested || toggle_key {
+    /// Run/pause, step and reset.
+    fn apply_run_requests(&mut self, ctx: &egui::Context, run: &RunRequests) {
+        if run.toggle {
             if let Some(audio) = &self.audio.output {
                 self.audio.error = audio.clear().err();
             }
@@ -322,11 +374,10 @@ impl DesktopApp {
                 self.next_frame_at = Instant::now();
             }
         }
-        step_requested |= step_key;
-        if step_requested {
+        if run.step {
             self.running = false;
         }
-        if (reset_requested || reset_key)
+        if run.reset
             && let Some(system) = &mut self.system
         {
             system.reset();
@@ -341,8 +392,12 @@ impl DesktopApp {
             self.carts.fast_launch = false;
             self.status = "Machine reset".to_owned();
         }
+    }
 
-        if step_requested {
+    /// Runs the frames that are due (or one instruction when stepping) and
+    /// feeds the audio device.
+    fn advance_emulation(&mut self, ctx: &egui::Context, step: bool) {
+        if step {
             if let Some(system) = &mut self.system {
                 system.step();
                 ctx.request_repaint();
@@ -374,45 +429,47 @@ impl DesktopApp {
                 frames_run += 1;
             }
             let now = Instant::now();
-            let fast_launching = self.fast_launching();
-            if let Some(system) = &mut self.system {
-                let dropped = system.audio_mut().take_dropped_samples();
-                if dropped != 0 {
-                    self.audio.error = Some(format!(
-                        "Audio synthesis overrun: dropped {dropped} samples"
-                    ));
-                }
-                if let Some(audio) = &self.audio.output {
-                    if let Err(error) = audio.submit(
-                        system.audio_mut().drain_speaker_samples(),
-                        self.running
-                            && !self.audio.muted
-                            && self.carts.prompt.is_none()
-                            && !fast_launching
-                            && self.states.rewind_hold.is_none(),
-                        self.audio.volume,
-                        self.settings.audio_profile,
-                    ) {
-                        self.audio.error = Some(error);
-                    }
-                    if let Some(error) = audio.error() {
-                        self.audio.error = Some(error);
-                    }
-                } else {
-                    system.audio_mut().clear_samples();
-                }
-            }
+            self.submit_audio();
             if now >= self.next_frame_at {
                 // Too far behind (e.g. window was blocked): drop frames rather than spiral.
                 self.next_frame_at = now;
             }
         }
+    }
 
-        let now = Instant::now();
-        self.ui_fps.record(1);
-        self.ui_fps.update(now);
-        self.emu_fps.update(now);
+    /// Passes the samples made since the last call to the audio device.
+    fn submit_audio(&mut self) {
+        let fast_launching = self.fast_launching();
+        if let Some(system) = &mut self.system {
+            let dropped = system.audio_mut().take_dropped_samples();
+            if dropped != 0 {
+                self.audio.error = Some(format!(
+                    "Audio synthesis overrun: dropped {dropped} samples"
+                ));
+            }
+            if let Some(audio) = &self.audio.output {
+                if let Err(error) = audio.submit(
+                    system.audio_mut().drain_speaker_samples(),
+                    self.running
+                        && !self.audio.muted
+                        && self.carts.prompt.is_none()
+                        && !fast_launching
+                        && self.states.rewind_hold.is_none(),
+                    self.audio.volume,
+                    self.settings.audio_profile,
+                ) {
+                    self.audio.error = Some(error);
+                }
+                if let Some(error) = audio.error() {
+                    self.audio.error = Some(error);
+                }
+            } else {
+                system.audio_mut().clear_samples();
+            }
+        }
+    }
 
+    fn show_status_bar(&mut self, ctx: &egui::Context) {
         if let Some(notice) = self.typing.take_notices().pop() {
             self.status = format!("Keyboard typing: {notice}");
         }
@@ -428,11 +485,10 @@ impl DesktopApp {
                 ui.colored_label(egui::Color32::LIGHT_RED, error);
             }
         });
-        if let Some(action) = self.show_cartridge_panel(ctx) {
-            self.apply_cart_action(action);
-            ctx.request_repaint();
-        }
+    }
 
+    /// The game screen, with the touch grid and rewind overlays.
+    fn show_screen(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.vertical_centered(|ui| {
                 ui.heading("Tiger Game.com");
@@ -478,10 +534,9 @@ impl DesktopApp {
                 }
             });
         });
-        if let Some(choice) = self.show_cart_prompt(ctx) {
-            self.resolve_cart_prompt(choice);
-            ctx.request_repaint();
-        }
+    }
+
+    fn request_next_repaint(&self, ctx: &egui::Context) {
         if self.running {
             // Repaint every refresh and let vsync pace the loop: egui subtracts
             // a predicted 1/60 s frame time from `request_repaint_after`, so a

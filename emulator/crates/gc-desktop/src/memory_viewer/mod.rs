@@ -459,6 +459,31 @@ impl MemoryViewer {
         })
     }
 
+    /// Opens the viewer on the byte the graphics viewer picked.
+    pub(crate) fn jump_to(
+        &mut self,
+        ctx: &egui::Context,
+        jump: crate::graphics_viewer::MemoryJump,
+        system: &System,
+    ) {
+        self.region = jump.region;
+        self.start = jump.offset;
+        self.selected_offset = Some(jump.offset);
+        self.address = format!("{:04X}", jump.region.base_address() + jump.offset);
+        self.edit_value = format!(
+            "{:02X}",
+            jump.region
+                .read(system, jump.offset)
+                .expect("graphics viewer selected a valid memory address")
+        );
+        self.tab = MemoryTab::Hex;
+        self.hex_reset_scroll = true;
+        self.heatmap.reset();
+        self.error = None;
+        self.open = true;
+        ctx.send_viewport_cmd_to(memory_viewport_id(), egui::ViewportCommand::Focus);
+    }
+
     pub(crate) fn show(&mut self, ctx: &egui::Context, host: &mut MemoryHost) {
         if !self.open {
             return;

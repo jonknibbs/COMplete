@@ -401,7 +401,8 @@ from a cached fixture.
 main.rs            DesktopApp struct, constructors, argument parsing, main()
 app_state.rs       sub-states (AudioState, SaveStates, CartSlots, ControlsState,
                    Debugger) and ConfigFile<T>
-ui.rs              update_ui (frame loop, input, status bar, screen), debugger panel
+ui.rs              update_ui: the frame as a list of phases (tool windows, keyboard,
+                   stylus, run controls, emulation and audio, status bar, screen)
 menus.rs           show_toolbar → Vec<ToolbarRequest>, one method per menu
 session.rs         BIOS install and startup lookup, cart slots and prompt,
                    auto-launch, save-state slots, quick save/load, previews
@@ -460,7 +461,7 @@ unchanged. Each enhancement got a scenario before it moved.
 - **Desktop test** `toolbar_wraps_without_hiding_controls_on_a_small_display`
   was already failing before the refactor.
 - **Desktop panels** other than the memory viewer and the tool windows
-  are still `impl DesktopApp` blocks; `update_ui` is still long.
+  are still `impl DesktopApp` blocks.
 - **Colour plans.** The per-game colour plans remain separate documents
   from `colour-pack-plan.md`.
 - **Clippy** reports two warnings that predate the refactor:

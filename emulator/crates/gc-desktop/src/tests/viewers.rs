@@ -1,6 +1,7 @@
 //! Memory viewer, graphics viewer and colourizer windows.
 
 use super::*;
+use crate::memory_viewer::MemoryTab;
 
 #[test]
 fn memory_region_reads_are_side_effect_free() {

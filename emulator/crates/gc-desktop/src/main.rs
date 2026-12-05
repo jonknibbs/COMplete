@@ -27,7 +27,7 @@ use ui::*;
 use app_state::{AudioState, CartSlots, ConfigFile, ControlsState, Debugger, SaveStates};
 use menus::ToolbarRequest;
 
-use memory_viewer::{MemoryHost, MemoryRegion, MemoryTab, MemoryViewer, memory_viewport_id};
+use memory_viewer::{MemoryHost, MemoryRegion, MemoryViewer, memory_viewport_id};
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
