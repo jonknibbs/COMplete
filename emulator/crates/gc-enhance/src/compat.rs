@@ -7,8 +7,8 @@
 //! speed); [`Entry::patches`] lists them for a cartridge.
 //!
 //! The pacing classes come from `gc-cli profile` page-flip counts at 1× and
-//! 2× (`docs/cartridge-survey.md`, "CPU load and frame pacing") and from the
-//! per-game design notes. Entries hold no ROM data.
+//! 2× (`docs/cartridge-survey.md`, "CPU load and frame pacing" and "Frame
+//! pacing in gameplay") and from the per-game design notes. Entries hold no ROM data.
 
 use crate::patches;
 use gc_core::patches::Patch;
@@ -98,9 +98,12 @@ pub static ENTRIES: &[Entry] = &[
         title: "CastleVania - Symphony of the Night (Prototype)",
         cart_crc: 0xEEC4_E8E3,
         cart_size: 2 * MIB,
-        pacing: Pacing::Unknown,
+        pacing: Pacing::Paced,
         overclock: None,
-        notes: &["Unreleased prototype."],
+        notes: &[
+            "Unreleased prototype.",
+            "Gameplay runs about 17 updates/s (every 3-4 vblanks) at 1x to 4x.",
+        ],
     },
     Entry {
         title: "Centipede",
@@ -114,17 +117,21 @@ pub static ENTRIES: &[Entry] = &[
         title: "Duke Nukem 3D",
         cart_crc: 0x8845_68D1,
         cart_size: 2 * MIB,
-        pacing: Pacing::Unknown,
+        pacing: Pacing::Paced,
         overclock: None,
-        notes: &[],
+        notes: &[
+            "Gameplay runs about 17 updates/s at 1x and 2x; draws in place without page flips.",
+        ],
     },
     Entry {
         title: "Fighters MegaMix",
         cart_crc: 0x061E_943F,
         cart_size: 2 * MIB,
-        pacing: Pacing::Unknown,
+        pacing: Pacing::Paced,
         overclock: None,
-        notes: &[],
+        notes: &[
+            "Fights run about 22 updates/s at 1x to 4x; the fight clock keeps real time.",
+        ],
     },
     Entry {
         title: "Frogger",
@@ -140,7 +147,7 @@ pub static ENTRIES: &[Entry] = &[
         title: "Game.com Internet",
         cart_crc: 0x7E72_1A84,
         cart_size: 256 * KIB,
-        pacing: Pacing::Unknown,
+        pacing: Pacing::Paced,
         overclock: None,
         notes: &["Needs a modem: CLI --modem, scenario modem = true (mock online service)."],
     },
@@ -150,21 +157,25 @@ pub static ENTRIES: &[Entry] = &[
         cart_size: MIB,
         pacing: Pacing::Unknown,
         overclock: None,
-        notes: &[],
+        notes: &[
+            "The game board ignored taps and buttons in testing, so pacing is unmeasured.",
+        ],
     },
     Entry {
         title: "Indy 500",
         cart_crc: 0x845E_D281,
         cart_size: MIB,
-        pacing: Pacing::Unknown,
+        pacing: Pacing::Paced,
         overclock: None,
-        notes: &[],
+        notes: &[
+            "Races run 10 updates/s (every sixth vblank) at 1x to 4x.",
+        ],
     },
     Entry {
         title: "Jeopardy!",
         cart_crc: 0x8C51_2912,
         cart_size: MIB,
-        pacing: Pacing::Unknown,
+        pacing: Pacing::Paced,
         overclock: None,
         notes: &[],
     },
@@ -180,9 +191,11 @@ pub static ENTRIES: &[Entry] = &[
         title: "Lost World, The - Jurassic Park",
         cart_crc: 0xB422_C5F8,
         cart_size: 2 * MIB,
-        pacing: Pacing::Unknown,
+        pacing: Pacing::CpuBound,
         overclock: None,
-        notes: &[],
+        notes: &[
+            "Gameplay runs about 29 updates/s at 1x, 44 at 1.5x and 54 at 2x.",
+        ],
     },
     Entry {
         title: "Monopoly",
@@ -204,9 +217,11 @@ pub static ENTRIES: &[Entry] = &[
         title: "Quiz Wiz - Cyber Trivia",
         cart_crc: 0x0E01_8F6A,
         cart_size: MIB,
-        pacing: Pacing::Unknown,
+        pacing: Pacing::Paced,
         overclock: None,
-        notes: &[],
+        notes: &[
+            "The question timer keeps real time at 1x to 4x.",
+        ],
     },
     Entry {
         title: "Resident Evil 2",
@@ -246,25 +261,32 @@ pub static ENTRIES: &[Entry] = &[
         title: "Tiger Web Link",
         cart_crc: 0x4C13_E65B,
         cart_size: 256 * KIB,
-        pacing: Pacing::Unknown,
+        pacing: Pacing::CpuBound,
         overclock: None,
-        notes: &["Talks to a PC over the link port: CLI --link-send, scenario link_send."],
+        notes: &[
+            "Talks to a PC over the link port: CLI --link-send, scenario link_send.",
+            "Its linking animation runs once per loop: 2x as fast at 2x CPU, 4x at 4x.",
+        ],
     },
     Entry {
         title: "Wheel of Fortune",
         cart_crc: 0x0483_47A0,
         cart_size: 512 * KIB,
-        pacing: Pacing::Unknown,
+        pacing: Pacing::Paced,
         overclock: None,
-        notes: &[],
+        notes: &[
+            "A wheel spin lasts the same time at 1x to 4x.",
+        ],
     },
     Entry {
         title: "Wheel of Fortune 2",
         cart_crc: 0xB91E_2E32,
         cart_size: 512 * KIB,
-        pacing: Pacing::Unknown,
+        pacing: Pacing::Paced,
         overclock: None,
-        notes: &[],
+        notes: &[
+            "A wheel spin lasts the same time at 1x to 4x.",
+        ],
     },
     Entry {
         title: "Williams Arcade Classics",
@@ -321,6 +343,11 @@ mod tests {
         assert!(sonic.overclock_warning(200).unwrap().contains("2x"));
         let re2 = lookup(0x4F09_457D, 1792 * KIB).unwrap();
         assert!(re2.overclock_warning(400).is_none());
+        // Measured in gameplay: Indy 500 keeps its pace, The Lost World does not.
+        let indy = lookup(0x845E_D281, MIB).unwrap();
+        assert!(indy.overclock_warning(400).is_none());
+        let lost_world = lookup(0xB422_C5F8, 2 * MIB).unwrap();
+        assert!(lost_world.overclock_warning(200).unwrap().contains("faster"));
         assert!(lookup(0, 0).is_none());
     }
 }

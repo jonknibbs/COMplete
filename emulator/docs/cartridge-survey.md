@@ -250,3 +250,33 @@ candidate by profiling from a fixture or save state at both speeds before
 writing a patch. A CPU-bound game that speeds up when overclocked also plays
 faster unless its movement is time-based, which is why overclocking needs the
 per-game database (PLAN item 16) to flag such titles.
+
+## Frame pacing in gameplay (second pass)
+
+The titles the first pass could not read were measured from gameplay: a
+fixture, or a save state taken at 1x once play had started, then run the
+same way at 1x, 2x and 4x (some at 1.5x too). Double-buffered games were
+compared by page flips (`profile --load-state S --overclock N`). Single-buffered
+ones were compared by the calls of their per-update routine in the profile, or
+by how long something on screen takes: a wheel spin, a timer count, the
+cursor blink. Comparing screen changes per second from `run --dump-frames`
+helped too, but runs that wander down different random paths make it noisy.
+
+| Cartridge | Scene measured | Result | Class |
+|---|---|---|---|
+| CastleVania - Symphony of the Night | First stage, walking right | 16.7-17.0 flips/s at 1x, 1.5x, 2x and 4x | Paced |
+| Duke Nukem 3D | First level, under attack | Per-update routine `cart1:040389` called 169 times in 600 frames at 1x, 172 at 2x | Paced |
+| Fighters MegaMix | 1P fight, stage 1 | 22.2 flips/s at 1x and 4x, 23.3 at 2x; fight clock identical | Paced |
+| Game.com Internet | Dialling the mock service | Same timeline at 1x and 4x; cursor blinks 2.0/s at every speed | Paced |
+| Henry | Game board | Taps and buttons got no response; not measured | Unknown |
+| Indy 500 | Race, accelerating | 10.2 flips/s (every sixth vblank) at 1x, 2x and 4x | Paced |
+| Jeopardy! | Clue left to time out | Identical screen sequence and change rate at 1x, 2x and 4x | Paced |
+| The Lost World | First trail stage | 28.6 flips/s at 1x, 44.1 at 1.5x, 53.8 at 2x; the player is worn down sooner | CPU-bound |
+| Quiz Wiz | First question | Timer counts down at the same rate at 1x and 4x | Paced |
+| Tiger Web Link | Linking animation | 5.4, 10.7 and 21.2 screen changes/s at 1x, 2x and 4x | CPU-bound |
+| Wheel of Fortune (1 and 2) | Spin | The spin settles at the same frame at 1x and 4x; where it stops is random | Paced |
+
+The Lost World at 3x and 4x reached other scenes (a death, the vehicle screen)
+within the window, so those rows were left out. In Duke Nukem 3D the screen
+changes less often at higher speeds (19.7/s at 1x, 12.6/s at 4x) because fewer
+half-drawn frames are caught, not because the game updates less often.
