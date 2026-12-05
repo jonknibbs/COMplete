@@ -1,0 +1,4 @@
+description = "Tiger Casino on the game select screen (What's Your Game?): poker, blackjack, hi-low, slots, roulette."
+fixture = "tiger-casino-menu"
+frames = 300
+tap = ["30:100:107:6"]

@@ -1,0 +1,4 @@
+description = "Tiger Casino: Video Black Jack table after its intro, 500 points, no bet yet."
+fixture = "tiger-casino-select"
+frames = 900
+tap = ["30:110:45:6"]

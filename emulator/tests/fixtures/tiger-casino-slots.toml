@@ -1,0 +1,4 @@
+description = "Tiger Casino: Tiger Slots CHOOSE YOUR MACHINE screen after its intro."
+fixture = "tiger-casino-select"
+frames = 900
+tap = ["30:70:100:6"]

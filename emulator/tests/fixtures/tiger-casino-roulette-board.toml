@@ -1,0 +1,4 @@
+description = "Tiger Casino: roulette betting layout (zoomed table) opened with BET, no chips placed."
+fixture = "tiger-casino-roulette"
+frames = 300
+press = ["30:up:6", "90:a:6"]
