@@ -118,7 +118,7 @@ pub fn start_system_with_carts(
             }
         }
     }
-    let cheats = gc_core::cheats::resolve(&state.cheats)?;
+    let cheats = gc_host::cheats::resolve(&state.cheats)?;
     for cheat in &cheats {
         if !sys
             .bus()

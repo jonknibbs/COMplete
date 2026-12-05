@@ -56,7 +56,7 @@ fn reload_cheats_rejects_bad_files_without_disabling_existing_cheats() {
     fs::create_dir_all(&dir).unwrap();
     let path = dir.join("cheats.txt");
     let mut app = test_app(dir.join("controls.txt"));
-    let user = gc_core::cheats::builtin().len();
+    let user = gc_host::cheats::builtin().len();
     fs::write(&path, "test|12345678|8000|E123|09|Test\n").unwrap();
     app.reload_cheats();
     assert_eq!(app.cheats.len(), user + 1);

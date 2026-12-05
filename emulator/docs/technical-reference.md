@@ -661,6 +661,7 @@ crates/
       softpatch.rs    IPS/BPS soft patches
       audio_output.rs Host audio output stages
       png.rs          PNG encoder
+      cheats.rs       Cheat definitions, file format and built-in list
   gc-cli/
     src/
       main.rs         Command list and dispatch

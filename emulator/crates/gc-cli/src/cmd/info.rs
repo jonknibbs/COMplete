@@ -90,7 +90,7 @@ pub fn patches(cart: Option<&Path>) -> AnyResult<()> {
 }
 
 pub fn cheats(cart: Option<&Path>) -> AnyResult<()> {
-    let mut list = gc_core::cheats::builtin();
+    let mut list = gc_host::cheats::builtin();
     if let Some(path) = cart {
         let c = Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
         list.retain(|ch| ch.cart_crc == c.original_crc && ch.cart_size == c.file_size);

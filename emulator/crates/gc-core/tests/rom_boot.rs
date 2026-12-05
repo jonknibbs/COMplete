@@ -1389,7 +1389,7 @@ fn batman_cheats_keep_health_and_lives() {
     assert_eq!(system.bus().ram()[LIVES], 2);
 
     system.load_state(&start).unwrap();
-    let cheats = gc_core::cheats::resolve(&["batman-and-robin/no-damage".to_owned()]).unwrap();
+    let cheats = gc_host::cheats::resolve(&["batman-and-robin/no-damage".to_owned()]).unwrap();
     system.set_cheats(cheats).unwrap();
     for _ in 0..2500 {
         assert_eq!(system.run_frame(), StopReason::Done);
@@ -1399,7 +1399,7 @@ fn batman_cheats_keep_health_and_lives() {
 
     // Infinite lives alone: health still drains and refills on each death.
     system.load_state(&start).unwrap();
-    let cheats = gc_core::cheats::resolve(&["batman-and-robin/infinite-lives".to_owned()]).unwrap();
+    let cheats = gc_host::cheats::resolve(&["batman-and-robin/infinite-lives".to_owned()]).unwrap();
     system.set_cheats(cheats).unwrap();
     let mut health_lost = false;
     for _ in 0..2500 {

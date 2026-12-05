@@ -52,7 +52,7 @@ Five rules hold the design together:
 | `gc-enhance` | 4,237 | 54 | Every per-game feature, behind `Enhancement` |
 | `gc-cli` | 3,216 | 13 | Inspection, headless runs, traces, scenario checks, smoke runs |
 | `gc-desktop` | 10,589 | 84 | Interactive frontend and debugger |
-| `gc-host` | 3,957 | 44 | What a frontend plugs in around the console: link-cable peers (`LinkPeer`, `LinkPort`, modem and mock online service, Web Link PC), on-screen typing and its per-cart profiles, IPS/BPS soft patches, audio output stages, PNG encoding |
+| `gc-host` | 3,957 | 44 | What a frontend plugs in around the console: link-cable peers (`LinkPeer`, `LinkPort`, modem and mock online service, Web Link PC), on-screen typing and its per-cart profiles, cheat definitions, IPS/BPS soft patches, audio output stages, PNG encoding |
 
 `gc-core` has a dev-dependency on `gc-enhance`. Its ROM integration tests
 (`tests/rom_boot.rs`) need real enhancements to check Lights Out and BIOS

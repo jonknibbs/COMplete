@@ -32,11 +32,11 @@ pub(crate) fn read_cheats(path: &Path) -> Result<Vec<DesktopCheat>, String> {
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(disabled_cheats(gc_core::cheats::builtin()));
+            return Ok(disabled_cheats(gc_host::cheats::builtin()));
         }
         Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
     };
-    gc_core::cheats::parse_with_builtin(&contents)
+    gc_host::cheats::parse_with_builtin(&contents)
         .map(disabled_cheats)
         .map_err(|error| format!("Invalid cheats in {}: {error}", path.display()))
 }

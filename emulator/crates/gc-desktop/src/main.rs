@@ -176,10 +176,10 @@ impl DesktopApp {
         let (cheats, cheats_error) = match &cheats_path {
             Ok(path) => match read_cheats(path) {
                 Ok(cheats) => (cheats, None),
-                Err(error) => (disabled_cheats(gc_core::cheats::builtin()), Some(error)),
+                Err(error) => (disabled_cheats(gc_host::cheats::builtin()), Some(error)),
             },
             Err(error) => (
-                disabled_cheats(gc_core::cheats::builtin()),
+                disabled_cheats(gc_host::cheats::builtin()),
                 Some(error.clone()),
             ),
         };
