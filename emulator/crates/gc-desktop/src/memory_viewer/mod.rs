@@ -471,636 +471,8 @@ impl MemoryViewer {
 
         self.tick = self.tick.wrapping_add(1);
         let mut open = self.open;
-        let mut draw = |ui: &mut egui::Ui| {
-            ui.horizontal(|ui| {
-                ui.label("Region");
-                let old_region = self.region;
-                egui::ComboBox::from_label("")
-                    .selected_text(self.region.label())
-                    .show_ui(ui, |ui| {
-                        for region in MemoryRegion::ALL {
-                            let available = region.len(system) > 0;
-                            ui.add_enabled_ui(available, |ui| {
-                                ui.selectable_value(&mut self.region, region, region.label());
-                            });
-                        }
-                    });
-                if self.region != old_region {
-                    self.start = 0;
-                    self.address = format!("{:04X}", self.region.base_address());
-                    self.selected_offset = None;
-                    self.search_candidates.clear();
-                    self.error = None;
-                }
-
-                ui.label("Address");
-                let address = ui.add(
-                    egui::TextEdit::singleline(&mut self.address)
-                        .desired_width(80.0)
-                        .font(egui::TextStyle::Monospace),
-                );
-                let mut jump = ui.button("Go").clicked();
-                if address.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
-                    jump = true;
-                }
-                if jump {
-                    let text = self.address.trim();
-                    let text = text
-                        .strip_prefix("0x")
-                        .or_else(|| text.strip_prefix("0X"))
-                        .unwrap_or(text);
-                    let parsed = usize::from_str_radix(text, 16);
-                    let region = self.region;
-                    let size = region.len(system);
-                    match parsed {
-                        Ok(address) => {
-                            let offset = address.checked_sub(region.base_address());
-                            if let Some(offset) = offset.filter(|offset| *offset < size) {
-                                self.start = offset;
-                                self.hex_reset_scroll = true;
-                                self.error = None;
-                            } else {
-                                self.error = Some(format!(
-                                    "Address is outside the {} region.",
-                                    region.label()
-                                ));
-                            }
-                        }
-                        Err(_) => {
-                            self.error =
-                                Some("Enter a hexadecimal address (for example 2A40).".into());
-                        }
-                    }
-                }
-                if self.region == MemoryRegion::Cpu {
-                    if ui.small_button("PC").clicked() {
-                        self.start = usize::from(system.cpu().pc);
-                        self.address = format!("{:04X}", system.cpu().pc);
-                        self.hex_reset_scroll = true;
-                        self.error = None;
-                    }
-                    if ui.small_button("SP").clicked() {
-                        self.start = usize::from(system.cpu().sp);
-                        self.address = format!("{:04X}", system.cpu().sp);
-                        self.hex_reset_scroll = true;
-                        self.error = None;
-                    }
-                    if ui.small_button("Regs").clicked() {
-                        self.start = 0;
-                        self.address = "0000".to_owned();
-                        self.hex_reset_scroll = true;
-                        self.error = None;
-                    }
-                }
-            });
-
-            if let Some(error) = &self.error {
-                ui.colored_label(egui::Color32::LIGHT_RED, error);
-            }
-
-            let region = self.region;
-            let size = region.len(system);
-            if size == 0 {
-                ui.label("This region is empty. Insert a cartridge to inspect it.");
-                return;
-            }
-            self.start = self.start.min(size - 1);
-            let first_row = self.start / 16;
-            let row_count = (size - first_row * 16).div_ceil(16);
-
-            if region == MemoryRegion::Cpu {
-                ui.horizontal_wrapped(|ui| {
-                    ui.label("MMU banks:");
-                    for (index, bank) in system.bus().banks().iter().enumerate() {
-                        let source = match bank.source {
-                            BankSource::Kernel => "BIOS".to_owned(),
-                            BankSource::Cart(slot) => format!("cart {}", slot + 1),
-                        };
-                        ui.monospace(format!(
-                            "{:04X}-{:04X} {} @ {:05X}",
-                            0x2000 + index * 0x2000,
-                            0x3FFF + index * 0x2000,
-                            source,
-                            bank.offset
-                        ));
-                    }
-                });
-            } else {
-                ui.label(format!(
-                    "{} bytes  ·  base address {:04X}",
-                    size,
-                    region.base_address()
-                ));
-            }
-
-            let previous_tab = self.tab;
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, MemoryTab::Hex, "Hex");
-                ui.selectable_value(&mut self.tab, MemoryTab::HeatMap, "Heat map");
-                ui.selectable_value(&mut self.tab, MemoryTab::Vram, "VRAM pixels");
-                ui.selectable_value(&mut self.tab, MemoryTab::Search, "Search");
-            });
-            if previous_tab == MemoryTab::HeatMap && self.tab != MemoryTab::HeatMap {
-                self.heatmap.reset();
-            }
-            ui.separator();
-            match self.tab {
-                MemoryTab::Hex => {
-                    ui.horizontal(|ui| {
-                        ui.monospace("ADDRESS");
-                        ui.add_space(18.0);
-                        ui.monospace("00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F");
-                        ui.add_space(12.0);
-                        ui.monospace("ASCII");
-                    });
-                    let mut scroll = egui::ScrollArea::vertical()
-                        .auto_shrink([false, false])
-                        .max_height((ui.available_height() - 115.0).max(40.0));
-                    if self.hex_reset_scroll {
-                        scroll = scroll.vertical_scroll_offset(0.0);
-                        self.hex_reset_scroll = false;
-                    }
-                    scroll.show_rows(
-                        ui,
-                        ui.text_style_height(&egui::TextStyle::Monospace) + 4.0,
-                        row_count,
-                        |ui, rows| {
-                            for row in rows {
-                                let offset = (first_row + row) * 16;
-                                ui.horizontal(|ui| {
-                                    ui.monospace(format!("{:04X}", region.base_address() + offset));
-                                    for column in 0..16 {
-                                        let byte_offset = offset + column;
-                                        if let Some(byte) = region.read(system, byte_offset) {
-                                            let key = (region, byte_offset);
-                                            if let Some(previous) =
-                                                self.last_values.insert(key, byte)
-                                                && previous != byte
-                                            {
-                                                self.changed_tick.insert(key, self.tick);
-                                            }
-                                            let changed =
-                                                self.changed_tick.get(&key).is_some_and(|tick| {
-                                                    self.tick.saturating_sub(*tick) < 4
-                                                });
-                                            let selected =
-                                                self.selected_offset == Some(byte_offset);
-                                            let color = if changed {
-                                                egui::Color32::YELLOW
-                                            } else {
-                                                egui::Color32::from_rgb(130, 210, 220)
-                                            };
-                                            if ui
-                                                .selectable_label(
-                                                    selected,
-                                                    egui::RichText::new(format!("{byte:02X}"))
-                                                        .monospace()
-                                                        .color(color),
-                                                )
-                                                .clicked()
-                                            {
-                                                self.selected_offset = Some(byte_offset);
-                                                self.edit_value = format!("{byte:02X}");
-                                            }
-                                        } else {
-                                            ui.add_sized([20.0, 18.0], egui::Label::new("  "));
-                                        }
-                                    }
-                                    let ascii: String = (0..16)
-                                        .map(|column| {
-                                            region.read(system, offset + column).map_or(
-                                                ' ',
-                                                |byte| {
-                                                    if byte.is_ascii_graphic() {
-                                                        char::from(byte)
-                                                    } else {
-                                                        '.'
-                                                    }
-                                                },
-                                            )
-                                        })
-                                        .collect();
-                                    ui.monospace(ascii);
-                                });
-                            }
-                        },
-                    );
-
-                    ui.separator();
-                    if let Some(offset) = self.selected_offset {
-                        let address = region.base_address() + offset;
-                        ui.horizontal(|ui| {
-                            ui.label(format!("Selected {:04X}", address));
-                            egui::ComboBox::from_id_salt("memory_interpretation")
-                                .selected_text(match self.interpretation {
-                                    MemoryInterpretation::Byte => "Byte",
-                                    MemoryInterpretation::Word => "Word",
-                                    MemoryInterpretation::Pointer => "Pointer",
-                                })
-                                .show_ui(ui, |ui| {
-                                    ui.selectable_value(
-                                        &mut self.interpretation,
-                                        MemoryInterpretation::Byte,
-                                        "Byte",
-                                    );
-                                    ui.selectable_value(
-                                        &mut self.interpretation,
-                                        MemoryInterpretation::Word,
-                                        "Word (big-endian)",
-                                    );
-                                    ui.selectable_value(
-                                        &mut self.interpretation,
-                                        MemoryInterpretation::Pointer,
-                                        "Pointer",
-                                    );
-                                });
-                            let displayed_value = match self.interpretation {
-                                MemoryInterpretation::Byte => {
-                                    memory_value(system, region, offset, false)
-                                        .map_or_else(|| "--".into(), |value| format!("{value:02X}"))
-                                }
-                                MemoryInterpretation::Word => {
-                                    memory_value(system, region, offset, true)
-                                        .map_or_else(|| "--".into(), |value| format!("{value:04X}"))
-                                }
-                                MemoryInterpretation::Pointer => memory_value(
-                                    system, region, offset, true,
-                                )
-                                .map_or_else(|| "--".into(), |value| format!("→ {value:04X}")),
-                            };
-                            ui.monospace(displayed_value);
-                            ui.label("Edit");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.edit_value)
-                                    .desired_width(44.0)
-                                    .font(egui::TextStyle::Monospace),
-                            );
-                            let can_edit =
-                                !host.running && memory_write_address(region, offset).is_some();
-                            let write = ui
-                                .add_enabled(can_edit, egui::Button::new("Write"))
-                                .on_disabled_hover_text(
-                                    "Pause first; ROM, BIOS, and hardware registers are read-only",
-                                )
-                                .clicked();
-                            if write {
-                                let Some(address) = memory_write_address(region, offset) else {
-                                    self.error = Some("This address is read-only.".into());
-                                    return;
-                                };
-                                match u8::from_str_radix(
-                                    self.edit_value
-                                        .trim()
-                                        .trim_start_matches("0x")
-                                        .trim_start_matches("0X"),
-                                    16,
-                                ) {
-                                    Ok(value) => {
-                                        self.pending_edit = Some((address, value));
-                                    }
-                                    Err(error) => {
-                                        self.error = Some(format!("Invalid byte value: {error}"));
-                                    }
-                                }
-                            }
-                            ui.label("Watch name");
-                            ui.add(
-                                egui::TextEdit::singleline(&mut self.watch_name)
-                                    .desired_width(100.0),
-                            );
-                            if ui.button("Add write watch").clicked() {
-                                if let Some(address) = memory_watch_address(region, offset) {
-                                    let name = self.watch_name.trim();
-                                    self.pending_watch = Some(NamedMemoryWatch {
-                                        address,
-                                        name: if name.is_empty() {
-                                            format!("Watch {address:04X}")
-                                        } else {
-                                            name.to_owned()
-                                        },
-                                    });
-                                } else {
-                                    self.error =
-                                        Some("Write watches require a CPU-visible address.".into());
-                                }
-                            }
-                            if ui.button("Add breakpoint").clicked() {
-                                if region == MemoryRegion::Cpu {
-                                    self.pending_breakpoint = Some(address as u16);
-                                } else {
-                                    self.error =
-                                        Some("Breakpoints require a CPU-visible address.".into());
-                                }
-                            }
-                        });
-                    } else {
-                        ui.label("Select a byte to inspect, edit, or add a debugger watch.");
-                    }
-                    ui.collapsing("Named write watches", |ui| {
-                        if self.watches.is_empty() {
-                            ui.label("No named watches for this game.");
-                        }
-                        let mut remove = None;
-                        for (index, watch) in self.watches.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                ui.monospace(format!("{:04X}", watch.address));
-                                ui.label(&watch.name);
-                                ui.monospace(format!("{:02X}", system.peek(watch.address)));
-                                if ui.small_button("Remove").clicked() {
-                                    remove = Some(index);
-                                }
-                            });
-                        }
-                        if let Some(index) = remove {
-                            self.pending_watch_remove = Some(index);
-                        }
-                    });
-                }
-                MemoryTab::HeatMap => {
-                    let mut start = self.start / heatmap::PAGE_BYTES * heatmap::PAGE_BYTES;
-                    ui.horizontal_wrapped(|ui| {
-                        if ui
-                            .add_enabled(start > 0, egui::Button::new("Previous page"))
-                            .clicked()
-                        {
-                            start -= heatmap::PAGE_BYTES;
-                            self.start = start;
-                            self.address = format!("{:04X}", region.base_address() + start);
-                        }
-                        if ui
-                            .add_enabled(
-                                start + heatmap::PAGE_BYTES < size,
-                                egui::Button::new("Next page"),
-                            )
-                            .clicked()
-                        {
-                            start += heatmap::PAGE_BYTES;
-                            self.start = start;
-                            self.address = format!("{:04X}", region.base_address() + start);
-                        }
-                        ui.selectable_value(
-                            &mut self.heatmap_mode,
-                            heatmap::HeatMapMode::Changes,
-                            "Recent changes",
-                        );
-                        ui.selectable_value(
-                            &mut self.heatmap_mode,
-                            heatmap::HeatMapMode::Values,
-                            "Byte values",
-                        );
-                    });
-                    self.heatmap.sample(system, region, start);
-                    let byte_count = self.heatmap.len();
-                    let rows = byte_count.div_ceil(heatmap::COLUMNS);
-                    ui.label(format!(
-                        "{:04X}–{:04X}  ·  64 bytes per row  ·  {} recently changed",
-                        region.base_address() + start,
-                        region.base_address() + start + byte_count - 1,
-                        self.heatmap.active_count()
-                    ));
-                    ui.horizontal_wrapped(|ui| match self.heatmap_mode {
-                        heatmap::HeatMapMode::Changes => {
-                            ui.label("Changes between samples:");
-                            ui.colored_label(egui::Color32::from_rgb(39, 81, 137), "older");
-                            ui.colored_label(egui::Color32::from_rgb(141, 75, 156), "→");
-                            ui.colored_label(egui::Color32::from_rgb(236, 112, 62), "→");
-                            ui.colored_label(egui::Color32::from_rgb(255, 239, 140), "newer");
-                            ui.label("(not a write trace)");
-                        }
-                        heatmap::HeatMapMode::Values => {
-                            ui.label("Byte value: black 00 → white FF");
-                        }
-                    });
-                    if self.heatmap_mode == heatmap::HeatMapMode::Changes {
-                        if self.heatmap.active_count() == 0 {
-                            ui.label(
-                                "No changes yet. Run or step the emulator to compare snapshots.",
-                            );
-                        } else {
-                            ui.label("Colors fade as emulation advances; they stay visible while paused.");
-                        }
-                    }
-                    if region == MemoryRegion::Cpu && start < 0xE000 && start + byte_count > 0xA000
-                    {
-                        ui.label("CPU reads return 00 for write-only VRAM; select the VRAM region to inspect its contents.");
-                    }
-                    let image = self.heatmap.image(self.heatmap_mode);
-                    let texture = self.graph_texture.get_or_insert_with(|| {
-                        ui.ctx().load_texture(
-                            "memory-heat-map",
-                            image.clone(),
-                            TextureOptions::NEAREST,
-                        )
-                    });
-                    texture.set(image, TextureOptions::NEAREST);
-                    let scale = ((ui.available_width() - 70.0) / heatmap::COLUMNS as f32)
-                        .min((ui.available_height() - 48.0) / rows as f32)
-                        .clamp(2.0, 8.0);
-                    let map_size = Vec2::new(heatmap::COLUMNS as f32 * scale, rows as f32 * scale);
-                    let mut hovered = None;
-                    ui.horizontal(|ui| {
-                        let (response, painter) =
-                            ui.allocate_painter(Vec2::new(64.0, map_size.y), egui::Sense::hover());
-                        for row in (0..rows).step_by(8) {
-                            let address = region.base_address() + start + row * heatmap::COLUMNS;
-                            painter.text(
-                                egui::pos2(
-                                    response.rect.right() - 4.0,
-                                    response.rect.top() + row as f32 * scale,
-                                ),
-                                egui::Align2::RIGHT_TOP,
-                                format!("{address:04X}"),
-                                egui::FontId::monospace(10.0),
-                                ui.visuals().text_color(),
-                            );
-                        }
-                        let response = ui.add(
-                            egui::Image::new((texture.id(), map_size)).sense(egui::Sense::click()),
-                        );
-                        if let Some(pos) = response.hover_pos() {
-                            hovered = heatmap::index_at(response.rect, pos, byte_count);
-                        }
-                        if response.clicked()
-                            && let Some(index) = hovered
-                            && let Some(value) = self.heatmap.value(index)
-                        {
-                            let offset = start + index;
-                            self.selected_offset = Some(offset);
-                            self.start = offset;
-                            self.address = format!("{:04X}", region.base_address() + offset);
-                            self.edit_value = format!("{value:02X}");
-                            self.hex_reset_scroll = true;
-                            self.heatmap.reset();
-                            self.tab = MemoryTab::Hex;
-                        }
-                    });
-                    if let Some(index) = hovered {
-                        if let Some(value) = self.heatmap.value(index) {
-                            ui.monospace(format!(
-                                "{:04X}  =  {value:02X}    ·  click to inspect in Hex",
-                                region.base_address() + start + index
-                            ));
-                        }
-                    } else {
-                        ui.label(
-                            "Hover a cell for its address and value; click to inspect it in Hex.",
-                        );
-                    }
-                }
-                MemoryTab::Vram => {
-                    ui.horizontal(|ui| {
-                        ui.selectable_value(&mut self.graph_page, 0, "VRAM page 0");
-                        ui.selectable_value(&mut self.graph_page, 1, "VRAM page 1");
-                        let displayed_page =
-                            usize::from(system.bus().reg(gc_core::regs::LCDC) & 0x40 != 0);
-                        ui.label(if displayed_page == self.graph_page {
-                            "Displayed by LCD"
-                        } else {
-                            "Off-screen page"
-                        });
-                        ui.checkbox(&mut self.graph_use_lcd_palette, "LCD palette");
-                    });
-                    ui.horizontal(|ui| {
-                        ui.label("Start offset");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.graph_start)
-                                .desired_width(72.0)
-                                .font(egui::TextStyle::Monospace),
-                        );
-                        ui.add(
-                            egui::Slider::new(&mut self.graph_width, 1..=SCREEN_WIDTH)
-                                .text("Width"),
-                        );
-                        ui.add(
-                            egui::Slider::new(&mut self.graph_height, 1..=SCREEN_HEIGHT)
-                                .text("Height"),
-                        );
-                    });
-                    let start_text = self.graph_start.trim();
-                    let start_text = start_text
-                        .strip_prefix("0x")
-                        .or_else(|| start_text.strip_prefix("0X"))
-                        .unwrap_or(start_text);
-                    let start = match usize::from_str_radix(start_text, 16) {
-                        Ok(start) if start < 0x2000 => start,
-                        _ => {
-                            ui.colored_label(
-                                egui::Color32::LIGHT_RED,
-                                "Start offset must be within 0000-1FFF.",
-                            );
-                            0
-                        }
-                    };
-                    let image = vram_tile_image(
-                        system,
-                        self.graph_page,
-                        start,
-                        self.graph_width,
-                        self.graph_height,
-                        self.graph_use_lcd_palette,
-                    );
-                    let texture = self.graph_texture.get_or_insert_with(|| {
-                        ui.ctx().load_texture(
-                            "memory-vram-page",
-                            image.clone(),
-                            TextureOptions::NEAREST,
-                        )
-                    });
-                    texture.set(image, TextureOptions::NEAREST);
-                    let scale = (ui.available_width() / self.graph_width as f32)
-                        .min(ui.available_height() / self.graph_height as f32)
-                        .max(1.0);
-                    let size = Vec2::new(
-                        self.graph_width as f32 * scale,
-                        self.graph_height as f32 * scale,
-                    );
-                    let response =
-                        ui.add(egui::Image::new((texture.id(), size)).sense(egui::Sense::click()));
-                    if response.clicked()
-                        && let Some(pointer) = response.interact_pointer_pos()
-                    {
-                        let x = (((pointer.x - response.rect.left()) / response.rect.width())
-                            * self.graph_width as f32) as usize;
-                        let y = (((pointer.y - response.rect.top()) / response.rect.height())
-                            * self.graph_height as f32) as usize;
-                        let offset = self.graph_page * 0x2000 + start + x * 40 + y / 4;
-                        if offset < (self.graph_page + 1) * 0x2000 {
-                            self.region = MemoryRegion::Vram;
-                            self.selected_offset = Some(offset);
-                            self.start = offset;
-                            self.address = format!("{:04X}", 0xA000 + offset);
-                            self.edit_value = format!("{:02X}", system.bus().vram()[offset]);
-                            self.hex_reset_scroll = true;
-                            self.tab = MemoryTab::Hex;
-                        }
-                    }
-                    ui.label(
-                        "Click a pixel to inspect its VRAM byte. Decoded as column-major 2-bit pixels.",
-                    );
-                }
-                MemoryTab::Search => {
-                    ui.horizontal(|ui| {
-                        ui.label("Value");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.search_value)
-                                .desired_width(72.0)
-                                .font(egui::TextStyle::Monospace),
-                        );
-                        ui.checkbox(&mut self.search_word, "16-bit big-endian");
-                        if ui.button("Find value").clicked() {
-                            self.pending_search = Some(true);
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        egui::ComboBox::from_label("Filter candidates")
-                            .selected_text(self.search_filter.label())
-                            .show_ui(ui, |ui| {
-                                for filter in MemorySearchFilter::ALL {
-                                    ui.selectable_value(
-                                        &mut self.search_filter,
-                                        filter,
-                                        filter.label(),
-                                    );
-                                }
-                            });
-                        if ui
-                            .add_enabled(
-                                !self.search_candidates.is_empty(),
-                                egui::Button::new("Narrow"),
-                            )
-                            .clicked()
-                        {
-                            self.pending_search = Some(false);
-                        }
-                        if ui.button("Clear").clicked() {
-                            self.search_candidates.clear();
-                        }
-                        ui.label(format!("{} candidates", self.search_candidates.len()));
-                    });
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        for (offset, value) in self.search_candidates.iter().take(100).copied() {
-                            if ui
-                                .button(format!(
-                                    "{:04X}    {:0width$X}",
-                                    region.base_address() + offset,
-                                    value,
-                                    width = if self.search_word { 4 } else { 2 }
-                                ))
-                                .clicked()
-                            {
-                                self.selected_offset = Some(offset);
-                                self.start = offset;
-                                self.address = format!("{:04X}", region.base_address() + offset);
-                                self.hex_reset_scroll = true;
-                                self.tab = MemoryTab::Hex;
-                            }
-                        }
-                    });
-                }
-            }
-            ui.separator();
-            ui.label("Reads are side-effect-free. Editing is available only while paused.");
-        };
+        let running = host.running;
+        let mut draw = |ui: &mut egui::Ui| self.draw(ui, system, running);
         ctx.show_viewport_immediate(
             memory_viewport_id(),
             egui::ViewportBuilder::default()
@@ -1211,6 +583,624 @@ impl MemoryViewer {
                 Err(error) => self.error = Some(format!("Invalid search value: {error}")),
             }
         }
+    }
+
+    /// The window's contents.
+    fn draw(&mut self, ui: &mut egui::Ui, system: &System, running: bool) {
+        ui.horizontal(|ui| self.address_bar(ui, system));
+
+        if let Some(error) = &self.error {
+            ui.colored_label(egui::Color32::LIGHT_RED, error);
+        }
+
+        let region = self.region;
+        let size = region.len(system);
+        if size == 0 {
+            ui.label("This region is empty. Insert a cartridge to inspect it.");
+            return;
+        }
+        self.start = self.start.min(size - 1);
+        let first_row = self.start / 16;
+        let row_count = (size - first_row * 16).div_ceil(16);
+
+        if region == MemoryRegion::Cpu {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("MMU banks:");
+                for (index, bank) in system.bus().banks().iter().enumerate() {
+                    let source = match bank.source {
+                        BankSource::Kernel => "BIOS".to_owned(),
+                        BankSource::Cart(slot) => format!("cart {}", slot + 1),
+                    };
+                    ui.monospace(format!(
+                        "{:04X}-{:04X} {} @ {:05X}",
+                        0x2000 + index * 0x2000,
+                        0x3FFF + index * 0x2000,
+                        source,
+                        bank.offset
+                    ));
+                }
+            });
+        } else {
+            ui.label(format!(
+                "{} bytes  ·  base address {:04X}",
+                size,
+                region.base_address()
+            ));
+        }
+
+        let previous_tab = self.tab;
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.tab, MemoryTab::Hex, "Hex");
+            ui.selectable_value(&mut self.tab, MemoryTab::HeatMap, "Heat map");
+            ui.selectable_value(&mut self.tab, MemoryTab::Vram, "VRAM pixels");
+            ui.selectable_value(&mut self.tab, MemoryTab::Search, "Search");
+        });
+        if previous_tab == MemoryTab::HeatMap && self.tab != MemoryTab::HeatMap {
+            self.heatmap.reset();
+        }
+        ui.separator();
+        match self.tab {
+            MemoryTab::Hex => {
+                self.hex_tab(ui, system, running, first_row, row_count);
+            }
+            MemoryTab::HeatMap => {
+                self.heatmap_tab(ui, system);
+            }
+            MemoryTab::Vram => {
+                self.vram_tab(ui, system);
+            }
+            MemoryTab::Search => {
+                self.search_tab(ui);
+            }
+        }
+        ui.separator();
+        ui.label("Reads are side-effect-free. Editing is available only while paused.");
+    }
+
+    /// Region choice, address entry and the CPU-space shortcuts.
+    fn address_bar(&mut self, ui: &mut egui::Ui, system: &System) {
+        ui.label("Region");
+        let old_region = self.region;
+        egui::ComboBox::from_label("")
+            .selected_text(self.region.label())
+            .show_ui(ui, |ui| {
+                for region in MemoryRegion::ALL {
+                    let available = region.len(system) > 0;
+                    ui.add_enabled_ui(available, |ui| {
+                        ui.selectable_value(&mut self.region, region, region.label());
+                    });
+                }
+            });
+        if self.region != old_region {
+            self.start = 0;
+            self.address = format!("{:04X}", self.region.base_address());
+            self.selected_offset = None;
+            self.search_candidates.clear();
+            self.error = None;
+        }
+
+        ui.label("Address");
+        let address = ui.add(
+            egui::TextEdit::singleline(&mut self.address)
+                .desired_width(80.0)
+                .font(egui::TextStyle::Monospace),
+        );
+        let mut jump = ui.button("Go").clicked();
+        if address.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter)) {
+            jump = true;
+        }
+        if jump {
+            let text = self.address.trim();
+            let text = text
+                .strip_prefix("0x")
+                .or_else(|| text.strip_prefix("0X"))
+                .unwrap_or(text);
+            let parsed = usize::from_str_radix(text, 16);
+            let region = self.region;
+            let size = region.len(system);
+            match parsed {
+                Ok(address) => {
+                    let offset = address.checked_sub(region.base_address());
+                    if let Some(offset) = offset.filter(|offset| *offset < size) {
+                        self.start = offset;
+                        self.hex_reset_scroll = true;
+                        self.error = None;
+                    } else {
+                        self.error =
+                            Some(format!("Address is outside the {} region.", region.label()));
+                    }
+                }
+                Err(_) => {
+                    self.error = Some("Enter a hexadecimal address (for example 2A40).".into());
+                }
+            }
+        }
+        if self.region == MemoryRegion::Cpu {
+            if ui.small_button("PC").clicked() {
+                self.start = usize::from(system.cpu().pc);
+                self.address = format!("{:04X}", system.cpu().pc);
+                self.hex_reset_scroll = true;
+                self.error = None;
+            }
+            if ui.small_button("SP").clicked() {
+                self.start = usize::from(system.cpu().sp);
+                self.address = format!("{:04X}", system.cpu().sp);
+                self.hex_reset_scroll = true;
+                self.error = None;
+            }
+            if ui.small_button("Regs").clicked() {
+                self.start = 0;
+                self.address = "0000".to_owned();
+                self.hex_reset_scroll = true;
+                self.error = None;
+            }
+        }
+    }
+
+    /// Hex rows, the selected byte's editor and the named write watches.
+    fn hex_tab(
+        &mut self,
+        ui: &mut egui::Ui,
+        system: &System,
+        running: bool,
+        first_row: usize,
+        row_count: usize,
+    ) {
+        let region = self.region;
+        ui.horizontal(|ui| {
+            ui.monospace("ADDRESS");
+            ui.add_space(18.0);
+            ui.monospace("00 01 02 03 04 05 06 07 08 09 0A 0B 0C 0D 0E 0F");
+            ui.add_space(12.0);
+            ui.monospace("ASCII");
+        });
+        let mut scroll = egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .max_height((ui.available_height() - 115.0).max(40.0));
+        if self.hex_reset_scroll {
+            scroll = scroll.vertical_scroll_offset(0.0);
+            self.hex_reset_scroll = false;
+        }
+        scroll.show_rows(
+            ui,
+            ui.text_style_height(&egui::TextStyle::Monospace) + 4.0,
+            row_count,
+            |ui, rows| {
+                for row in rows {
+                    let offset = (first_row + row) * 16;
+                    ui.horizontal(|ui| {
+                        ui.monospace(format!("{:04X}", region.base_address() + offset));
+                        for column in 0..16 {
+                            let byte_offset = offset + column;
+                            if let Some(byte) = region.read(system, byte_offset) {
+                                let key = (region, byte_offset);
+                                if let Some(previous) = self.last_values.insert(key, byte)
+                                    && previous != byte
+                                {
+                                    self.changed_tick.insert(key, self.tick);
+                                }
+                                let changed = self
+                                    .changed_tick
+                                    .get(&key)
+                                    .is_some_and(|tick| self.tick.saturating_sub(*tick) < 4);
+                                let selected = self.selected_offset == Some(byte_offset);
+                                let color = if changed {
+                                    egui::Color32::YELLOW
+                                } else {
+                                    egui::Color32::from_rgb(130, 210, 220)
+                                };
+                                if ui
+                                    .selectable_label(
+                                        selected,
+                                        egui::RichText::new(format!("{byte:02X}"))
+                                            .monospace()
+                                            .color(color),
+                                    )
+                                    .clicked()
+                                {
+                                    self.selected_offset = Some(byte_offset);
+                                    self.edit_value = format!("{byte:02X}");
+                                }
+                            } else {
+                                ui.add_sized([20.0, 18.0], egui::Label::new("  "));
+                            }
+                        }
+                        let ascii: String = (0..16)
+                            .map(|column| {
+                                region.read(system, offset + column).map_or(' ', |byte| {
+                                    if byte.is_ascii_graphic() {
+                                        char::from(byte)
+                                    } else {
+                                        '.'
+                                    }
+                                })
+                            })
+                            .collect();
+                        ui.monospace(ascii);
+                    });
+                }
+            },
+        );
+
+        ui.separator();
+        if let Some(offset) = self.selected_offset {
+            ui.horizontal(|ui| self.byte_editor(ui, system, running, offset));
+        } else {
+            ui.label("Select a byte to inspect, edit, or add a debugger watch.");
+        }
+        ui.collapsing("Named write watches", |ui| {
+            if self.watches.is_empty() {
+                ui.label("No named watches for this game.");
+            }
+            let mut remove = None;
+            for (index, watch) in self.watches.iter().enumerate() {
+                ui.horizontal(|ui| {
+                    ui.monospace(format!("{:04X}", watch.address));
+                    ui.label(&watch.name);
+                    ui.monospace(format!("{:02X}", system.peek(watch.address)));
+                    if ui.small_button("Remove").clicked() {
+                        remove = Some(index);
+                    }
+                });
+            }
+            if let Some(index) = remove {
+                self.pending_watch_remove = Some(index);
+            }
+        });
+    }
+
+    /// The selected byte: its value, an editor and watch/breakpoint buttons.
+    fn byte_editor(&mut self, ui: &mut egui::Ui, system: &System, running: bool, offset: usize) {
+        let region = self.region;
+        let address = region.base_address() + offset;
+        ui.label(format!("Selected {:04X}", address));
+        egui::ComboBox::from_id_salt("memory_interpretation")
+            .selected_text(match self.interpretation {
+                MemoryInterpretation::Byte => "Byte",
+                MemoryInterpretation::Word => "Word",
+                MemoryInterpretation::Pointer => "Pointer",
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut self.interpretation, MemoryInterpretation::Byte, "Byte");
+                ui.selectable_value(
+                    &mut self.interpretation,
+                    MemoryInterpretation::Word,
+                    "Word (big-endian)",
+                );
+                ui.selectable_value(
+                    &mut self.interpretation,
+                    MemoryInterpretation::Pointer,
+                    "Pointer",
+                );
+            });
+        let displayed_value = match self.interpretation {
+            MemoryInterpretation::Byte => memory_value(system, region, offset, false)
+                .map_or_else(|| "--".into(), |value| format!("{value:02X}")),
+            MemoryInterpretation::Word => memory_value(system, region, offset, true)
+                .map_or_else(|| "--".into(), |value| format!("{value:04X}")),
+            MemoryInterpretation::Pointer => memory_value(system, region, offset, true)
+                .map_or_else(|| "--".into(), |value| format!("→ {value:04X}")),
+        };
+        ui.monospace(displayed_value);
+        ui.label("Edit");
+        ui.add(
+            egui::TextEdit::singleline(&mut self.edit_value)
+                .desired_width(44.0)
+                .font(egui::TextStyle::Monospace),
+        );
+        let can_edit = !running && memory_write_address(region, offset).is_some();
+        let write = ui
+            .add_enabled(can_edit, egui::Button::new("Write"))
+            .on_disabled_hover_text("Pause first; ROM, BIOS, and hardware registers are read-only")
+            .clicked();
+        if write {
+            let Some(address) = memory_write_address(region, offset) else {
+                self.error = Some("This address is read-only.".into());
+                return;
+            };
+            match u8::from_str_radix(
+                self.edit_value
+                    .trim()
+                    .trim_start_matches("0x")
+                    .trim_start_matches("0X"),
+                16,
+            ) {
+                Ok(value) => {
+                    self.pending_edit = Some((address, value));
+                }
+                Err(error) => {
+                    self.error = Some(format!("Invalid byte value: {error}"));
+                }
+            }
+        }
+        ui.label("Watch name");
+        ui.add(egui::TextEdit::singleline(&mut self.watch_name).desired_width(100.0));
+        if ui.button("Add write watch").clicked() {
+            if let Some(address) = memory_watch_address(region, offset) {
+                let name = self.watch_name.trim();
+                self.pending_watch = Some(NamedMemoryWatch {
+                    address,
+                    name: if name.is_empty() {
+                        format!("Watch {address:04X}")
+                    } else {
+                        name.to_owned()
+                    },
+                });
+            } else {
+                self.error = Some("Write watches require a CPU-visible address.".into());
+            }
+        }
+        if ui.button("Add breakpoint").clicked() {
+            if region == MemoryRegion::Cpu {
+                self.pending_breakpoint = Some(address as u16);
+            } else {
+                self.error = Some("Breakpoints require a CPU-visible address.".into());
+            }
+        }
+    }
+
+    /// Bytes as coloured cells: values or recent changes.
+    fn heatmap_tab(&mut self, ui: &mut egui::Ui, system: &System) {
+        let region = self.region;
+        let size = region.len(system);
+        let mut start = self.start / heatmap::PAGE_BYTES * heatmap::PAGE_BYTES;
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(start > 0, egui::Button::new("Previous page"))
+                .clicked()
+            {
+                start -= heatmap::PAGE_BYTES;
+                self.start = start;
+                self.address = format!("{:04X}", region.base_address() + start);
+            }
+            if ui
+                .add_enabled(
+                    start + heatmap::PAGE_BYTES < size,
+                    egui::Button::new("Next page"),
+                )
+                .clicked()
+            {
+                start += heatmap::PAGE_BYTES;
+                self.start = start;
+                self.address = format!("{:04X}", region.base_address() + start);
+            }
+            ui.selectable_value(
+                &mut self.heatmap_mode,
+                heatmap::HeatMapMode::Changes,
+                "Recent changes",
+            );
+            ui.selectable_value(
+                &mut self.heatmap_mode,
+                heatmap::HeatMapMode::Values,
+                "Byte values",
+            );
+        });
+        self.heatmap.sample(system, region, start);
+        let byte_count = self.heatmap.len();
+        let rows = byte_count.div_ceil(heatmap::COLUMNS);
+        ui.label(format!(
+            "{:04X}–{:04X}  ·  64 bytes per row  ·  {} recently changed",
+            region.base_address() + start,
+            region.base_address() + start + byte_count - 1,
+            self.heatmap.active_count()
+        ));
+        ui.horizontal_wrapped(|ui| match self.heatmap_mode {
+            heatmap::HeatMapMode::Changes => {
+                ui.label("Changes between samples:");
+                ui.colored_label(egui::Color32::from_rgb(39, 81, 137), "older");
+                ui.colored_label(egui::Color32::from_rgb(141, 75, 156), "→");
+                ui.colored_label(egui::Color32::from_rgb(236, 112, 62), "→");
+                ui.colored_label(egui::Color32::from_rgb(255, 239, 140), "newer");
+                ui.label("(not a write trace)");
+            }
+            heatmap::HeatMapMode::Values => {
+                ui.label("Byte value: black 00 → white FF");
+            }
+        });
+        if self.heatmap_mode == heatmap::HeatMapMode::Changes {
+            if self.heatmap.active_count() == 0 {
+                ui.label("No changes yet. Run or step the emulator to compare snapshots.");
+            } else {
+                ui.label("Colors fade as emulation advances; they stay visible while paused.");
+            }
+        }
+        if region == MemoryRegion::Cpu && start < 0xE000 && start + byte_count > 0xA000 {
+            ui.label("CPU reads return 00 for write-only VRAM; select the VRAM region to inspect its contents.");
+        }
+        let image = self.heatmap.image(self.heatmap_mode);
+        let texture = self.graph_texture.get_or_insert_with(|| {
+            ui.ctx()
+                .load_texture("memory-heat-map", image.clone(), TextureOptions::NEAREST)
+        });
+        texture.set(image, TextureOptions::NEAREST);
+        let scale = ((ui.available_width() - 70.0) / heatmap::COLUMNS as f32)
+            .min((ui.available_height() - 48.0) / rows as f32)
+            .clamp(2.0, 8.0);
+        let map_size = Vec2::new(heatmap::COLUMNS as f32 * scale, rows as f32 * scale);
+        let mut hovered = None;
+        ui.horizontal(|ui| {
+            let (response, painter) =
+                ui.allocate_painter(Vec2::new(64.0, map_size.y), egui::Sense::hover());
+            for row in (0..rows).step_by(8) {
+                let address = region.base_address() + start + row * heatmap::COLUMNS;
+                painter.text(
+                    egui::pos2(
+                        response.rect.right() - 4.0,
+                        response.rect.top() + row as f32 * scale,
+                    ),
+                    egui::Align2::RIGHT_TOP,
+                    format!("{address:04X}"),
+                    egui::FontId::monospace(10.0),
+                    ui.visuals().text_color(),
+                );
+            }
+            let response =
+                ui.add(egui::Image::new((texture.id(), map_size)).sense(egui::Sense::click()));
+            if let Some(pos) = response.hover_pos() {
+                hovered = heatmap::index_at(response.rect, pos, byte_count);
+            }
+            if response.clicked()
+                && let Some(index) = hovered
+                && let Some(value) = self.heatmap.value(index)
+            {
+                let offset = start + index;
+                self.selected_offset = Some(offset);
+                self.start = offset;
+                self.address = format!("{:04X}", region.base_address() + offset);
+                self.edit_value = format!("{value:02X}");
+                self.hex_reset_scroll = true;
+                self.heatmap.reset();
+                self.tab = MemoryTab::Hex;
+            }
+        });
+        if let Some(index) = hovered {
+            if let Some(value) = self.heatmap.value(index) {
+                ui.monospace(format!(
+                    "{:04X}  =  {value:02X}    ·  click to inspect in Hex",
+                    region.base_address() + start + index
+                ));
+            }
+        } else {
+            ui.label("Hover a cell for its address and value; click to inspect it in Hex.");
+        }
+    }
+
+    /// VRAM decoded as pixels.
+    fn vram_tab(&mut self, ui: &mut egui::Ui, system: &System) {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.graph_page, 0, "VRAM page 0");
+            ui.selectable_value(&mut self.graph_page, 1, "VRAM page 1");
+            let displayed_page = usize::from(system.bus().reg(gc_core::regs::LCDC) & 0x40 != 0);
+            ui.label(if displayed_page == self.graph_page {
+                "Displayed by LCD"
+            } else {
+                "Off-screen page"
+            });
+            ui.checkbox(&mut self.graph_use_lcd_palette, "LCD palette");
+        });
+        ui.horizontal(|ui| {
+            ui.label("Start offset");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.graph_start)
+                    .desired_width(72.0)
+                    .font(egui::TextStyle::Monospace),
+            );
+            ui.add(egui::Slider::new(&mut self.graph_width, 1..=SCREEN_WIDTH).text("Width"));
+            ui.add(egui::Slider::new(&mut self.graph_height, 1..=SCREEN_HEIGHT).text("Height"));
+        });
+        let start_text = self.graph_start.trim();
+        let start_text = start_text
+            .strip_prefix("0x")
+            .or_else(|| start_text.strip_prefix("0X"))
+            .unwrap_or(start_text);
+        let start = match usize::from_str_radix(start_text, 16) {
+            Ok(start) if start < 0x2000 => start,
+            _ => {
+                ui.colored_label(
+                    egui::Color32::LIGHT_RED,
+                    "Start offset must be within 0000-1FFF.",
+                );
+                0
+            }
+        };
+        let image = vram_tile_image(
+            system,
+            self.graph_page,
+            start,
+            self.graph_width,
+            self.graph_height,
+            self.graph_use_lcd_palette,
+        );
+        let texture = self.graph_texture.get_or_insert_with(|| {
+            ui.ctx()
+                .load_texture("memory-vram-page", image.clone(), TextureOptions::NEAREST)
+        });
+        texture.set(image, TextureOptions::NEAREST);
+        let scale = (ui.available_width() / self.graph_width as f32)
+            .min(ui.available_height() / self.graph_height as f32)
+            .max(1.0);
+        let size = Vec2::new(
+            self.graph_width as f32 * scale,
+            self.graph_height as f32 * scale,
+        );
+        let response = ui.add(egui::Image::new((texture.id(), size)).sense(egui::Sense::click()));
+        if response.clicked()
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let x = (((pointer.x - response.rect.left()) / response.rect.width())
+                * self.graph_width as f32) as usize;
+            let y = (((pointer.y - response.rect.top()) / response.rect.height())
+                * self.graph_height as f32) as usize;
+            let offset = self.graph_page * 0x2000 + start + x * 40 + y / 4;
+            if offset < (self.graph_page + 1) * 0x2000 {
+                self.region = MemoryRegion::Vram;
+                self.selected_offset = Some(offset);
+                self.start = offset;
+                self.address = format!("{:04X}", 0xA000 + offset);
+                self.edit_value = format!("{:02X}", system.bus().vram()[offset]);
+                self.hex_reset_scroll = true;
+                self.tab = MemoryTab::Hex;
+            }
+        }
+        ui.label("Click a pixel to inspect its VRAM byte. Decoded as column-major 2-bit pixels.");
+    }
+
+    /// Value search, narrowing the candidates step by step.
+    fn search_tab(&mut self, ui: &mut egui::Ui) {
+        let region = self.region;
+        ui.horizontal(|ui| {
+            ui.label("Value");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.search_value)
+                    .desired_width(72.0)
+                    .font(egui::TextStyle::Monospace),
+            );
+            ui.checkbox(&mut self.search_word, "16-bit big-endian");
+            if ui.button("Find value").clicked() {
+                self.pending_search = Some(true);
+            }
+        });
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_label("Filter candidates")
+                .selected_text(self.search_filter.label())
+                .show_ui(ui, |ui| {
+                    for filter in MemorySearchFilter::ALL {
+                        ui.selectable_value(&mut self.search_filter, filter, filter.label());
+                    }
+                });
+            if ui
+                .add_enabled(
+                    !self.search_candidates.is_empty(),
+                    egui::Button::new("Narrow"),
+                )
+                .clicked()
+            {
+                self.pending_search = Some(false);
+            }
+            if ui.button("Clear").clicked() {
+                self.search_candidates.clear();
+            }
+            ui.label(format!("{} candidates", self.search_candidates.len()));
+        });
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for (offset, value) in self.search_candidates.iter().take(100).copied() {
+                if ui
+                    .button(format!(
+                        "{:04X}    {:0width$X}",
+                        region.base_address() + offset,
+                        value,
+                        width = if self.search_word { 4 } else { 2 }
+                    ))
+                    .clicked()
+                {
+                    self.selected_offset = Some(offset);
+                    self.start = offset;
+                    self.address = format!("{:04X}", region.base_address() + offset);
+                    self.hex_reset_scroll = true;
+                    self.tab = MemoryTab::Hex;
+                }
+            }
+        });
     }
 }
 
