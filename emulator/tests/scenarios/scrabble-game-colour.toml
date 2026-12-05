@@ -1,0 +1,15 @@
+description = "Scrabble colour pack in play: LIFT on the full board with the green score panel, then the in-game menu over the dimmed board."
+fixture = "scrabble-first-word"
+colour_pack = "../../colour-packs/scrabble.gcpack"
+tap = ["50:168:137:20", "400:65:150:20", "1000:65:150:20"]
+press = ["1150:menu:10"]
+
+[[check]]
+frame = 60  # LIFT on the board, CONTINUE? in maroon, rack tiles
+not_blank = true
+hash = "5ECF1683"
+
+[[check]]
+frame = 1250  # RESTART / MAIN MENU / ... on parchment over the dimmed board
+not_blank = true
+hash = "B6E462B5"

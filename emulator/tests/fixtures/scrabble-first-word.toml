@@ -1,0 +1,4 @@
+description = "Scrabble: player A has played LIFT through the centre (14 points), at CONTINUE?"
+fixture = "scrabble-board"
+frames = 1400
+tap = ["50:65:150:20", "150:168:12:20", "300:20:148:20", "370:36:65:20", "440:83:148:20", "510:51:65:20", "580:51:148:20", "650:65:65:20", "720:68:148:20", "790:80:65:20", "900:168:137:20"]

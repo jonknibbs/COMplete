@@ -1,0 +1,24 @@
+description = "Scrabble colour pack from boot: maroon logo on the copyright screen, the big wooden E tile, the board on the cream table, and the title over the green board."
+cart = "Scrabble (1999) (71-754).tgc"
+colour_pack = "../../colour-packs/scrabble.gcpack"
+tap = ["1200:30:40:60"]
+
+[[check]]
+frame = 2150  # copyright: maroon SCRABBLE logo on cream
+not_blank = true
+hash = "53587F90"
+
+[[check]]
+frame = 2560  # big E tile: maple wood, brown letter, cream table
+not_blank = true
+hash = "C9FA06E3"
+
+[[check]]
+frame = 2800  # the board on the table: red, pink and blue premium squares, cream table
+not_blank = true
+hash = "F4FEFDB8"
+
+[[check]]
+frame = 3050  # title: maroon logo, START / OPTIONS tiles over the green board
+not_blank = true
+hash = "9A016BE2"

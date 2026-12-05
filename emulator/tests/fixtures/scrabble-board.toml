@@ -1,0 +1,5 @@
+description = "Scrabble, player A against a novice computer, on the empty board at READY?"
+fixture = "scrabble-title"
+frames = 1250
+tap = ["100:98:114:10", "450:80:72:10", "600:165:139:10", "800:100:101:8", "900:45:113:8"]
+press = ["1100:a:6"]
