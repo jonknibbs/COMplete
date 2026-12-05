@@ -104,8 +104,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     system.load_state(&std::fs::read(&args[3])?)?;
     system.set_overclock(args[5].parse()?);
     system.set_dma_timing(args[6] == "1");
-    system.bus_mut().input.buttons = parse_buttons(&args[7])?;
-    system.bus_mut().input.stylus = None;
+    system.input_mut().buttons = parse_buttons(&args[7])?;
+    system.input_mut().stylus = None;
     system.set_write_watches(vec![(0x0000, 0xFFFF)]);
     system.set_write_log(true);
 

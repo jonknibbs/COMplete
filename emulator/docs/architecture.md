@@ -84,7 +84,7 @@ The split is internal: frontends see only `System`, so the layout can change
 without touching them.
 
 The far end of the link cable is a host-side peer that frontends drive between
-frames through `bus_mut().uart`: `web_link.rs` plays the PC for Tiger Web Link,
+frames through `link_mut()`: `web_link.rs` plays the PC for Tiger Web Link,
 and `gc-cli --link-send` queues raw bytes.
 
 ### 2.2 Public API
@@ -95,20 +95,28 @@ and `gc-cli --link-send` queues raw bytes.
 |---|---|
 | Read the machine | `cpu()`, `bus()`, `framebuffer()`, `cycles()`, `frame()`, `frame_owner()`, `machine_id()` |
 | Change what a frontend legitimately changes | `input_mut()`, `audio_mut()`, `peek(addr)`, `poke(addr, value)` |
-| Debugger | `breakpoints()`, `set_breakpoints`, `breakpoints_mut`, `set_break_on_unknown`, `set_write_watches`, `add_write_watch`, `write_watches`, `take_watch_hit` |
+| Debugger | `breakpoints()`, `set_breakpoints`, `breakpoints_mut`, `set_break_on_unknown`, `set_write_watches`, `add_write_watch`, `write_watches`, `watch_hit`, `take_watch_hit` |
+| Instrumentation logs | `set_write_log`/`take_write_log` (every watched write), `set_kernel_read_log`/`take_kernel_reads` (kernel ROM reads), `with_banks(banks, f)` (read through a recorded bank mapping) |
+| Host peers and battery | `link_mut()` (link-port UART), `set_battery_ram`, `battery_ram`, `ext_ram`, `load_ext_ram` |
 | Run | `step`, `run_frame`, `run_until`, `power_on`, `reset` |
 | Carts and enhancements | `insert_cart`, `eject_cart`, `requested_enhancements`, `active_enhancements`, `patch_overclock` |
 | Host options | `set_overclock`, `set_dma_timing`, `set_irq_latch`, `set_auto_power_off_disabled`, `set_cheats`, `set_colour_pack`, colour-tracking methods |
 | Output | `framebuffer_rgba()`, `framebuffer_rgba_with_bios_color(bool)`, `bios_color_supported()` |
 | Save states | `save_state()`, `load_state(&[u8])` |
-| Escape hatch | `cpu_mut()`, `bus_mut()`, `parts_mut()`: for debug tools and tests; documented as bypassing invariants |
+| Escape hatch (tests only) | `cpu_mut()`, `bus_mut()`, `parts_mut()`: compiled only under `cfg(test)` or the `test-support` feature, which other crates enable as a dev-dependency |
 | Test support (doc-hidden) | `test_set_frame`, `test_set_cycles`, `test_framebuffer_mut` |
 
 `poke` writes through `Cpu::write_byte`, as the CPU would. That keeps the
 CPU's copy of the register file (`00–0F`) and its SYS/SP/PS0 latches in step
-with memory. The desktop memory editor uses it. The only production code
-that uses the escape hatch is the CLI's `audio-profile`, which reads the
-bus's raw write log on purpose.
+with memory. The desktop memory editor uses it. No production code uses
+the escape hatch; the compiler enforces that, because a normal build does not
+have it.
+
+The debug state behind the logs and watches (write watches and logs,
+kernel-read log, graphics trace, colour provenance, the enhancement undo log)
+lives in one `Probes` value on the bus (`bus/probes.rs`). Its setters keep
+an `active` flag current, so the bus's read and write paths check one flag
+however many tools exist.
 
 ### 2.3 The step and its hook points
 

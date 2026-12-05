@@ -1465,6 +1465,7 @@ dependencies = [
 name = "gc-core"
 version = "0.1.0"
 dependencies = [
+ "gc-core",
  "gc-enhance",
 ]
 

@@ -10,3 +10,6 @@ clap = { version = "4.6.9", features = ["derive", "env"] }
 gc-core = { version = "0.1.0", path = "../gc-core" }
 gc-enhance = { version = "0.1.0", path = "../gc-enhance" }
 toml_edit = "0.25.21"
+
+[dev-dependencies]
+gc-core = { path = "../gc-core", features = ["test-support"] }

@@ -10,3 +10,10 @@ publish.workspace = true
 [dev-dependencies]
 # ROM integration tests check Lights Out scenes through the enhancement crate.
 gc-enhance = { path = "../gc-enhance" }
+# Integration tests set up arbitrary state through the escape hatch.
+gc-core = { path = ".", features = ["test-support"] }
+
+[features]
+# `System::bus_mut`, `cpu_mut` and `parts_mut`, for other crates' tests only:
+# enable it under [dev-dependencies], never [dependencies].
+test-support = []

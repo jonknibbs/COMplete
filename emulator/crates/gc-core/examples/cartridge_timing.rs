@@ -23,12 +23,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let patches = gc_core::patches::resolve(args.get(6..).unwrap_or_default())?;
     system.insert_cart(0, Cart::load(Path::new(&args[2]))?.with_patches(&patches)?);
     system.load_state(&std::fs::read(&args[3])?)?;
-    system.bus_mut().input.buttons = match args[4].as_str() {
+    system.input_mut().buttons = match args[4].as_str() {
         "idle" => 0,
         "right" => button::RIGHT,
         _ => return Err("input must be idle or right".into()),
     };
-    system.bus_mut().input.stylus = None;
+    system.input_mut().stylus = None;
     system.set_graphics_tracing(true);
 
     let start_frame = system.frame();

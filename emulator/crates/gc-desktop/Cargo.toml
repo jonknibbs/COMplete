@@ -12,3 +12,6 @@ gc-core = { version = "0.1.0", path = "../gc-core" }
 gc-enhance = { version = "0.1.0", path = "../gc-enhance" }
 png = "0.18"
 rfd = "0.15"
+
+[dev-dependencies]
+gc-core = { path = "../gc-core", features = ["test-support"] }

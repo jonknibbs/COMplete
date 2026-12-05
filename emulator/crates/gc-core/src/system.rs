@@ -149,8 +149,10 @@ pub(crate) enum LaunchState {
 
 /// The public face of the machine: read access to its parts, and narrow
 /// mutation for what frontends legitimately change (input, memory edits,
-/// debugger settings). [`System::cpu_mut`] and [`System::bus_mut`] are the
-/// escape hatch for debuggers and tests that set up arbitrary state.
+/// debugger settings). [`System::cpu_mut`], [`System::bus_mut`] and
+/// [`System::parts_mut`] are the escape hatch for tests that set up arbitrary
+/// state; they exist only in tests and with the `test-support` feature, which
+/// other crates enable as a dev-dependency.
 impl System {
     /// The CPU (registers, PC, flags).
     pub fn cpu(&self) -> &Cpu {
@@ -303,20 +305,23 @@ impl System {
         &mut self.machine.bus.uart
     }
 
-    /// Low-level mutable access to the CPU, for debuggers and tests. Changes
+    /// Low-level mutable access to the CPU, for tests. Changes
     /// made here bypass the system's invariants.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn cpu_mut(&mut self) -> &mut Cpu {
         &mut self.machine.cpu
     }
 
-    /// Low-level mutable access to the bus, for debuggers and tests. Changes
+    /// Low-level mutable access to the bus, for tests. Changes
     /// made here bypass the system's invariants.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn bus_mut(&mut self) -> &mut GameComBus {
         &mut self.machine.bus
     }
 
     /// Both halves at once, for CPU-view writes such as
     /// `cpu.write_word(bus, ..)`. Bypasses the system's invariants.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn parts_mut(&mut self) -> (&mut Cpu, &mut GameComBus) {
         (&mut self.machine.cpu, &mut self.machine.bus)
     }
