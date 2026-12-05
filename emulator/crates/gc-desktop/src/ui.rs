@@ -506,48 +506,47 @@ impl DesktopApp {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.vertical_centered(|ui| {
                 ui.heading("Tiger Game.com");
-                if let Some(system) = &self.system {
-                    let image = ColorImage::from_rgba_unmultiplied(
-                        [SCREEN_WIDTH, SCREEN_HEIGHT],
-                        &system.framebuffer_rgba_with_bios_color(self.settings.bios_color),
-                    );
-                    let texture = self.screen.get_or_insert_with(|| {
-                        ui.ctx().load_texture(
-                            "gamecom-screen",
-                            image.clone(),
-                            TextureOptions::NEAREST,
-                        )
-                    });
-                    texture.set(image, TextureOptions::NEAREST);
-                    let available = ui.available_size();
-                    let scale = (available.x / SCREEN_WIDTH as f32)
-                        .min(available.y / SCREEN_HEIGHT as f32)
-                        .max(1.0);
-                    let size = Vec2::new(SCREEN_WIDTH as f32 * scale, SCREEN_HEIGHT as f32 * scale);
-                    let response = ui.image((texture.id(), size));
+                if let Some(texture) = self.update_screen_texture(ui.ctx()) {
+                    let response = ui.image((texture, screen_size(ui.available_size())));
                     self.screen_rect = Some(response.rect);
-                    if self.settings.show_touch_grid {
-                        self.paint_touch_grid(
-                            ui.painter(),
-                            response.rect,
-                            self.hovered_touch_cell(ui.ctx()),
-                        );
-                    }
-                    if let Some(hold) = &self.states.rewind_hold {
-                        let frame = system.frame();
-                        rewind::paint_overlay(
-                            ui.painter(),
-                            response.rect,
-                            hold.start_frame.saturating_sub(frame) as f64 / TARGET_FPS,
-                            self.states.rewind.seconds_available(frame, TARGET_FPS),
-                        );
-                    }
+                    self.paint_screen_overlays(ui, response.rect);
                 } else {
                     self.screen_rect = None;
                     ui.label("No BIOS loaded");
                 }
             });
         });
+    }
+
+    /// Uploads the current frame to the screen texture; `None` without a
+    /// system.
+    fn update_screen_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureId> {
+        let system = self.system.as_ref()?;
+        let image = ColorImage::from_rgba_unmultiplied(
+            [SCREEN_WIDTH, SCREEN_HEIGHT],
+            &system.framebuffer_rgba_with_bios_color(self.settings.bios_color),
+        );
+        let texture = self.screen.get_or_insert_with(|| {
+            ctx.load_texture("gamecom-screen", image.clone(), TextureOptions::NEAREST)
+        });
+        texture.set(image, TextureOptions::NEAREST);
+        Some(texture.id())
+    }
+
+    /// The touch grid, when shown, and the rewind overlay while rewinding.
+    fn paint_screen_overlays(&self, ui: &egui::Ui, rect: egui::Rect) {
+        if self.settings.show_touch_grid {
+            self.paint_touch_grid(ui.painter(), rect, self.hovered_touch_cell(ui.ctx()));
+        }
+        if let (Some(hold), Some(system)) = (&self.states.rewind_hold, &self.system) {
+            let frame = system.frame();
+            rewind::paint_overlay(
+                ui.painter(),
+                rect,
+                hold.start_frame.saturating_sub(frame) as f64 / TARGET_FPS,
+                self.states.rewind.seconds_available(frame, TARGET_FPS),
+            );
+        }
     }
 
     fn request_next_repaint(&self, ctx: &egui::Context) {
@@ -660,4 +659,13 @@ fn disassembly(ui: &mut egui::Ui, system: &System) {
         }
         address = instr.next_addr();
     }
+}
+
+/// The screen scaled to fit `available`, keeping its aspect ratio and
+/// never smaller than 1:1.
+fn screen_size(available: Vec2) -> Vec2 {
+    let scale = (available.x / SCREEN_WIDTH as f32)
+        .min(available.y / SCREEN_HEIGHT as f32)
+        .max(1.0);
+    Vec2::new(SCREEN_WIDTH as f32 * scale, SCREEN_HEIGHT as f32 * scale)
 }
