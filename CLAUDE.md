@@ -45,7 +45,7 @@ cargo build --release -q -p gc-cli
   instead of tap lists (needs a profile in `gc-host/src/typing/profiles.rs`). New profile: find each
   cell's key by tapping it (watch `modem: console sent` or the screen), then get detection CRCs with
   `run --probe X,Y,W,H`.
-- Subagents (`.claude/agents/`: smoke-triage, mame-parity, cart-surveyor, game-analyst, hw-reference,
+- Subagents (`.claude/agents/`: code-reviewer, smoke-triage, mame-parity, cart-surveyor, game-analyst, hw-reference,
   plan-keeper) run gc-cli through `tools/agent-cli.sh <args>`, which runs a private copy of the
   binary so it never blocks a build of `gc-cli.exe`. Use it too for any long run started in the
   background. Agents write scratch output to `target/agents/<agent>/`, never bless and never commit.
@@ -85,6 +85,9 @@ Use these project agents (`.claude/agents/`) without being asked in these cases:
 - quickcheck/smoke reports changed carts after a core change: run **smoke-triage** before blessing.
 - A CPU or peripheral behaviour is in doubt: run **mame-parity**, one question per run (several can
   run in parallel).
+- Before each big commit (new feature, core change, or more than a few files): run
+  **code-reviewer** on the pending diff, naming the files that belong to the change, alongside
+  `tools/fullcheck.sh`. Fix or explain its `bug` findings before committing.
 - After a feature lands and is committed: run **plan-keeper** to update PLAN.md and the docs.
 - Starting enhancement work on a game with no `emulator/docs/<game>-design.md`: run **game-analyst** first.
 
