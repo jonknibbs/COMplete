@@ -49,7 +49,7 @@ drawn.
 ## Starting point
 
 - DMA is the main way games draw. Every DMA pixel passes through one loop in
-  `GameComBus::handle_dma_impl` ([`bus/dma.rs`](../crates/gc-core/src/bus/dma.rs)),
+  `GameComBus::copy_dma` ([`bus/dma.rs`](../crates/gc-core/src/bus/dma.rs)),
   which knows the source surface (cartridge ROM bank, kernel ROM, extended RAM
   or VRAM), the source and destination pixel addresses, the blit palette,
   transparency and direction.

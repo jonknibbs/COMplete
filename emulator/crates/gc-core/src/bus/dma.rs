@@ -10,10 +10,75 @@ use crate::regs;
 /// Cap on outstanding DMA transfer time: one second of machine cycles.
 pub(crate) const MAX_DMA_BUSY: u32 = 5_529_600;
 
+/// Where a transfer reads or writes: a VRAM page, extended RAM, or a 16 KiB
+/// bank of kernel or cartridge ROM (each with its base offset).
+#[derive(Clone, Copy)]
+enum Mem {
+    Vram(usize),
+    Ext,
+    Kernel(usize),
+    Cart(usize, usize),
+}
+
+impl Mem {
+    fn surface(self, start: usize, mask: usize, stride: usize) -> DmaSurface {
+        let (region, base) = match self {
+            Self::Vram(base) => (DmaRegion::Vram, base),
+            Self::Ext => (DmaRegion::ExtendedRam, 0),
+            Self::Kernel(base) => (DmaRegion::KernelRom, base),
+            Self::Cart(slot, base) => (DmaRegion::CartridgeRom(slot), base),
+        };
+        DmaSurface {
+            region,
+            base,
+            start,
+            mask,
+            stride,
+        }
+    }
+
+    /// The ROM bank this is, for provenance; `None` for RAM.
+    fn rom_source(self) -> Option<(TagSource, usize)> {
+        match self {
+            Self::Kernel(base) => Some((TagSource::Kernel, base)),
+            Self::Cart(slot, base) => Some((TagSource::Cart(slot), base)),
+            _ => None,
+        }
+    }
+}
+
+/// One transfer, decoded from the DMA registers.
+#[derive(Clone, Copy)]
+struct Blit {
+    src: Mem,
+    dst: Mem,
+    /// Pen 0 is copied too; otherwise it is transparent.
+    overwrite: bool,
+    /// +1, or -1 to read each source row backwards.
+    adjust_x: i32,
+    decrement_y: bool,
+    /// Width and height, minus one.
+    block_width: u16,
+    block_height: u16,
+    source_x: u8,
+    source_y: i32,
+    dest_x: u8,
+    dest_y: i32,
+    palette: u8,
+    /// Bytes per row, and the address mask, of each side.
+    source_width: i32,
+    dest_width: i32,
+    source_mask: i32,
+    dest_mask: i32,
+}
+
 impl GameComBus {
     /// MAME `gamecom_handle_dma`. Only called while the CPU is halted.
     pub fn handle_dma(&mut self) {
-        match (self.probes.graphics_trace.is_some(), self.probes.provenance.is_some()) {
+        match (
+            self.probes.graphics_trace.is_some(),
+            self.probes.provenance.is_some(),
+        ) {
             (false, false) => self.handle_dma_impl::<false, false>(),
             (true, false) => self.handle_dma_impl::<true, false>(),
             (false, true) => self.handle_dma_impl::<false, true>(),
@@ -22,54 +87,50 @@ impl GameComBus {
     }
 
     fn handle_dma_impl<const TRACE: bool, const TAGS: bool>(&mut self) {
-        let r = |a: u16| self.ram[a as usize];
-        let dmc = r(regs::DMC);
+        let dmc = self.ram[regs::DMC as usize];
         if dmc & 0x80 == 0 {
             return;
         }
-        #[derive(Clone, Copy)]
-        enum Mem {
-            Vram(usize),
-            Ext,
-            Kernel(usize),
-            Cart(usize, usize),
+        let mut blit = self.decode_dma(dmc);
+        let skip = self.apply_dma_shift(&mut blit);
+        if TAGS && !skip {
+            self.log_dma_source(&blit);
         }
-        impl Mem {
-            fn surface(self, start: usize, mask: usize, stride: usize) -> DmaSurface {
-                let (region, base) = match self {
-                    Self::Vram(base) => (DmaRegion::Vram, base),
-                    Self::Ext => (DmaRegion::ExtendedRam, 0),
-                    Self::Kernel(base) => (DmaRegion::KernelRom, base),
-                    Self::Cart(slot, base) => (DmaRegion::CartridgeRom(slot), base),
-                };
-                DmaSurface {
-                    region,
-                    base,
-                    start,
-                    mask,
-                    stride,
-                }
-            }
+        let source_start = blit.source_width * blit.source_y + i32::from(blit.source_x >> 2);
+        let dest_start = blit.dest_width * blit.dest_y + i32::from(blit.dest_x >> 2);
+        let mut captured = if TRACE {
+            Some(self.capture_dma(&blit, source_start, dest_start))
+        } else {
+            None
+        };
+        if !skip {
+            self.copy_dma::<TRACE, TAGS>(&blit, source_start, dest_start, &mut captured);
         }
-        let overwrite = dmc & 1 != 0;
-        let transfer_mode = dmc & 0x06;
-        let adjust_x: i32 = if dmc & 0x08 != 0 { -1 } else { 1 };
-        let decrement_y = dmc & 0x10 != 0;
-        let block_width = r(regs::DMDX) as u16;
-        let block_height = r(regs::DMDY) as u16;
-        let source_x = r(regs::DMX1);
-        let source_y = r(regs::DMY1) as i32;
-        let dest_x = r(regs::DMX2);
-        let dest_y = r(regs::DMY2) as i32;
-        let palette = r(regs::DMPL);
+        if TRACE {
+            let trace = self
+                .probes
+                .graphics_trace
+                .as_mut()
+                .expect("graphics trace enabled");
+            trace
+                .current_mut()
+                .blits
+                .push(captured.expect("DMA capture exists"));
+            trace.start_pc = None;
+        }
+        self.finish_dma(&blit);
+    }
+
+    /// Reads the transfer from the DMA registers.
+    fn decode_dma(&self, dmc: u8) -> Blit {
+        let r = |a: u16| self.ram[a as usize];
         let mut source_width: i32 = if r(regs::LCH) & 0x20 != 0 { 50 } else { 40 };
         let mut dest_width = source_width;
         let mut source_mask: i32 = 0x1FFF;
-        let dest_mask: i32 = 0x1FFF;
         let dmvp = r(regs::DMVP);
         let mut src = Mem::Vram(if dmvp & 1 != 0 { 0x2000 } else { 0 });
         let mut dst = Mem::Vram(if dmvp & 2 != 0 { 0x2000 } else { 0 });
-        match transfer_mode {
+        match dmc & 0x06 {
             0x02 => {
                 source_width = 64;
                 source_mask = 0x3FFF;
@@ -90,148 +151,156 @@ impl GameComBus {
             }
             _ => {}
         }
-
-        // Presentation offset (high-refresh enemy motion): move the
-        // destination and clip what leaves the page by trimming the source.
-        let mut skip = false;
-        let (block_width, block_height, source_x, source_y, dest_x, dest_y) =
-            match self.dma_shift.take() {
-                Some((shift_x, shift_y)) if matches!(dst, Mem::Vram(_)) => {
-                    let (limit_x, limit_y) = (dest_width * 4, dest_mask / dest_width);
-                    let (mut x, mut y) = (dest_x as i32 + shift_x, dest_y + shift_y);
-                    let (mut w, mut h) = (block_width as i32 + 1, block_height as i32 + 1);
-                    let (mut sx, mut sy) = (source_x as i32, source_y);
-                    if x < 0 {
-                        w += x;
-                        sx -= x * adjust_x;
-                        x = 0;
-                    }
-                    if y < 0 {
-                        h += y;
-                        sy += if decrement_y { y } else { -y };
-                        y = 0;
-                    }
-                    w = w.min(limit_x - x);
-                    h = h.min(limit_y - y);
-                    skip = w <= 0 || h <= 0 || !(0..256).contains(&sx) || !(0..256).contains(&sy);
-                    if skip {
-                        (
-                            block_width,
-                            block_height,
-                            source_x,
-                            source_y,
-                            dest_x,
-                            dest_y,
-                        )
-                    } else {
-                        (w as u16 - 1, h as u16 - 1, sx as u8, sy, x as u8, y)
-                    }
-                }
-                _ => (
-                    block_width,
-                    block_height,
-                    source_x,
-                    source_y,
-                    dest_x,
-                    dest_y,
-                ),
-            };
-
-        if TAGS && !skip {
-            let rom = match src {
-                Mem::Kernel(base) => Some((TagSource::Kernel, base)),
-                Mem::Cart(slot, base) => Some((TagSource::Cart(slot), base)),
-                _ => None,
-            };
-            let prov = self.probes.provenance.as_deref_mut().expect("tracking enabled");
-            if let Some((source, bank_base)) = rom
-                && prov.blits.is_some()
-            {
-                let routine = prov.dma_routine;
-                prov.log_blit(crate::provenance::SourceBlit {
-                    source,
-                    bank_base,
-                    x: source_x,
-                    y: source_y as u8,
-                    width: block_width + 1,
-                    height: block_height + 1,
-                    reverse_x: adjust_x < 0,
-                    reverse_y: decrement_y,
-                    to_ext: matches!(dst, Mem::Ext),
-                    dest_x,
-                    dest_y: dest_y as u8,
-                    routine,
-                });
-            }
+        Blit {
+            src,
+            dst,
+            overwrite: dmc & 1 != 0,
+            adjust_x: if dmc & 0x08 != 0 { -1 } else { 1 },
+            decrement_y: dmc & 0x10 != 0,
+            block_width: r(regs::DMDX) as u16,
+            block_height: r(regs::DMDY) as u16,
+            source_x: r(regs::DMX1),
+            source_y: r(regs::DMY1) as i32,
+            dest_x: r(regs::DMX2),
+            dest_y: r(regs::DMY2) as i32,
+            palette: r(regs::DMPL),
+            source_width,
+            dest_width,
+            source_mask,
+            dest_mask: 0x1FFF,
         }
+    }
 
-        let read = |bus: &Self, m: Mem, a: usize| -> u8 {
-            match m {
-                Mem::Vram(base) => bus.vram.get(base + a).copied().unwrap_or(0),
-                Mem::Ext => bus.ext_ram.get(a).copied().unwrap_or(0),
-                Mem::Kernel(base) => bus.bios.kernel.get(base + a).copied().unwrap_or(0),
-                Mem::Cart(slot, base) => bus
-                    .cart_rom(slot)
-                    .and_then(|c| c.get(base + a).copied())
-                    .unwrap_or(0),
-            }
+    /// Applies a pending presentation offset (high-refresh enemy motion) to a
+    /// transfer into VRAM: moves the destination and clips what leaves the
+    /// page by trimming the source. Returns true when nothing is left to draw.
+    fn apply_dma_shift(&mut self, blit: &mut Blit) -> bool {
+        let Some((shift_x, shift_y)) = self.dma_shift.take() else {
+            return false;
         };
+        if !matches!(blit.dst, Mem::Vram(_)) {
+            return false;
+        }
+        let (limit_x, limit_y) = (blit.dest_width * 4, blit.dest_mask / blit.dest_width);
+        let (mut x, mut y) = (blit.dest_x as i32 + shift_x, blit.dest_y + shift_y);
+        let (mut w, mut h) = (blit.block_width as i32 + 1, blit.block_height as i32 + 1);
+        let (mut sx, mut sy) = (blit.source_x as i32, blit.source_y);
+        if x < 0 {
+            w += x;
+            sx -= x * blit.adjust_x;
+            x = 0;
+        }
+        if y < 0 {
+            h += y;
+            sy += if blit.decrement_y { y } else { -y };
+            y = 0;
+        }
+        w = w.min(limit_x - x);
+        h = h.min(limit_y - y);
+        let skip = w <= 0 || h <= 0 || !(0..256).contains(&sx) || !(0..256).contains(&sy);
+        if !skip {
+            blit.block_width = w as u16 - 1;
+            blit.block_height = h as u16 - 1;
+            blit.source_x = sx as u8;
+            blit.source_y = sy;
+            blit.dest_x = x as u8;
+            blit.dest_y = y;
+        }
+        skip
+    }
 
-        let mut source_current = source_width * source_y + (source_x >> 2) as i32;
-        let mut dest_current = dest_width * dest_y + (dest_x >> 2) as i32;
+    /// Logs a transfer from ROM for the colour-pack tools, while provenance
+    /// tracking keeps a blit log.
+    fn log_dma_source(&mut self, blit: &Blit) {
+        let prov = self
+            .probes
+            .provenance
+            .as_deref_mut()
+            .expect("tracking enabled");
+        if let Some((source, bank_base)) = blit.src.rom_source()
+            && prov.blits.is_some()
+        {
+            let routine = prov.dma_routine;
+            prov.log_blit(crate::provenance::SourceBlit {
+                source,
+                bank_base,
+                x: blit.source_x,
+                y: blit.source_y as u8,
+                width: blit.block_width + 1,
+                height: blit.block_height + 1,
+                reverse_x: blit.adjust_x < 0,
+                reverse_y: blit.decrement_y,
+                to_ext: matches!(blit.dst, Mem::Ext),
+                dest_x: blit.dest_x,
+                dest_y: blit.dest_y as u8,
+                routine,
+            });
+        }
+    }
+
+    /// The graphics trace's record of a transfer, before its pixels are copied.
+    fn capture_dma(&mut self, blit: &Blit, source_start: i32, dest_start: i32) -> DmaBlit {
+        let trace = self
+            .probes
+            .graphics_trace
+            .as_mut()
+            .expect("graphics trace enabled");
+        let width = blit.block_width + 1;
+        let height = blit.block_height + 1;
+        DmaBlit {
+            source: blit.src.surface(
+                (source_start as u16 as i32 & blit.source_mask) as usize,
+                blit.source_mask as usize,
+                blit.source_width as usize,
+            ),
+            destination: blit.dst.surface(
+                (dest_start as u16 as i32 & blit.dest_mask) as usize,
+                blit.dest_mask as usize,
+                blit.dest_width as usize,
+            ),
+            source_x: blit.source_x,
+            source_y: blit.source_y as u8,
+            destination_x: blit.dest_x,
+            destination_y: blit.dest_y as u8,
+            width,
+            height,
+            reverse_source_x: blit.adjust_x < 0,
+            reverse_source_y: blit.decrement_y,
+            palette: blit.palette,
+            transparent_zero: !blit.overwrite,
+            start_pc: trace.start_pc,
+            pixels: trace.current_mut().preview(width, height),
+            destination_bounds: [None, None],
+        }
+    }
+
+    /// Copies the transfer's pixels, two bits each, through the palette.
+    #[inline(always)]
+    fn copy_dma<const TRACE: bool, const TAGS: bool>(
+        &mut self,
+        blit: &Blit,
+        source_start: i32,
+        dest_start: i32,
+        captured: &mut Option<DmaBlit>,
+    ) {
+        let mut source_current = source_start;
+        let mut dest_current = dest_start;
         let mut source_line = source_current;
         let mut dest_line = dest_current;
-        let mut source_x_current = (source_x & 3) as i32;
-        let mut dest_x_current = (dest_x & 3) as i32;
+        let mut source_x_current = (blit.source_x & 3) as i32;
+        let mut dest_x_current = (blit.dest_x & 3) as i32;
 
-        let mut captured = if TRACE {
-            let trace = self
-                .probes
-                .graphics_trace
-                .as_mut()
-                .expect("graphics trace enabled");
-            let width = block_width + 1;
-            let height = block_height + 1;
-            Some(DmaBlit {
-                source: src.surface(
-                    (source_current as u16 as i32 & source_mask) as usize,
-                    source_mask as usize,
-                    source_width as usize,
-                ),
-                destination: dst.surface(
-                    (dest_current as u16 as i32 & dest_mask) as usize,
-                    dest_mask as usize,
-                    dest_width as usize,
-                ),
-                source_x,
-                source_y: source_y as u8,
-                destination_x: dest_x,
-                destination_y: dest_y as u8,
-                width,
-                height,
-                reverse_source_x: adjust_x < 0,
-                reverse_source_y: decrement_y,
-                palette,
-                transparent_zero: !overwrite,
-                start_pc: trace.start_pc,
-                pixels: trace.current_mut().preview(width, height),
-                destination_bounds: [None, None],
-            })
-        } else {
-            None
-        };
-
-        for row in 0..if skip { 0 } else { block_height + 1 } {
-            for column in 0..=block_width {
+        for row in 0..blit.block_height + 1 {
+            for column in 0..=blit.block_width {
                 // MAME uses u16 addresses masked to the bank size.
-                let src_addr = (source_current as u16 as i32 & source_mask) as usize;
-                let dst_addr = (dest_current as u16 as i32 & dest_mask) as usize;
+                let src_addr = (source_current as u16 as i32 & blit.source_mask) as usize;
+                let dst_addr = (dest_current as u16 as i32 & blit.dest_mask) as usize;
                 let dst_adj = ((dest_x_current as u8 ^ 3) << 1) & 7;
                 let src_adj = ((source_x_current as u8 ^ 3) << 1) & 7;
-                let pixel = (read(self, src, src_addr) >> src_adj) & 3;
-                if overwrite || pixel != 0 {
-                    let colour = (palette >> (pixel << 1)) & 3;
-                    let slot = match dst {
+                let pixel = (self.dma_read(blit.src, src_addr) >> src_adj) & 3;
+                if blit.overwrite || pixel != 0 {
+                    let colour = (blit.palette >> (pixel << 1)) & 3;
+                    let slot = match blit.dst {
                         Mem::Vram(base) => self.vram.get_mut(base + dst_addr),
                         Mem::Ext => self.ext_ram.get_mut(dst_addr),
                         _ => None,
@@ -239,58 +308,19 @@ impl GameComBus {
                     if let Some(b) = slot {
                         *b = (*b & !(3 << dst_adj)) | (colour << dst_adj);
                         if TAGS {
-                            let prov = self.probes.provenance.as_deref_mut().expect("tracking enabled");
-                            let src_pixel = usize::from((6 - src_adj) / 2);
-                            let tag = match src {
-                                Mem::Kernel(base) => crate::provenance::pixel_tag(
-                                    TagSource::Kernel,
-                                    base + src_addr,
-                                    src_pixel,
-                                ),
-                                Mem::Cart(slot, base) => crate::provenance::pixel_tag(
-                                    TagSource::Cart(slot),
-                                    base + src_addr,
-                                    src_pixel,
-                                ),
-                                Mem::Vram(base) => prov.vram_tag(base + src_addr, src_pixel),
-                                Mem::Ext => {
-                                    prov.ext.get(src_addr * 4 + src_pixel).copied().unwrap_or(0)
-                                }
-                            };
-                            let dst_pixel = usize::from((6 - dst_adj) / 2);
-                            let plane = match dst {
-                                Mem::Vram(base) => {
-                                    prov.vram.get_mut((base + dst_addr) * 4 + dst_pixel)
-                                }
-                                _ => prov.ext.get_mut(dst_addr * 4 + dst_pixel),
-                            };
-                            if let Some(t) = plane {
-                                *t = tag;
-                            }
+                            self.tag_dma_pixel(blit, src_addr, src_adj, dst_addr, dst_adj);
                         }
                         if TRACE {
-                            let blit = captured.as_mut().expect("DMA capture exists");
-                            if let Some(pixels) = &mut blit.pixels {
-                                pixels[usize::from(row) * usize::from(blit.width)
-                                    + usize::from(column)] = colour;
-                            }
-                            if let Mem::Vram(base) = dst {
-                                self.probes.graphics_trace
-                                    .as_mut()
-                                    .expect("graphics trace enabled")
-                                    .current_mut()
-                                    .mark_dma_write(
-                                        base + dst_addr,
-                                        usize::from((6 - dst_adj) / 2),
-                                        &mut blit.destination_bounds,
-                                    );
-                            }
+                            let capture = captured.as_mut().expect("DMA capture exists");
+                            self.trace_dma_pixel(
+                                capture, blit.dst, row, column, colour, dst_addr, dst_adj,
+                            );
                         }
                     }
                 }
-                source_x_current += adjust_x;
+                source_x_current += blit.adjust_x;
                 if source_x_current & 4 != 0 {
-                    source_current += adjust_x;
+                    source_current += blit.adjust_x;
                     source_x_current &= 3;
                 }
                 dest_x_current += 1;
@@ -299,33 +329,107 @@ impl GameComBus {
                     dest_x_current &= 3;
                 }
             }
-            source_x_current = (source_x & 3) as i32;
-            dest_x_current = (dest_x & 3) as i32;
-            if decrement_y {
-                source_line -= source_width;
+            source_x_current = (blit.source_x & 3) as i32;
+            dest_x_current = (blit.dest_x & 3) as i32;
+            if blit.decrement_y {
+                source_line -= blit.source_width;
             } else {
-                source_line += source_width;
+                source_line += blit.source_width;
             }
             source_current = source_line;
-            dest_line += dest_width;
+            dest_line += blit.dest_width;
             dest_current = dest_line;
         }
+    }
 
-        if TRACE {
-            let trace = self
-                .probes
+    /// A byte of a transfer's source; 00 past the end of the memory.
+    #[inline(always)]
+    fn dma_read(&self, m: Mem, a: usize) -> u8 {
+        match m {
+            Mem::Vram(base) => self.vram.get(base + a).copied().unwrap_or(0),
+            Mem::Ext => self.ext_ram.get(a).copied().unwrap_or(0),
+            Mem::Kernel(base) => self.bios.kernel.get(base + a).copied().unwrap_or(0),
+            Mem::Cart(slot, base) => self
+                .cart_rom(slot)
+                .and_then(|c| c.get(base + a).copied())
+                .unwrap_or(0),
+        }
+    }
+
+    /// Gives a copied pixel its source pixel's provenance tag: ROM artwork
+    /// gets a tag naming its offset, RAM passes its existing tag along.
+    #[inline(always)]
+    fn tag_dma_pixel(
+        &mut self,
+        blit: &Blit,
+        src_addr: usize,
+        src_adj: u8,
+        dst_addr: usize,
+        dst_adj: u8,
+    ) {
+        let prov = self
+            .probes
+            .provenance
+            .as_deref_mut()
+            .expect("tracking enabled");
+        let src_pixel = usize::from((6 - src_adj) / 2);
+        let tag = match blit.src {
+            Mem::Kernel(base) => {
+                crate::provenance::pixel_tag(TagSource::Kernel, base + src_addr, src_pixel)
+            }
+            Mem::Cart(slot, base) => {
+                crate::provenance::pixel_tag(TagSource::Cart(slot), base + src_addr, src_pixel)
+            }
+            Mem::Vram(base) => prov.vram_tag(base + src_addr, src_pixel),
+            Mem::Ext => prov.ext.get(src_addr * 4 + src_pixel).copied().unwrap_or(0),
+        };
+        let dst_pixel = usize::from((6 - dst_adj) / 2);
+        let plane = match blit.dst {
+            Mem::Vram(base) => prov.vram.get_mut((base + dst_addr) * 4 + dst_pixel),
+            _ => prov.ext.get_mut(dst_addr * 4 + dst_pixel),
+        };
+        if let Some(t) = plane {
+            *t = tag;
+        }
+    }
+
+    /// Records a copied pixel in the graphics trace: the blit's preview and,
+    /// for VRAM, which pixels of the page it wrote.
+    #[allow(clippy::too_many_arguments)]
+    #[inline(always)]
+    fn trace_dma_pixel(
+        &mut self,
+        capture: &mut DmaBlit,
+        dst: Mem,
+        row: u16,
+        column: u16,
+        colour: u8,
+        dst_addr: usize,
+        dst_adj: u8,
+    ) {
+        if let Some(pixels) = &mut capture.pixels {
+            pixels[usize::from(row) * usize::from(capture.width) + usize::from(column)] = colour;
+        }
+        if let Mem::Vram(base) = dst {
+            self.probes
                 .graphics_trace
                 .as_mut()
-                .expect("graphics trace enabled");
-            trace
+                .expect("graphics trace enabled")
                 .current_mut()
-                .blits
-                .push(captured.expect("DMA capture exists"));
-            trace.start_pc = None;
+                .mark_dma_write(
+                    base + dst_addr,
+                    usize::from((6 - dst_adj) / 2),
+                    &mut capture.destination_bounds,
+                );
         }
+    }
+
+    /// Ends a transfer: clears the busy bit, raises the DMA interrupt and,
+    /// with DMA timing on, charges the transfer's time to the bus.
+    fn finish_dma(&mut self, blit: &Blit) {
         self.ram[regs::DMC as usize] &= 0x7F;
         self.request_irq(Irq::Dma);
-        let pixels = (u32::from(block_width) + 1) * (u32::from(block_height) + 1);
+        let pixels = (u32::from(blit.block_width) + 1) * (u32::from(blit.block_height) + 1);
         let cost = pixels * self.dma_cycles_per_kilopixel / 1000;
         self.dma_busy = self.dma_busy.saturating_add(cost).min(MAX_DMA_BUSY);
     }
