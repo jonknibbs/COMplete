@@ -24,7 +24,8 @@ use options::*;
 use session::*;
 use ui::*;
 
-use app_state::{AudioState, CartSlots, ConfigFile, ControlsState, SaveStates};
+use app_state::{AudioState, CartSlots, ConfigFile, ControlsState, Debugger, SaveStates};
+use menus::ToolbarRequest;
 
 use memory_viewer::{MemoryHost, MemoryRegion, MemoryTab, MemoryViewer, memory_viewport_id};
 
@@ -53,7 +54,6 @@ struct DesktopApp {
     running: bool,
     next_frame_at: Instant,
     present_clock: PresentClock,
-    breakpoint_input: String,
     status: String,
     cartridge_tap: CartridgeTap,
     emu_fps: FpsCounter,
@@ -64,12 +64,10 @@ struct DesktopApp {
     settings: ConfigFile<DesktopSettings>,
     cheats: ConfigFile<Vec<DesktopCheat>>,
     carts: CartSlots,
-    graphics: graphics_viewer::GraphicsViewer,
+    debugger: Debugger,
     colourizer: colourizer::Colourizer,
-    memory: MemoryViewer,
     web_link: web_link_window::WebLinkWindow,
     modem: modem_window::ModemWindow,
-    cpu: cpu_window::CpuWindow,
     /// The console's battery-backed RAM file.
     battery: battery::BatteryRam,
 }
@@ -167,7 +165,6 @@ impl DesktopApp {
             running,
             next_frame_at: Instant::now(),
             present_clock: PresentClock::new(),
-            breakpoint_input: String::new(),
             status,
             cartridge_tap: CartridgeTap::default(),
             emu_fps: FpsCounter::new(Instant::now()),
@@ -183,13 +180,11 @@ impl DesktopApp {
             states: SaveStates::new(states_dir),
             settings,
             cheats,
-            graphics: graphics_viewer::GraphicsViewer::default(),
+            debugger: Debugger::default(),
             colourizer: colourizer::Colourizer::default(),
             web_link: web_link_window::WebLinkWindow::default(),
             modem: modem_window::ModemWindow::default(),
-            cpu: cpu_window::CpuWindow::default(),
             battery: battery::BatteryRam::new(battery_path),
-            memory: MemoryViewer::default(),
         }
     }
 
@@ -200,7 +195,7 @@ impl DesktopApp {
             running: self.running,
             states_dir: &self.states.dir,
         };
-        (&mut self.memory, host)
+        (&mut self.debugger.memory, host)
     }
 }
 

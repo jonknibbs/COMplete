@@ -287,7 +287,7 @@ fn debugger_text_focus_blocks_game_and_debugger_keys() {
             key_event(egui::Key::F2, true),
         ],
     );
-    assert_eq!(app.breakpoint_input, "z");
+    assert_eq!(app.debugger.breakpoint_input, "z");
     assert_eq!(buttons(&app), 0);
     assert!(!app.running);
     assert_eq!(app.system.as_ref().unwrap().cpu().pc, 0x4321);

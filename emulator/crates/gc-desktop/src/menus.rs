@@ -3,38 +3,60 @@
 
 use super::*;
 
-/// What the toolbar asked for this frame; `update_ui` acts on it.
-#[derive(Default)]
-pub(crate) struct ToolbarRequests {
-    pub(crate) toggle: bool,
-    pub(crate) step: bool,
-    pub(crate) reset: bool,
-    pub(crate) cart_action: Option<CartAction>,
+/// Something the toolbar asked for this frame. The menus change only view
+/// state themselves (checkbox values, which windows are open); anything
+/// with an effect beyond that is a request, which `update_ui` applies.
+pub(crate) enum ToolbarRequest {
+    Toggle,
+    Step,
+    Reset,
+    Cart(CartAction),
+    /// A View or Cartridge option changed.
+    SaveSettings,
+    LoadBiosDialog,
+    LoadBiosFromEnv,
+    ToggleControls,
+    SetAutoPowerOffDisabled(bool),
+    SetSmoothSampleStarts(bool),
+    SetAudioProfile(gc_host::audio_output::OutputProfile),
+    RestartAudio,
+    SetOverclock(u32),
+    SetDmaTiming(bool),
+    ToggleKeyboardTyping,
+    QuickSave,
+    QuickLoad,
+    Rewind,
+    SaveStateDialog,
+    LoadStateDialog,
+    LaunchCart,
+    BootIntoGame,
 }
 
+pub(crate) type Requests = Vec<ToolbarRequest>;
+
 impl DesktopApp {
-    pub(crate) fn show_toolbar(&mut self, ctx: &egui::Context) -> ToolbarRequests {
-        let mut requests = ToolbarRequests::default();
+    pub(crate) fn show_toolbar(&mut self, ctx: &egui::Context) -> Requests {
+        let mut requests = Requests::new();
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.menu_button("View", |ui| self.view_menu(ui));
-                self.system_menu(ui, ctx);
-                ui.menu_button("Tools", |ui| self.tools_menu(ui, ctx));
+                ui.menu_button("View", |ui| self.view_menu(ui, &mut requests));
+                self.system_menu(ui, &mut requests);
+                ui.menu_button("Tools", |ui| self.tools_menu(ui, ctx, &mut requests));
                 ui.menu_button("Cartridge", |ui| self.cartridge_menu(ui, &mut requests));
-                self.states_menu(ui);
+                self.states_menu(ui, &mut requests);
                 self.run_controls(ui, &mut requests);
             });
         });
         requests
     }
 
-    fn view_menu(&mut self, ui: &mut egui::Ui) {
+    fn view_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         if ui
             .checkbox(&mut self.settings.show_touch_grid, "Show touch grid (F3)")
             .on_hover_text("Overlay the 13×10 stylus grid on the game screen")
             .changed()
         {
-            self.save_settings();
+            requests.push(ToolbarRequest::SaveSettings);
         }
         if ui
             .checkbox(&mut self.settings.bios_color, "BIOS colour")
@@ -44,7 +66,7 @@ impl DesktopApp {
             )
             .changed()
         {
-            self.save_settings();
+            requests.push(ToolbarRequest::SaveSettings);
         }
         if ui
             .checkbox(&mut self.settings.colour_packs, "Colour packs")
@@ -54,7 +76,7 @@ impl DesktopApp {
             )
             .changed()
         {
-            self.save_settings();
+            requests.push(ToolbarRequest::SaveSettings);
         }
         if self.settings.bios_color {
             if self
@@ -73,7 +95,7 @@ impl DesktopApp {
     }
 
     /// The System menu, labelled with the CPU speed and any audio error.
-    fn system_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn system_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         let overclock = self.effective_overclock();
         let patch_overclock = self.system.as_ref().and_then(System::patch_overclock);
         let system_label = match (self.audio.error.is_some(), overclock != OVERCLOCK_STOCK) {
@@ -90,7 +112,7 @@ impl DesktopApp {
             ui.menu_button("BIOS", |ui| {
                 if ui.button("Load BIOS…").clicked() {
                     ui.close_menu();
-                    self.load_bios_dialog();
+                    requests.push(ToolbarRequest::LoadBiosDialog);
                 }
                 if ui
                     .button("GC_ROM_DIR")
@@ -100,12 +122,12 @@ impl DesktopApp {
                     .clicked()
                 {
                     ui.close_menu();
-                    self.load_bios_from_env();
+                    requests.push(ToolbarRequest::LoadBiosFromEnv);
                 }
             });
             if ui.button("Controls...").clicked() {
                 ui.close_menu();
-                self.set_controls_open(!self.controls.open, ctx);
+                requests.push(ToolbarRequest::ToggleControls);
             }
             let mut disable_auto_power_off = self.settings.disable_auto_power_off;
             if ui
@@ -119,7 +141,7 @@ impl DesktopApp {
                 )
                 .changed()
             {
-                self.set_auto_power_off_disabled(disable_auto_power_off);
+                requests.push(ToolbarRequest::SetAutoPowerOffDisabled(disable_auto_power_off));
             }
             if self.settings.disable_auto_power_off
                 && self
@@ -139,7 +161,7 @@ impl DesktopApp {
                 } else {
                     "Audio"
                 },
-                |ui| self.audio_menu(ui),
+                |ui| self.audio_menu(ui, requests),
             );
             ui.menu_button(
                 if overclock == OVERCLOCK_STOCK {
@@ -147,14 +169,14 @@ impl DesktopApp {
                 } else {
                     format!("Speed ({})", overclock_label(overclock))
                 },
-                |ui| self.speed_menu(ui, overclock, patch_overclock),
+                |ui| self.speed_menu(ui, overclock, patch_overclock, requests),
             );
         })
         .response
         .on_hover_text("System settings; ! indicates an audio error");
     }
 
-    fn audio_menu(&mut self, ui: &mut egui::Ui) {
+    fn audio_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         ui.checkbox(&mut self.audio.muted, "Mute");
         ui.add(egui::Slider::new(&mut self.audio.volume, 0.0..=1.0).text("Volume"));
         let mut smooth = self.settings.smooth_sample_starts;
@@ -166,7 +188,7 @@ impl DesktopApp {
             )
             .changed()
         {
-            self.set_smooth_sample_starts(smooth);
+            requests.push(ToolbarRequest::SetSmoothSampleStarts(smooth));
         }
         ui.separator();
         ui.label("Output");
@@ -176,7 +198,7 @@ impl DesktopApp {
                 .on_hover_text(profile.description())
                 .clicked()
             {
-                self.set_audio_profile(profile);
+                requests.push(ToolbarRequest::SetAudioProfile(profile));
             }
         }
         ui.separator();
@@ -185,11 +207,17 @@ impl DesktopApp {
             ui.colored_label(egui::Color32::YELLOW, error);
         }
         if ui.button("Restart audio device").clicked() {
-            self.open_audio();
+            requests.push(ToolbarRequest::RestartAudio);
         }
     }
 
-    fn speed_menu(&mut self, ui: &mut egui::Ui, overclock: u32, patch_overclock: Option<u32>) {
+    fn speed_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        overclock: u32,
+        patch_overclock: Option<u32>,
+        requests: &mut Requests,
+    ) {
         if patch_overclock.is_some() {
             ui.label(format!(
                 "An enabled patch has set the CPU speed to {}.",
@@ -219,7 +247,9 @@ impl DesktopApp {
             )
             .changed()
         {
-            self.set_overclock((multiplier * 100.0).round() as u32);
+            requests.push(ToolbarRequest::SetOverclock(
+                (multiplier * 100.0).round() as u32
+            ));
         }
         if let Some(warning) = self.overclock_warning() {
             ui.colored_label(egui::Color32::YELLOW, warning);
@@ -231,7 +261,7 @@ impl DesktopApp {
             )
             .clicked()
         {
-            self.set_overclock(OVERCLOCK_STOCK);
+            requests.push(ToolbarRequest::SetOverclock(OVERCLOCK_STOCK));
             ui.close_menu();
         }
         ui.separator();
@@ -246,11 +276,11 @@ impl DesktopApp {
             )
             .changed()
         {
-            self.set_dma_timing(dma_timing);
+            requests.push(ToolbarRequest::SetDmaTiming(dma_timing));
         }
     }
 
-    fn tools_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn tools_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, requests: &mut Requests) {
         let mut typing = self.settings.keyboard_typing;
         if ui
             .checkbox(&mut typing, "Keyboard typing (F8)")
@@ -260,7 +290,7 @@ impl DesktopApp {
             )
             .changed()
         {
-            self.toggle_keyboard_typing();
+            requests.push(ToolbarRequest::ToggleKeyboardTyping);
         }
         ui.separator();
         if ui
@@ -269,10 +299,10 @@ impl DesktopApp {
             .clicked()
         {
             ui.close_menu();
-            if self.memory.open {
+            if self.debugger.memory.open {
                 ctx.send_viewport_cmd_to(memory_viewport_id(), egui::ViewportCommand::Focus);
             }
-            self.memory.open = true;
+            self.debugger.memory.open = true;
         }
         if ui
             .add_enabled(self.system.is_some(), egui::Button::new("Graphics..."))
@@ -280,7 +310,7 @@ impl DesktopApp {
             .clicked()
         {
             ui.close_menu();
-            self.graphics.open(ctx);
+            self.debugger.graphics.open(ctx);
         }
         let has_cart = self
             .system
@@ -305,7 +335,7 @@ impl DesktopApp {
             .clicked()
         {
             ui.close_menu();
-            self.cpu.open = true;
+            self.debugger.cpu.open = true;
         }
         if ui
             .add_enabled(self.system.is_some(), egui::Button::new("Web Link PC..."))
@@ -332,7 +362,7 @@ impl DesktopApp {
         }
     }
 
-    fn cartridge_menu(&mut self, ui: &mut egui::Ui, requests: &mut ToolbarRequests) {
+    fn cartridge_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         for slot in 0..2 {
             if ui
                 .add_enabled(
@@ -341,7 +371,7 @@ impl DesktopApp {
                 )
                 .clicked()
             {
-                requests.cart_action = Some(CartAction::Insert(slot));
+                requests.push(ToolbarRequest::Cart(CartAction::Insert(slot)));
                 ui.close_menu();
             }
         }
@@ -359,7 +389,7 @@ impl DesktopApp {
                     ))
                     .clicked()
                 {
-                    requests.cart_action = Some(CartAction::InsertRecent(index));
+                    requests.push(ToolbarRequest::Cart(CartAction::InsertRecent(index)));
                     ui.close_menu();
                 }
             }
@@ -377,7 +407,7 @@ impl DesktopApp {
                 )
                 .clicked()
             {
-                requests.cart_action = Some(CartAction::Eject(slot));
+                requests.push(ToolbarRequest::Cart(CartAction::Eject(slot)));
                 ui.close_menu();
             }
         }
@@ -403,7 +433,7 @@ impl DesktopApp {
             }
         }
         if changed {
-            self.save_settings();
+            requests.push(ToolbarRequest::SaveSettings);
         }
         ui.separator();
         ui.menu_button("Patches", |ui| self.patches_menu(ui, requests));
@@ -411,7 +441,7 @@ impl DesktopApp {
     }
 
     /// The patches for the inserted cartridges, as checkboxes.
-    fn patches_menu(&mut self, ui: &mut egui::Ui, requests: &mut ToolbarRequests) {
+    fn patches_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         let mut available: Vec<&'static Patch> = Vec::new();
         if let Some(system) = &self.system {
             for cart in system.bus().carts().iter().flatten() {
@@ -443,14 +473,14 @@ impl DesktopApp {
                 .on_hover_text(format!("{}\n\n{}\n\n{effect}", patch.id, patch.description))
                 .changed()
             {
-                requests.cart_action = Some(CartAction::SetPatch(patch, enabled));
+                requests.push(ToolbarRequest::Cart(CartAction::SetPatch(patch, enabled)));
                 ui.close_menu();
             }
         }
     }
 
     /// The cheats for the inserted cartridges, as checkboxes.
-    fn cheats_menu(&mut self, ui: &mut egui::Ui, requests: &mut ToolbarRequests) {
+    fn cheats_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         if let Ok(path) = &self.cheats.path {
             ui.label(format!("Definitions: {}", path.display()));
         }
@@ -471,7 +501,7 @@ impl DesktopApp {
             ui.colored_label(egui::Color32::YELLOW, error);
         }
         if ui.button("Reload cheats").clicked() {
-            requests.cart_action = Some(CartAction::ReloadCheats);
+            requests.push(ToolbarRequest::Cart(CartAction::ReloadCheats));
             ui.close_menu();
         }
         ui.separator();
@@ -496,7 +526,7 @@ impl DesktopApp {
                 ))
                 .changed()
             {
-                requests.cart_action = Some(CartAction::SetCheat(index, enabled));
+                requests.push(ToolbarRequest::Cart(CartAction::SetCheat(index, enabled)));
             }
         }
         if !available {
@@ -505,7 +535,7 @@ impl DesktopApp {
     }
 
     /// The save-state menu; the slot preview is dropped while it is closed.
-    fn states_menu(&mut self, ui: &mut egui::Ui) {
+    fn states_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         let mut states_open = false;
         ui.menu_button(format!("States (slot {})", self.states.slot), |ui| {
             states_open = true;
@@ -516,11 +546,11 @@ impl DesktopApp {
             self.show_state_preview(ui);
             ui.separator();
             if ui.button("Save to slot (F6)").clicked() {
-                self.quick_save();
+                requests.push(ToolbarRequest::QuickSave);
                 ui.close_menu();
             }
             if ui.button("Load from slot (F9)").clicked() {
-                self.quick_load();
+                requests.push(ToolbarRequest::QuickLoad);
                 ui.close_menu();
             }
             let history = self.system.as_ref().map_or(0.0, |system| {
@@ -535,17 +565,17 @@ impl DesktopApp {
                 )
                 .clicked()
             {
-                self.rewind();
+                requests.push(ToolbarRequest::Rewind);
                 ui.close_menu();
             }
             ui.separator();
             if ui.button("Save state as…").clicked() {
                 ui.close_menu();
-                self.save_state_dialog();
+                requests.push(ToolbarRequest::SaveStateDialog);
             }
             if ui.button("Load state…").clicked() {
                 ui.close_menu();
-                self.load_state_dialog();
+                requests.push(ToolbarRequest::LoadStateDialog);
             }
         });
         if !states_open {
@@ -555,7 +585,7 @@ impl DesktopApp {
     }
 
     /// Run, step, reset, cartridge launch and the FPS readout.
-    fn run_controls(&mut self, ui: &mut egui::Ui, requests: &mut ToolbarRequests) {
+    fn run_controls(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         if ui
             .button(if self.running {
                 "Pause (F5)"
@@ -564,13 +594,13 @@ impl DesktopApp {
             })
             .clicked()
         {
-            requests.toggle = true;
+            requests.push(ToolbarRequest::Toggle);
         }
         if ui.button("Step (F10)").clicked() {
-            requests.step = true;
+            requests.push(ToolbarRequest::Step);
         }
         if ui.button("Reset (F2)").clicked() {
-            requests.reset = true;
+            requests.push(ToolbarRequest::Reset);
         }
         let cart_loaded = self
             .system
@@ -582,12 +612,7 @@ impl DesktopApp {
             .on_disabled_hover_text("Insert a cartridge into slot 1 to launch it")
             .clicked()
         {
-            self.carts.auto_launch = None;
-            self.carts.fast_launch = false;
-            self.cartridge_tap.start();
-            self.running = true;
-            self.next_frame_at = Instant::now();
-            self.status = "Selecting Cartridge on the BIOS menu".to_owned();
+            requests.push(ToolbarRequest::LaunchCart);
         }
         if ui
             .add_enabled(cart_loaded, egui::Button::new("Boot into game"))
@@ -597,7 +622,7 @@ impl DesktopApp {
             .on_disabled_hover_text("Insert a cartridge into slot 1 to boot into it")
             .clicked()
         {
-            self.boot_into_game();
+            requests.push(ToolbarRequest::BootIntoGame);
         }
         ui.add(
             egui::Label::new(
@@ -614,5 +639,42 @@ impl DesktopApp {
         .on_hover_text(
             "Emulated Game.com frames per second (target 59.73) and UI repaints per second",
         );
+    }
+
+    /// Applies a toolbar request other than run control and cartridge actions.
+    pub(crate) fn apply_toolbar_request(&mut self, ctx: &egui::Context, request: ToolbarRequest) {
+        match request {
+            ToolbarRequest::Toggle
+            | ToolbarRequest::Step
+            | ToolbarRequest::Reset
+            | ToolbarRequest::Cart(_) => unreachable!("handled by update_ui"),
+            ToolbarRequest::SaveSettings => self.save_settings(),
+            ToolbarRequest::LoadBiosDialog => self.load_bios_dialog(),
+            ToolbarRequest::LoadBiosFromEnv => self.load_bios_from_env(),
+            ToolbarRequest::ToggleControls => self.set_controls_open(!self.controls.open, ctx),
+            ToolbarRequest::SetAutoPowerOffDisabled(disabled) => {
+                self.set_auto_power_off_disabled(disabled)
+            }
+            ToolbarRequest::SetSmoothSampleStarts(smooth) => self.set_smooth_sample_starts(smooth),
+            ToolbarRequest::SetAudioProfile(profile) => self.set_audio_profile(profile),
+            ToolbarRequest::RestartAudio => self.open_audio(),
+            ToolbarRequest::SetOverclock(percent) => self.set_overclock(percent),
+            ToolbarRequest::SetDmaTiming(enabled) => self.set_dma_timing(enabled),
+            ToolbarRequest::ToggleKeyboardTyping => self.toggle_keyboard_typing(),
+            ToolbarRequest::QuickSave => self.quick_save(),
+            ToolbarRequest::QuickLoad => self.quick_load(),
+            ToolbarRequest::Rewind => self.rewind(),
+            ToolbarRequest::SaveStateDialog => self.save_state_dialog(),
+            ToolbarRequest::LoadStateDialog => self.load_state_dialog(),
+            ToolbarRequest::LaunchCart => {
+                self.carts.auto_launch = None;
+                self.carts.fast_launch = false;
+                self.cartridge_tap.start();
+                self.running = true;
+                self.next_frame_at = Instant::now();
+                self.status = "Selecting Cartridge on the BIOS menu".to_owned();
+            }
+            ToolbarRequest::BootIntoGame => self.boot_into_game(),
+        }
     }
 }

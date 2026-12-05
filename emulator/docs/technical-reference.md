@@ -672,6 +672,7 @@ crates/
   gc-desktop/
     src/
       main.rs         DesktopApp, construction, entry point
+      app_state.rs    DesktopApp sub-states, ConfigFile
       ui.rs, menus.rs Frame loop, toolbar and menus, debugger panel
       session.rs      BIOS, cartridge slots, auto-launch, state slots
       cart_panel.rs   Cartridge panel, patches, cheats

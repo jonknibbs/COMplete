@@ -136,3 +136,13 @@ pub(crate) struct ControlsState {
     pub(crate) rebinding: Option<Control>,
     pub(crate) notice: String,
 }
+
+/// The debugging tools: breakpoint entry and the Memory, Graphics and CPU
+/// Profiler windows.
+#[derive(Default)]
+pub(crate) struct Debugger {
+    pub(crate) breakpoint_input: String,
+    pub(crate) memory: crate::MemoryViewer,
+    pub(crate) graphics: crate::graphics_viewer::GraphicsViewer,
+    pub(crate) cpu: crate::cpu_window::CpuWindow,
+}

@@ -262,7 +262,7 @@ fn tools_menu_requires_a_loaded_bios() {
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
     let output = click_menu_item(&ctx, &mut app, &output, "Tools", "Memory...");
-    assert!(!app.memory.open);
+    assert!(!app.debugger.memory.open);
     click_text(&ctx, &mut app, &output, "Graphics...");
     app.system = Some(System::with_registry(zero_bios(), gc_enhance::REGISTRY));
     let output = ui_frame(&ctx, &mut app, vec![]);

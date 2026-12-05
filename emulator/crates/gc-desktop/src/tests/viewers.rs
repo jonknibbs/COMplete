@@ -45,7 +45,7 @@ fn named_memory_watches_persist_per_game_and_install_on_the_bus() {
     let dir = test_directory("memory-watches");
     let path = dir.join("controls.txt");
     let mut app = test_app(path.clone());
-    app.memory.watches.push(NamedMemoryWatch {
+    app.debugger.memory.watches.push(NamedMemoryWatch {
         address: 0xA123,
         name: "sprite byte".to_owned(),
     });
@@ -56,7 +56,7 @@ fn named_memory_watches_persist_per_game_and_install_on_the_bus() {
     let (memory, mut host) = restored.memory_and_host();
     memory.load_watches(&mut host);
     assert_eq!(
-        restored.memory.watches,
+        restored.debugger.memory.watches,
         [NamedMemoryWatch {
             address: 0xA123,
             name: "sprite byte".to_owned(),
@@ -116,12 +116,12 @@ fn memory_native_viewport_opens_refreshes_closes_and_reopens() {
 
     let output = ui_frame(&ctx, &mut app, vec![]);
     let output = click_menu_item(&ctx, &mut app, &output, "Tools", "Memory...");
-    assert!(app.memory.open);
+    assert!(app.debugger.memory.open);
     assert!(visible_text_position(&output, "ADDRESS").is_none());
     assert!(visible_text_position(child_outputs.borrow().last().unwrap(), "ADDRESS").is_some());
 
     app.system.as_mut().unwrap().bus_mut().ram_mut()[0x30] = 0xA5;
-    app.memory.start = 0x30;
+    app.debugger.memory.start = 0x30;
     send_keys.set(true);
     let frame = app.system.as_ref().unwrap().frame();
     let cycles = app.system.as_ref().unwrap().cycles();
@@ -135,25 +135,25 @@ fn memory_native_viewport_opens_refreshes_closes_and_reopens() {
 
     close.set(true);
     let output = ui_frame(&ctx, &mut app, vec![]);
-    assert!(!app.memory.open);
+    assert!(!app.debugger.memory.open);
     let calls_after_close = child_outputs.borrow().len();
     ui_frame(&ctx, &mut app, vec![]);
     assert_eq!(child_outputs.borrow().len(), calls_after_close);
 
     click_menu_item(&ctx, &mut app, &output, "Tools", "Memory...");
-    assert!(app.memory.open);
+    assert!(app.debugger.memory.open);
     assert!(child_outputs.borrow().len() > calls_after_close);
-    assert_eq!(app.memory.start, 0x30);
+    assert_eq!(app.debugger.memory.start, 0x30);
 }
 
 #[test]
 fn memory_view_uses_embedded_fallback_when_native_viewports_are_unavailable() {
     let ctx = egui::Context::default();
     let mut app = test_app(test_directory("memory-embedded").join("settings"));
-    app.memory.open = true;
+    app.debugger.memory.open = true;
 
     let output = ui_frame(&ctx, &mut app, vec![]);
-    assert!(app.memory.open);
+    assert!(app.debugger.memory.open);
     assert!(visible_text_position(&output, "Memory Visualizer").is_some());
     assert!(visible_text_position(&output, "ADDRESS").is_some());
 }
@@ -292,7 +292,7 @@ fn graphics_browser_click_opens_memory_and_arrow_keys_do_not_press_game_controls
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_text(&ctx, &mut app, &output, "Graphics browser");
     let output = ui_frame(&ctx, &mut app, vec![]);
-    let texture_id = app.graphics.browser_texture_id().unwrap();
+    let texture_id = app.debugger.graphics.browser_texture_id().unwrap();
     let image_rect = |output: &egui::FullOutput| {
         output
             .shapes
@@ -329,20 +329,26 @@ fn graphics_browser_click_opens_memory_and_arrow_keys_do_not_press_game_controls
     );
     assert_eq!(app.system.as_ref().unwrap().bus().input().stylus, None);
     ui_frame(&ctx, &mut app, vec![pointer(false)]);
-    assert!(app.memory.open);
-    assert_eq!(app.memory.region, MemoryRegion::Vram);
-    assert_eq!(app.memory.start, 801);
-    assert_eq!(app.memory.selected_offset, Some(801));
-    assert_eq!(app.memory.edit_value, "A5");
+    assert!(app.debugger.memory.open);
+    assert_eq!(app.debugger.memory.region, MemoryRegion::Vram);
+    assert_eq!(app.debugger.memory.start, 801);
+    assert_eq!(app.debugger.memory.selected_offset, Some(801));
+    assert_eq!(app.debugger.memory.edit_value, "A5");
     assert_eq!(app.system.as_ref().unwrap().save_state(), before);
 
-    app.memory.open = false;
+    app.debugger.memory.open = false;
     ui_frame(&ctx, &mut app, vec![]);
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::ArrowRight, true)]);
-    assert_eq!(app.graphics.browser_cursor(), ("0001", SCREEN_WIDTH));
+    assert_eq!(
+        app.debugger.graphics.browser_cursor(),
+        ("0001", SCREEN_WIDTH)
+    );
     assert_eq!(buttons(&app), 0);
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::ArrowUp, true)]);
-    assert_eq!(app.graphics.browser_cursor(), ("0001", SCREEN_WIDTH + 1));
+    assert_eq!(
+        app.debugger.graphics.browser_cursor(),
+        ("0001", SCREEN_WIDTH + 1)
+    );
     assert_eq!(buttons(&app), 0);
 }
 
@@ -371,13 +377,13 @@ fn graphics_blit_log_freezes_outlines_and_opens_the_source() {
     let output = ui_frame(&ctx, &mut app, vec![]);
     let output = click_text(&ctx, &mut app, &output, "#0  4×1  VRAM 00000 → VRAM 02002");
     click_text(&ctx, &mut app, &output, "Freeze frame");
-    assert_eq!(app.graphics.frozen_vram_byte(0), Some(0x1B));
+    assert_eq!(app.debugger.graphics.frozen_vram_byte(0), Some(0x1B));
     let system = app.system.as_mut().unwrap();
     assert_eq!(system.run_frame(), StopReason::Done);
     system.bus_mut().vram_mut()[0] = 0xFF;
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Frame 1 (frozen) · 1 DMA transfers").is_some());
-    assert_eq!(app.graphics.frozen_vram_byte(0), Some(0x1B));
+    assert_eq!(app.debugger.graphics.frozen_vram_byte(0), Some(0x1B));
 
     let output = click_text(&ctx, &mut app, &output, "VRAM pages");
     fn yellow_outline(shape: &egui::Shape) -> bool {
@@ -396,31 +402,31 @@ fn graphics_blit_log_freezes_outlines_and_opens_the_source() {
 
     let output = click_text(&ctx, &mut app, &output, "DMA blit log");
     click_text(&ctx, &mut app, &output, "Open selected source");
-    assert_eq!(app.graphics.browser_cursor(), ("0000", 4));
+    assert_eq!(app.debugger.graphics.browser_cursor(), ("0000", 4));
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Row-major").is_some());
     click_text(&ctx, &mut app, &output, "Resume live");
-    assert_eq!(app.graphics.frozen_vram_byte(0), None);
+    assert_eq!(app.debugger.graphics.frozen_vram_byte(0), None);
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_text(&ctx, &mut app, &output, "Freeze frame");
-    assert!(app.graphics.frozen_vram_byte(0).is_some());
+    assert!(app.debugger.graphics.frozen_vram_byte(0).is_some());
     app.system.as_mut().unwrap().reset();
     ui_frame(&ctx, &mut app, vec![]);
-    assert_eq!(app.graphics.frozen_vram_byte(0), None);
+    assert_eq!(app.debugger.graphics.frozen_vram_byte(0), None);
 }
 
 #[test]
 fn heatmap_hover_and_click_open_the_correct_hex_byte() {
     let ctx = egui::Context::default();
     let mut app = test_app(test_directory("memory-heatmap").join("settings"));
-    app.memory.open = true;
-    app.memory.region = MemoryRegion::Ram;
-    app.memory.tab = MemoryTab::HeatMap;
+    app.debugger.memory.open = true;
+    app.debugger.memory.region = MemoryRegion::Ram;
+    app.debugger.memory.tab = MemoryTab::HeatMap;
     app.system.as_mut().unwrap().bus_mut().ram_mut()[0xC5] = 0x5A;
     let cycles = app.system.as_ref().unwrap().cycles();
 
     let output = ui_frame(&ctx, &mut app, vec![]);
-    let texture_id = app.memory.graph_texture.as_ref().unwrap().id();
+    let texture_id = app.debugger.memory.graph_texture.as_ref().unwrap().id();
     let image = output
         .shapes
         .iter()
@@ -452,10 +458,10 @@ fn heatmap_hover_and_click_open_the_correct_hex_byte() {
     };
     ui_frame(&ctx, &mut app, vec![pointer(true)]);
     ui_frame(&ctx, &mut app, vec![pointer(false)]);
-    assert_eq!(app.memory.tab, MemoryTab::Hex);
-    assert_eq!(app.memory.start, 0xC5);
-    assert_eq!(app.memory.selected_offset, Some(0xC5));
-    assert_eq!(app.memory.edit_value, "5A");
+    assert_eq!(app.debugger.memory.tab, MemoryTab::Hex);
+    assert_eq!(app.debugger.memory.start, 0xC5);
+    assert_eq!(app.debugger.memory.selected_offset, Some(0xC5));
+    assert_eq!(app.debugger.memory.edit_value, "5A");
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Selected 00C5").is_some());
     assert_eq!(app.system.as_ref().unwrap().cycles(), cycles);
@@ -465,27 +471,28 @@ fn heatmap_hover_and_click_open_the_correct_hex_byte() {
 fn heatmap_paging_and_value_mode_follow_the_selected_region() {
     let ctx = egui::Context::default();
     let mut app = test_app(test_directory("memory-heatmap-pages").join("settings"));
-    app.memory.open = true;
-    app.memory.region = MemoryRegion::Vram;
-    app.memory.tab = MemoryTab::HeatMap;
+    app.debugger.memory.open = true;
+    app.debugger.memory.region = MemoryRegion::Vram;
+    app.debugger.memory.tab = MemoryTab::HeatMap;
     app.system.as_mut().unwrap().bus_mut().vram_mut()[0x1000] = 0xA5;
 
     let output = ui_frame(&ctx, &mut app, vec![]);
     let output = click_text(&ctx, &mut app, &output, "Next page");
-    assert_eq!(app.memory.start, 0x1000);
-    assert_eq!(app.memory.address, "B000");
-    assert_eq!(app.memory.heatmap.value(0), Some(0xA5));
+    assert_eq!(app.debugger.memory.start, 0x1000);
+    assert_eq!(app.debugger.memory.address, "B000");
+    assert_eq!(app.debugger.memory.heatmap.value(0), Some(0xA5));
     let output = click_text(&ctx, &mut app, &output, "Byte values");
-    assert!(app.memory.heatmap_mode == memory_viewer::heatmap::HeatMapMode::Values);
+    assert!(app.debugger.memory.heatmap_mode == memory_viewer::heatmap::HeatMapMode::Values);
     assert_eq!(
-        app.memory
+        app.debugger
+            .memory
             .heatmap
             .image(memory_viewer::heatmap::HeatMapMode::Values)
             .pixels[0],
         egui::Color32::from_gray(0xA5)
     );
     click_text(&ctx, &mut app, &output, "Previous page");
-    assert_eq!(app.memory.start, 0);
-    assert_eq!(app.memory.address, "A000");
-    assert_eq!(app.memory.heatmap.active_count(), 0);
+    assert_eq!(app.debugger.memory.start, 0);
+    assert_eq!(app.debugger.memory.address, "A000");
+    assert_eq!(app.debugger.memory.heatmap.active_count(), 0);
 }

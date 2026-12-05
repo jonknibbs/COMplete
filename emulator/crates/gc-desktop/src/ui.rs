@@ -106,6 +106,7 @@ impl PresentClock {
 impl DesktopApp {
     pub(crate) fn add_breakpoint(&mut self) {
         let parsed = self
+            .debugger
             .breakpoint_input
             .trim()
             .trim_start_matches('$')
@@ -118,7 +119,7 @@ impl DesktopApp {
                         system.breakpoints_mut().push(address);
                     }
                     self.status = format!("Breakpoint set at {address:04X}");
-                    self.breakpoint_input.clear();
+                    self.debugger.breakpoint_input.clear();
                 }
             }
             Err(error) => self.status = format!("Invalid breakpoint address: {error}"),
@@ -146,12 +147,14 @@ impl DesktopApp {
         if let Some(path) = dropped {
             self.choose_startup_cart(&path);
         }
-        let requests = self.show_toolbar(ctx);
-        toggle_requested |= requests.toggle;
-        step_requested |= requests.step;
-        reset_requested |= requests.reset;
-        if requests.cart_action.is_some() {
-            cart_action = requests.cart_action;
+        for request in self.show_toolbar(ctx) {
+            match request {
+                ToolbarRequest::Toggle => toggle_requested = true,
+                ToolbarRequest::Step => step_requested = true,
+                ToolbarRequest::Reset => reset_requested = true,
+                ToolbarRequest::Cart(action) => cart_action = Some(action),
+                request => self.apply_toolbar_request(ctx, request),
+            }
         }
         if self.controls.open {
             self.show_controls(ctx);
@@ -170,30 +173,31 @@ impl DesktopApp {
                 .retain(|&breakpoint| breakpoint != address);
         }
         if let Some(system) = &mut self.system
-            && let Some(jump) = self.graphics.show(ctx, system)
+            && let Some(jump) = self.debugger.graphics.show(ctx, system)
         {
-            self.memory.region = jump.region;
-            self.memory.start = jump.offset;
-            self.memory.selected_offset = Some(jump.offset);
-            self.memory.address = format!("{:04X}", jump.region.base_address() + jump.offset);
-            self.memory.edit_value = format!(
+            self.debugger.memory.region = jump.region;
+            self.debugger.memory.start = jump.offset;
+            self.debugger.memory.selected_offset = Some(jump.offset);
+            self.debugger.memory.address =
+                format!("{:04X}", jump.region.base_address() + jump.offset);
+            self.debugger.memory.edit_value = format!(
                 "{:02X}",
                 jump.region
                     .read(system, jump.offset)
                     .expect("graphics viewer selected a valid memory address")
             );
-            self.memory.tab = MemoryTab::Hex;
-            self.memory.hex_reset_scroll = true;
-            self.memory.heatmap.reset();
-            self.memory.error = None;
-            self.memory.open = true;
+            self.debugger.memory.tab = MemoryTab::Hex;
+            self.debugger.memory.hex_reset_scroll = true;
+            self.debugger.memory.heatmap.reset();
+            self.debugger.memory.error = None;
+            self.debugger.memory.open = true;
             ctx.send_viewport_cmd_to(memory_viewport_id(), egui::ViewportCommand::Focus);
         }
         let (memory, mut host) = self.memory_and_host();
         memory.show(ctx, &mut host);
         self.web_link.show(ctx, self.system.as_ref());
         self.modem.show(ctx, self.system.as_ref());
-        self.cpu.show(ctx, self.system.as_ref());
+        self.debugger.cpu.show(ctx, self.system.as_ref());
         if ctx.input(|input| input.viewport().close_requested()) {
             self.colourizer.flush_draft();
         }
@@ -296,11 +300,11 @@ impl DesktopApp {
         if controls_were_open
             || self.controls.open
             || self.carts.prompt.is_some()
-            || self.graphics.blocks_pointer(ctx)
+            || self.debugger.graphics.blocks_pointer(ctx)
             || self.colourizer.blocks_pointer(ctx)
             || self.web_link.blocks_pointer(ctx)
             || self.modem.blocks_pointer(ctx)
-            || self.cpu.blocks_pointer(ctx)
+            || self.debugger.cpu.blocks_pointer(ctx)
         {
             if let Some(system) = &mut self.system {
                 system.input_mut().stylus = None;
@@ -327,7 +331,7 @@ impl DesktopApp {
         {
             system.reset();
             self.states.rewind.clear();
-            self.memory.heatmap.reset();
+            self.debugger.memory.heatmap.reset();
             ctx.request_repaint();
             if let Some(audio) = &self.audio.output {
                 self.audio.error = audio.clear().err();
@@ -529,7 +533,7 @@ impl DesktopApp {
                     ui.horizontal(|ui| {
                         ui.label("Breakpoint");
                         ui.add(
-                            egui::TextEdit::singleline(&mut self.breakpoint_input)
+                            egui::TextEdit::singleline(&mut self.debugger.breakpoint_input)
                                 .id(egui::Id::new("breakpoint_input")),
                         );
                         if ui.button("Add").clicked() {

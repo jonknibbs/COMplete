@@ -399,8 +399,10 @@ from a cached fixture.
 
 ```text
 main.rs            DesktopApp struct, constructors, argument parsing, main()
+app_state.rs       sub-states (AudioState, SaveStates, CartSlots, ControlsState,
+                   Debugger) and ConfigFile<T>
 ui.rs              update_ui (frame loop, input, status bar, screen), debugger panel
-menus.rs           show_toolbar → ToolbarRequests (View/Cartridge/System/Tools, run controls)
+menus.rs           show_toolbar → Vec<ToolbarRequest>, one method per menu
 session.rs         BIOS install and startup lookup, cart slots and prompt,
                    auto-launch, save-state slots, quick save/load, previews
 cart_panel.rs      cartridge panel, patches, cheats
@@ -418,10 +420,19 @@ tests/             egui harness (mod.rs) + one file per feature
 - **Memory viewer.** This is the one panel that owns its state. It talks to
   the rest of the app only through `MemoryHost { system, running,
   states_dir }`, built by `DesktopApp::memory_and_host()`.
-- **Other panels** are `impl DesktopApp` blocks in their own files: their
-  state (settings, carts, the system) is shared across the app.
-- **Toolbar.** It reports what was clicked in `ToolbarRequests`, which
-  `update_ui` then acts on.
+- **App state** is grouped into sub-states in `app_state.rs`: `audio`,
+  `states` (save slots, preview, rewind), `carts` (slots, prompt,
+  auto-launch), `controls` (bindings, keys held, Controls window) and
+  `debugger` (breakpoint entry, Memory, Graphics and CPU windows). The three
+  files the app keeps (settings, key bindings, cheats) are each a
+  `ConfigFile<T>`: the value (it derefs to it), the path, and the error to
+  show, with one `load` and one `store`.
+- **Other panels** are `impl DesktopApp` blocks in their own files; the
+  tool windows take `&System` and return what they want done
+  (`CartAction`, `MemoryJump`, `PromptChoice`).
+- **Toolbar.** The menus change only view state themselves (checkbox
+  values, which windows are open). Everything else is a `ToolbarRequest`,
+  which `update_ui` applies after the toolbar is drawn.
 - **BIOS at startup.** The desktop tries `default_rom_dir()` (`$GC_ROM_DIR`,
   else the repository's `Roms` folder), then the BIOS files last loaded.
 
@@ -448,8 +459,8 @@ unchanged. Each enhancement got a scenario before it moved.
 - **The high-refresh scenarios** add about 30 s to every `check`.
 - **Desktop test** `toolbar_wraps_without_hiding_controls_on_a_small_display`
   was already failing before the refactor.
-- **Desktop panels** other than the memory viewer still take `&mut
-  DesktopApp`; `update_ui` is still 360 lines.
+- **Desktop panels** other than the memory viewer and the tool windows
+  are still `impl DesktopApp` blocks; `update_ui` is still long.
 - **Colour plans.** The per-game colour plans remain separate documents
   from `colour-pack-plan.md`.
 - **Clippy** reports two warnings that predate the refactor:

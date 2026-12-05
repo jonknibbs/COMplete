@@ -435,7 +435,7 @@ impl DesktopApp {
 
     /// Resets what depends on the running machine after a state is loaded.
     fn state_restored(&mut self) {
-        self.memory.heatmap.reset();
+        self.debugger.memory.heatmap.reset();
         self.web_link.unplug();
         self.modem.unplug();
         if let Some(audio) = &self.audio.output {
@@ -589,8 +589,8 @@ impl DesktopApp {
         }
         self.system = Some(system);
         self.states.rewind.clear();
-        self.graphics.clear_capture();
-        self.memory.heatmap.reset();
+        self.debugger.graphics.clear_capture();
+        self.debugger.memory.heatmap.reset();
         self.cartridge_tap = CartridgeTap::default();
         if let Some((internal, external)) = paths {
             let paths = Some((absolute(&internal), absolute(&external)));
@@ -625,7 +625,7 @@ impl DesktopApp {
         self.web_link.unplug();
         self.modem.unplug();
         self.states.rewind.clear();
-        self.memory.heatmap.reset();
+        self.debugger.memory.heatmap.reset();
         self.cartridge_tap.cancel(system.input_mut());
         self.carts.auto_launch = (self.settings.auto_launch && system.bus().carts()[0].is_some())
             .then(|| AutoLaunch::for_boot(system));
@@ -747,7 +747,7 @@ impl DesktopApp {
                 self.web_link.frame_completed(system);
             }
             let cart = self.carts.files[0].as_ref().map(|(_, path)| path.as_path());
-            self.cpu.frame_completed(system, cart);
+            self.debugger.cpu.frame_completed(system, cart);
             if system.frame() % battery::SAVE_EVERY_FRAMES == 0 {
                 self.battery.save(system);
             }
