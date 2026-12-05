@@ -421,33 +421,39 @@ impl DesktopApp {
                 self.run_fast_launch(FAST_LAUNCH_BUDGET);
                 ctx.request_repaint();
             }
-            // Fixed timestep: deadlines advance by one period so frame pacing
-            // does not depend on the display refresh rate. A frame runs on the
-            // refresh nearest its deadline (up to half a refresh early),
-            // judged on the smoothed refresh clock so jitter cannot flip it.
-            let period = Duration::from_secs_f64(1.0 / TARGET_FPS);
-            let present = self.present_clock.tick(Instant::now());
-            let lead = self
-                .present_clock
-                .interval()
-                .map_or(Duration::ZERO, |interval| (interval / 2).min(period / 2));
-            let mut frames_run = 0;
-            while self.running
-                && self.states.rewind_hold.is_none()
-                && !self.fast_launching()
-                && frames_run < MAX_FRAMES_PER_UPDATE
-                && present + lead >= self.next_frame_at
-            {
-                self.run_one_frame();
-                self.next_frame_at += period;
-                frames_run += 1;
-            }
+            self.run_due_frames();
             let now = Instant::now();
             self.submit_audio();
             if now >= self.next_frame_at {
                 // Too far behind (e.g. window was blocked): drop frames rather than spiral.
                 self.next_frame_at = now;
             }
+        }
+    }
+
+    /// Runs the frames whose deadlines have come, at most
+    /// `MAX_FRAMES_PER_UPDATE`, while running and not rewinding or fast-launching.
+    fn run_due_frames(&mut self) {
+        // Fixed timestep: deadlines advance by one period so frame pacing
+        // does not depend on the display refresh rate. A frame runs on the
+        // refresh nearest its deadline (up to half a refresh early),
+        // judged on the smoothed refresh clock so jitter cannot flip it.
+        let period = Duration::from_secs_f64(1.0 / TARGET_FPS);
+        let present = self.present_clock.tick(Instant::now());
+        let lead = self
+            .present_clock
+            .interval()
+            .map_or(Duration::ZERO, |interval| (interval / 2).min(period / 2));
+        let mut frames_run = 0;
+        while self.running
+            && self.states.rewind_hold.is_none()
+            && !self.fast_launching()
+            && frames_run < MAX_FRAMES_PER_UPDATE
+            && present + lead >= self.next_frame_at
+        {
+            self.run_one_frame();
+            self.next_frame_at += period;
+            frames_run += 1;
         }
     }
 
