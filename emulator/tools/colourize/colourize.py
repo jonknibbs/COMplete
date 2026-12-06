@@ -11,6 +11,10 @@ Workflow (see README.md in this folder):
    orientation (ROM artwork is stored column-major, like VRAM).
 3. Add `paint` lines for those objects to the spec, then build the pack:
        colourize.py build --rom GAME.tgc --kernel KERNEL.bin game.spec -o game.gcpack
+   The pack, not the spec, is the source of truth: the desktop Colourizer edits
+   packs directly. Before rebuilding a pack, check that its spec still builds it
+   exactly (`generated`, not `edited`):
+       colourize.py check --roms ROM_DIR --kernel KERNEL.bin [colour-packs]
 
 Spec format (UTF-8 text, `#` comments):
     cart <CRC32> <size hex>             as in a pack
@@ -26,6 +30,9 @@ Spec format (UTF-8 text, `#` comments):
     fill <ramp> <source> <offset hex> <width> <height>
         Colours every pixel of a rectangle starting at a byte offset, with
         64 bytes per row (e.g. a full-screen clear in the kernel).
+    writer <source> <offset hex> <ramp>  as in a pack; copied to its end
+        Colours pixels the CPU wrote from the routine at that ROM offset
+        (screens a kernel routine decompresses, CPU-drawn text).
 
 Requires Pillow.
 """
@@ -36,6 +43,7 @@ import argparse
 import collections
 import json
 import sys
+import zlib
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -152,7 +160,7 @@ def group_objects(blits):
 
 
 def parse_spec(path: Path):
-    header, paints = [], []
+    header, paints, writers = [], [], []
     for number, line in enumerate(open(path, encoding="utf8"), 1):
         text = line.split("#", 1)[0].strip()
         if not text:
@@ -178,9 +186,13 @@ def parse_spec(path: Path):
                 "kind": "fill", "ramp": f[1], "source": f[2],
                 "offset": int(f[3], 16), "width": int(f[4]), "height": int(f[5]),
             })
+        elif word == "writer":
+            if len(text.split()) != 4:
+                sys.exit(f"{path}:{number}: writer <source> <offset hex> <ramp>")
+            writers.append(text)
         else:
             sys.exit(f"{path}:{number}: unknown keyword '{word}'")
-    return header, paints
+    return header, paints, writers
 
 
 def covered(obj, paints):
@@ -346,10 +358,17 @@ def outside(art: Artwork, bank: int, rect) -> set:
 
 
 def cmd_build(args):
-    art = {"cart": Artwork(Path(args.rom).read_bytes())}
-    if args.kernel:
-        art["kernel"] = Artwork(Path(args.kernel).read_bytes())
-    header, paints = parse_spec(args.spec)
+    text, paints = build_pack(args.spec, Path(args.rom), args.kernel and Path(args.kernel))
+    Path(args.output).write_text(text, encoding="utf8")
+    print(f"wrote {args.output} ({paints} paint lines)")
+
+
+def build_pack(spec: Path, rom: Path, kernel):
+    """The pack text `spec` builds, and its number of paint lines."""
+    art = {"cart": Artwork(rom.read_bytes())}
+    if kernel:
+        art["kernel"] = Artwork(kernel.read_bytes())
+    header, paints, writers = parse_spec(spec)
     out = ["gc-colour-pack 1"] + header
     for p in paints:
         if not ramp_char_ok(p["ramp"]):
@@ -377,8 +396,37 @@ def cmd_build(args):
             pixel = f".{x0 % 4}" if x0 % 4 else ""
             out.append(f"region {p['source']} {start:06X}{pixel} {STRIDE} {x1 - x0} {y1 - y0}")
             out += rows
-    Path(args.output).write_text("\n".join(out) + "\n", encoding="utf8")
-    print(f"wrote {args.output} ({len(paints)} paint lines)")
+    out += writers
+    return "\n".join(out) + "\n", len(paints)
+
+
+def cmd_check(args):
+    """Reports, for each pack with a spec, whether the spec still builds it.
+
+    The committed `.gcpack` is the source of truth: the desktop Colourizer
+    edits packs directly, in ways a spec cannot express. A `generated` pack
+    can be rebuilt from its spec; an `edited` one must not be, or the edits
+    are lost (change the pack, or bring the spec up to date first).
+    """
+    roms = {}
+    for path in sorted(Path(args.roms).glob("*.tgc")):
+        data = path.read_bytes()
+        roms.setdefault((zlib.crc32(data), len(data)), path)
+    kernel = Path(args.kernel) if args.kernel else None
+    for spec in sorted(Path(args.packs).glob("*.spec")):
+        pack = spec.with_suffix(".gcpack")
+        cart = next((l.split() for l in open(spec, encoding="utf8") if l.startswith("cart ")), None)
+        rom = cart and roms.get((int(cart[1], 16), int(cart[2], 16)))
+        if not pack.exists():
+            print(f"no-pack    {spec.stem}")
+        elif rom is None:
+            print(f"no-rom     {spec.stem}")
+        else:
+            built = build_pack(spec, rom, kernel)[0].splitlines()
+            committed = pack.read_text(encoding="utf8").splitlines()
+            changed = sum(a != b for a, b in zip(built, committed)) + abs(len(built) - len(committed))
+            print(f"generated  {spec.stem}" if changed == 0
+                  else f"edited     {spec.stem}  ({changed} lines differ from the spec's build)")
 
 
 def main():
@@ -406,6 +454,11 @@ def main():
     b.add_argument("spec", type=Path)
     b.add_argument("-o", "--output", required=True)
     b.set_defaults(func=cmd_build)
+    c = sub.add_parser("check", help="report which packs their specs still build exactly")
+    c.add_argument("--roms", required=True, help="folder with the cartridge images")
+    c.add_argument("--kernel", help="external BIOS image, for specs with kernel lines")
+    c.add_argument("packs", nargs="?", default="colour-packs", help="folder of .spec/.gcpack pairs")
+    c.set_defaults(func=cmd_check)
     args = parser.parse_args()
     args.func(args)
 

@@ -10,6 +10,20 @@ A pack is generated from a **spec**: a text file listing ramps and the ROM
 artwork each ramp paints. Specs are kept next to their packs in
 [colour-packs/](../../colour-packs/), so a pack can be regenerated and extended.
 
+**The `.gcpack` is the source of truth; the spec is a generator.** The desktop
+Colourizer edits packs directly, with per-pixel regions a spec cannot express.
+Once a pack has been edited there, rebuilding it from its spec would throw those
+edits away. Before rebuilding, check which packs their specs still produce:
+
+```powershell
+python tools/colourize/colourize.py check --roms ..\Roms --kernel EXTERNAL_BIOS.bin
+```
+
+`generated` packs can be rebuilt freely. For an `edited` pack, either keep
+working on the pack in the Colourizer, or first bring the spec up to date with
+the pack's changes. When this was added, Jeopardy!, Lights Out and Sonic Jam
+were edited and the other packs were generated.
+
 ## Workflow
 
 1. **Record what the game draws.** Run it headless with scripted input that

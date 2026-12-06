@@ -236,6 +236,7 @@ frontend keeps its own `gc_enhance::patches::PatchSet`.
 pub struct Registry {
     pub create: fn(&Request) -> Option<Box<dyn Enhancement>>,
     pub always_on: &'static [&'static str],   // ["bios/colour"]
+    pub ids: &'static [&'static str],         // every id `create` can build
 }
 pub struct Request<'a> {
     pub id: &'static str,
@@ -265,13 +266,15 @@ which install a small stub registry where they need one.
 ### 2.6 Save states (format 15)
 
 ```text
-"GCSTATE\x1A" | u32 version (13) | u32 payload length
+"GCSTATE\x1A" | u32 version (15) | u32 payload length
 payload:
   machine identity (BIOS CRCs, cart size+CRC per slot)
   CPU, RAM, VRAM, ext RAM, MMU/slot, timers, clock timer, input, IRQs,
   audio generators, outstanding DMA time, IRQ depth,
   cycles, frame, framebuffer, launch state, frame owner,
-  overclock percent and sub-cycle remainder (u16 each)
+  overclock percent and sub-cycle remainder (u16 each),
+  undo log and blit shift of a draw-only render (version 14),
+  key-matrix select and latched input (version 15)
   u8 section count
   per section: u8 tag length, tag (UTF-8), u32 data length, data
 u32 CRC-32 of everything before
@@ -280,7 +283,8 @@ u32 CRC-32 of everything before
 - **Saving.** Each enhancement whose `save_state()` returns
   `Some((tag, bytes))` contributes one section. Sonic Jam writes
   `sonic-jam`: 76 bytes in the layout version 11 used. Batman and Robin
-  writes `batman-and-robin` (layout version 2) on every save.
+  writes `batman-and-robin` (layout version 2) on every save. An enhancement
+  still finishing a render saves as `retiring:<slot or ->:<id>` (see 3.1).
 - **Loading** is all or nothing:
   1. Parse and validate the envelope and machine fields.
   2. Check the BIOS and cart identities.
@@ -291,7 +295,7 @@ u32 CRC-32 of everything before
   A bad section leaves the machine untouched.
 - **Unknown tags** are ignored, so a state from a build with more
   enhancements still loads.
-- **Older versions.** Versions 2–11 still load. Versions 7–11 stored Sonic
+- **Older versions.** Versions 2–14 still load. Versions 7–11 stored Sonic
   Jam's fields after the machine fields; the core passes those bytes on
   uninterpreted as a `legacy` section, along with the file version, and
   Sonic Jam parses them with its old per-version rules. Version-11 files
@@ -351,7 +355,9 @@ tag `retiring:<slot or ->:<id>`, since it may share its own tag with an active
 enhancement (Sonic Jam physics and high refresh both use `sonic-jam`). On
 load, an active enhancement with that id (in any slot) takes the section in place
 of its own and carries on with the render; otherwise the core builds the
-enhancement detached, as above.
+enhancement detached, as above. A load also drops any enhancement that was
+still finishing a render in the running machine, since the RAM it would put
+back is replaced.
 
 ### 3.2 The enhancements
 
@@ -383,7 +389,7 @@ colour enhancements use them.
 | Recording the paced frame; dispatcher return (undo writes or keep the positions it drew) | `after_step` |
 | Enemy blit smoothing | `before_dma` → `bus.shift_next_blit` |
 | High-refresh 8x CPU override | `overclock()` |
-| Reset on power-on, reset and patch change | `reset()`, or a fresh instance from the registry |
+| Reset on power-on and reset | `reset()`; a patch change builds a fresh instance, or detaches or reattaches one mid-render (see 3.1) |
 | Save-state fields (versions 7–11) | `sonic-jam` section and `state.rs` codec |
 
 ### 3.4 Adding a new enhancement
@@ -458,13 +464,13 @@ games, which the core must not.
 | `typing.rs`, `typing/profiles.rs` | Types text on a cart's on-screen keyboard: a per-cart `Profile` recognises each keyboard screen from small LCD regions and knows which touch cell types which character; a `Typist` drives the stylus. Used by `run --type`, scenario `type` and desktop keyboard typing |
 | `cheats.rs` | The cheat text format, its parser and the built-in list. The core only applies a `Cheat` (a RAM freeze while cart code runs) |
 | `colour_pack.rs`, `sprite_frames.rs` | Colour packs: colour ramps attached to a cart's source artwork and drawing routines, applied through provenance tags (section 2.4); `install`, `coverage` and probes for the colouriser tooling. `sprite_frames.rs` groups a sprite's animation frames from the ROM blits the game makes, so a pack can colour every frame of a character at once |
+| `patch_defs.rs` | Patch definition files: built-in style patches (ROM edits with expected bytes, display holds) in TOML, parsed into `gc_core::patches::Patch` values. Each frontend (and each `gc-cli check` scenario) adds them to its own `gc_enhance::patches::PatchSet`, whose `find`, `resolve` and `available` offer them after the built-in table; the free functions of the same names cover built-ins only, and nothing is process-wide. Used by `--patch-defs`, scenario `patch_defs` and the desktop's `patches/` folder |
 | `softpatch.rs` | IPS and BPS patch files (translations, hacks, fixes) applied in memory before a `Cart` exists. The result has its own CRC-32, so save states, built-in patches and the compatibility database treat it as a different cart. BPS checks source and target CRCs; IPS cannot |
 | `audio_output.rs` | Turns the emulated speaker signal into PCM for the host: `Accurate` (AC coupling, hard clipping) or `Speaker` (an uncalibrated approximation of the console's small speaker). Runs after emulation and never changes machine state or save states |
 | `png.rs` | PNG encoding for screenshots and contact sheets |
 
 The per-cart compatibility database is not here: it sits in
 `gc-enhance/src/compat.rs`, beside the patch table it refers to. It records
-| `patch_defs.rs` | Patch definition files: built-in style patches (ROM edits with expected bytes, display holds) in TOML, parsed into `gc_core::patches::Patch` values. Each frontend (and each `gc-cli check` scenario) adds them to its own `gc_enhance::patches::PatchSet`, whose `find`, `resolve` and `available` offer them after the built-in table; the free functions of the same names cover built-ins only, and nothing is process-wide. Used by `--patch-defs`, scenario `patch_defs` and the desktop's `patches/` folder |
 how each dumped cart paces its updates (so what overclocking does to it), a
 recommended CPU speed where one is known, and known issues.
 
