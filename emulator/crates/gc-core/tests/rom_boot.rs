@@ -851,11 +851,13 @@ fn run_lights_out(
     (system, crcs)
 }
 
-#[test]
-fn lights_out_auto_power_off_can_be_disabled_during_gameplay() {
-    let Some((bios, cart)) = lights_out() else {
-        return;
-    };
+/// Idle frames after which the BIOS has powered off an untouched game.
+const LIGHTS_OUT_IDLE_FRAMES: u64 = 12_000;
+
+/// Lights Out on an active board with the stylus lifted and auto power-off at
+/// its default, plus the board's framebuffer CRC32.
+fn lights_out_idle_board() -> Option<(System, u32)> {
+    let (bios, cart) = lights_out()?;
     let (mut system, _) = run_lights_out(&bios, cart, 2620, 0..0);
     system.bus_mut().input_mut().stylus = None;
     assert!(!system.auto_power_off_disabled());
@@ -863,10 +865,17 @@ fn lights_out_auto_power_off_can_be_disabled_during_gameplay() {
         system.frame_owner(),
         gc_core::presentation::FrameOwner::Cartridge
     );
-    let board = crc32(&system.framebuffer()[..]);
     assert!(system.framebuffer().iter().any(|&pen| pen != 0), "a board is shown");
-    let state = system.save_state();
-    let end = system.frame() + 12_000;
+    let board = crc32(&system.framebuffer()[..]);
+    Some((system, board))
+}
+
+#[test]
+fn lights_out_auto_power_off_can_be_disabled_during_gameplay() {
+    let Some((mut system, board)) = lights_out_idle_board() else {
+        return;
+    };
+    let end = system.frame() + LIGHTS_OUT_IDLE_FRAMES;
     system.set_auto_power_off_disabled(true);
     while system.frame() < end {
         assert_eq!(system.run_frame(), StopReason::Done);
@@ -885,7 +894,19 @@ fn lights_out_auto_power_off_can_be_disabled_during_gameplay() {
         board,
         "the board should still respond to touch"
     );
+}
 
+// Split from the test above so the two 12,000-frame idle runs go in parallel.
+#[test]
+fn lights_out_auto_power_off_stays_enabled_by_default() {
+    let Some((mut system, _)) = lights_out_idle_board() else {
+        return;
+    };
+    let state = system.save_state();
+    let end = system.frame() + LIGHTS_OUT_IDLE_FRAMES;
+    // Turning the option on and off again, then restoring a state, must leave
+    // the normal power-off in force.
+    system.set_auto_power_off_disabled(true);
     system.set_auto_power_off_disabled(false);
     system.load_state(&state).unwrap();
     while system.frame() < end {

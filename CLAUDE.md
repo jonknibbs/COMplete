@@ -22,8 +22,10 @@ cargo build --release -q -p gc-cli
   serialized by a lock (`target/.quickcheck-lock`); if `gc-cli.exe` is busy, the run skips and retries
   next turn instead of reporting a build failure. It also runs `cargo check --workspace --all-targets`,
   so a broken desktop or test build is reported too.
-- Before each commit, run `tools/fullcheck.sh` (quickcheck + `cargo test --workspace --release` +
-  clippy with `-D warnings`; about 2-3 minutes, one line per stage).
+- Before each commit, run `tools/fullcheck.sh` (quickcheck + the workspace tests in release +
+  clippy with `-D warnings`; one line per stage). Tests run under `cargo nextest` (all binaries
+  share one pool, so the stage takes as long as the slowest test); it falls back to `cargo test`
+  if nextest is missing. Keep each ROM test well under ~20 s: split long ones so they run in parallel.
 - After CPU, timing, memory or video changes, run `gc-cli smoke` (all carts, ~15 s): it prints
   only carts that changed vs `tests/smoke-baseline.tsv`. Investigate with `smoke --sheet x.png`;
   `smoke --bless` only once the change is confirmed intended.
@@ -31,7 +33,9 @@ cargo build --release -q -p gc-cli
   (format in its README.md). Do NOT write throwaway `examples/*_tmp.rs` programs.
 - To start deep in a game, use a fixture (`tests/fixtures/<name>.toml`, a boot script whose state is
   cached): `fixture = "<name>"` in a scenario, or `gc-cli run --fixture <name> ...`. Add a fixture
-  rather than repeating long boot input. Existing: `sonic-jam-level1`, `web-link-linking`,
+  rather than repeating long boot input. `check --fixtures` builds and restores every fixture, including
+  ones no scenario uses; run it after core changes (about 7 min cold, mostly `batman-hr-*`; instant
+  once cached). Existing: `sonic-jam-level1`, `web-link-linking`,
   `internet-menu`, `centipede-menu` (and `-classic-play`, `-updated-play`),
   `wheel-of-fortune-menu`/`-board`, `jeopardy-menu`/`-board`, `quiz-wiz-menu`/`-question`,
   `batman-level1`, `batman-museum`/`-sewer` (deeper, cheats on; `batman-hr-*` with high

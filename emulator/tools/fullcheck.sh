@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Pre-commit check: everything quickcheck does, plus the unit and ROM tests and
 # clippy with warnings as errors. Prints one line per stage and the failures;
-# exits non-zero if anything failed. About 2-3 minutes; most of it is the ROM
-# tests and smoke.
+# exits non-zero if anything failed. About 1-2 minutes; most of it is smoke,
+# the ROM tests and clippy. Tests run under cargo-nextest when installed.
 #   tools/fullcheck.sh
 # ROM tests skip themselves when ../Roms is absent.
 set -u
@@ -20,14 +20,24 @@ stage() {
     failed=1
     case $name in
       quickcheck) head -40 "$out" ;;   # already a compact report
-      tests) grep -E '^(test .* FAILED|---- |thread .* panicked|error)' "$out" | head -40 ;;
+      tests) grep -E '^(test .* FAILED|---- |thread .* panicked|error)|^ *(FAIL|SIGSEGV|SIGABRT|TIMEOUT) \[' "$out" | head -40 ;;
       *)     grep -E '^(error|warning|[[:space:]]*-->)' "$out" | head -40 ;;
     esac
   fi
 }
 
 stage quickcheck bash tools/quickcheck.sh --force
-stage tests  cargo test --workspace --release -q
+# nextest runs every test from every binary in one shared pool, so the stage
+# takes about as long as the slowest test instead of the sum of all binaries.
+# The workspace has no doctests (nextest does not run them); add a
+# `cargo test --doc` stage if any appear.
+if cargo nextest --version > /dev/null 2>&1; then
+  stage tests cargo nextest run --workspace --release --cargo-quiet --no-fail-fast \
+    --status-level fail --final-status-level fail
+else
+  echo "note  cargo-nextest not installed; using cargo test (slower: cargo install --locked cargo-nextest)"
+  stage tests cargo test --workspace --release -q
+fi
 stage clippy cargo clippy --workspace --all-targets -q -- -D warnings
 
 exit $failed
