@@ -190,8 +190,15 @@ fn corrected_timer_clock_still_launches_representative_cartridges() {
     }
 }
 
-/// Idle frames after which the BIOS has powered off an untouched game.
-const LIGHTS_OUT_IDLE_FRAMES: u64 = 12_000;
+/// The BIOS inactivity countdown in RAM. It starts at 0x5A and powers the
+/// console off at zero, about 12,000 idle frames. The tests below set it to
+/// [`IDLE_COUNTDOWN_NEAR_END`] instead of waiting that long.
+const BIOS_IDLE_COUNTDOWN: u16 = 0x012F;
+const IDLE_COUNTDOWN_NEAR_END: u8 = 2;
+
+/// Idle frames after which the BIOS has powered off an untouched game whose
+/// countdown was set to [`IDLE_COUNTDOWN_NEAR_END`] (it takes about 200).
+const LIGHTS_OUT_IDLE_FRAMES: u64 = 600;
 
 /// Lights Out on an active board with the stylus lifted and auto power-off at
 /// its default, plus the board's framebuffer CRC32.
@@ -216,6 +223,7 @@ fn lights_out_auto_power_off_can_be_disabled_during_gameplay() {
     };
     let end = system.frame() + LIGHTS_OUT_IDLE_FRAMES;
     system.set_auto_power_off_disabled(true);
+    system.poke(BIOS_IDLE_COUNTDOWN, IDLE_COUNTDOWN_NEAR_END);
     while system.frame() < end {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
@@ -235,7 +243,7 @@ fn lights_out_auto_power_off_can_be_disabled_during_gameplay() {
     );
 }
 
-// Split from the test above so the two 12,000-frame idle runs go in parallel.
+// Split from the test above so the two idle runs go in parallel.
 #[test]
 fn lights_out_auto_power_off_stays_enabled_by_default() {
     let Some((mut system, _)) = lights_out_idle_board() else {
@@ -248,6 +256,7 @@ fn lights_out_auto_power_off_stays_enabled_by_default() {
     system.set_auto_power_off_disabled(true);
     system.set_auto_power_off_disabled(false);
     system.load_state(&state).unwrap();
+    system.poke(BIOS_IDLE_COUNTDOWN, IDLE_COUNTDOWN_NEAR_END);
     while system.frame() < end {
         assert_eq!(system.run_frame(), StopReason::Done);
     }
