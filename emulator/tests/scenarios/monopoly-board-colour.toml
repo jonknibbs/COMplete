@@ -1,4 +1,5 @@
 description = "Monopoly colour pack in play: deed cards with red BUY / AUCTION buttons, the red SOLD stamp, a zoomed board square with the pewter dog, and the board with its property colour strips."
+slow = true  # about 80 s with cold fixtures: fullcheck only, not quickcheck
 fixture = "monopoly-board"
 colour_pack = "../../colour-packs/monopoly.gcpack"
 # Alternating taps: roll the dice, then BUY on the deed screen.

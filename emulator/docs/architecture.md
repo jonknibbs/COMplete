@@ -551,12 +551,13 @@ unchanged. Each enhancement got a scenario before it moved.
 - **`check` time.** Scenarios run in parallel, longest first by the longest
   time each has taken before (`target/check-times-scenarios.tsv`). After a
   rebuild every fixture is rebuilt from boot, so the cold run is the one that
-  matters: about 1:30 for all scenarios and 1:25 for quickcheck's
-  `--skip-slow` set (warm: about 37 s). The five Batman scenarios marked
-  `slow = true` wait on fixture chains of up to 45,000 frames or run at 6x
-  CPU, so only fullcheck runs them. The long poles left are the Sonic Jam
-  high-refresh scenarios and `monopoly-board-colour` (about 80 s each cold,
-  under load).
+  matters: about 1:30 for all scenarios and 50 s for quickcheck's
+  `--skip-slow` set (warm: about 30 s). Eight scenarios are marked
+  `slow = true`, so only fullcheck runs them: the five Batman ones (fixture
+  chains of up to 45,000 frames, or 6x CPU), the two Sonic Jam high-refresh
+  ones (8x CPU) and `monopoly-board-colour` (about 80 s each cold, under
+  load). The long pole left in quickcheck is `mkt-sewer-colour`, about 48 s
+  cold.
 - **Desktop panels** other than the memory viewer and the tool windows
   are still `impl DesktopApp` blocks.
 - **Colour plans.** The per-game colour plans remain separate documents

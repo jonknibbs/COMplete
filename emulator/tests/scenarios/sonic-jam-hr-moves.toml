@@ -1,4 +1,5 @@
 description = "Sonic Jam sonic-jam/high-refresh-movement patch: spin dash, jumps over the rock, a climb, enemy knockback with scattered rings."
+slow = true  # about 80 s with cold fixtures: fullcheck only, not quickcheck
 fixture = "sonic-jam-level1-hr"
 press = ["30:down:90", "60:a:5", "80:a:5", "200:right:1100", "700:a:20", "1000:a:20", "1100:a:20"]
 

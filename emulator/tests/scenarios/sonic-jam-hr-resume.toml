@@ -1,4 +1,5 @@
 description = "Sonic Jam high refresh resumed from a mid-jump save state (pins the physics state round trip)."
+slow = true  # about 80 s with cold fixtures: fullcheck only, not quickcheck
 fixture = "sonic-jam-hr-midjump"
 press = ["0:right:580", "280:a:20", "380:a:20"]
 
