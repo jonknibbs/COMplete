@@ -5,7 +5,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use gc_core::crc32::crc32;
@@ -90,6 +91,7 @@ pub fn run(
     names: &[String],
     bless: bool,
     out: Option<PathBuf>,
+    jobs: Option<usize>,
 ) -> AnyResult<()> {
     QUIET.store(true, Ordering::Relaxed);
     let dir = workspace_root().join("tests/scenarios");
@@ -118,34 +120,36 @@ pub fn run(
         return Err(format!("no scenarios in {}", dir.display()).into());
     }
 
-    let mut failed = 0;
-    for path in &files {
-        let name = path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let t = Instant::now();
-        // Patches a scenario loads from `patch_defs` are its own (each run
-        // builds its own `PatchSet`), so a full run matches single runs.
-        let result = run_one(roms, path, &name, bless, &out);
-        match result {
-            Ok(r) if r.failures.is_empty() => println!(
-                "PASS {name}  {}f {} checks {:.1}s{}",
-                r.frames,
-                r.checks,
-                t.elapsed().as_secs_f32(),
-                if r.blessed { " (blessed)" } else { "" }
-            ),
-            Ok(r) => {
-                failed += 1;
-                println!("FAIL {name}  {}", r.failures.join("; "));
-            }
-            Err(e) => {
-                failed += 1;
-                println!("ERR  {name}  {e}");
-            }
+    // Scenarios share no state (each builds its own machine and `PatchSet`,
+    // fixtures lock while they build), so they run on a worker pool. Lines
+    // still come out in file order: each finished line is held until every
+    // scenario before it has printed.
+    let jobs = jobs
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()))
+        .clamp(1, files.len());
+    let next = AtomicUsize::new(0);
+    let failed = AtomicUsize::new(0);
+    // (lines finished but not yet printed, index of the next line to print)
+    let pending: Mutex<(Vec<Option<String>>, usize)> = Mutex::new((vec![None; files.len()], 0));
+    std::thread::scope(|s| {
+        for _ in 0..jobs {
+            s.spawn(|| loop {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                let Some(path) = files.get(i) else {
+                    break;
+                };
+                let line = check_line(roms, path, bless, &out, &failed);
+                let mut guard = pending.lock().unwrap_or_else(|e| e.into_inner());
+                let (lines, printed) = &mut *guard;
+                lines[i] = Some(line);
+                while let Some(line) = lines.get_mut(*printed).and_then(Option::take) {
+                    println!("{line}");
+                    *printed += 1;
+                }
+            });
         }
-    }
+    });
+    let failed = failed.into_inner();
     if failed > 0 {
         return Err(format!("{failed} of {} scenarios failed", files.len()).into());
     }
@@ -153,6 +157,39 @@ pub fn run(
         println!("all {} passed", files.len());
     }
     Ok(())
+}
+
+/// Runs one scenario and returns its result line, counting it in `failed`
+/// unless it passed.
+fn check_line(
+    roms: &Option<PathBuf>,
+    path: &Path,
+    bless: bool,
+    out: &Path,
+    failed: &AtomicUsize,
+) -> String {
+    let name = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let t = Instant::now();
+    match run_one(roms, path, &name, bless, out) {
+        Ok(r) if r.failures.is_empty() => format!(
+            "PASS {name}  {}f {} checks {:.1}s{}",
+            r.frames,
+            r.checks,
+            t.elapsed().as_secs_f32(),
+            if r.blessed { " (blessed)" } else { "" }
+        ),
+        Ok(r) => {
+            failed.fetch_add(1, Ordering::Relaxed);
+            format!("FAIL {name}  {}", r.failures.join("; "))
+        }
+        Err(e) => {
+            failed.fetch_add(1, Ordering::Relaxed);
+            format!("ERR  {name}  {e}")
+        }
+    }
 }
 
 struct Check {

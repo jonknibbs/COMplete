@@ -7,7 +7,8 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use gc_core::StopReason;
 use gc_core::crc32::crc32;
@@ -36,6 +37,16 @@ const KEYS: &[&str] = &[
     "mame_irq",
 ];
 const MAX_CHAIN: usize = 8;
+
+/// One lock per fixture name, held while its cached state is checked for and
+/// built, so that parallel `check` jobs sharing a fixture build it once. A
+/// child holds its lock while its parent is prepared (child before parent,
+/// and chains are acyclic), so the locks cannot deadlock.
+fn build_lock(name: &str) -> Arc<Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<Mutex<()>>>>> = OnceLock::new();
+    let mut locks = LOCKS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    locks.entry(name.to_owned()).or_default().clone()
+}
 
 fn file(name: &str) -> PathBuf {
     workspace_root().join(format!("tests/fixtures/{name}.toml"))
@@ -95,6 +106,8 @@ pub fn prepare(roms: &Option<PathBuf>, name: &str) -> AnyResult<Setup> {
 
     let dir = workspace_root().join("target/fixtures");
     let cache = dir.join(format!("{name}-{key:08X}.gcs"));
+    let lock = build_lock(name);
+    let _building = lock.lock().unwrap_or_else(|e| e.into_inner());
     if !cache.exists() {
         let (mut sys, start) = start_system_with_carts(roms, [setup.cart.clone(), setup.cart2.clone()], &setup.state)?;
         let mut typing = ScriptedTyping::new(&sys, std::mem::take(&mut setup.typing))?;
@@ -111,10 +124,12 @@ pub fn prepare(roms: &Option<PathBuf>, name: &str) -> AnyResult<Setup> {
             }
         }
         fs::create_dir_all(&dir)?;
-        // Drop states cached for older builds or edits of this fixture.
+        // Drop states cached for older builds or edits of this fixture. The
+        // current key's file is kept: another process (a background agent's
+        // copy of gc-cli, say) may have just written it and be reading it.
         for old in fs::read_dir(&dir)?.filter_map(|e| e.ok().map(|e| e.path())) {
             let stem = old.file_stem().unwrap_or_default().to_string_lossy();
-            if stem.rsplit_once('-').is_some_and(|(n, _)| n == name) {
+            if old != cache && stem.rsplit_once('-').is_some_and(|(n, _)| n == name) {
                 let _ = fs::remove_file(&old);
             }
         }

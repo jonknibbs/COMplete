@@ -70,6 +70,9 @@ enum Cmd {
         /// Where failure screenshots are written.
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
+        /// Scenarios to run at once (default: one per CPU thread).
+        #[arg(long)]
+        jobs: Option<usize>,
     },
     /// Boot every cartridge in the ROM dir and report one row each. With a
     /// baseline (tests/smoke-baseline.tsv) only changed carts are printed.
@@ -151,7 +154,8 @@ fn run(cli: Cli) -> AnyResult<()> {
             scenarios,
             bless,
             out,
-        } => cmd::check::run(roms, &scenarios, bless, out),
+            jobs,
+        } => cmd::check::run(roms, &scenarios, bless, out, jobs),
         Cmd::Smoke {
             frames,
             press,
