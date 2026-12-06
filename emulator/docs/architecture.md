@@ -75,7 +75,8 @@ System (pub)                                  host-side, never saved
 │   ├── framebuffer                           200×160 pen indices (0–4)
 │   └── launch, frame_owner                   who drew the presented frame
 ├── breakpoints, break_on_unknown             debugger
-├── cheats                                    RAM freezes
+├── cheats, freezes                           cheats and the auto power-off override as
+│                                             RAM writes before matching code (one list)
 ├── display_holds, display_hold               patch-driven "keep last frame"
 ├── overclock, overclock_setting, ...         CPU speed (machine clock unchanged)
 ├── dma_timing, auto_power_off_*              host options

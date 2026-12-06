@@ -38,7 +38,7 @@ pub use crate::lcd::{PENS, lcd_palette};
 pub const SCREEN_WIDTH: usize = 200;
 pub const SCREEN_HEIGHT: usize = 160;
 // This inactivity countdown is specific to the verified BIOS pair.
-const BIOS_AUTO_POWER_OFF_COUNTER: usize = 0x012F;
+const BIOS_AUTO_POWER_OFF_COUNTER: u16 = 0x012F;
 const BIOS_AUTO_POWER_OFF_RESET: u8 = 0x5A;
 const BIOS_AUTO_POWER_OFF_COUNTER_READ: u32 = 0x0B234;
 
@@ -101,6 +101,26 @@ pub(crate) struct Machine {
     pub(crate) frame_owner: FrameOwner,
 }
 
+/// A byte written before each instruction executed from one place in code:
+/// a cheat's cartridge, or one kernel offset (the auto power-off override).
+/// [`System::refresh_freezes`] builds the list from the cheats and options,
+/// so the step checks one list, and only when it is not empty.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Freeze {
+    at: FreezeAt,
+    /// Internal RAM (0x0080-0x03FF) or extended RAM (0xE000-0xFFFF).
+    address: u16,
+    value: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FreezeAt {
+    /// Any code of the cartridge with this original CRC32 and file size.
+    Cart { crc: u32, size: usize },
+    /// The instruction at this kernel ROM offset.
+    Kernel(u32),
+}
+
 /// A [`Machine`] plus everything the host layers on it: debugger settings,
 /// cheats, display holds, CPU speed, DMA timing, auto power-off, colour packs
 /// and enhancements. None of these is part of a save state.
@@ -111,6 +131,9 @@ pub struct System {
     pub(crate) break_on_unknown: bool,
     /// Host-only cheats; not included in save states.
     cheats: Vec<Cheat>,
+    /// The cheats and the auto power-off override as RAM writes; rebuilt by
+    /// [`Self::refresh_freezes`] whenever either changes.
+    freezes: Vec<Freeze>,
     /// Rebuilt by [`Self::insert_cart`] and [`Self::eject_cart`].
     display_holds: Vec<HoldPoint>,
     pub(crate) display_hold: Option<ActiveHold>,
@@ -355,6 +378,7 @@ impl System {
             breakpoints: Vec::new(),
             break_on_unknown: false,
             cheats: Vec::new(),
+            freezes: Vec::new(),
             display_holds: Vec::new(),
             display_hold: None,
             overclock: OVERCLOCK_STOCK,
@@ -413,27 +437,66 @@ impl System {
             }
         }
         self.cheats = cheats;
+        self.refresh_freezes();
         Ok(())
     }
 
-    fn apply_cheats(&mut self) {
+    /// Rebuilds [`Self::freezes`] from the cheats and the auto power-off
+    /// option, cheats first.
+    fn refresh_freezes(&mut self) {
+        self.freezes = self
+            .cheats
+            .iter()
+            .map(|cheat| Freeze {
+                at: FreezeAt::Cart {
+                    crc: cheat.cart_crc,
+                    size: cheat.cart_size,
+                },
+                address: cheat.address,
+                value: cheat.value,
+            })
+            .collect();
+        if self.auto_power_off_disabled && self.auto_power_off_disable_supported {
+            // Refresh the inactivity countdown just before the shared BIOS
+            // routine reads and decrements it, including during cartridge
+            // gameplay.
+            self.freezes.push(Freeze {
+                at: FreezeAt::Kernel(BIOS_AUTO_POWER_OFF_COUNTER_READ),
+                address: BIOS_AUTO_POWER_OFF_COUNTER,
+                value: BIOS_AUTO_POWER_OFF_RESET,
+            });
+        }
+    }
+
+    /// Writes each freeze whose code is the one about to execute.
+    fn apply_freezes(&mut self) {
         let pc = self.machine.cpu.pc;
         if !(0x2000..0xa000).contains(&pc) {
             return;
         }
-        let window = usize::from((pc - 0x2000) >> 13);
-        let BankSource::Cart(slot) = self.machine.bus.banks[window].source else {
-            return;
+        let bank = self.machine.bus.banks[usize::from((pc - 0x2000) >> 13)];
+        let cart = match bank.source {
+            BankSource::Cart(slot) => self
+                .machine
+                .bus
+                .carts
+                .get(slot)
+                .and_then(Option::as_ref)
+                .map(|cart| (cart.original_crc, cart.file_size)),
+            _ => None,
         };
-        let Some(cart) = self.machine.bus.carts.get(slot).and_then(Option::as_ref) else {
-            return;
-        };
-        for cheat in &self.cheats {
-            if cheat.cart_crc == cart.original_crc && cheat.cart_size == cart.file_size {
-                match cheat.address {
-                    0x0080..=0x03ff => self.machine.bus.ram[cheat.address as usize] = cheat.value,
+        let kernel_offset =
+            (bank.source == BankSource::Kernel).then(|| bank.offset + u32::from(pc & 0x1FFF));
+        for freeze in &self.freezes {
+            let here = match freeze.at {
+                FreezeAt::Cart { crc, size } => cart == Some((crc, size)),
+                FreezeAt::Kernel(offset) => kernel_offset == Some(offset),
+            };
+            if here {
+                match freeze.address {
+                    0x0080..=0x03ff => self.machine.bus.ram[usize::from(freeze.address)] = freeze.value,
                     0xe000..=0xffff => {
-                        self.machine.bus.ext_ram[(cheat.address - 0xe000) as usize] = cheat.value
+                        self.machine.bus.ext_ram[usize::from(freeze.address - 0xe000)] = freeze.value
                     }
                     _ => unreachable!("validated when cheats are installed"),
                 }
@@ -481,6 +544,7 @@ impl System {
     /// survives resets and save-state loads.
     pub fn set_auto_power_off_disabled(&mut self, disabled: bool) {
         self.auto_power_off_disabled = disabled;
+        self.refresh_freezes();
     }
 
     /// Keep extended RAM (0xE000-0xFFFF) through power-on, as the console's
@@ -924,10 +988,9 @@ impl System {
     }
 
     fn step_plain(&mut self) -> StepInfo {
-        if !self.cheats.is_empty() {
-            self.apply_cheats();
+        if !self.freezes.is_empty() {
+            self.apply_freezes();
         }
-        self.prevent_bios_auto_power_off();
         if !self.machine.bus.probes.active() {
             return self.step_inner::<false>();
         }
@@ -941,26 +1004,6 @@ impl System {
             self.step_inner::<true>()
         } else {
             self.step_inner::<false>()
-        }
-    }
-
-    fn prevent_bios_auto_power_off(&mut self) {
-        if !self.auto_power_off_disabled
-            || !self.auto_power_off_disable_supported
-            || !(0x2000..=0x9FFF).contains(&self.machine.cpu.pc)
-        {
-            return;
-        }
-
-        let window = usize::from((self.machine.cpu.pc - 0x2000) >> 13);
-        let bank = self.machine.bus.banks[window];
-        if bank.source == BankSource::Kernel
-            && bank.offset + u32::from(self.machine.cpu.pc & 0x1FFF)
-                == BIOS_AUTO_POWER_OFF_COUNTER_READ
-        {
-            // Refresh before the shared BIOS routine reads and decrements the
-            // counter, including during cartridge gameplay.
-            self.machine.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER] = BIOS_AUTO_POWER_OFF_RESET;
         }
     }
 
@@ -1422,10 +1465,10 @@ mod tests {
                     source: BankSource::Kernel,
                     offset: 0xA000,
                 };
-                system.machine.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER] = 1;
-                system.prevent_bios_auto_power_off();
+                system.machine.bus.ram[usize::from(BIOS_AUTO_POWER_OFF_COUNTER)] = 1;
+                system.apply_freezes();
                 assert_eq!(
-                    system.machine.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER],
+                    system.machine.bus.ram[usize::from(BIOS_AUTO_POWER_OFF_COUNTER)],
                     BIOS_AUTO_POWER_OFF_RESET
                 );
             }
@@ -1445,9 +1488,10 @@ mod tests {
             system.machine.bus.banks[0] = Bank { source, offset };
             system.set_auto_power_off_disabled(enabled);
             system.auto_power_off_disable_supported = supported;
-            system.machine.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER] = 1;
-            system.prevent_bios_auto_power_off();
-            assert_eq!(system.machine.bus.ram[BIOS_AUTO_POWER_OFF_COUNTER], 1);
+            system.refresh_freezes();
+            system.machine.bus.ram[usize::from(BIOS_AUTO_POWER_OFF_COUNTER)] = 1;
+            system.apply_freezes();
+            assert_eq!(system.machine.bus.ram[usize::from(BIOS_AUTO_POWER_OFF_COUNTER)], 1);
         }
     }
 
@@ -1470,6 +1514,21 @@ mod tests {
             offset: 0,
         };
         (system, cheat)
+    }
+
+    #[test]
+    fn cheats_and_the_auto_power_off_override_share_the_freeze_list() {
+        let (mut system, cheat) = cheat_test_system();
+        system.auto_power_off_disable_supported = true;
+        system.set_auto_power_off_disabled(true);
+        system.set_cheats(vec![cheat]).unwrap();
+        assert_eq!(system.freezes.len(), 2);
+        // Replacing the cheats keeps the override, and the reverse.
+        system.set_cheats(Vec::new()).unwrap();
+        assert_eq!(system.freezes.len(), 1);
+        assert_eq!(system.freezes[0].at, FreezeAt::Kernel(BIOS_AUTO_POWER_OFF_COUNTER_READ));
+        system.set_auto_power_off_disabled(false);
+        assert!(system.freezes.is_empty());
     }
 
     #[test]
