@@ -168,7 +168,7 @@ impl Enhancements {
         let mut claimed: Vec<&str> = self
             .active
             .iter()
-            .filter_map(|e| e.save_state().map(|(tag, _)| tag))
+            .filter_map(|e| e.state_tag())
             .collect();
         let mut candidates: Vec<(EnhancementKey, Option<&StateSection>)> = Vec::new();
         for section in sections {
@@ -197,7 +197,7 @@ impl Enhancements {
             let Some(mut built) = (self.registry.create)(&request) else {
                 continue;
             };
-            let Some((tag, _)) = built.save_state() else {
+            let Some(tag) = built.state_tag() else {
                 continue;
             };
             let renamed;
@@ -236,7 +236,7 @@ impl Enhancements {
     pub(crate) fn sections_for_active(&self, sections: &[StateSection]) -> Vec<StateSection> {
         let mut out = sections.to_vec();
         for (key, enhancement) in self.keys.iter().zip(&self.active) {
-            let Some((tag, _)) = enhancement.save_state() else {
+            let Some(tag) = enhancement.state_tag() else {
                 continue;
             };
             let Some(i) = out.iter().position(|s| {
@@ -259,7 +259,11 @@ impl Enhancements {
         let active = self
             .active
             .iter()
-            .filter_map(|e| e.save_state())
+            .filter_map(|e| {
+                let saved = e.save_state();
+                debug_assert_eq!(saved.as_ref().map(|(tag, _)| *tag), e.state_tag());
+                saved
+            })
             .map(|(tag, data)| (tag.to_owned(), data));
         let retiring = self
             .retiring

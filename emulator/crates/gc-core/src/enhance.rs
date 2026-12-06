@@ -195,6 +195,15 @@ pub trait Enhancement: Send {
         None
     }
 
+    /// The tag [`Self::save_state`] would use, without encoding the state.
+    /// The core asks for it on every load to match sections to
+    /// enhancements. The default calls `save_state`, which is always right;
+    /// override it with the constant to skip the encoding. It must return
+    /// the same tag as `save_state`.
+    fn state_tag(&self) -> Option<&'static str> {
+        self.save_state().map(|(tag, _)| tag)
+    }
+
     /// Validates the sections of a state about to be loaded (`frame` and
     /// `cycles` are the state's). An error leaves the machine untouched.
     fn check_state(

@@ -75,6 +75,25 @@ mod tests {
         }
     }
 
+    /// The core matches save-state sections to enhancements by
+    /// `state_tag`, so it must name the tag `save_state` writes.
+    #[test]
+    fn state_tag_matches_save_state() {
+        for &id in IDS {
+            let built = create(&Request {
+                id,
+                slot: Some(0),
+                requested: &[id],
+            })
+            .unwrap();
+            assert_eq!(
+                built.state_tag(),
+                built.save_state().map(|(tag, _)| tag),
+                "{id}"
+            );
+        }
+    }
+
     #[test]
     fn every_patch_enhancement_is_known() {
         for patch in patches::PATCHES {

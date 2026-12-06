@@ -852,6 +852,10 @@ impl Enhancement for SonicJam {
         ))
     }
 
+    fn state_tag(&self) -> Option<&'static str> {
+        Some(STATE_TAG)
+    }
+
     fn check_state(
         &self,
         sections: &[StateSection],

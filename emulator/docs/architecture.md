@@ -331,6 +331,7 @@ pub trait Enhancement: Send {
     // lifecycle and save states
     fn reset(&mut self) {}
     fn save_state(&self) -> Option<(&'static str, Vec<u8>)> { None }
+    fn state_tag(&self) -> Option<&'static str> { /* save_state's tag */ }
     fn check_state(&self, sections: &[StateSection], frame: u64, cycles: u64) -> Result<(), String> { Ok(()) }
     fn load_state(&mut self, sections: &[StateSection], frame: u64, cycles: u64) {}
     fn resumes_draw_only(&self) -> bool { false }
@@ -404,7 +405,10 @@ colour enhancements use them.
 3. Add or extend a `Patch` in `gc-enhance/src/patches.rs` with
    `enhancement: Some("<id>")`, and `runtime: true` if it changes gameplay.
 4. If it keeps state, return a tagged section from `save_state` and
-   validate it in `check_state`. No core format change is needed.
+   validate it in `check_state`. No core format change is needed. Also
+   override `state_tag` to return the same tag as a constant: the core
+   asks for it on every load, and the default encodes the whole state to
+   find it.
 5. Add a scenario in `emulator/tests/scenarios/`. Use `rgba_hash` for
    colour features; it pins the presented RGBA frame rather than the pens.
 
