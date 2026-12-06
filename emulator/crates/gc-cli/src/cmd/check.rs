@@ -125,11 +125,9 @@ pub fn run(
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         let t = Instant::now();
-        // Patches a scenario registers from `patch_defs` are its own: later
-        // scenarios must not see them, so a full run matches single runs.
-        let registered = gc_enhance::patches::registered_count();
+        // Patches a scenario loads from `patch_defs` are its own (each run
+        // builds its own `PatchSet`), so a full run matches single runs.
         let result = run_one(roms, path, &name, bless, &out);
-        gc_enhance::patches::unregister_after(registered);
         match result {
             Ok(r) if r.failures.is_empty() => println!(
                 "PASS {name}  {}f {} checks {:.1}s{}",

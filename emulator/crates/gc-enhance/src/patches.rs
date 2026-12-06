@@ -1,9 +1,7 @@
 //! The built-in per-game patches (ROM edits, display holds and the
-//! enhancements of this crate they turn on), and the patches a frontend
-//! registers from definition files (`gc_host::patch_defs`). The mechanism,
+//! enhancements of this crate they turn on), and [`PatchSet`], which adds the
+//! patches a frontend loads from definition files (`gc_host::patch_defs`). The mechanism,
 //! [`Patch`] and [`Cart::with_patches`], is in `gc_core::patches`.
-
-use std::sync::RwLock;
 
 use gc_core::Cart;
 use gc_core::patches::{DisplayHold, Patch, PatchError, RomEdit};
@@ -193,65 +191,103 @@ pub static PATCHES: &[Patch] = &[
     },
 ];
 
-/// Patches registered from definition files, after the built-in ones.
-static REGISTERED: RwLock<Vec<&'static Patch>> = RwLock::new(Vec::new());
+/// The patches a frontend offers: the built-in table, then patches loaded
+/// from definition files (`gc_host::patch_defs`). Each frontend, or each
+/// independent job in one process (a `gc-cli check` scenario), owns its own
+/// set, so registrations never leak between them. The default set holds only
+/// the built-in patches, which are also what the free functions below use.
+#[derive(Clone, Debug, Default)]
+pub struct PatchSet {
+    files: Vec<&'static Patch>,
+}
 
-/// Adds patches loaded from definition files, so that [`find`], [`resolve`]
-/// and [`available`] offer them after the built-in patches. Each patch is
-/// checked with [`Patch::check`] and kept for the rest of the process.
-///
-/// An id may not reuse a built-in id. Registering a patch identical to one
-/// already registered is allowed and returns the existing one, so the same
-/// file can be loaded more than once; a different patch under a registered
-/// id is refused. Nothing is registered if any patch is refused. Returns the
-/// registered copies of `patches`, in the same order.
-pub fn register(patches: Vec<Patch>) -> Result<Vec<&'static Patch>, String> {
-    let mut registered = REGISTERED.write().unwrap_or_else(|e| e.into_inner());
-    let mut fresh: Vec<Patch> = Vec::new();
-    let ids: Vec<&'static str> = patches.iter().map(|p| p.id).collect();
-    for patch in patches {
-        patch.check()?;
-        if PATCHES.iter().any(|p| p.id == patch.id) {
-            return Err(format!(
-                "patch id '{}' is already used by a built-in patch",
-                patch.id
-            ));
-        }
-        if let Some(existing) = registered.iter().find(|p| p.id == patch.id) {
-            if **existing != patch {
+impl PatchSet {
+    /// Adds patches loaded from definition files, so that [`Self::find`],
+    /// [`Self::resolve`] and [`Self::available`] offer them after the
+    /// built-in patches. Each patch is checked with [`Patch::check`].
+    ///
+    /// An id may not reuse a built-in id. Registering a patch identical to
+    /// one already in the set is allowed and returns the existing one, so the
+    /// same file can be loaded more than once; a different patch under a
+    /// registered id is refused. Nothing is added if any patch is refused.
+    /// Returns the set's copies of `patches`, in the same order.
+    ///
+    /// The copies live for the rest of the process (patches are `'static`
+    /// throughout the core), so a long-running frontend should register each
+    /// file once, not on every use.
+    pub fn register(&mut self, patches: Vec<Patch>) -> Result<Vec<&'static Patch>, String> {
+        let mut fresh: Vec<Patch> = Vec::new();
+        let ids: Vec<&'static str> = patches.iter().map(|p| p.id).collect();
+        for patch in patches {
+            patch.check()?;
+            if PATCHES.iter().any(|p| p.id == patch.id) {
                 return Err(format!(
-                    "patch id '{}' is already registered with a different definition",
+                    "patch id '{}' is already used by a built-in patch",
                     patch.id
                 ));
             }
-        } else if fresh.iter().any(|p| p.id == patch.id) {
-            return Err(format!("patch id '{}' is defined twice", patch.id));
-        } else {
-            fresh.push(patch);
+            if let Some(existing) = self.files.iter().find(|p| p.id == patch.id) {
+                if **existing != patch {
+                    return Err(format!(
+                        "patch id '{}' is already registered with a different definition",
+                        patch.id
+                    ));
+                }
+            } else if fresh.iter().any(|p| p.id == patch.id) {
+                return Err(format!("patch id '{}' is defined twice", patch.id));
+            } else {
+                fresh.push(patch);
+            }
         }
+        self.files
+            .extend(fresh.into_iter().map(|p| &*Box::leak(Box::new(p))));
+        Ok(ids
+            .iter()
+            .filter_map(|id| self.files.iter().copied().find(|p| p.id == *id))
+            .collect())
     }
-    registered.extend(fresh.into_iter().map(|p| &*Box::leak(Box::new(p))));
-    Ok(ids
-        .iter()
-        .filter_map(|id| registered.iter().copied().find(|p| p.id == *id))
-        .collect())
-}
 
-/// How many patches are registered. With [`unregister_after`], lets a test
-/// harness that runs several independent jobs in one process (`gc-cli check`)
-/// keep each job's registrations to itself.
-pub fn registered_count() -> usize {
-    REGISTERED.read().unwrap_or_else(|e| e.into_inner()).len()
-}
+    /// Every patch: the built-in table, then file patches in the order they
+    /// were registered. This is the order patches are applied in.
+    pub fn all(&self) -> Vec<&'static Patch> {
+        PATCHES.iter().chain(self.files.iter().copied()).collect()
+    }
 
-/// Drops patches registered after the first `count`, so that [`find`],
-/// [`resolve`] and [`available`] no longer offer them. References already
-/// handed out stay valid (the patches are never freed).
-pub fn unregister_after(count: usize) {
-    REGISTERED
-        .write()
-        .unwrap_or_else(|e| e.into_inner())
-        .truncate(count);
+    pub fn find(&self, id: &str) -> Option<&'static Patch> {
+        self.all().into_iter().find(|patch| patch.id == id)
+    }
+
+    /// Patches that target an unpatched cartridge with this CRC-32 and size.
+    pub fn for_cart(
+        &self,
+        cart_crc: u32,
+        cart_size: usize,
+    ) -> impl Iterator<Item = &'static Patch> + use<> {
+        self.all()
+            .into_iter()
+            .filter(move |patch| patch.applies_to(cart_crc, cart_size))
+    }
+
+    /// Patches that target `cart` (its unpatched image), enabled or not.
+    pub fn available(&self, cart: &Cart) -> impl Iterator<Item = &'static Patch> + use<> {
+        self.for_cart(cart.original_crc, cart.file_size)
+    }
+
+    /// Looks up patch identifiers, rejecting unknown ones.
+    /// The result is in [`Self::all`] order, whatever order the ids came in.
+    pub fn resolve<S: AsRef<str>>(&self, ids: &[S]) -> Result<Vec<&'static Patch>, PatchError> {
+        let all = self.all();
+        if let Some(unknown) = ids
+            .iter()
+            .find(|id| !all.iter().any(|p| p.id == id.as_ref()))
+        {
+            return Err(PatchError::Unknown(unknown.as_ref().to_owned()));
+        }
+        Ok(all
+            .into_iter()
+            .filter(|patch| ids.iter().any(|id| id.as_ref() == patch.id))
+            .collect())
+    }
 }
 
 /// Whether `patch` is one of the built-in patches (not from a file).
@@ -259,43 +295,30 @@ pub fn is_builtin(patch: &Patch) -> bool {
     PATCHES.iter().any(|p| std::ptr::eq(p, patch))
 }
 
-/// Every patch: the built-in table, then registered patches in the order
-/// they were registered. This is the order patches are applied in.
+/// Every built-in patch, in the order they are applied.
 pub fn all() -> Vec<&'static Patch> {
-    let registered = REGISTERED.read().unwrap_or_else(|e| e.into_inner());
-    PATCHES.iter().chain(registered.iter().copied()).collect()
+    PatchSet::default().all()
 }
 
+/// A built-in patch by id.
 pub fn find(id: &str) -> Option<&'static Patch> {
-    all().into_iter().find(|patch| patch.id == id)
+    PATCHES.iter().find(|patch| patch.id == id)
 }
 
-/// Patches that target an unpatched cartridge with this CRC-32 and size.
+/// Built-in patches that target an unpatched cartridge with this CRC-32 and size.
 pub fn for_cart(cart_crc: u32, cart_size: usize) -> impl Iterator<Item = &'static Patch> {
-    all()
-        .into_iter()
-        .filter(move |patch| patch.applies_to(cart_crc, cart_size))
+    PatchSet::default().for_cart(cart_crc, cart_size)
 }
 
-/// Patches that target `cart` (its unpatched image), enabled or not.
+/// Built-in patches that target `cart` (its unpatched image), enabled or not.
 pub fn available(cart: &Cart) -> impl Iterator<Item = &'static Patch> + use<> {
-    for_cart(cart.original_crc, cart.file_size)
+    PatchSet::default().available(cart)
 }
 
-/// Looks up patch identifiers, rejecting unknown ones.
+/// Looks up built-in patch identifiers, rejecting unknown ones.
 /// The result is in [`all`] order, whatever order the ids came in.
 pub fn resolve<S: AsRef<str>>(ids: &[S]) -> Result<Vec<&'static Patch>, PatchError> {
-    let all = all();
-    if let Some(unknown) = ids
-        .iter()
-        .find(|id| !all.iter().any(|p| p.id == id.as_ref()))
-    {
-        return Err(PatchError::Unknown(unknown.as_ref().to_owned()));
-    }
-    Ok(all
-        .into_iter()
-        .filter(|patch| ids.iter().any(|id| id.as_ref() == patch.id))
-        .collect())
+    PatchSet::default().resolve(ids)
 }
 
 #[cfg(test)]
@@ -358,35 +381,61 @@ mod tests {
 
     #[test]
     fn registered_patches_follow_builtins() {
-        register(vec![file_patch("test-registry/a", 3)]).unwrap();
+        let mut set = PatchSet::default();
+        set.register(vec![file_patch("test-registry/a", 3)])
+            .unwrap();
         // The same definition again is accepted; a different one is not.
-        register(vec![file_patch("test-registry/a", 3)]).unwrap();
-        assert!(register(vec![file_patch("test-registry/a", 4)]).is_err());
-        assert!(register(vec![file_patch("lights-out/fast-title", 3)]).is_err());
+        set.register(vec![file_patch("test-registry/a", 3)])
+            .unwrap();
         assert!(
-            register(vec![
+            set.register(vec![file_patch("test-registry/a", 4)])
+                .is_err()
+        );
+        assert!(
+            set.register(vec![file_patch("lights-out/fast-title", 3)])
+                .is_err()
+        );
+        assert!(
+            set.register(vec![
                 file_patch("test-registry/b", 3),
                 file_patch("test-registry/b", 3)
             ])
             .is_err()
         );
         assert!(
-            find("test-registry/b").is_none(),
+            set.find("test-registry/b").is_none(),
             "a refused batch registers nothing"
         );
 
-        let found = find("test-registry/a").unwrap();
+        let found = set.find("test-registry/a").unwrap();
         assert!(!is_builtin(found));
-        assert!(is_builtin(find("lights-out/fast-title").unwrap()));
-        let order: Vec<_> = for_cart(0x496E_FA62, 0x8000).map(|p| p.id).collect();
+        assert!(is_builtin(set.find("lights-out/fast-title").unwrap()));
+        let order: Vec<_> = set.for_cart(0x496E_FA62, 0x8000).map(|p| p.id).collect();
         let pos = order
             .iter()
             .position(|&id| id == "test-registry/a")
             .unwrap();
         assert!(order[..pos].contains(&"lights-out/fast-title"));
         assert_eq!(
-            resolve(&["test-registry/a", "lights-out/no-flicker"]).unwrap()[1].id,
+            set.resolve(&["test-registry/a", "lights-out/no-flicker"])
+                .unwrap()[1]
+                .id,
             "test-registry/a"
         );
+    }
+
+    #[test]
+    fn sets_are_independent_and_free_functions_see_only_builtins() {
+        let mut a = PatchSet::default();
+        a.register(vec![file_patch("test-registry/only-a", 3)])
+            .unwrap();
+        let b = PatchSet::default();
+        assert!(b.find("test-registry/only-a").is_none());
+        assert!(find("test-registry/only-a").is_none());
+        assert_eq!(all().len(), PATCHES.len());
+        // The same id may carry a different definition in another set.
+        let mut c = PatchSet::default();
+        c.register(vec![file_patch("test-registry/only-a", 4)])
+            .unwrap();
     }
 }

@@ -41,6 +41,7 @@ use gc_core::bus::{BankSource, GRID_COLUMNS, GRID_ROWS, InputState};
 use gc_core::cheats::Cheat;
 use gc_core::cpu::{decode, format_instr};
 use gc_core::patches::Patch;
+use gc_enhance::patches::PatchSet;
 use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK, SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Bios, Cart, StopReason, System, savestate};
 use settings::{DesktopSettings, RememberedCart};
@@ -64,8 +65,9 @@ struct DesktopApp {
     states: SaveStates,
     settings: ConfigFile<DesktopSettings>,
     cheats: ConfigFile<Vec<DesktopCheat>>,
-    /// Why the patch definition files (`patches/*.toml` beside the settings)
-    /// were not loaded.
+    /// The built-in patches plus those in `patches/*.toml` beside the settings.
+    patch_set: PatchSet,
+    /// Why the patch definition files were not loaded.
     patch_files_error: Option<String>,
     carts: CartSlots,
     debugger: Debugger,
@@ -98,7 +100,8 @@ impl DesktopApp {
         let mut app = Self::with_settings(None, String::new(), settings_path.clone());
         // Before any cartridge goes in, so its file patches are offered.
         if let Ok(path) = &settings_path {
-            app.patch_files_error = cart_panel::register_patch_files(&path.with_file_name("patches"));
+            (app.patch_set, app.patch_files_error) =
+                cart_panel::load_patch_files(&path.with_file_name("patches"));
         }
         app.open_audio();
         app.carts.command_line = command_line_cart;
@@ -195,6 +198,7 @@ impl DesktopApp {
             states: SaveStates::new(states_dir),
             settings,
             cheats,
+            patch_set: Default::default(),
             patch_files_error: None,
             debugger: Debugger::default(),
             colourizer: colourizer::Colourizer::default(),

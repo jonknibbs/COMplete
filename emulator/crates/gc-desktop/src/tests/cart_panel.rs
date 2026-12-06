@@ -243,11 +243,11 @@ fn sibling_patch_file_is_applied_in_memory_only() {
 }
 
 #[test]
-fn patch_files_register_or_report_why_not() {
+fn patch_files_load_or_report_why_not() {
     let dir = test_directory("patch-files");
     let patches = dir.join("patches");
     fs::create_dir_all(&patches).unwrap();
-    assert_eq!(crate::cart_panel::register_patch_files(&dir.join("missing")), None);
+    assert_eq!(crate::cart_panel::load_patch_files(&dir.join("missing")).1, None);
     let head = "[[patch]]\ngame = \"Lights Out\"\nname = \"T\"\ncart_crc = 0x496EFA62\n\
                 cart_size = 0x8000\n";
     fs::write(
@@ -258,12 +258,16 @@ fn patch_files_register_or_report_why_not() {
     )
     .unwrap();
     fs::write(patches.join("notes.txt"), "not a definition").unwrap();
-    assert_eq!(crate::cart_panel::register_patch_files(&patches), None);
-    let patch = gc_enhance::patches::find("desktop-test/hold").unwrap();
+    let (set, error) = crate::cart_panel::load_patch_files(&patches);
+    assert_eq!(error, None);
+    let patch = set.find("desktop-test/hold").unwrap();
+    assert!(gc_enhance::patches::find("desktop-test/hold").is_none(), "the set is not global");
     assert!(!gc_enhance::patches::is_builtin(patch));
 
     fs::write(patches.join("b.toml"), format!("{head}id = \"desktop-test/empty\"\n")).unwrap();
-    let error = crate::cart_panel::register_patch_files(&patches).unwrap();
+    let (set, error) = crate::cart_panel::load_patch_files(&patches);
+    let error = error.unwrap();
+    assert!(set.find("desktop-test/hold").is_none(), "a refused load adds nothing");
     assert!(error.contains("b.toml") && error.contains("changes nothing"), "{error}");
     fs::remove_dir_all(dir).unwrap();
 }
@@ -273,7 +277,7 @@ fn a_patch_that_cannot_apply_is_left_out_and_not_kept_enabled() {
     let directory = test_directory("patch-refused");
     let mut app = test_app(directory.join("controls.txt"));
     let hold = gc_enhance::patches::find("lights-out/no-flicker").unwrap();
-    let file = gc_enhance::patches::register(vec![Patch {
+    let file = app.patch_set.register(vec![Patch {
         id: "desktop-test/wrong-bytes",
         game: "Lights Out",
         name: "Wrong bytes",

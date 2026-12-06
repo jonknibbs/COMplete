@@ -41,14 +41,16 @@ pub(crate) fn read_cheats(path: &Path) -> Result<Vec<DesktopCheat>, String> {
         .map_err(|error| format!("Invalid cheats in {}: {error}", path.display()))
 }
 
-/// Registers the patches defined in `dir/*.toml` (format in
-/// `gc_host::patch_defs`) alongside the built-in ones. Returns why they were
-/// not loaded; then none of them are.
-pub(crate) fn register_patch_files(dir: &Path) -> Option<String> {
-    gc_host::patch_defs::load_dir(dir)
-        .and_then(gc_enhance::patches::register)
+/// The built-in patches plus those defined in `dir/*.toml` (format in
+/// `gc_host::patch_defs`), and why the file patches were not loaded; then
+/// none of them are.
+pub(crate) fn load_patch_files(dir: &Path) -> (PatchSet, Option<String>) {
+    let mut set = PatchSet::default();
+    let error = gc_host::patch_defs::load_dir(dir)
+        .and_then(|patches| set.register(patches))
         .err()
-        .map(|error| format!("Patch definitions not loaded: {error}"))
+        .map(|error| format!("Patch definitions not loaded: {error}"));
+    (set, error)
 }
 
 impl DesktopApp {
@@ -139,10 +141,12 @@ impl DesktopApp {
             let Some(cart) = &system.bus().carts()[slot] else {
                 continue;
             };
-            if !gc_enhance::patches::available(cart).any(|p| p.id == patch.id) {
+            if !self.patch_set.available(cart).any(|p| p.id == patch.id) {
                 continue;
             }
-            let chosen: Vec<_> = gc_enhance::patches::available(cart)
+            let chosen: Vec<_> = self
+                .patch_set
+                .available(cart)
                 .filter(|p| self.settings.patch_enabled(p))
                 .collect();
             match cart.with_patches(&chosen) {
@@ -184,7 +188,10 @@ impl DesktopApp {
     pub(crate) fn with_enabled_patches(&self, cart: Cart) -> (Cart, Option<String>) {
         let mut kept: Vec<&'static Patch> = Vec::new();
         let mut refused = Vec::new();
-        for patch in gc_enhance::patches::available(&cart).filter(|p| self.settings.patch_enabled(p))
+        for patch in self
+            .patch_set
+            .available(&cart)
+            .filter(|p| self.settings.patch_enabled(p))
         {
             kept.push(patch);
             if let Err(error) = cart.with_patches(&kept) {

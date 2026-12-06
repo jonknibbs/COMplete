@@ -64,13 +64,12 @@ pub fn info(cart: &Path) -> AnyResult<()> {
     Ok(())
 }
 
-pub fn patches(cart: Option<&Path>) -> AnyResult<()> {
+pub fn patches(cart: Option<&Path>, set: &gc_enhance::patches::PatchSet) -> AnyResult<()> {
     let list: Vec<&patches::Patch> = match cart {
-        Some(path) => gc_enhance::patches::available(
-            &Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?,
-        )
-        .collect(),
-        None => gc_enhance::patches::all(),
+        Some(path) => set
+            .available(&Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?)
+            .collect(),
+        None => set.all(),
     };
     if list.is_empty() {
         println!("no patches");

@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
+use gc_enhance::patches::PatchSet;
 
 pub type AnyResult<T> = Result<T, Box<dyn std::error::Error>>;
 
@@ -110,19 +111,20 @@ pub struct PatchArgs {
 }
 
 impl PatchArgs {
-    /// Registers the patches in the --patch-defs files.
-    pub fn register_defs(&self) -> Result<(), String> {
-        register_patch_defs(&self.defs)
+    /// The built-in patches plus those in the --patch-defs files.
+    pub fn load_defs(&self) -> Result<PatchSet, String> {
+        load_patch_defs(&self.defs)
     }
 }
 
-/// Parses patch definition files and registers their patches.
-pub fn register_patch_defs(files: &[std::path::PathBuf]) -> Result<(), String> {
+/// The built-in patches plus those in the given definition files.
+pub fn load_patch_defs(files: &[std::path::PathBuf]) -> Result<PatchSet, String> {
+    let mut set = PatchSet::default();
     for file in files {
         let patches = gc_host::patch_defs::load_file(file)?;
-        gc_enhance::patches::register(patches).map_err(|e| format!("{}: {e}", file.display()))?;
+        set.register(patches).map_err(|e| format!("{}: {e}", file.display()))?;
     }
-    Ok(())
+    Ok(set)
 }
 
 /// A button held for `frames` frames from `frame`, repeated `count` times

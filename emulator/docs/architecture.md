@@ -227,8 +227,9 @@ Each `System` holds the `Registry` it was built with. Frontends build
 systems with `System::with_registry(bios, gc_enhance::REGISTRY)`;
 `System::new(bios)` uses `Registry::NONE` (no enhancements), which suits
 homebrew and accuracy tests. The enhancement registry is not process-wide
-state, so two systems (or two tests) can use different registries. (Patch
-definitions registered from files, `gc_host::patch_defs`, are process-wide.)
+state, so two systems (or two tests) can use different registries. Neither
+are patch definitions loaded from files (`gc_host::patch_defs`): each
+frontend keeps its own `gc_enhance::patches::PatchSet`.
 
 ```rust
 #[derive(Clone, Copy)]
@@ -463,7 +464,7 @@ games, which the core must not.
 
 The per-cart compatibility database is not here: it sits in
 `gc-enhance/src/compat.rs`, beside the patch table it refers to. It records
-| `patch_defs.rs` | Patch definition files: built-in style patches (ROM edits with expected bytes, display holds) in TOML, parsed into `gc_core::patches::Patch` values. Frontends register them with `gc_enhance::patches::register`, the one piece of process-wide state, after which `find`, `resolve` and `available` offer them after the built-in table. Used by `--patch-defs`, scenario `patch_defs` and the desktop's `patches/` folder |
+| `patch_defs.rs` | Patch definition files: built-in style patches (ROM edits with expected bytes, display holds) in TOML, parsed into `gc_core::patches::Patch` values. Each frontend (and each `gc-cli check` scenario) adds them to its own `gc_enhance::patches::PatchSet`, whose `find`, `resolve` and `available` offer them after the built-in table; the free functions of the same names cover built-ins only, and nothing is process-wide. Used by `--patch-defs`, scenario `patch_defs` and the desktop's `patches/` folder |
 how each dumped cart paces its updates (so what overclocking does to it), a
 recommended CPU speed where one is known, and known issues.
 

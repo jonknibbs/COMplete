@@ -1,7 +1,7 @@
 //! Patch definition files: built-in style cartridge patches (ROM edits with
 //! the bytes they expect, and display holds) written in TOML, so that new
 //! patches can be shared without rebuilding the emulator. A frontend parses
-//! them here and registers them with `gc_enhance::patches::register`, after
+//! them here and adds them to its `gc_enhance::patches::PatchSet`, after
 //! which they are listed and enabled like built-in patches.
 //!
 //! ```toml

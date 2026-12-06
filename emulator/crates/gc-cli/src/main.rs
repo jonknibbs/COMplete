@@ -136,10 +136,7 @@ fn run(cli: Cli) -> AnyResult<()> {
         Cmd::Bios => cmd::info::bios(roms),
         Cmd::Info { cart } => cmd::info::info(&cart),
         Cmd::Scan { dir } => cmd::info::scan(roms, dir),
-        Cmd::Patches { cart, defs } => {
-            args::register_patch_defs(&defs)?;
-            cmd::info::patches(cart.as_deref())
-        }
+        Cmd::Patches { cart, defs } => cmd::info::patches(cart.as_deref(), &args::load_patch_defs(&defs)?),
         Cmd::Cheats { cart } => cmd::info::cheats(cart.as_deref()),
         Cmd::State { file } => cmd::info::state(roms, &file),
         Cmd::Disasm(args) => cmd::disasm::run(roms, args),

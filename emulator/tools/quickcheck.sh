@@ -28,7 +28,7 @@ lock=target/.quickcheck-lock
 
 changed() {
   [ "$force" = 1 ] || [ ! -f "$stamp" ] ||
-    [ -n "$(find crates tests Cargo.toml -newer "$stamp" \( -name '*.rs' -o -name '*.toml' -o -name '*.tsv' \) -print -quit 2>/dev/null)" ]
+    [ -n "$(find crates tests colour-packs Cargo.toml -newer "$stamp" \( -name '*.rs' -o -name '*.toml' -o -name '*.tsv' -o -name '*.gcpack' \) -print -quit 2>/dev/null)" ]
 }
 changed || exit 0
 

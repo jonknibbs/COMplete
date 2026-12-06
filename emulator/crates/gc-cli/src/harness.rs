@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Bios, Cart, System, savestate};
-use gc_enhance::patches;
 
 use crate::args::{AnyResult, Press, StateArgs, Tap};
 use crate::fixture;
@@ -36,12 +35,12 @@ pub fn start_system_with_carts(
     carts: [Option<PathBuf>; 2],
     state: &StateArgs,
 ) -> AnyResult<(System, u64)> {
-    state.patches.register_defs()?;
     if let Some(name) = &state.fixture {
         if carts.iter().any(Option::is_some)
             || !state.patches.enable.is_empty()
             || !state.patches.disable.is_empty()
             || !state.patches.files.is_empty()
+            || !state.patches.defs.is_empty()
             || !state.cheats.is_empty()
         {
             return Err(format!(
@@ -71,8 +70,9 @@ pub fn start_system_with_carts(
         sys.set_irq_latch(false);
         note!("MAME interrupt handling");
     }
-    let enable = patches::resolve(&state.patches.enable)?;
-    let disable = patches::resolve(&state.patches.disable)?;
+    let patch_set = state.patches.load_defs()?;
+    let enable = patch_set.resolve(&state.patches.enable)?;
+    let disable = patch_set.resolve(&state.patches.disable)?;
     let mut used = Vec::new();
     for (slot, path) in carts.iter().enumerate() {
         if let Some(path) = path {
@@ -86,7 +86,7 @@ pub fn start_system_with_carts(
             } else {
                 Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?
             };
-            let chosen: Vec<_> = patches::available(&cart)
+            let chosen: Vec<_> = patch_set.available(&cart)
                 .filter(|p| {
                     (p.default_enabled || enable.iter().any(|e| e.id == p.id))
                         && !disable.iter().any(|d| d.id == p.id)
@@ -100,7 +100,7 @@ pub fn start_system_with_carts(
                     note!("patch {} enabled on {}", p.id, path.display());
                 }
             }
-            used.extend(patches::available(&cart).map(|p| p.id));
+            used.extend(patch_set.available(&cart).map(|p| p.id));
             sys.insert_cart(slot, cart);
         }
     }
