@@ -8,10 +8,8 @@ publish.workspace = true
 [dependencies]
 
 [dev-dependencies]
-# ROM integration tests check Lights Out scenes through the enhancement crate.
+# The cartridge_timing and routine_profile examples apply built-in patches.
 gc-enhance = { path = "../gc-enhance" }
-# ... and built-in cheats through the host crate.
-gc-host = { path = "../gc-host" }
 # Integration tests set up arbitrary state through the escape hatch.
 gc-core = { path = ".", features = ["test-support"] }
 
