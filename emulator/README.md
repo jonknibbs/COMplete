@@ -205,12 +205,9 @@ CLI uses the repository's `Roms` folder. Build once and call the binary directly
 
 ```powershell
 cargo build --release -q -p gc-cli
-.	arget
-elease\gc-cli.exe check                    # every scenario
-.	arget
-elease\gc-cli.exe check sonic-jam-level1   # one scenario
-.	arget
-elease\gc-cli.exe check --bless            # record current hashes
+.\target\release\gc-cli.exe check                    # every scenario
+.\target\release\gc-cli.exe check sonic-jam-level1   # one scenario
+.\target\release\gc-cli.exe check --bless            # record current hashes
 ```
 
 **Scenarios.** Each file in [tests/scenarios](tests/scenarios/README.md) is one
@@ -275,14 +272,13 @@ native-resolution PNG and prints which frames it holds, row-major. It is the
 quickest way to find the frame numbers for new checkpoints or input scripts:
 
 ```powershell
-.	arget
-elease\gc-cli.exe run --cart "..\Roms\Sonic Jam (1998) (71-734).tgc" --frames 3400 `
+.\target\release\gc-cli.exe run --cart "..\Roms\Sonic Jam (1998) (71-734).tgc" --frames 3400 `
   --tap 1200:30:40:60 --press 2150:a:10 --press 2450:a:10 --press 2650:a:10 `
   --press 3100:right:300 --sheet sonic.png --every 300
 ```
 
 `--screenshot` also writes PNG when the file name ends in `.png`. Both writers
-need no extra dependencies (`gc_core::png`).
+need no extra dependencies (`gc_host::png`).
 
 ## Desktop app
 

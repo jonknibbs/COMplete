@@ -52,6 +52,8 @@ until mkdir "$lock" 2>/dev/null; do
     continue
   fi
   if [ "$waited" -ge "${QUICKCHECK_WAIT:-150}" ]; then
+    # A forced run (fullcheck) must not pass without checking anything.
+    [ "$force" = 1 ] && { echo "SKIPPED: another quickcheck is still running; nothing checked"; exit 3; }
     exit 0                    # still busy; the next run will check
   fi
   sleep 2; waited=$((waited + 2))
@@ -81,6 +83,7 @@ run cargo build --release -q -p gc-cli; status=$?
 build=$(cat "$out")
 if [ $status -ne 0 ]; then
   if printf '%s\n' "$build" | grep -q 'failed to remove file.*gc-cli.exe'; then
+    [ "$force" = 1 ] && { echo "SKIPPED: gc-cli.exe in use; nothing checked"; exit 3; }
     exit 0                    # binary in use (a gc-cli still running); retry next time
   fi
   report="BUILD FAILED:

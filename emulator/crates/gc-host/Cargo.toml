@@ -1,6 +1,6 @@
 [package]
 name = "gc-host"
-description = "What a Game.com frontend plugs in around the console: link-port peers, on-screen typing, soft patches, audio output, PNG"
+description = "What a Game.com frontend plugs in around the console: link-port peers, on-screen typing, cheat definitions, colour packs, patch definition files, soft patches, audio output, PNG"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

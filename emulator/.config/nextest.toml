@@ -1,0 +1,5 @@
+# Settings for cargo-nextest (tools/fullcheck.sh).
+# A test still running after 60 s (3 x 20 s) is killed and reported as TIMEOUT,
+# so a hung ROM test cannot hang fullcheck. Keep each ROM test well under 20 s.
+[profile.default]
+slow-timeout = { period = "20s", terminate-after = 3 }

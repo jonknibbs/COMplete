@@ -35,11 +35,8 @@ cargo build --release -q -p gc-cli
   cached): `fixture = "<name>"` in a scenario, or `gc-cli run --fixture <name> ...`. Add a fixture
   rather than repeating long boot input. `check --fixtures` builds and restores every fixture, including
   ones no scenario uses; run it after core changes (about 7 min cold, mostly `batman-hr-*`; instant
-  once cached). Existing: `sonic-jam-level1`, `web-link-linking`,
-  `internet-menu`, `centipede-menu` (and `-classic-play`, `-updated-play`),
-  `wheel-of-fortune-menu`/`-board`, `jeopardy-menu`/`-board`, `quiz-wiz-menu`/`-question`,
-  `batman-level1`, `batman-museum`/`-sewer` (deeper, cheats on; `batman-hr-*` with high
-  refresh, slow to build at 6x CPU).
+  once cached). See `tests/fixtures/` for the existing ones (one per cart state, named
+  `<cart>-<state>`); `batman-hr-*` run with high refresh and are slow to build at 6x CPU.
 - To profile a game's routines (cycles, blits, RAM written outside interrupts), use the
   `routine_profile` example in `gc-enhance` (usage in its header).
 - The link-port UART has a scripted host: `run --link-send FRAME:HEX` queues bytes for the console and

@@ -26,6 +26,7 @@ tap = ["1200:30:40:60"]                # FRAME:X:Y[:FRAMES], as `run --tap`
 type = ['1110:Hi\n']                   # FRAME:TEXT on the cart's on-screen keyboard, as `run --type`
                                        # (\n Enter, \b Backspace, \t Tab; text that cannot be typed fails)
 link_send = ["60:01 FE"]               # FRAME:HEX bytes the link-port host sends, as `run --link-send`
+modem = true                           # attach the Hayes modem and mock online service, as `run --modem`
 patches = []                           # patch ids to enable (`gc-cli patches`)
 no_patches = []                        # default-on patch ids to disable
 patch_defs = ["patch-defs/x.toml"]     # patch definition files, relative to this file
@@ -49,13 +50,18 @@ link_sent = "02 FD"   # every byte the console has sent on the link port so far 
 
 ## Fixtures
 
-A fixture is a named boot script in `tests/fixtures/<name>.toml`: the same
-setup keys as a scenario (`cart`, `cart2`, `press`, `tap`, `patches`, ..., or another
-`fixture` to build on) plus a required `frames`, and no checks. A scenario with
-`fixture = "<name>"` starts from the fixture's end state, so its frame numbers
-and input count from there; the machine keys (`cart`, `cart2`, `load_state`, `patches`,
-`no_patches`, `cheats`, `overclock`, `dma_timing`, `mame_irq`) then come from
-the fixture and may not be repeated.
+A fixture is a named boot script in `tests/fixtures/<name>.toml`. It takes
+these keys only: `description`, `fixture` (another fixture to build on),
+`cart`, `cart2`, `load_state`, `frames` (required), `press`, `tap`, `type`,
+`patches`, `no_patches`, `cheats`, `overclock`, `dma_timing` and `mame_irq`;
+and no checks. A scenario with `fixture = "<name>"` starts from the fixture's
+end state, so its frame numbers and input count from there; the machine keys
+(`cart`, `cart2`, `load_state`, `patches`, `no_patches`, `patch_defs`,
+`cheats`, `overclock`, `dma_timing`, `mame_irq`) then come from the fixture
+and may not be repeated.
+
+`gc-cli check --fixtures [names]` builds and restores every fixture (or the
+named ones), including fixtures no scenario uses.
 
 The state is built on first use and cached in `target/fixtures/`. It is never
 committed (it is a dump of copyrighted game memory). The cache key covers the

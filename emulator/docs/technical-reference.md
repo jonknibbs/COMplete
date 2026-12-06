@@ -13,7 +13,7 @@ accuracy target is instruction- and memory-level comparability with MAME's
 `gamecom` driver and `sm8500` CPU implementation. This is not a claim of
 cycle-perfect timing or complete hardware emulation.
 
-The workspace has four crates:
+The workspace has five crates:
 
 | Crate | Role |
 |---|---|
@@ -21,6 +21,7 @@ The workspace has four crates:
 | `gc-enhance` | Optional per-game enhancements behind those hooks: BIOS colour, Sonic Jam physics and high refresh, Batman and Robin high refresh |
 | `gc-cli` | ROM inspection, disassembly, headless execution, trace capture, scenario checks, and save-state inspection |
 | `gc-desktop` | Interactive eframe/egui frontend, controller input, and debugger UI |
+| `gc-host` | Link-port peers (Hayes modem, mock online service, Web Link PC), on-screen typing, cheat definitions, colour packs, patch definition files, IPS/BPS soft patches, audio output, PNG |
 
 The core never names a game: a cartridge patch names an enhancement id, and
 `System` builds it through the registry the frontend passed to

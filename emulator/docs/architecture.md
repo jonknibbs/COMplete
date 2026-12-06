@@ -1,12 +1,12 @@
 # Emulator architecture
 
-2026-11-27 · Describes the code after the refactor in
-[architecture-review.md](architecture-review.md) (roadmap steps 1–8, merged to
-`main` at `830a1b9`).
+2026-12-06 · Describes the code at `604511a`, after the refactor in
+[architecture-review.md](architecture-review.md) (roadmap steps 1–8) and the
+later moves of the enhancement lifecycle and presentation out of `System`.
 
 ## Summary
 
-The emulator is a Rust workspace of four crates. `gc-core` models the Tiger
+The emulator is a Rust workspace of five crates. `gc-core` models the Tiger
 Game.com hardware and knows nothing about individual games. `gc-enhance`
 holds every game-specific feature: BIOS colour, Sonic Jam's physics and
 high-refresh modes, and Batman and Robin's high refresh. Cartridge colouring,
@@ -40,8 +40,8 @@ Five rules hold the design together:
          |      \  System::with_registry(bios, gc_enhance::REGISTRY)
          |       v                          v     |
          |  gc-enhance  ── Enhancement impls ──>  gc-core
-         |  (BIOS colour, Lights Out,             (no third-party crates)
-         |   Sonic Jam, Batman)                      ^
+         |  (BIOS colour, Sonic Jam,              (no third-party crates)
+         |   Batman)                                 ^
          v                                           |
       gc-host: link peers, typing, cheats, colour --+
                packs, soft patches, audio output, PNG
@@ -49,15 +49,15 @@ Five rules hold the design together:
 
 | Crate | Lines | Tests | Role |
 |---|---:|---:|---|
-| `gc-core` | 11,455 | 125 | CPU, bus, peripherals, LCD, audio, save states, the patch mechanism, instrumentation (profiler, graphics trace, colour provenance), hook points for enhancements and colourisers. Names no game |
-| `gc-enhance` | 5,301 | 62 | Every per-game feature behind `Enhancement`, the built-in patch table and the compatibility database |
-| `gc-cli` | 4,537 | 14 | Inspection, headless runs, traces, scenario checks, smoke runs |
-| `gc-desktop` | 14,642 | 111 | Interactive frontend and debugger |
-| `gc-host` | 5,593 | 54 | What a frontend plugs in around the console: link-cable peers (`LinkPeer`, `LinkPort`, modem and mock online service, Web Link PC), on-screen typing and its per-cart profiles, cheat definitions, colour packs and sprite-frame sheets, IPS/BPS soft patches, audio output stages, PNG encoding |
+| `gc-core` | 12,400 | 124 | CPU, bus, peripherals, LCD, audio, save states, the patch mechanism, instrumentation (profiler, graphics trace, colour provenance), hook points for enhancements and colourisers. Names no game |
+| `gc-enhance` | 5,332 | 75 | Every per-game feature behind `Enhancement`, the built-in patch table and the compatibility database |
+| `gc-cli` | 4,834 | 19 | Inspection, headless runs, traces, scenario checks, smoke runs |
+| `gc-desktop` | 15,955 | 117 | Interactive frontend and debugger |
+| `gc-host` | 6,016 | 60 | What a frontend plugs in around the console: link-cable peers (`LinkPeer`, `LinkPort`, modem and mock online service, Web Link PC), on-screen typing and its per-cart profiles, cheat definitions, colour packs and sprite-frame sheets, IPS/BPS soft patches, audio output stages, PNG encoding |
 
-`gc-core` has a dev-dependency on `gc-enhance`. Its ROM integration tests
-(`tests/rom_boot.rs`) need real enhancements to check Lights Out and BIOS
-colour scenes; Cargo allows this cycle for tests.
+`gc-core` depends on no other workspace crate, even for tests. The ROM
+helpers in `gc-core/tests/common/roms.rs` are shared with the `gc-enhance`
+and `gc-host` ROM tests via `#[path]`.
 
 ## 2. gc-core
 
@@ -79,10 +79,11 @@ System (pub)                                  host-side, never saved
 ├── display_holds, display_hold               patch-driven "keep last frame"
 ├── overclock, overclock_setting, ...         CPU speed (machine clock unchanged)
 ├── dma_timing, auto_power_off_*              host options
-├── frames_since_launch, last_bios_frame      presentation helpers
-├── colour_pack                               optional cartridge colouring
-└── enhancements, enhancement_keys,           built from patches + registry
-    cpu_hooks, cpu_hook_indices
+├── presenter: Presenter                      presentation.rs: frames_since_launch,
+│                                             last_bios_frame, colouriser, lcd_pens
+├── enhancements: Enhancements                enhance/set.rs: registry, active, keys,
+│                                             retiring, cpu_hooks
+└── profiler                                  optional CPU profiler
 ```
 
 The split is internal: frontends see only `System`, so the layout can change
@@ -213,6 +214,7 @@ A `Patch` has these fields:
 |---|---|
 | `rom_edits` | Verified byte replacements; a wrong ROM is refused |
 | `display_holds` | Keep the last frame on screen while a routine runs |
+| `overclock: Option<u32>` | CPU speed while the cart is inserted (used by `frogger/vblank-gate`) |
 | `enhancement: Option<&str>` | Id of an enhancement to build while the cart is inserted |
 | `runtime: bool` | The enhancement changes how the game runs (a label for the UI and CLI) |
 
@@ -491,7 +493,13 @@ input.rs           controls window, key capture, stylus, touch grid
 controls.rs        key bindings model and file format
 settings.rs        settings file
 memory_viewer/     MemoryViewer (own state) + heatmap.rs
-graphics_viewer.rs, colourizer.rs, audio.rs, state_preview.rs
+graphics_viewer.rs, audio.rs, state_preview.rs
+colourizer.rs      Tools > Colourizer: edits colour packs directly
+colourizer/        frames.rs (sprite-frame brush), sheet.rs (artwork sheets)
+palettes.rs        View > Palette: LCD shade colours, built-in and user palettes
+typing.rs          PC keyboard typed through the cart's on-screen keyboard
+cpu_window.rs      Tools > CPU Profiler (live gc_core::profiler view)
+modem_window.rs    Tools > Modem (Hayes modem and mock online service)
 rewind.rs          rewind: in-memory save states every couple of seconds,
                    the last half minute kept; hold Backspace to step back
 web_link_window.rs Tools > Web Link PC (drives gc_host::link::web_link over the UART)
@@ -522,10 +530,12 @@ tests/             egui harness (mod.rs) + one file per feature
 
 | Check | Command | Covers |
 |---|---|---|
-| Scenarios | `gc-cli check` (25 scenarios) | Among them: BIOS boot and colour (intro, menu, Solitaire, launch carry-over), Lights Out start and colour, Sonic Jam boot and run, physics and high-refresh moves (spin dash, jumps, knockback, rings), resume from a mid-jump state |
+| Scenarios | `gc-cli check` (64 scenarios, 79 fixtures) | Among them: BIOS boot and colour (intro, menu, Solitaire, launch carry-over), every cart colour pack in use, Sonic Jam and Batman high refresh, on-screen typing, the modem and Web Link, patch definition files |
+| Fixtures | `gc-cli check --fixtures` | Builds and restores every fixture, including ones no scenario uses (about 7 min cold) |
 | Smoke | `gc-cli smoke` | All 23 carts against `tests/smoke-baseline.tsv` |
-| Unit and integration tests | `cargo test --workspace` | Core 104 unit + 18 ROM integration tests, enhance 54, CLI 13, desktop 84 |
-| Quick check | `tools/quickcheck.sh` (Stop hook) | Build, check and smoke after source changes |
+| Unit and integration tests | `cargo nextest run --workspace --release` (or `cargo test`) | `#[test]` functions: core 124, enhance 75, CLI 19, desktop 117, host 60. A test running past 60 s is killed (`.config/nextest.toml`) |
+| Quick check | `tools/quickcheck.sh` (Stop hook) | Build, `cargo check --workspace --all-targets`, check and smoke after source changes |
+| Full check | `tools/fullcheck.sh` (before each commit) | Quickcheck, the tests in release under nextest, clippy with `-D warnings` |
 
 Every refactor step kept all scenario hashes and the smoke baseline
 unchanged. Each enhancement got a scenario before it moved.
@@ -538,7 +548,9 @@ unchanged. Each enhancement got a scenario before it moved.
   13% headroom over real time instead of about 19%. A profiler run is the
   next step.
 - **The Sonic death arc** moved unchanged, and no scenario reaches it yet.
-- **The high-refresh scenarios** add about 30 s to every `check`.
+- **`check` takes about 50 s** wall time, running scenarios in parallel. Four
+  colour scenarios that boot from scratch (Fighters MegaMix, Castlevania and
+  both Monopoly ones, 28–36 s each) set that time.
 - **Desktop panels** other than the memory viewer and the tool windows
   are still `impl DesktopApp` blocks.
 - **Colour plans.** The per-game colour plans remain separate documents

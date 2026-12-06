@@ -1,4 +1,6 @@
-//! The whole machine: CPU + bus + frame timing + LCD rendering.
+//! The whole machine: CPU, bus and frame timing. LCD rendering is in
+//! `lcd.rs`, presentation in `presentation.rs`, the enhancement lifecycle in
+//! `enhance/set.rs`.
 
 use crate::bios::Bios;
 use crate::bus::{Bank, BankSource, GameComBus, InputState};
@@ -481,16 +483,6 @@ impl System {
         self.auto_power_off_disabled = disabled;
     }
 
-    /// Gives each DMA transfer an estimated hardware cost
-    /// ([`DMA_CYCLES_PER_KILOPIXEL`]) instead of making it free as in MAME.
-    /// The transfer still completes and raises its interrupt at once, so the
-    /// halted CPU wakes without delay; the cost is then paid as bus
-    /// contention, slowing the CPU to half speed until it has been absorbed
-    /// (a halted CPU absorbs it without slowing). Keeping the wait out of the
-    /// interrupt-masked blit routine means latched timer requests are taken
-    /// promptly, as games such as Batman and Robin require. The overclock
-    /// shortens the cost in proportion. Disabling it drops any outstanding
-    /// cost. The setting survives resets and save-state loads.
     /// Keep extended RAM (0xE000-0xFFFF) through power-on, as the console's
     /// batteries keep it while it is switched off. The BIOS then finds its
     /// signature (AA AA AA AA at 0xF3FC) and warm-boots, keeping the high-score
@@ -523,6 +515,16 @@ impl System {
         self.machine.bus.ext_ram.copy_from_slice(ram);
     }
 
+    /// Gives each DMA transfer an estimated hardware cost
+    /// ([`DMA_CYCLES_PER_KILOPIXEL`]) instead of making it free as in MAME.
+    /// The transfer still completes and raises its interrupt at once, so the
+    /// halted CPU wakes without delay; the cost is then paid as bus
+    /// contention, slowing the CPU to half speed until it has been absorbed
+    /// (a halted CPU absorbs it without slowing). Keeping the wait out of the
+    /// interrupt-masked blit routine means latched timer requests are taken
+    /// promptly, as games such as Batman and Robin require. The overclock
+    /// shortens the cost in proportion. Disabling it drops any outstanding
+    /// cost. The setting survives resets and save-state loads.
     pub fn set_dma_timing(&mut self, enabled: bool) {
         self.dma_timing = enabled;
         self.update_dma_cost();
