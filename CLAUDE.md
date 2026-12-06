@@ -46,7 +46,7 @@ cargo build --release -q -p gc-cli
   instead of tap lists (needs a profile in `gc-host/src/typing/profiles.rs`). New profile: find each
   cell's key by tapping it (watch `modem: console sent` or the screen), then get detection CRCs with
   `run --probe X,Y,W,H`.
-- Subagents (`.claude/agents/`: code-reviewer, smoke-triage, mame-parity, cart-surveyor, game-analyst, hw-reference,
+- Subagents (`.claude/agents/`: code-reviewer, project-reviewer, smoke-triage, mame-parity, cart-surveyor, game-analyst, hw-reference,
   plan-keeper) run gc-cli through `tools/agent-cli.sh <args>`, which runs a private copy of the
   binary so it never blocks a build of `gc-cli.exe`. Use it too for any long run started in the
   background. Agents write scratch output to `target/agents/<agent>/`, never bless and never commit.
@@ -92,7 +92,7 @@ Use these project agents (`.claude/agents/`) without being asked in these cases:
 - After a feature lands and is committed: run **plan-keeper** to update PLAN.md and the docs.
 - Starting enhancement work on a game with no `emulator/docs/<game>-design.md`: run **game-analyst** first.
 
-**cart-surveyor** and **hw-reference** run only when the user asks.
+**cart-surveyor**, **hw-reference** and **project-reviewer** (whole-project health review; updates `docs/architecture-review.md` when asked) run only when the user asks.
 
 ## Real-hardware reference videos (keep it token-cheap)
 
