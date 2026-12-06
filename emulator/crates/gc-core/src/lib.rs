@@ -25,9 +25,6 @@ pub mod savestate;
 pub mod system;
 pub mod uart;
 
-/// Former name of [`bus`], kept so the homebrew studio still builds.
-pub use bus as memory;
-
 pub use bios::Bios;
 pub use cart::Cart;
 pub use bus::{GameComBus, InputState, button};
