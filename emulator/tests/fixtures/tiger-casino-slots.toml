@@ -2,3 +2,6 @@ description = "Tiger Casino: Tiger Slots CHOOSE YOUR MACHINE screen after its in
 fixture = "tiger-casino-select"
 frames = 900
 tap = ["30:70:100:6"]
+
+[end]
+hash = "CD454B2A"

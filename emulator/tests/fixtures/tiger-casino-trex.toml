@@ -2,3 +2,6 @@ description = "Tiger Casino: T-Rex Slots machine, 500 points, no bet yet."
 fixture = "tiger-casino-slots"
 frames = 300
 press = ["30:a:6"]
+
+[end]
+hash = "57495BBE"

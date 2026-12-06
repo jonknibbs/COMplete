@@ -2,3 +2,6 @@ description = "The Lost World: Jurassic Park launched from the BIOS menu, on its
 cart = "Lost World, The - Jurassic Park (1997) (71-704).tgc"
 frames = 3200
 tap = ["1200:30:40:60"]
+
+[end]
+hash = "F0348CA3"

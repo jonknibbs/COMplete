@@ -2,3 +2,6 @@ description = "Williams Arcade Classics launched from the BIOS menu and on its g
 cart = "Williams Arcade Classics (1997) (71-722).tgc"
 frames = 2340
 tap = ["1200:30:40:60"]
+
+[end]
+hash = "CA059E64"

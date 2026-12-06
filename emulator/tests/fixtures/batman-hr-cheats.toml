@@ -6,3 +6,6 @@ press = ["2100:a:60", "2800:a:60", "3000:a:60"]
 cheats = ["batman-and-robin/no-damage", "batman-and-robin/infinite-lives"]
 dma_timing = true
 patches = ["batman-and-robin/high-refresh"]
+
+[end]
+hash = "5C91E069"

@@ -5,3 +5,6 @@ tap = ["1200:30:40:60", "3300:82:135:60"]
 press = ["2100:a:60", "2800:a:60", "3000:a:60"]
 patches = ["batman-and-robin/high-refresh"]
 dma_timing = true
+
+[end]
+hash = "5C91E069"

@@ -53,15 +53,29 @@ link_sent = "02 FD"   # every byte the console has sent on the link port so far 
 A fixture is a named boot script in `tests/fixtures/<name>.toml`. It takes
 these keys only: `description`, `fixture` (another fixture to build on),
 `cart`, `cart2`, `load_state`, `frames` (required), `press`, `tap`, `type`,
-`patches`, `no_patches`, `cheats`, `overclock`, `dma_timing` and `mame_irq`;
-and no checks. A scenario with `fixture = "<name>"` starts from the fixture's
+`patches`, `no_patches`, `cheats`, `overclock`, `dma_timing`, `mame_irq`
+and `[end]` (below); and no `[[check]]` tables. A scenario with `fixture = "<name>"` starts from the fixture's
 end state, so its frame numbers and input count from there; the machine keys
 (`cart`, `cart2`, `load_state`, `patches`, `no_patches`, `patch_defs`,
 `cheats`, `overclock`, `dma_timing`, `mame_irq`) then come from the fixture
 and may not be repeated.
 
+A fixture can describe its end state in an `[end]` table:
+
+```toml
+[end]
+hash = "61168A80"     # CRC32 of the pen framebuffer; written by --fixtures --bless
+ram = ["E1=05"]       # CPU address = byte, hex (optional)
+not_blank = true      # (optional)
+```
+
 `gc-cli check --fixtures [names]` builds and restores every fixture (or the
-named ones), including fixtures no scenario uses.
+named ones), including fixtures no scenario uses, and checks each restored
+state against its `[end]` table; a fixture with no `[end]` fails. It writes the
+end frames to `target/check/fixtures.png` (8 per row, in the order of the
+printed lines), so look at that sheet before `check --fixtures --bless`
+records new hashes. `[end]` is not part of the cache key, so blessing it does
+not rebuild the states. Ordinary scenario runs do not check `[end]`.
 
 The state is built on first use and cached in `target/fixtures/`. It is never
 committed (it is a dump of copyrighted game memory). The cache key covers the

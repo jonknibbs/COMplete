@@ -2,3 +2,6 @@ description = "Williams Arcade Classics: Robotron (scroll right twice on the gam
 fixture = "williams-select"
 frames = 1250
 press = ["10:right:10", "260:right:10", "560:a:20", "910:a:20"]
+
+[end]
+hash = "515530CC"

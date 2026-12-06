@@ -2,3 +2,6 @@ description = "Williams Arcade Classics: Defender II chosen on the game-select s
 fixture = "williams-select"
 frames = 600
 press = ["10:a:20", "360:a:20"]
+
+[end]
+hash = "8D4C338F"

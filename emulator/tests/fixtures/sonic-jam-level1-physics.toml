@@ -4,3 +4,6 @@ patches = ["sonic-jam/physics"]
 frames = 2700
 tap = ["1200:30:40:60"]
 press = ["2150:a:10", "2450:a:10", "2650:a:10"]
+
+[end]
+hash = "6E167508"

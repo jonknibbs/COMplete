@@ -2,3 +2,6 @@ description = "Monopoly launched from the BIOS menu, on its title screen with ST
 cart = "Monopoly (1999) (71-752) [!].tgc"
 frames = 2600
 tap = ["700:30:40:30"]
+
+[end]
+hash = "30151D6D"

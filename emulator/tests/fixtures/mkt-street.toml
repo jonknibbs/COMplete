@@ -2,3 +2,6 @@ description = "Mortal Kombat Trilogy: Reptile vs Rayden on the Street stage, rou
 fixture = "mkt-select"
 frames = 1150
 press = ["200:a:5", "600:a:5"]
+
+[end]
+hash = "8D17E098"

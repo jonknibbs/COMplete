@@ -2,3 +2,6 @@ description = "Quiz Wiz launched from the BIOS menu, on its OPTIONS / START GAME
 cart = "Quiz Wiz - Cyber Trivia (1997) (71-524).tgc"
 frames = 2600
 tap = ["700:30:40:30"]
+
+[end]
+hash = "1C9EDE0C"

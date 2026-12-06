@@ -95,14 +95,11 @@ pub fn run(
     fixtures: bool,
 ) -> AnyResult<()> {
     QUIET.store(true, Ordering::Relaxed);
+    let out = out.unwrap_or_else(|| workspace_root().join("target/check"));
     if fixtures {
-        if bless {
-            return Err("--bless does not apply to --fixtures".into());
-        }
-        return run_fixtures(roms, names, jobs);
+        return run_fixtures(roms, names, bless, &out, jobs);
     }
     let dir = workspace_root().join("tests/scenarios");
-    let out = out.unwrap_or_else(|| workspace_root().join("target/check"));
     let files: Vec<PathBuf> = if names.is_empty() {
         toml_files(&dir)?
     } else {
@@ -142,9 +139,18 @@ fn toml_files(dir: &Path) -> AnyResult<Vec<PathBuf>> {
 }
 
 /// `check --fixtures`: builds every fixture (or the named ones) that is not
-/// cached for this binary yet and restores each, so a fixture that no
-/// scenario uses still fails loudly when the game no longer reaches it.
-fn run_fixtures(roms: &Option<PathBuf>, names: &[String], jobs: Option<usize>) -> AnyResult<()> {
+/// cached for this binary yet, restores each and checks its `[end]` table
+/// against the restored state, so a fixture that no scenario uses still fails
+/// loudly when the game no longer ends up where it should. With `bless`, the
+/// end frame's hash is recorded instead. Either way the end frames are written
+/// as one contact sheet, `<out>/fixtures.png`, in the order the lines print.
+fn run_fixtures(
+    roms: &Option<PathBuf>,
+    names: &[String],
+    bless: bool,
+    out: &Path,
+    jobs: Option<usize>,
+) -> AnyResult<()> {
     let names: Vec<String> = if names.is_empty() {
         toml_files(&workspace_root().join("tests/fixtures"))?
             .iter()
@@ -156,27 +162,121 @@ fn run_fixtures(roms: &Option<PathBuf>, names: &[String], jobs: Option<usize>) -
     if names.is_empty() {
         return Err("no fixtures in tests/fixtures".into());
     }
-    let failed = run_pool(names.len(), jobs, |i| fixture_line(roms, &names[i]));
+    let frames: Mutex<Vec<Option<Vec<u8>>>> = Mutex::new(vec![None; names.len()]);
+    let failed = run_pool(names.len(), jobs, |i| {
+        let (line, passed, rgba) = fixture_line(roms, &names[i], bless, out);
+        frames.lock().unwrap_or_else(|e| e.into_inner())[i] = rgba;
+        (line, passed)
+    });
+    // Fixtures that did not restore get a black tile, so the sheet's order
+    // still matches the printed lines.
+    let black = vec![0u8; SCREEN_WIDTH * SCREEN_HEIGHT * 4];
+    let frames = frames.into_inner().unwrap_or_else(|e| e.into_inner());
+    let tiles: Vec<&[u8]> = frames.iter().map(|f| f.as_deref().unwrap_or(&black)).collect();
+    let (w, h, sheet) = png::contact_sheet(SCREEN_WIDTH, SCREEN_HEIGHT, 8, &tiles, [255, 0, 255]);
+    fs::create_dir_all(out)?;
+    let sheet_path = out.join("fixtures.png");
+    fs::write(&sheet_path, png::encode_rgba(w, h, &sheet))?;
+    println!("end frames: {} (8 per row, in line order)", short(&sheet_path));
     if failed > 0 {
         return Err(format!("{failed} of {} fixtures failed", names.len()).into());
     }
     if names.len() > 1 {
-        println!("all {} fixtures built", names.len());
+        println!("all {} fixtures passed", names.len());
     }
     Ok(())
 }
 
-/// Builds (if needed) and restores one fixture; returns its result line and
-/// whether it passed.
-fn fixture_line(roms: &Option<PathBuf>, name: &str) -> (String, bool) {
+/// What a fixture's `[end]` table asserts about its end state.
+pub(crate) const END_KEYS: &[&str] = &["hash", "ram", "not_blank"];
+
+/// Builds (if needed) and restores one fixture and checks (or with `bless`,
+/// records) its `[end]` table. Returns the result line, whether it passed and
+/// the end frame.
+fn fixture_line(roms: &Option<PathBuf>, name: &str, bless: bool, out: &Path) -> (String, bool, Option<Vec<u8>>) {
     let t = Instant::now();
-    let result = crate::fixture::prepare(roms, name).and_then(|setup| {
-        start_system_with_carts(roms, [setup.cart, setup.cart2], &setup.state).map(|_| ())
+    let restored = crate::fixture::prepare(roms, name).and_then(|setup| {
+        start_system_with_carts(roms, [setup.cart, setup.cart2], &setup.state).map(|(sys, _)| sys)
+    });
+    let sys = match restored {
+        Ok(sys) => sys,
+        Err(e) => return (format!("ERR  {name}  {e}"), false, None),
+    };
+    let rgba = sys.framebuffer_rgba();
+    let result = fixture_end(name, &sys, bless).and_then(|(errs, blessed)| {
+        if errs.is_empty() {
+            return Ok(format!(
+                "PASS {name}  {:.1}s{}",
+                t.elapsed().as_secs_f32(),
+                if blessed { " (blessed)" } else { "" }
+            ));
+        }
+        fs::create_dir_all(out)?;
+        let shot = out.join(format!("fixture_{name}.png"));
+        fs::write(&shot, png::encode_rgba(SCREEN_WIDTH, SCREEN_HEIGHT, &rgba))?;
+        Err(format!("{} -> {}", errs.join(", "), short(&shot)).into())
     });
     match result {
-        Ok(()) => (format!("PASS {name}  {:.1}s", t.elapsed().as_secs_f32()), true),
-        Err(e) => (format!("ERR  {name}  {e}"), false),
+        Ok(line) => (line, true, Some(rgba)),
+        Err(e) => (format!("FAIL {name}  {e}"), false, Some(rgba)),
     }
+}
+
+/// Checks a restored fixture against its `[end]` table, or with `bless`
+/// writes the end frame's hash into it. Returns the failures and whether the
+/// file was changed.
+fn fixture_end(name: &str, sys: &gc_core::System, bless: bool) -> AnyResult<(Vec<String>, bool)> {
+    let path = crate::fixture::file(name);
+    let mut doc: DocumentMut = fs::read_to_string(&path)?.parse()?;
+    let fb = &sys.framebuffer()[..];
+    let crc = crc32(fb);
+    if bless {
+        let new = format!("{crc:08X}");
+        if doc.get("end").is_none() {
+            doc["end"] = toml_edit::table();
+        }
+        let end = doc["end"].as_table_mut().ok_or("`end` must be a table")?;
+        if end.get("hash").and_then(Item::as_str) == Some(new.as_str()) {
+            return Ok((Vec::new(), false));
+        }
+        end["hash"] = toml_edit::value(new);
+        // Write and rename, so a parallel job reading this file as a parent
+        // fixture never sees half of it.
+        let tmp = path.with_extension("toml.tmp");
+        fs::write(&tmp, doc.to_string())?;
+        fs::rename(&tmp, &path)?;
+        return Ok((Vec::new(), true));
+    }
+    let Some(end) = doc.get("end") else {
+        return Ok((vec!["no [end] check; run check --fixtures --bless".into()], false));
+    };
+    let end = end.as_table().ok_or("`end` must be a table")?;
+    reject_unknown(end, END_KEYS, "[end]")?;
+    let hash = hex_hash(end, "hash")?;
+    let ram: Vec<(u16, u8)> = strings(end, "ram")?
+        .iter()
+        .map(|s| parse_ram(s))
+        .collect::<AnyResult<_>>()?;
+    let not_blank = flag(end, "not_blank")?;
+    let mut errs = Vec::new();
+    if hash.is_none() && ram.is_empty() && !not_blank {
+        errs.push("[end] checks nothing; run check --fixtures --bless".into());
+    }
+    if let Some(h) = hash
+        && h != crc
+    {
+        errs.push(format!("end hash {crc:08X} != {h:08X}"));
+    }
+    for (a, v) in ram {
+        let got = sys.peek(a);
+        if got != v {
+            errs.push(format!("[{a:04X}]={got:02X} want {v:02X}"));
+        }
+    }
+    if not_blank && fb.iter().all(|&p| p == fb[0]) {
+        errs.push("blank screen".into());
+    }
+    Ok((errs, false))
 }
 
 /// Runs `job(0..count)` on a worker pool of `jobs` threads (default: one per

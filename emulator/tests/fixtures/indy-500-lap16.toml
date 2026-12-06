@@ -2,3 +2,6 @@ description = "Indy 500: race from GO with the throttle held and the car steered
 fixture = "indy-500-go"
 frames = 24500
 press = ["0:a:24500", "0:left:8:24:1000"]
+
+[end]
+hash = "EADE1A2D"

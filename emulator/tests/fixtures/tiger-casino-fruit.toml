@@ -2,3 +2,6 @@ description = "Tiger Casino: Slots O'Fruit (TIGER VIDEO SLOTS) machine, 500 poin
 fixture = "tiger-casino-slots"
 frames = 300
 tap = ["30:140:90:6"]
+
+[end]
+hash = "4AB7E99C"

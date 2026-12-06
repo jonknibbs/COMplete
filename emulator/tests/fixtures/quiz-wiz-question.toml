@@ -2,3 +2,6 @@ description = "Quiz Wiz, one player, on the first question of a game."
 fixture = "quiz-wiz-menu"
 frames = 1500
 tap = ["20:165:140:6", "300:38:95:6", "400:170:145:6", "800:100:80:6", "1100:170:145:6"]
+
+[end]
+hash = "DDBE1B87"

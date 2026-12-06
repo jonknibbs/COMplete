@@ -2,3 +2,6 @@ description = "Tiger Casino: Roulette table after its intro, 500 points, no bet 
 fixture = "tiger-casino-select"
 frames = 900
 tap = ["30:130:100:6"]
+
+[end]
+hash = "D26D0DDC"

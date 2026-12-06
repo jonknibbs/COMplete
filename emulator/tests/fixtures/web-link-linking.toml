@@ -3,3 +3,6 @@ cart = "Tiger Web Link (1997) (71-747).tgc"
 frames = 1900
 tap = ["1200:30:40:60"]
 press = ["1700:a:5"]
+
+[end]
+hash = "466EB5BF"

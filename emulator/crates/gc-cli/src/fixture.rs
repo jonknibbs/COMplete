@@ -35,6 +35,8 @@ const KEYS: &[&str] = &[
     "overclock",
     "dma_timing",
     "mame_irq",
+    // What the end state must look like; checked by `check --fixtures`.
+    "end",
 ];
 const MAX_CHAIN: usize = 8;
 
@@ -48,7 +50,7 @@ fn build_lock(name: &str) -> Arc<Mutex<()>> {
     locks.entry(name.to_owned()).or_default().clone()
 }
 
-fn file(name: &str) -> PathBuf {
+pub(crate) fn file(name: &str) -> PathBuf {
     workspace_root().join(format!("tests/fixtures/{name}.toml"))
 }
 
@@ -70,7 +72,9 @@ fn read(name: &str) -> AnyResult<(String, DocumentMut)> {
     Ok((text, doc))
 }
 
-/// Cache key over the fixture and every fixture it builds on.
+/// Cache key over the fixture and every fixture it builds on. The `[end]`
+/// table is left out: it describes the end state rather than producing it, so
+/// blessing it does not throw away cached states.
 fn chain_key(name: &str) -> AnyResult<u32> {
     let mut all = format!("{:08X}", exe_crc());
     let mut seen: Vec<String> = Vec::new();
@@ -82,8 +86,9 @@ fn chain_key(name: &str) -> AnyResult<u32> {
             )
             .into());
         }
-        let (text, doc) = read(&n)?;
-        all.push_str(&text);
+        let (_, mut doc) = read(&n)?;
+        doc.as_table_mut().remove("end");
+        all.push_str(&doc.to_string());
         next = doc
             .get("fixture")
             .and_then(|i| i.as_str())

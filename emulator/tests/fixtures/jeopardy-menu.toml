@@ -2,3 +2,6 @@ description = "Jeopardy! launched from the BIOS menu, on its JEOPARDY!/OPTIONS m
 cart = "Jeopardy! (1998) (71-726).tgc"
 frames = 2200
 tap = ["700:30:40:30"]
+
+[end]
+hash = "5B19FC50"

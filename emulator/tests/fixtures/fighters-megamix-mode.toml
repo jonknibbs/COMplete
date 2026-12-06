@@ -3,3 +3,6 @@ cart = "Fighters MegaMix (1998) (71-739).tgc"
 frames = 4200
 tap = ["1200:30:40:60"]
 press = ["4100:a:5"]
+
+[end]
+hash = "F24A72D5"

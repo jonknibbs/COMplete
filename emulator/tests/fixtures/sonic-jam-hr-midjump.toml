@@ -2,3 +2,6 @@ description = "Sonic Jam high refresh, mid-jump over the rock (frame 720 of soni
 fixture = "sonic-jam-level1-hr"
 frames = 720
 press = ["30:down:90", "60:a:5", "80:a:5", "200:right:1100", "700:a:20"]
+
+[end]
+hash = "02BA9834"

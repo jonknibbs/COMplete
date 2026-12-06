@@ -3,3 +3,6 @@ fixture = "williams-select"
 frames = 850
 tap = ["10:170:50:20"]
 press = ["360:a:20", "650:a:20"]
+
+[end]
+hash = "04875DAD"

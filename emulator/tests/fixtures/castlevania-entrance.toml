@@ -2,3 +2,6 @@ description = "CastleVania: Symphony of the Night (Prototype): Alucard in the ca
 fixture = "castlevania-level1"
 frames = 900
 press = ["0:right:900", "100:b:10:120:7"]
+
+[end]
+hash = "7303E226"

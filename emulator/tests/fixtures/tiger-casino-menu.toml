@@ -2,3 +2,6 @@ description = "Tiger Casino launched from the BIOS menu, on the title menu (TIGE
 cart = "Tiger Casino (1998) (71-731).tgc"
 frames = 2400
 tap = ["1200:30:40:60"]
+
+[end]
+hash = "477EBD6F"

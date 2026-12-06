@@ -2,3 +2,6 @@ description = "CastleVania: Symphony of the Night (Prototype) on its moon-and-ca
 fixture = "castlevania-title"
 frames = 300
 press = ["0:a:5"]
+
+[end]
+hash = "AF3A5BCE"

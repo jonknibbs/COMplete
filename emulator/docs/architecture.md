@@ -531,7 +531,7 @@ tests/             egui harness (mod.rs) + one file per feature
 | Check | Command | Covers |
 |---|---|---|
 | Scenarios | `gc-cli check` (64 scenarios, 79 fixtures) | Among them: BIOS boot and colour (intro, menu, Solitaire, launch carry-over), every cart colour pack in use, Sonic Jam and Batman high refresh, on-screen typing, the modem and Web Link, patch definition files |
-| Fixtures | `gc-cli check --fixtures` | Builds and restores every fixture, including ones no scenario uses (about 7 min cold) |
+| Fixtures | `gc-cli check --fixtures` | Builds and restores every fixture, including ones no scenario uses, and checks each end state against the fixture's `[end]` table (about 7 min cold) |
 | Smoke | `gc-cli smoke` | All 23 carts against `tests/smoke-baseline.tsv` |
 | Unit and integration tests | `cargo nextest run --workspace --release` (or `cargo test`) | `#[test]` functions: core 124, enhance 75, CLI 19, desktop 117, host 60. A test running past 60 s is killed (`.config/nextest.toml`) |
 | Quick check | `tools/quickcheck.sh` (Stop hook) | Build, `cargo check --workspace --all-targets`, check and smoke after source changes |

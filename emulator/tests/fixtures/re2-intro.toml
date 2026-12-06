@@ -2,3 +2,6 @@ description = "Resident Evil 2 launched from the BIOS menu, in the intro story (
 cart = "Resident Evil 2 (1998) (71-745).tgc"
 frames = 3000
 tap = ["1200:30:40:60"]
+
+[end]
+hash = "539DC29E"

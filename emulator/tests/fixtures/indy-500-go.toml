@@ -2,3 +2,6 @@ description = "Indy 500: after the five pace laps, FINISH has been shown and the
 fixture = "indy-500-race"
 frames = 4700
 press = ["0:a:4200", "0:left:8:16:260", "4300:a:6:60:7"]
+
+[end]
+hash = "EBE21085"

@@ -2,3 +2,6 @@ description = "Tiger Casino on the game select screen (What's Your Game?): poker
 fixture = "tiger-casino-menu"
 frames = 300
 tap = ["30:100:107:6"]
+
+[end]
+hash = "98C30A57"

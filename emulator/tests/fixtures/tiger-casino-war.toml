@@ -2,3 +2,6 @@ description = "Tiger Casino: Video War (the HI-LOW icon) table after its intro, 
 fixture = "tiger-casino-select"
 frames = 900
 tap = ["30:165:45:6"]
+
+[end]
+hash = "E5CB551F"

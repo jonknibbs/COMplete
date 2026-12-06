@@ -2,3 +2,6 @@ description = "CastleVania: Symphony of the Night (Prototype): NEW GAME chosen; 
 fixture = "castlevania-menu"
 frames = 300
 press = ["0:a:5"]
+
+[end]
+hash = "C1802949"

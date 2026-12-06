@@ -2,3 +2,6 @@ description = "Wheel of Fortune 2 launched from the BIOS menu, past the title, o
 cart = "Wheel of Fortune 2 (1998) (71-527) [!].tgc"
 frames = 2700
 tap = ["700:30:40:30", "2400:100:80:10"]
+
+[end]
+hash = "FA3FAE35"

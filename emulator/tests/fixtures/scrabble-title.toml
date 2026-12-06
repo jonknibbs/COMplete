@@ -2,3 +2,6 @@ description = "Scrabble launched from the BIOS menu, on the title screen with ST
 cart = "Scrabble (1999) (71-754).tgc"
 frames = 3050
 tap = ["1200:30:40:60"]
+
+[end]
+hash = "9A016BE2"

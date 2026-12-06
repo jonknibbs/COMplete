@@ -3,3 +3,6 @@ cart = "Mortal Kombat Trilogy (1997) (71-711).tgc"
 frames = 2800
 tap = ["1200:30:40:60"]
 press = ["2200:a:5", "2600:a:5"]
+
+[end]
+hash = "94A9BDB4"

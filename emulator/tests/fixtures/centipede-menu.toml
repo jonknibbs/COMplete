@@ -2,3 +2,6 @@ description = "Centipede launched from the BIOS menu and on its main menu (GAME 
 cart = "Centipede (1999) (71-755).tgc"
 frames = 2800
 tap = ["700:30:40:30"]
+
+[end]
+hash = "E86E2F7B"

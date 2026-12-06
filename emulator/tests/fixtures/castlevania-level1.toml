@@ -3,3 +3,6 @@ cart = "CastleVania - Symphony of the Night (Prototype).tgc"
 frames = 7400
 tap = ["1200:30:40:60"]
 press = ["2900:a:5:80:55"]
+
+[end]
+hash = "E23B8C5F"

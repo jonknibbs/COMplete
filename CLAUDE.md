@@ -34,8 +34,10 @@ cargo build --release -q -p gc-cli
 - To start deep in a game, use a fixture (`tests/fixtures/<name>.toml`, a boot script whose state is
   cached): `fixture = "<name>"` in a scenario, or `gc-cli run --fixture <name> ...`. Add a fixture
   rather than repeating long boot input. `check --fixtures` builds and restores every fixture, including
-  ones no scenario uses; run it after core changes (about 7 min cold, mostly `batman-hr-*`; instant
-  once cached). See `tests/fixtures/` for the existing ones (one per cart state, named
+  ones no scenario uses, and checks each end state against the fixture's `[end]` hash; run it after
+  core changes (about 7 min cold, mostly `batman-hr-*`; instant once cached). It writes the end frames
+  to `target/check/fixtures.png`; view that before `check --fixtures --bless`. A new fixture needs
+  an `[end]` (bless it after checking the sheet). See `tests/fixtures/` for the existing ones (one per cart state, named
   `<cart>-<state>`); `batman-hr-*` run with high refresh and are slow to build at 6x CPU.
 - To profile a game's routines (cycles, blits, RAM written outside interrupts), use the
   `routine_profile` example in `gc-enhance` (usage in its header).

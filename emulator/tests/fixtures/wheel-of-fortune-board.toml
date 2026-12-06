@@ -2,3 +2,6 @@ description = "Wheel of Fortune, one contestant, on the first puzzle board with 
 fixture = "wheel-of-fortune-menu"
 frames = 600
 tap = ["20:30:112:10", "200:95:125:10"]
+
+[end]
+hash = "6E1171FF"

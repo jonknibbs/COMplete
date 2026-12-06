@@ -2,3 +2,6 @@ description = "Indy 500: car C, automatic transmission, on the grid as the rolli
 fixture = "indy-500-menu"
 frames = 1500
 press = ["30:a:10", "200:left:6", "400:left:6", "600:a:10", "800:a:10"]
+
+[end]
+hash = "29C2B2F7"
