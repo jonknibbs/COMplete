@@ -1,0 +1,18 @@
+description = "Mortal Kombat Trilogy colour pack on the Street stage: green Reptile against blue-white Rayden (all of Rayden's frames), the gold HUD and green health bars."
+fixture = "mkt-street"
+colour_pack = "../../colour-packs/mortal-kombat-trilogy.gcpack"
+
+[[check]]
+frame = 200  # Rayden kicks Reptile
+not_blank = true
+hash = "340300AE"
+
+[[check]]
+frame = 700  # RAYDEN WINS
+not_blank = true
+hash = "A712EA5C"
+
+[[check]]
+frame = 1100  # round 2, Rayden kicks
+not_blank = true
+hash = "755F0654"

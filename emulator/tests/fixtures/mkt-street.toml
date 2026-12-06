@@ -1,0 +1,4 @@
+description = "Mortal Kombat Trilogy: Reptile vs Rayden on the Street stage, round 1 just started (from mkt-select)."
+fixture = "mkt-select"
+frames = 1150
+press = ["200:a:5", "600:a:5"]

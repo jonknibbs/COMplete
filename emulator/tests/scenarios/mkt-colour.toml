@@ -1,0 +1,35 @@
+description = "Mortal Kombat Trilogy colour pack from boot: gold dragon copyright, the fiery title medallion, the story text, the gold-on-maroon main menu, the options icons over the purple vortex and the sound test."
+cart = "Mortal Kombat Trilogy (1997) (71-711).tgc"
+colour_pack = "../../colour-packs/mortal-kombat-trilogy.gcpack"
+tap = ["1200:30:40:60"]
+press = ["2200:a:5", "2450:right:5", "2500:right:5", "2560:a:5", "2800:right:5", "2900:a:5"]
+
+[[check]]
+frame = 1600  # copyright with the gold dragon
+not_blank = true
+hash = "F85096B2"
+
+[[check]]
+frame = 1800  # title: gold dragon medallion over fire
+not_blank = true
+hash = "034873DF"
+
+[[check]]
+frame = 2100  # story text over the dark backdrop
+not_blank = true
+hash = "F7279DB6"
+
+[[check]]
+frame = 2400  # main menu: MORTAL KOMBAT / VS KOMBAT / OPTIONS
+not_blank = true
+hash = "E415C8FC"
+
+[[check]]
+frame = 2700  # options icons, GAME KONFIGURE over the vortex
+not_blank = true
+hash = "18847A7C"
+
+[[check]]
+frame = 3000  # sound test
+not_blank = true
+hash = "8DFF4603"

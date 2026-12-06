@@ -1,0 +1,18 @@
+description = "Mortal Kombat Trilogy colour pack on the Pit stage: mauve Shao Kahn against Noob Saibot (green, he shares the ninja sprites) under the stone bridge."
+fixture = "mkt-pit"
+colour_pack = "../../colour-packs/mortal-kombat-trilogy.gcpack"
+
+[[check]]
+frame = 150  # fight under the bridge
+not_blank = true
+hash = "FCA359A5"
+
+[[check]]
+frame = 750  # camera on the stone wall
+not_blank = true
+hash = "5FA52A10"
+
+[[check]]
+frame = 1500  # NOOB SAIBOT WINS
+not_blank = true
+hash = "F125D06B"

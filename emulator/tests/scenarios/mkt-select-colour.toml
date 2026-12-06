@@ -1,0 +1,10 @@
+description = "Mortal Kombat Trilogy colour pack: character select, each portrait in its fighter's colours, Reptile in green on the dusk backdrop."
+cart = "Mortal Kombat Trilogy (1997) (71-711).tgc"
+colour_pack = "../../colour-packs/mortal-kombat-trilogy.gcpack"
+tap = ["1200:30:40:60"]
+press = ["2200:a:5", "2600:a:5"]
+
+[[check]]
+frame = 2800  # character select, cursor on Reptile
+not_blank = true
+hash = "94A9BDB4"
