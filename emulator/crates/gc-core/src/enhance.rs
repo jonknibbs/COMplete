@@ -32,6 +32,8 @@ use crate::crc32::crc32;
 use crate::presentation::FrameOwner;
 use crate::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
+pub(crate) mod set;
+
 pub const FRAMEBUFFER_SIZE: usize = SCREEN_WIDTH * SCREEN_HEIGHT;
 
 /// One frame of pen indices (0-4), row-major.

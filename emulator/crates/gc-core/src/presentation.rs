@@ -99,6 +99,115 @@ pub trait Colouriser: std::any::Any + Send {
     );
 }
 
+/// The host-side presentation state a [`System`](crate::System) keeps beside
+/// the machine: the last BIOS frame and the count of cartridge frames since
+/// launch (for the launch carry-over), the LCD pens and any colouriser. It
+/// turns the machine's framebuffer into the RGBA frame frontends show. None
+/// of it is in save states.
+pub(crate) struct Presenter {
+    /// Cartridge-owned frames presented since the launch (saturating).
+    frames_since_launch: u32,
+    /// The last BIOS-owned frame, for the launch carry-over.
+    last_bios_frame: Box<Framebuffer>,
+    /// Host-only colouriser (a colour pack) applied to cartridge frames.
+    colouriser: Option<Box<dyn Colouriser>>,
+    /// Colours of the five LCD pens in presented frames ([`PENS`] unless
+    /// changed with [`Self::set_lcd_pens`]).
+    lcd_pens: LcdPens,
+}
+
+/// What [`Presenter::rgba`] reads from the machine.
+pub(crate) struct Frame<'a> {
+    pub framebuffer: &'a Framebuffer,
+    pub owner: FrameOwner,
+    /// The BIOS; its CRCs are only computed when an enhancement presents.
+    pub bios: &'a crate::bios::Bios,
+    /// Provenance tag of each pixel, while colour tracking is on.
+    pub tags: Option<&'a [u32]>,
+    pub carts: &'a [Option<crate::Cart>; 2],
+}
+
+impl Presenter {
+    pub(crate) fn new() -> Self {
+        Presenter {
+            frames_since_launch: 0,
+            last_bios_frame: Box::new([4; crate::enhance::FRAMEBUFFER_SIZE]),
+            colouriser: None,
+            lcd_pens: PENS,
+        }
+    }
+
+    /// The BIOS has just launched a cartridge.
+    pub(crate) fn launched(&mut self) {
+        self.frames_since_launch = 0;
+    }
+
+    /// A state was loaded: the launch happened long enough ago that no
+    /// carry-over applies.
+    pub(crate) fn loaded_state(&mut self) {
+        self.frames_since_launch = u32::MAX;
+    }
+
+    /// Records a completed frame and who drew it.
+    pub(crate) fn frame_done(&mut self, framebuffer: &Framebuffer, owner: FrameOwner) {
+        match owner {
+            FrameOwner::Bios => self.last_bios_frame.copy_from_slice(framebuffer),
+            FrameOwner::Cartridge => {
+                self.frames_since_launch = self.frames_since_launch.saturating_add(1);
+            }
+            FrameOwner::Unknown => {}
+        }
+    }
+
+    pub(crate) fn set_colouriser(&mut self, colouriser: Option<Box<dyn Colouriser>>) {
+        self.colouriser = colouriser;
+    }
+
+    pub(crate) fn colouriser(&self) -> Option<&dyn Colouriser> {
+        self.colouriser.as_deref()
+    }
+
+    pub(crate) fn set_lcd_pens(&mut self, pens: LcdPens) {
+        self.lcd_pens = pens;
+    }
+
+    pub(crate) fn lcd_pens(&self) -> &LcdPens {
+        &self.lcd_pens
+    }
+
+    /// The frame as RGBA8. Enhancements recolour it (BIOS colour only when
+    /// `bios_colour` is set), then any colouriser colours cartridge frames
+    /// that no enhancement claimed.
+    pub(crate) fn rgba(
+        &self,
+        frame: &Frame,
+        enhancements: &crate::enhance::set::Enhancements,
+        bios_colour: bool,
+    ) -> Vec<u8> {
+        let mut rgba = lcd_rgba_with(&frame.framebuffer[..], &self.lcd_pens);
+        if !enhancements.active().is_empty() {
+            let ctx = crate::enhance::PresentCtx {
+                framebuffer: frame.framebuffer,
+                bios: frame.bios.info(),
+                owner: frame.owner,
+                bios_colour,
+                last_bios_frame: &self.last_bios_frame,
+                frames_since_launch: self.frames_since_launch,
+            };
+            if enhancements.present(&ctx, &mut rgba) {
+                return rgba;
+            }
+        }
+        // BIOS frames keep their own treatment.
+        if let (Some(colouriser), Some(tags)) = (&self.colouriser, frame.tags)
+            && frame.owner != FrameOwner::Bios
+        {
+            colouriser.colour(&mut rgba, &frame.framebuffer[..], tags, frame.carts);
+        }
+        rgba
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

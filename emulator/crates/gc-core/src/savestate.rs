@@ -430,7 +430,7 @@ impl System {
         }
         w.u16(bus.input_mux);
         w.input(&bus.latched_input);
-        let sections = self.enhancement_sections();
+        let sections = self.enhancements().sections();
         w.u8(sections.len() as u8);
         for (tag, data) in sections {
             w.u8(tag.len() as u8);
@@ -456,8 +456,8 @@ impl System {
     pub fn load_state(&mut self, data: &[u8]) -> Result<(), StateError> {
         let snap = parse(data)?;
         check_machine(&snap.machine, &self.machine_id())?;
-        let sections = self.sections_for_active(&snap.sections);
-        for enhancement in self.enhancements() {
+        let sections = self.enhancements().sections_for_active(&snap.sections);
+        for enhancement in self.enhancements().active() {
             enhancement
                 .check_state(&sections, snap.frame, snap.cycles)
                 .map_err(invalid)?;
@@ -506,7 +506,7 @@ impl System {
         // A draw-only render resumed by an enhancement undoes its writes on
         // return, as in the uninterrupted run; with none to resume (the
         // patch is off here), the log and shift are dropped.
-        if self.resumes_draw_only() {
+        if self.enhancements().resumes_draw_only() {
             self.machine.bus.restore_undo(snap.undo);
             self.machine.bus.dma_shift = snap.blit_shift;
         }
@@ -519,7 +519,7 @@ impl System {
         self.machine.launch = snap.launch;
         self.machine.frame_owner = snap.frame_owner;
         // The launch carry-over is not resumed.
-        self.frames_since_launch = u32::MAX;
+        self.presenter.loaded_state();
         self.clear_graphics_trace(true);
         self.clear_provenance();
         Ok(())

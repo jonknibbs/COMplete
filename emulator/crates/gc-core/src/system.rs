@@ -5,7 +5,7 @@ use crate::bus::{Bank, BankSource, GameComBus, InputState};
 use crate::cart::Cart;
 use crate::cheats::Cheat;
 use crate::cpu::{Cpu, Irq, StepInfo};
-use crate::enhance::{StepAction, StepCtx};
+use crate::enhance::StepCtx;
 use crate::graphics_trace::GraphicsTrace;
 use crate::patches::MAX_HELD_FRAMES;
 use crate::presentation::FrameOwner;
@@ -36,32 +36,6 @@ pub use crate::lcd::{PENS, lcd_palette};
 pub const SCREEN_WIDTH: usize = 200;
 pub const SCREEN_HEIGHT: usize = 160;
 // This inactivity countdown is specific to the verified BIOS pair.
-/// The id and cart slot an enhancement was built for.
-type EnhancementKey = (&'static str, Option<usize>);
-
-/// Section tag prefix for an enhancement finishing a render after its patch
-/// was switched off: `retiring:<slot or ->:<id>`.
-const RETIRING_PREFIX: &str = "retiring:";
-
-fn retiring_tag((id, slot): EnhancementKey) -> String {
-    match slot {
-        Some(slot) => format!("{RETIRING_PREFIX}{slot}:{id}"),
-        None => format!("{RETIRING_PREFIX}-:{id}"),
-    }
-}
-
-/// The key a `retiring:` section was saved for, if `tag` is one and names a
-/// known id.
-fn parse_retiring_tag(tag: &str, ids: &[&'static str]) -> Option<EnhancementKey> {
-    let (slot, id) = tag.strip_prefix(RETIRING_PREFIX)?.split_once(':')?;
-    let slot = match slot {
-        "-" => None,
-        slot => Some(slot.parse().ok()?),
-    };
-    let id = ids.iter().copied().find(|&known| known == id)?;
-    Some((id, slot))
-}
-
 const BIOS_AUTO_POWER_OFF_COUNTER: usize = 0x012F;
 const BIOS_AUTO_POWER_OFF_RESET: u8 = 0x5A;
 const BIOS_AUTO_POWER_OFF_COUNTER_READ: u32 = 0x0B234;
@@ -148,31 +122,12 @@ pub struct System {
     /// Prevents the known BIOS's inactivity shutdown; not machine state.
     auto_power_off_disabled: bool,
     auto_power_off_disable_supported: bool,
-    /// Cartridge-owned frames presented since the launch (saturating).
-    pub(crate) frames_since_launch: u32,
-    /// The last BIOS-owned frame, for the launch carry-over.
-    last_bios_frame: Box<[u8; SCREEN_WIDTH * SCREEN_HEIGHT]>,
-    /// Host-only colouriser (a colour pack) applied to cartridge frames;
-    /// not machine state.
-    colouriser: Option<Box<dyn crate::presentation::Colouriser>>,
-    /// Colours of the five LCD pens in presented frames ([`PENS`] unless
-    /// changed with [`Self::set_lcd_pens`]); not machine state.
-    lcd_pens: crate::presentation::LcdPens,
-    /// Builds the enhancements; [`Registry::NONE`](crate::enhance::Registry::NONE) unless
-    /// given to [`Self::with_registry`].
-    registry: crate::enhance::Registry,
-    /// Always-on enhancements, then those the inserted carts' patches request,
-    /// built by `registry`. Rebuilt by [`Self::insert_cart`] and [`Self::eject_cart`].
-    enhancements: Vec<Box<dyn crate::enhance::Enhancement>>,
-    /// `(id, slot)` each entry of `enhancements` was built for.
-    enhancement_keys: Vec<EnhancementKey>,
-    /// Enhancements no longer wanted that are finishing a render (see
-    /// [`crate::enhance::Enhancement::detach`]); their step hooks still run.
-    retiring: Vec<(EnhancementKey, Box<dyn crate::enhance::Enhancement>)>,
-    /// Whether any enhancement (or a retiring one) uses the CPU-step hooks,
-    /// and which of `enhancements` do.
-    cpu_hooks: bool,
-    cpu_hook_indices: Vec<usize>,
+    /// Turns the framebuffer into presented RGBA frames (LCD pens, colour
+    /// pack, launch carry-over); not machine state.
+    pub(crate) presenter: crate::presentation::Presenter,
+    /// The enhancements the registry builds for the inserted carts' patches.
+    /// Rebuilt by [`Self::insert_cart`] and [`Self::eject_cart`].
+    enhancements: crate::enhance::set::Enhancements,
     /// Host-only CPU profiler, while profiling is on; not machine state.
     profiler: Option<Box<crate::profiler::Profiler>>,
 }
@@ -406,16 +361,8 @@ impl System {
             dma_timing: false,
             auto_power_off_disabled: false,
             auto_power_off_disable_supported,
-            frames_since_launch: 0,
-            last_bios_frame: Box::new([4; SCREEN_WIDTH * SCREEN_HEIGHT]),
-            colouriser: None,
-            lcd_pens: PENS,
-            registry,
-            enhancements: Vec::new(),
-            enhancement_keys: Vec::new(),
-            retiring: Vec::new(),
-            cpu_hooks: false,
-            cpu_hook_indices: Vec::new(),
+            presenter: crate::presentation::Presenter::new(),
+            enhancements: crate::enhance::set::Enhancements::new(registry),
             profiler: None,
         };
         s.power_on();
@@ -433,8 +380,7 @@ impl System {
     /// vblank gate), overriding the configured speed.
     pub fn patch_overclock(&self) -> Option<u32> {
         self.enhancements
-            .iter()
-            .find_map(|e| e.overclock())
+            .overclock()
             .or_else(|| {
                 self.machine
                     .bus
@@ -663,210 +609,19 @@ impl System {
 
     /// Ids of the enhancements currently built and active.
     pub fn active_enhancements(&self) -> Vec<&'static str> {
-        self.enhancements.iter().map(|e| e.id()).collect()
+        self.enhancements.active().iter().map(|e| e.id()).collect()
     }
 
     /// Rebuilds the enhancement list after the carts or their patches
-    /// change. An enhancement still wanted for the same id and slot keeps its
-    /// state; new ones start fresh.
+    /// change (see [`crate::enhance::set::Enhancements::refresh`]).
     fn refresh_enhancements(&mut self) {
-        let mut wanted: Vec<(&'static str, Option<usize>)> = self
-            .registry
-            .always_on
-            .iter()
-            .map(|&id| (id, None))
-            .collect();
-        for (id, slot) in self.requested_enhancements() {
-            if !wanted.iter().any(|&(w, _)| w == id) {
-                wanted.push((id, Some(slot)));
-            }
-        }
-        let ids: Vec<&'static str> = wanted.iter().map(|&(id, _)| id).collect();
-        let mut old: Vec<_> = std::mem::take(&mut self.enhancement_keys)
-            .into_iter()
-            .zip(std::mem::take(&mut self.enhancements))
-            .collect();
-        for (id, slot) in wanted {
-            let request = crate::enhance::Request {
-                id,
-                slot,
-                requested: &ids,
-            };
-            let Some(fresh) = (self.registry.create)(&request) else {
-                continue;
-            };
-            let kept = old
-                .iter()
-                .position(|(key, _)| *key == (id, slot))
-                .map(|i| old.swap_remove(i).1);
-            // Switched back on mid-render: the finishing instance owns the
-            // bus's undo log, so it carries on instead of a fresh one. Matched
-            // by id: an id is built at most once.
-            let resumed = || {
-                let i = self.retiring.iter().position(|((key, _), _)| *key == id)?;
-                let mut resumed = self.retiring.swap_remove(i).1;
-                resumed.reattach();
-                Some(resumed)
-            };
-            let kept = kept.or_else(resumed);
-            self.enhancements.push(kept.unwrap_or(fresh));
-            self.enhancement_keys.push((id, slot));
-        }
-        // One dropped mid-render finishes that render first, so that what it
-        // changed in game RAM is put back.
-        for (key, mut dropped) in old {
-            if dropped.busy() {
-                dropped.detach();
-                self.retiring.push((key, dropped));
-            }
-        }
-        // A render nobody finishes leaves nothing to undo or shift.
-        if !self.resumes_draw_only() {
-            self.machine.bus.discard_undo();
-            self.machine.bus.shift_next_blit(None);
-        }
-        self.cpu_hook_indices = (0..self.enhancements.len())
-            .filter(|&i| self.enhancements[i].uses_cpu_hooks())
-            .collect();
-        self.update_cpu_hooks();
+        let requested: Vec<_> = self.requested_enhancements().collect();
+        self.enhancements
+            .refresh(requested.into_iter(), &mut self.machine.bus);
         self.update_overclock();
     }
 
-    fn update_cpu_hooks(&mut self) {
-        self.cpu_hooks = !self.cpu_hook_indices.is_empty() || !self.retiring.is_empty();
-    }
-
-    /// Drops retiring enhancements whose render has ended.
-    fn drop_finished_retiring(&mut self) {
-        let before = self.retiring.len();
-        self.retiring.retain(|(_, e)| e.busy());
-        if self.retiring.len() != before {
-            self.update_cpu_hooks();
-        }
-    }
-
-    /// After a load: a section from an enhancement that is not active here
-    /// (its patch is off) may hold a render in progress, either because the
-    /// enhancement was finishing one when the state was saved (a `retiring:`
-    /// section) or because its patch was on then. Build that enhancement
-    /// just to finish the render, so the game RAM it changed is put back as
-    /// in the run that saved the state.
-    fn retire_inactive_sections(
-        &mut self,
-        sections: &[crate::enhance::StateSection],
-        frame: u64,
-        cycles: u64,
-    ) {
-        let mut claimed: Vec<&str> = self
-            .enhancements
-            .iter()
-            .filter_map(|e| e.save_state().map(|(tag, _)| tag))
-            .collect();
-        let mut candidates: Vec<(EnhancementKey, Option<&crate::enhance::StateSection>)> =
-            Vec::new();
-        for section in sections {
-            if let Some(key) = parse_retiring_tag(&section.tag, self.registry.ids)
-                && !self.enhancement_keys.iter().any(|&(id, _)| id == key.0)
-            {
-                candidates.push((key, Some(section)));
-            }
-        }
-        // Later ids first: one that shares an earlier id's tag supersedes it
-        // (Sonic Jam high refresh writes the section physics would).
-        for &id in self.registry.ids.iter().rev() {
-            if !self.enhancement_keys.iter().any(|&(key, _)| key == id) {
-                candidates.push(((id, None), None));
-            }
-        }
-        for ((id, slot), retiring_section) in candidates {
-            if self.retiring.iter().any(|((key, _), _)| *key == id) {
-                continue;
-            }
-            let request = crate::enhance::Request {
-                id,
-                slot,
-                requested: &[id],
-            };
-            let Some(mut built) = (self.registry.create)(&request) else {
-                continue;
-            };
-            let Some((tag, _)) = built.save_state() else {
-                continue;
-            };
-            let renamed;
-            let own: &[crate::enhance::StateSection] = match retiring_section {
-                Some(section) => {
-                    renamed = [crate::enhance::StateSection {
-                        tag: tag.to_owned(),
-                        ..section.clone()
-                    }];
-                    &renamed
-                }
-                None => {
-                    if claimed.contains(&tag) || !sections.iter().any(|s| s.tag == tag) {
-                        continue;
-                    }
-                    claimed.push(tag);
-                    sections
-                }
-            };
-            if built.check_state(own, frame, cycles).is_err() {
-                continue;
-            }
-            built.load_state(own, frame, cycles);
-            if built.busy() {
-                built.detach();
-                self.retiring.push(((id, slot), built));
-            }
-        }
-        self.update_cpu_hooks();
-    }
-
-    /// The sections an active enhancement loads from: a `retiring:` section
-    /// saved for the same id (whatever its slot) replaces the one under its own tag,
-    /// so the render that instance was finishing carries on (as when the
-    /// patch is switched back on mid-render).
-    pub(crate) fn sections_for_active(
-        &self,
-        sections: &[crate::enhance::StateSection],
-    ) -> Vec<crate::enhance::StateSection> {
-        let mut out = sections.to_vec();
-        for (key, enhancement) in self.enhancement_keys.iter().zip(&self.enhancements) {
-            let Some((tag, _)) = enhancement.save_state() else {
-                continue;
-            };
-            let Some(i) = out
-                .iter()
-                .position(|s| {
-                    parse_retiring_tag(&s.tag, self.registry.ids).is_some_and(|(id, _)| id == key.0)
-                })
-            else {
-                continue;
-            };
-            let mut section = out.remove(i);
-            out.retain(|s| s.tag != tag);
-            section.tag = tag.to_owned();
-            out.push(section);
-        }
-        out
-    }
-
-    /// Sections to save: each active enhancement's, then each finishing
-    /// one's under a `retiring:` tag (it may share its tag with an active
-    /// one, as Sonic Jam's physics and high refresh do).
-    pub(crate) fn enhancement_sections(&self) -> Vec<(String, Vec<u8>)> {
-        let active = self
-            .enhancements
-            .iter()
-            .filter_map(|e| e.save_state())
-            .map(|(tag, data)| (tag.to_owned(), data));
-        let retiring = self.retiring.iter().filter_map(|(key, e)| {
-            e.save_state().map(|(_, data)| (retiring_tag(*key), data))
-        });
-        active.chain(retiring).collect()
-    }
-
-    pub(crate) fn enhancements(&self) -> &[Box<dyn crate::enhance::Enhancement>] {
+    pub(crate) fn enhancements(&self) -> &crate::enhance::set::Enhancements {
         &self.enhancements
     }
 
@@ -878,34 +633,14 @@ impl System {
         frame: u64,
         cycles: u64,
     ) {
-        self.retiring.clear();
-        for enhancement in &mut self.enhancements {
-            enhancement.load_state(sections, frame, cycles);
-        }
-        self.machine.bus.discard_undo();
-        self.machine.bus.shift_next_blit(None);
-        self.retire_inactive_sections(sections, frame, cycles);
-    }
-
-    /// Whether an active or retiring enhancement resumed a draw-only call
-    /// from the loaded state.
-    pub(crate) fn resumes_draw_only(&self) -> bool {
         self.enhancements
-            .iter()
-            .chain(self.retiring.iter().map(|(_, e)| e))
-            .any(|e| e.resumes_draw_only())
+            .load_states(sections, frame, cycles, &mut self.machine.bus);
     }
 
     /// Power-on or reset: enhancements drop their run state and any render
     /// they had in progress on the bus.
     fn reset_enhancements(&mut self) {
-        self.retiring.clear();
-        self.update_cpu_hooks();
-        for enhancement in &mut self.enhancements {
-            enhancement.reset();
-        }
-        self.machine.bus.discard_undo();
-        self.machine.bus.shift_next_blit(None);
+        self.enhancements.reset(&mut self.machine.bus);
     }
 
     fn refresh_display_holds(&mut self, preserve_active: bool) {
@@ -1037,24 +772,24 @@ impl System {
         if colouriser.is_some() {
             self.set_colour_tracking(true);
         }
-        self.colouriser = colouriser;
+        self.presenter.set_colouriser(colouriser);
     }
 
     /// Sets the colours plain (uncoloured) frames are presented in, darkest
     /// pen first. Enhancements and colour packs still colour what they claim.
     pub fn set_lcd_pens(&mut self, pens: crate::presentation::LcdPens) {
-        self.lcd_pens = pens;
+        self.presenter.set_lcd_pens(pens);
     }
 
     /// The colours plain frames are presented in.
     pub fn lcd_pens(&self) -> &crate::presentation::LcdPens {
-        &self.lcd_pens
+        self.presenter.lcd_pens()
     }
 
     /// The installed colouriser (`gc_host::colour_pack::installed` gives it
     /// back as a pack).
     pub fn colouriser(&self) -> Option<&dyn crate::presentation::Colouriser> {
-        self.colouriser.as_deref()
+        self.presenter.colouriser()
     }
 
     pub(crate) fn clear_provenance(&mut self) {
@@ -1241,8 +976,10 @@ impl System {
         let launch_from = (self.machine.launch != LaunchState::Launched)
             .then_some((self.machine.cpu.pc, self.machine.cpu.sp));
         self.machine.bus.probes.undo_paused = self.machine.cpu.irq_depth != 0;
-        let info = if self.cpu_hooks {
-            self.step_with_hooks()
+        let info = if self.enhancements.cpu_hooks() {
+            let (cycles, frame) = (self.machine.cycles, self.machine.frame);
+            self.enhancements
+                .step(&mut self.machine.cpu, &mut self.machine.bus, cycles, frame)
         } else {
             self.machine.cpu.step(&mut self.machine.bus)
         };
@@ -1263,19 +1000,14 @@ impl System {
         }
         if info.halted {
             // A transfer is pending when DMC bit 7 is set.
-            if self.cpu_hooks && self.machine.bus.ram[regs::DMC as usize] & 0x80 != 0 {
+            if self.enhancements.cpu_hooks() && self.machine.bus.ram[regs::DMC as usize] & 0x80 != 0 {
                 let mut ctx = StepCtx::new(
                     &mut self.machine.cpu,
                     &mut self.machine.bus,
                     self.machine.cycles,
                     self.machine.frame,
                 );
-                for &index in &self.cpu_hook_indices {
-                    self.enhancements[index].before_dma(&mut ctx);
-                }
-                for (_, retiring) in &mut self.retiring {
-                    retiring.before_dma(&mut ctx);
-                }
+                self.enhancements.before_dma(&mut ctx);
             }
             self.machine.bus.handle_dma();
         }
@@ -1299,48 +1031,6 @@ impl System {
         info
     }
 
-    /// One CPU step with the enhancements' step hooks around it.
-    #[inline(always)]
-    fn step_with_hooks(&mut self) -> StepInfo {
-        let (cycles, frame) = (self.machine.cycles, self.machine.frame);
-        let mut ctx = StepCtx::new(&mut self.machine.cpu, &mut self.machine.bus, cycles, frame);
-        let mut action = (StepAction::Run, 0);
-        for &index in &self.cpu_hook_indices {
-            let wanted = self.enhancements[index].before_step(&mut ctx);
-            if action.0 == StepAction::Run {
-                action = (wanted, index);
-            }
-        }
-        // Detached: they only watch for their render's return.
-        for (_, retiring) in &mut self.retiring {
-            let wanted = retiring.before_step(&mut ctx);
-            debug_assert_eq!(wanted, StepAction::Run, "a detached enhancement only watches");
-        }
-        let info = match action {
-            (StepAction::Run, _) => self.machine.cpu.step(&mut self.machine.bus),
-            (StepAction::Wait, _) => self.machine.cpu.step_waiting(&mut self.machine.bus),
-            (StepAction::Replace(opcode), index) => {
-                let enhancement = &mut self.enhancements[index];
-                self.machine
-                    .cpu
-                    .step_with_opcode(&mut self.machine.bus, opcode, |cpu, bus| {
-                        enhancement.execute(&mut StepCtx::new(cpu, bus, cycles, frame));
-                    })
-            }
-        };
-        let mut ctx = StepCtx::new(&mut self.machine.cpu, &mut self.machine.bus, cycles, frame);
-        for &index in &self.cpu_hook_indices {
-            self.enhancements[index].after_step(&mut ctx, &info);
-        }
-        if !self.retiring.is_empty() {
-            for (_, retiring) in &mut self.retiring {
-                retiring.after_step(&mut ctx, &info);
-            }
-            self.drop_finished_retiring();
-        }
-        info
-    }
-
     /// The BIOS probes the cartridge entry with calls (the stack grows) and
     /// launches it with a jump: the first kernel-to-cartridge transfer that
     /// leaves the stack pointer unchanged.
@@ -1351,7 +1041,7 @@ impl System {
             && self.in_cart_window(self.machine.cpu.pc)
         {
             self.machine.launch = LaunchState::Launched;
-            self.frames_since_launch = 0;
+            self.presenter.launched();
         }
     }
 
@@ -1376,15 +1066,8 @@ impl System {
             LaunchState::Bios => FrameOwner::Bios,
             LaunchState::Launched => FrameOwner::Cartridge,
         };
-        match self.machine.frame_owner {
-            FrameOwner::Bios => self
-                .last_bios_frame
-                .copy_from_slice(&self.machine.framebuffer[..]),
-            FrameOwner::Cartridge => {
-                self.frames_since_launch = self.frames_since_launch.saturating_add(1);
-            }
-            FrameOwner::Unknown => {}
-        }
+        self.presenter
+            .frame_done(&self.machine.framebuffer, self.machine.frame_owner);
     }
 
     fn track_display_hold(&mut self) {
@@ -1498,44 +1181,14 @@ impl System {
     /// when `bios_colour` is set), then any colour pack colours cartridge
     /// frames that no enhancement claimed.
     pub fn framebuffer_rgba_with_bios_colour(&self, bios_colour: bool) -> Vec<u8> {
-        let mut rgba =
-            crate::presentation::lcd_rgba_with(&self.machine.framebuffer[..], &self.lcd_pens);
-        if !self.enhancements.is_empty() {
-            let ctx = crate::enhance::PresentCtx {
-                framebuffer: &self.machine.framebuffer,
-                bios: self.machine.bus.bios.info(),
-                owner: self.machine.frame_owner,
-                bios_colour,
-                last_bios_frame: &self.last_bios_frame,
-                frames_since_launch: self.frames_since_launch,
-            };
-            let claimed = self.enhancements.iter().any(|e| e.present(&ctx, &mut rgba));
-            for enhancement in &self.enhancements {
-                enhancement.finish(&ctx, &mut rgba);
-            }
-            if claimed {
-                return rgba;
-            }
-        }
-        self.apply_colouriser(&mut rgba);
-        rgba
-    }
-
-    /// Colours cartridge frames with the colouriser; BIOS frames keep their
-    /// own treatment (frames an enhancement coloured are skipped by the caller).
-    fn apply_colouriser(&self, rgba: &mut [u8]) {
-        let (Some(colouriser), Some(tags)) = (&self.colouriser, self.screen_tags()) else {
-            return;
+        let frame = crate::presentation::Frame {
+            framebuffer: &self.machine.framebuffer,
+            owner: self.machine.frame_owner,
+            bios: &self.machine.bus.bios,
+            tags: self.screen_tags(),
+            carts: &self.machine.bus.carts,
         };
-        if self.machine.frame_owner == FrameOwner::Bios {
-            return;
-        }
-        colouriser.colour(
-            rgba,
-            &self.machine.framebuffer[..],
-            tags,
-            &self.machine.bus.carts,
-        );
+        self.presenter.rgba(&frame, &self.enhancements, bios_colour)
     }
 
     /// Whether this system uses one of the BIOS pairs supported by BIOS colour.
@@ -1553,22 +1206,6 @@ impl System {
 mod tests {
     use super::*;
     use crate::bios::{INTERNAL_SIZE, KERNEL_SIZE};
-
-    #[test]
-    fn retiring_tags_round_trip() {
-        let ids = ["batman-and-robin/high-refresh", "a:b"];
-        for key in [(ids[0], Some(1)), (ids[0], None), (ids[1], Some(0))] {
-            assert_eq!(parse_retiring_tag(&retiring_tag(key), &ids), Some(key));
-        }
-        for tag in [
-            "batman-and-robin",
-            "retiring:batman-and-robin/high-refresh",
-            "retiring:x:batman-and-robin/high-refresh",
-            "retiring:-:unknown",
-        ] {
-            assert_eq!(parse_retiring_tag(tag, &ids), None, "{tag}");
-        }
-    }
 
     /// Stands in for a speed-changing enhancement (the high-refresh patch's
     /// id) so the core's overclock plumbing is tested without `gc-enhance`.
