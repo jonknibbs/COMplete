@@ -1,0 +1,29 @@
+description = "Fighters MegaMix colour pack in the stage 1 fight: Akira and Bahn (one shared fighter ramp) in the outdoor ring under a blue sky with clouds, green grass and trees, blue-grey mountains, red and gold HUD."
+fixture = "fighters-megamix-fight"
+colour_pack = "../../colour-packs/fighters-megamix.gcpack"
+press = ["100:a:4:30:60", "200:right:30:90:20"]
+
+[[check]]
+frame = 100  # front view of the ring
+not_blank = true
+hash = "2311536F"
+
+[[check]]
+frame = 800  # rotated view, ring post
+not_blank = true
+hash = "A3C3B689"
+
+[[check]]
+frame = 1300  # K.O.
+not_blank = true
+hash = "DDD64E52"
+
+[[check]]
+frame = 1500  # ROUND 2
+not_blank = true
+hash = "FD05FEBF"
+
+[[check]]
+frame = 1900  # jump kick
+not_blank = true
+hash = "CA8DCCCE"

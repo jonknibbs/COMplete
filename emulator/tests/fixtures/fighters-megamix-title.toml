@@ -1,0 +1,4 @@
+description = "Fighters MegaMix: title screen (PRESS A) after the attract roll of the eight fighters."
+cart = "Fighters MegaMix (1998) (71-739).tgc"
+frames = 3800
+tap = ["1200:30:40:60"]
