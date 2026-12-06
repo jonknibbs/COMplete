@@ -22,7 +22,7 @@ you do not implement patches.
   self/inclusive cycles, syscalls, interrupts, hot instructions. Start here.
 - `disasm` on the routines the profile names.
 - `ram-trace` with tight address ranges to find positions, speeds, timers and frame counters.
-- The `routine_profile` example in `gc-core` (usage in its header) for blits and RAM written
+- The `routine_profile` example in `gc-enhance` (usage in its header) for blits and RAM written
   outside interrupts.
 - `run ... --sheet out.png --every K` to see behaviour; never upscale, never use many screenshots.
 - Full `trace` only with `-o` to a file, then grep it.

@@ -90,7 +90,7 @@ held for the next 300 vblanks.
 
 ## Timing observations
 
-The [timing example](../crates/gc-core/examples/cartridge_timing.rs) steps
+The [timing example](../crates/gc-enhance/examples/cartridge_timing.rs) steps
 the complete machine, compares LCDC bit `40` after every step, compares
 framebuffer CRCs at consecutive vblanks, and collects optional DMA
 diagnostics. Intervals are from frame 3100 to frame 3400. Rates below are
@@ -202,7 +202,7 @@ if ((Get-FileHash -LiteralPath $cart -Algorithm SHA256).Hash -ne $sha) {
 }
 cargo build --release -p gc-cli
 if ($LASTEXITCODE -ne 0) { throw 'CLI build failed.' }
-cargo build --release -p gc-core --example cartridge_timing
+cargo build --release -p gc-enhance --example cartridge_timing
 if ($LASTEXITCODE -ne 0) { throw 'Timing example build failed.' }
 $cli = '.\target\release\gc-cli.exe'
 & $cli --roms $romDir bios

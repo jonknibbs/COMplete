@@ -4,7 +4,7 @@
 //! drawing passes before writing a high-refresh enhancement.
 //!
 //! ```text
-//! cargo run --release -q -p gc-core --example routine_profile -- \
+//! cargo run --release -q -p gc-enhance --example routine_profile -- \
 //!     ROM_DIR CART STATE FRAMES OVERCLOCK_PERCENT DMA(0|1) BUTTONS BANK:PC[,BANK:PC...]
 //! ```
 //!

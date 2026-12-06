@@ -8,8 +8,6 @@ publish.workspace = true
 [dependencies]
 
 [dev-dependencies]
-# The cartridge_timing and routine_profile examples apply built-in patches.
-gc-enhance = { path = "../gc-enhance" }
 # Integration tests set up arbitrary state through the escape hatch.
 gc-core = { path = ".", features = ["test-support"] }
 

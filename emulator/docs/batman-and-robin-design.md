@@ -508,14 +508,14 @@ the game three times too fast. A high-refresh enhancement like
 This section maps the gameplay loop for that purpose.
 
 Measured with the
-[`routine_profile`](../crates/gc-core/examples/routine_profile.rs) example from
+[`routine_profile`](../crates/gc-enhance/examples/routine_profile.rs) example from
 the `batman-level1` fixture (frame 3700, DMA timing on), holding Right for
 300 vblanks. That is 107 updates and 725 main-loop passes. "Writes" are
 main-level RAM writes, with interrupt handlers, the register file, SFRs and the
 stack page excluded.
 
 ```text
-cargo run --release -q -p gc-core --example routine_profile -- ../Roms \
+cargo run --release -q -p gc-enhance --example routine_profile -- ../Roms \
   "../Roms/Batman and Robin (1997) (71-709).tgc" target/fixtures/batman-level1-*.gcs \
   300 100 1 right 21:6000,21:63A4,26:6000,24:765B,28:6017,28:620B,28:6DDF
 ```

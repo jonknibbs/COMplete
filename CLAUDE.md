@@ -41,7 +41,7 @@ cargo build --release -q -p gc-cli
   `batman-level1`, `batman-museum`/`-sewer` (deeper, cheats on; `batman-hr-*` with high
   refresh, slow to build at 6x CPU).
 - To profile a game's routines (cycles, blits, RAM written outside interrupts), use the
-  `routine_profile` example in `gc-core` (usage in its header).
+  `routine_profile` example in `gc-enhance` (usage in its header).
 - The link-port UART has a scripted host: `run --link-send FRAME:HEX` queues bytes for the console and
   prints what it sent; scenarios use `link_send` and the `link_sent` check. `run --modem` /
   `modem = true` attach a Hayes modem with the mock online service (Game.com Internet cart).
