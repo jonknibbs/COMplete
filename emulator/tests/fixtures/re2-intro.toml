@@ -1,0 +1,4 @@
+description = "Resident Evil 2 launched from the BIOS menu, in the intro story (frame 3000 from power-on), before the S.T.A.R.S. badge still."
+cart = "Resident Evil 2 (1998) (71-745).tgc"
+frames = 3000
+tap = ["1200:30:40:60"]

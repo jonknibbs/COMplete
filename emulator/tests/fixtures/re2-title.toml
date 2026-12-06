@@ -1,0 +1,4 @@
+description = "Resident Evil 2 launched from the BIOS menu, intro story played through, on the title menu (NEW GAME / LOAD GAME)."
+cart = "Resident Evil 2 (1998) (71-745).tgc"
+frames = 4450
+tap = ["1200:30:40:60"]

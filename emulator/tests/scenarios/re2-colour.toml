@@ -1,0 +1,49 @@
+description = "Resident Evil 2 colour pack from boot: dark red logo over the reptile eye, the story stills (zombie, T-virus, S.T.A.R.S. badge, RPD officers, helicopter, Umbrella logo) and the title menu."
+cart = "Resident Evil 2 (1998) (71-745).tgc"
+colour_pack = "../../colour-packs/resident-evil-2.gcpack"
+tap = ["1200:30:40:60"]
+
+[[check]]
+frame = 1650  # RESIDENT EVIL 2 logo and copyright
+not_blank = true
+hash = "D4E40E80"
+
+[[check]]
+frame = 1950  # logo over the blood-red reptile eye
+not_blank = true
+hash = "6B3DF80A"
+
+[[check]]
+frame = 2250  # grey zombie close-up, Raccoon City caption
+not_blank = true
+hash = "8D3C054B"
+
+[[check]]
+frame = 2400  # green T-virus still
+not_blank = true
+hash = "8D3C054B"
+
+[[check]]
+frame = 2700  # gold S.T.A.R.S. badge
+not_blank = true
+hash = "F1EA42AB"
+
+[[check]]
+frame = 3150  # RPD officers still
+not_blank = true
+hash = "B174EAD5"
+
+[[check]]
+frame = 3450  # helicopter and explosion still
+not_blank = true
+hash = "3AD62075"
+
+[[check]]
+frame = 3750  # red-and-white Umbrella logo
+not_blank = true
+hash = "4D6F4CB4"
+
+[[check]]
+frame = 4350  # title menu: NEW GAME / LOAD GAME over the eye
+not_blank = true
+hash = "912FE25D"

@@ -1,0 +1,19 @@
+description = "Resident Evil 2 colour pack in play: Leon and an officer on the slate-blue Raccoon City street, the zombie attack's blood splats and the red YOU DIED screen."
+fixture = "re2-title"
+colour_pack = "../../colour-packs/resident-evil-2.gcpack"
+press = ["30:a:6"]
+
+[[check]]
+frame = 200  # street: Leon, the officer, the RPD storefront
+not_blank = true
+hash = "AD01D1AB"
+
+[[check]]
+frame = 1400  # blood splats
+not_blank = true
+hash = "6ACC162E"
+
+[[check]]
+frame = 1500  # YOU DIED
+not_blank = true
+hash = "442DC7AB"
