@@ -3,7 +3,8 @@
 # all test code). Prints nothing when everything passes. Before a commit, run
 # tools/fullcheck.sh as well (unit tests and clippy).
 #   tools/quickcheck.sh          run if sources changed since the last run
-#   tools/quickcheck.sh --force  always run
+#   tools/quickcheck.sh --force  always run, including `slow = true` scenarios
+#                                (fullcheck uses this); other runs skip them
 #   tools/quickcheck.sh --hook   as --changed, but report failures on stderr with
 #                                exit 2 (Claude Code Stop-hook convention)
 #
@@ -89,7 +90,9 @@ if [ $status -ne 0 ]; then
   report="BUILD FAILED:
 $(printf '%s\n' "$build" | grep -E '^(error|  -->)' | head -20)"
 else
-  run ./target/release/gc-cli.exe check; check=$(cat "$out")
+  # Scenarios marked `slow = true` run only in forced runs (fullcheck).
+  slow=--skip-slow; [ "$force" = 1 ] && slow=
+  run ./target/release/gc-cli.exe check $slow; check=$(cat "$out")
   fails=$(printf '%s\n' "$check" | grep -E '^(FAIL|ERR )')
   [ -n "$fails" ] && report="CHECK FAILURES (PNGs in target/check/):
 $fails"

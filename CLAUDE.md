@@ -21,7 +21,8 @@ cargo build --release -q -p gc-cli
   each turn and reports failures back, so don't re-run check/smoke just to confirm a pass. Runs are
   serialized by a lock (`target/.quickcheck-lock`); if `gc-cli.exe` is busy, the run skips and retries
   next turn instead of reporting a build failure. It also runs `cargo check --workspace --all-targets`,
-  so a broken desktop or test build is reported too.
+  so a broken desktop or test build is reported too. It skips scenarios marked `slow = true` (the
+  Batman ones behind deep fixture chains or 6x CPU); `--force` and fullcheck run them.
 - Before each commit, run `tools/fullcheck.sh` (quickcheck + the workspace tests in release +
   clippy with `-D warnings`; one line per stage). Tests run under `cargo nextest` (all binaries
   share one pool, so the stage takes as long as the slowest test); it falls back to `cargo test`

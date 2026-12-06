@@ -533,8 +533,8 @@ tests/             egui harness (mod.rs) + one file per feature
 | Scenarios | `gc-cli check` (64 scenarios, 79 fixtures) | Among them: BIOS boot and colour (intro, menu, Solitaire, launch carry-over), every cart colour pack in use, Sonic Jam and Batman high refresh, on-screen typing, the modem and Web Link, patch definition files |
 | Fixtures | `gc-cli check --fixtures` | Builds and restores every fixture, including ones no scenario uses, and checks each end state against the fixture's `[end]` table (about 7 min cold) |
 | Smoke | `gc-cli smoke` | All 23 carts against `tests/smoke-baseline.tsv` |
-| Unit and integration tests | `cargo nextest run --workspace --release` (or `cargo test`) | `#[test]` functions: core 124, enhance 75, CLI 19, desktop 117, host 60. A test running past 60 s is killed (`.config/nextest.toml`) |
-| Quick check | `tools/quickcheck.sh` (Stop hook) | Build, `cargo check --workspace --all-targets`, check and smoke after source changes |
+| Unit and integration tests | `cargo nextest run --workspace --release` (or `cargo test`) | `#[test]` functions: core 124, enhance 75, CLI 21, desktop 117, host 60. A test running past 60 s is killed (`.config/nextest.toml`) |
+| Quick check | `tools/quickcheck.sh` (Stop hook) | Build, `cargo check --workspace --all-targets`, check (without `slow = true` scenarios) and smoke after source changes |
 | Full check | `tools/fullcheck.sh` (before each commit) | Quickcheck, the tests in release under nextest, clippy with `-D warnings` |
 
 Every refactor step kept all scenario hashes and the smoke baseline
@@ -548,9 +548,15 @@ unchanged. Each enhancement got a scenario before it moved.
   13% headroom over real time instead of about 19%. A profiler run is the
   next step.
 - **The Sonic death arc** moved unchanged, and no scenario reaches it yet.
-- **`check` takes about 50 s** wall time, running scenarios in parallel. Four
-  colour scenarios that boot from scratch (Fighters MegaMix, Castlevania and
-  both Monopoly ones, 28–36 s each) set that time.
+- **`check` time.** Scenarios run in parallel, longest first by the longest
+  time each has taken before (`target/check-times-scenarios.tsv`). After a
+  rebuild every fixture is rebuilt from boot, so the cold run is the one that
+  matters: about 1:30 for all scenarios and 1:25 for quickcheck's
+  `--skip-slow` set (warm: about 37 s). The five Batman scenarios marked
+  `slow = true` wait on fixture chains of up to 45,000 frames or run at 6x
+  CPU, so only fullcheck runs them. The long poles left are the Sonic Jam
+  high-refresh scenarios and `monopoly-board-colour` (about 80 s each cold,
+  under load).
 - **Desktop panels** other than the memory viewer and the tool windows
   are still `impl DesktopApp` blocks.
 - **Colour plans.** The per-game colour plans remain separate documents

@@ -6,7 +6,12 @@ Each `*.toml` file here is one headless test run by `gc-cli check`:
 gc-cli check                    # every scenario, one line each
 gc-cli check sonic-jam-level1   # one scenario
 gc-cli check --bless            # record current framebuffer hashes
+gc-cli check --skip-slow        # all but `slow = true` scenarios (what quickcheck runs)
 ```
+
+Scenarios run in parallel, longest first, using the longest time each has
+taken before (kept in `target/check-times-scenarios.tsv`); lines still print
+in name order.
 
 A failing checkpoint writes `target/check/<scenario>_<frame>.png`.
 
@@ -36,6 +41,8 @@ overclock = "1"
 dma_timing = false
 mame_irq = false
 bios_colour = false                     # present with BIOS colour (affects rgba_hash); bios_color also accepted
+slow = true                            # left out of quickcheck (`check --skip-slow`); fullcheck runs it.
+                                       # For scenarios costing a minute or more with cold fixtures
 
 [[check]]
 frame = 2700          # frames from start (or from the loaded state), >= 1

@@ -1,4 +1,5 @@
 description = "Batman and Robin high refresh: walking and fighting in level 1 draws a new picture on (almost) every vblank between the game's ~21 updates/s."
+slow = true  # cold fixture chain or 6x CPU: fullcheck only, not quickcheck
 fixture = "batman-hr-level1"
 press = ["0:right:120", "130:b:4", "160:b:4", "190:b:4", "220:b:4", "250:right:200", "300:b:4", "340:b:4", "380:a:4", "460:left:60"]
 

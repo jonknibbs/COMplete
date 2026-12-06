@@ -1,4 +1,5 @@
 description = "Batman and Robin colour pack in the sewer stage: green brick under the black spotlight vignette, Batman and a purple punk, HUD."
+slow = true  # cold fixture chain or 6x CPU: fullcheck only, not quickcheck
 fixture = "batman-sewer"
 colour_pack = "../../colour-packs/batman-and-robin.gcpack"
 press = ["0:right:300", "100:b:4:40:5"]

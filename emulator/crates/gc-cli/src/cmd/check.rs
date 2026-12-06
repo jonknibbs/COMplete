@@ -3,6 +3,7 @@
 //! A scenario is a TOML file describing how to boot, what input to script and
 //! what must hold at chosen frames. See `tests/scenarios/README.md`.
 
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -47,6 +48,7 @@ const TOP_KEYS: &[&str] = &[
     "bios_colour",
     "bios_color", // the earlier spelling, still accepted
     "colour_pack",
+    "slow",
     "check",
 ];
 /// Keys that configure the machine itself; a fixture supplies these.
@@ -93,6 +95,7 @@ pub fn run(
     out: Option<PathBuf>,
     jobs: Option<usize>,
     fixtures: bool,
+    skip_slow: bool,
 ) -> AnyResult<()> {
     QUIET.store(true, Ordering::Relaxed);
     let out = out.unwrap_or_else(|| workspace_root().join("target/check"));
@@ -100,8 +103,15 @@ pub fn run(
         return run_fixtures(roms, names, bless, &out, jobs);
     }
     let dir = workspace_root().join("tests/scenarios");
+    let mut skipped = 0;
     let files: Vec<PathBuf> = if names.is_empty() {
-        toml_files(&dir)?
+        let mut files = toml_files(&dir)?;
+        if skip_slow {
+            let before = files.len();
+            files.retain(|path| !is_slow(path));
+            skipped = before - files.len();
+        }
+        files
     } else {
         names
             .iter()
@@ -117,14 +127,43 @@ pub fn run(
     if files.is_empty() {
         return Err(format!("no scenarios in {}", dir.display()).into());
     }
-    let failed = run_pool(files.len(), jobs, |i| check_line(roms, &files[i], bless, &out));
+    let names: Vec<String> = files
+        .iter()
+        .map(|p| {
+            p.file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    let failed = run_pool(&names, &times_file("scenarios"), jobs, |i| {
+        check_line(roms, &files[i], bless, &out)
+    });
     if failed > 0 {
         return Err(format!("{failed} of {} scenarios failed", files.len()).into());
     }
     if files.len() > 1 {
-        println!("all {} passed", files.len());
+        let skipped = if skipped > 0 {
+            format!(" ({skipped} slow skipped)")
+        } else {
+            String::new()
+        };
+        println!("all {} passed{skipped}", files.len());
     }
     Ok(())
+}
+
+/// Whether a scenario is marked `slow = true`: one that `check --skip-slow`
+/// (quickcheck after every turn) leaves to fullcheck, because its fixture
+/// chain or CPU speed makes it cost a minute or more when fixtures are cold.
+/// A file that cannot be read or parsed counts as not slow, so it runs and
+/// reports its error.
+fn is_slow(path: &Path) -> bool {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| text.parse::<DocumentMut>().ok())
+        .and_then(|doc| doc.get("slow").and_then(Item::as_bool))
+        .unwrap_or(false)
 }
 
 /// The `.toml` files in `dir`, sorted.
@@ -163,7 +202,7 @@ fn run_fixtures(
         return Err("no fixtures in tests/fixtures".into());
     }
     let frames: Mutex<Vec<Option<Vec<u8>>>> = Mutex::new(vec![None; names.len()]);
-    let failed = run_pool(names.len(), jobs, |i| {
+    let failed = run_pool(&names, &times_file("fixtures"), jobs, |i| {
         let (line, passed, rgba) = fixture_line(roms, &names[i], bless, out);
         frames.lock().unwrap_or_else(|e| e.into_inner())[i] = rgba;
         (line, passed)
@@ -172,12 +211,18 @@ fn run_fixtures(
     // still matches the printed lines.
     let black = vec![0u8; SCREEN_WIDTH * SCREEN_HEIGHT * 4];
     let frames = frames.into_inner().unwrap_or_else(|e| e.into_inner());
-    let tiles: Vec<&[u8]> = frames.iter().map(|f| f.as_deref().unwrap_or(&black)).collect();
+    let tiles: Vec<&[u8]> = frames
+        .iter()
+        .map(|f| f.as_deref().unwrap_or(&black))
+        .collect();
     let (w, h, sheet) = png::contact_sheet(SCREEN_WIDTH, SCREEN_HEIGHT, 8, &tiles, [255, 0, 255]);
     fs::create_dir_all(out)?;
     let sheet_path = out.join("fixtures.png");
     fs::write(&sheet_path, png::encode_rgba(w, h, &sheet))?;
-    println!("end frames: {} (8 per row, in line order)", short(&sheet_path));
+    println!(
+        "end frames: {} (8 per row, in line order)",
+        short(&sheet_path)
+    );
     if failed > 0 {
         return Err(format!("{failed} of {} fixtures failed", names.len()).into());
     }
@@ -193,7 +238,12 @@ pub(crate) const END_KEYS: &[&str] = &["hash", "ram", "not_blank"];
 /// Builds (if needed) and restores one fixture and checks (or with `bless`,
 /// records) its `[end]` table. Returns the result line, whether it passed and
 /// the end frame.
-fn fixture_line(roms: &Option<PathBuf>, name: &str, bless: bool, out: &Path) -> (String, bool, Option<Vec<u8>>) {
+fn fixture_line(
+    roms: &Option<PathBuf>,
+    name: &str,
+    bless: bool,
+    out: &Path,
+) -> (String, bool, Option<Vec<u8>>) {
     let t = Instant::now();
     let restored = crate::fixture::prepare(roms, name).and_then(|setup| {
         start_system_with_carts(roms, [setup.cart, setup.cart2], &setup.state).map(|(sys, _)| sys)
@@ -248,7 +298,10 @@ fn fixture_end(name: &str, sys: &gc_core::System, bless: bool) -> AnyResult<(Vec
         return Ok((Vec::new(), true));
     }
     let Some(end) = doc.get("end") else {
-        return Ok((vec!["no [end] check; run check --fixtures --bless".into()], false));
+        return Ok((
+            vec!["no [end] check; run check --fixtures --bless".into()],
+            false,
+        ));
     };
     let end = end.as_table().ok_or("`end` must be a table")?;
     reject_unknown(end, END_KEYS, "[end]")?;
@@ -279,41 +332,111 @@ fn fixture_end(name: &str, sys: &gc_core::System, bless: bool) -> AnyResult<(Vec
     Ok((errs, false))
 }
 
-/// Runs `job(0..count)` on a worker pool of `jobs` threads (default: one per
-/// CPU thread) and prints each job's line in index order: a finished line is
-/// held until every line before it has printed. Returns how many jobs failed.
-/// Jobs must share no state; scenarios and fixtures each build their own
-/// machine and `PatchSet`, and fixtures lock while they build.
-fn run_pool(count: usize, jobs: Option<usize>, job: impl Fn(usize) -> (String, bool) + Sync) -> usize {
+/// Where `check` keeps the longest time each scenario or fixture has taken.
+/// It is per checkout and not tied to `--out`, so scheduling stays the same
+/// whatever the screenshot folder.
+fn times_file(kind: &str) -> PathBuf {
+    workspace_root().join(format!("target/check-times-{kind}.tsv"))
+}
+
+/// Reads a `name<TAB>seconds` file of the longest time each job has taken.
+fn read_times(path: &Path) -> HashMap<String, f32> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let (name, secs) = line.split_once('\t')?;
+            Some((name.to_owned(), secs.parse().ok()?))
+        })
+        .collect()
+}
+
+/// Job indices, longest recorded time first; jobs with no record (new ones)
+/// count as longest. Ties keep name order.
+fn longest_first(names: &[String], times: &HashMap<String, f32>) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..names.len()).collect();
+    let time = |i: usize| times.get(&names[i]).copied().unwrap_or(f32::INFINITY);
+    order.sort_by(|&a, &b| time(b).total_cmp(&time(a)));
+    order
+}
+
+/// Runs `job(i)` for each of `names` on a worker pool of `jobs` threads
+/// (default: one per CPU thread) and prints each job's line in name order: a
+/// finished line is held until every line before it has printed. Returns how
+/// many jobs failed. Jobs must share no state; scenarios and fixtures each
+/// build their own machine and `PatchSet`, and fixtures lock while they build.
+///
+/// Jobs start longest first, by the longest time each has taken in earlier
+/// runs (kept in `times_file`), so a long job does not start last and finish
+/// after everything else. The longest time is kept rather than the latest,
+/// because a job that restores a cached fixture is quick only until the next
+/// rebuild empties the cache.
+fn run_pool(
+    names: &[String],
+    times_file: &Path,
+    jobs: Option<usize>,
+    job: impl Fn(usize) -> (String, bool) + Sync,
+) -> usize {
+    let count = names.len();
+    let mut times = read_times(times_file);
+    let order = longest_first(names, &times);
     let jobs = jobs
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()))
         .clamp(1, count.max(1));
     let next = AtomicUsize::new(0);
     let failed = AtomicUsize::new(0);
+    let took: Mutex<Vec<Option<f32>>> = Mutex::new(vec![None; count]);
     // (lines finished but not yet printed, index of the next line to print)
     let pending: Mutex<(Vec<Option<String>>, usize)> = Mutex::new((vec![None; count], 0));
     std::thread::scope(|s| {
         for _ in 0..jobs {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, Ordering::Relaxed);
-                if i >= count {
-                    break;
-                }
-                let (line, passed) = job(i);
-                if !passed {
-                    failed.fetch_add(1, Ordering::Relaxed);
-                }
-                let mut guard = pending.lock().unwrap_or_else(|e| e.into_inner());
-                let (lines, printed) = &mut *guard;
-                lines[i] = Some(line);
-                while let Some(line) = lines.get_mut(*printed).and_then(Option::take) {
-                    println!("{line}");
-                    *printed += 1;
+            s.spawn(|| {
+                while let Some(&i) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let t = Instant::now();
+                    let (line, passed) = job(i);
+                    took.lock().unwrap_or_else(|e| e.into_inner())[i] =
+                        Some(t.elapsed().as_secs_f32());
+                    if !passed {
+                        failed.fetch_add(1, Ordering::Relaxed);
+                    }
+                    let mut guard = pending.lock().unwrap_or_else(|e| e.into_inner());
+                    let (lines, printed) = &mut *guard;
+                    lines[i] = Some(line);
+                    while let Some(line) = lines.get_mut(*printed).and_then(Option::take) {
+                        println!("{line}");
+                        *printed += 1;
+                    }
                 }
             });
         }
     });
+    let took = took.into_inner().unwrap_or_else(|e| e.into_inner());
+    // Merge into the file as it is now, not as it was at the start: another
+    // `check` (quickcheck, an agent's copy of gc-cli) may have written it
+    // meanwhile. Only a scheduling hint, so a failed write is ignored.
+    times.extend(read_times(times_file));
+    for (name, secs) in names.iter().zip(took) {
+        if let Some(secs) = secs {
+            let best = times.entry(name.clone()).or_insert(0.0);
+            *best = best.max(secs);
+        }
+    }
+    write_times(times_file, &times);
     failed.into_inner()
+}
+
+/// Writes the times file through a per-process temporary file and a rename,
+/// so a `check` running at the same time never reads it half written.
+fn write_times(path: &Path, times: &HashMap<String, f32>) {
+    let mut lines: Vec<String> = times.iter().map(|(n, s)| format!("{n}\t{s:.1}")).collect();
+    lines.sort();
+    if let Some(dir) = path.parent() {
+        let _ = fs::create_dir_all(dir);
+    }
+    let tmp = path.with_extension(format!("tsv.{}.tmp", std::process::id()));
+    if fs::write(&tmp, lines.join("\n") + "\n").is_ok() && fs::rename(&tmp, path).is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
 }
 
 /// Runs one scenario; returns its result line and whether it passed.
@@ -559,6 +682,9 @@ fn run_one(
     let mut doc: DocumentMut = text.parse()?;
     let top = doc.as_table();
     reject_unknown(top, TOP_KEYS, "top-level")?;
+    // `slow` is read by `is_slow` before the run; a mistyped value such as
+    // "true" would silently keep the scenario in quickcheck.
+    flag(top, "slow")?;
     let base = path.parent().unwrap_or(Path::new("."));
 
     let checks: Vec<Check> = match top.get("check") {
@@ -782,5 +908,29 @@ mod tests {
         let e = error(reject_unknown(&t, &["frames", "press"], "scenario"));
         assert!(e.contains("unknown scenario key `prses`"), "{e}");
         assert!(reject_unknown(&table("frames = 1"), &["frames"], "scenario").is_ok());
+    }
+
+    #[test]
+    fn jobs_start_longest_first_and_new_ones_before_all() {
+        let names: Vec<String> = ["a", "b", "c", "d", "e"].map(String::from).to_vec();
+        let times: HashMap<String, f32> = [("a", 1.0), ("b", 30.0), ("d", 5.0), ("e", 5.0)]
+            .map(|(n, s)| (n.to_owned(), s))
+            .into();
+        // c has no record; d and e tie and keep name order.
+        assert_eq!(longest_first(&names, &times), vec![2, 1, 3, 4, 0]);
+    }
+
+    #[test]
+    fn times_file_round_trips_and_skips_bad_lines() {
+        let dir = std::env::temp_dir().join(format!("gc-cli-times-{}", std::process::id()));
+        let path = dir.join("times.tsv");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(&path, "a\t1.5\nbroken\nb\tnan?\nc\t20.0\n").unwrap();
+        let times = read_times(&path);
+        assert_eq!(times.len(), 2);
+        assert_eq!(times["a"], 1.5);
+        assert_eq!(times["c"], 20.0);
+        assert!(read_times(&dir.join("missing.tsv")).is_empty());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

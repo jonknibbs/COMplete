@@ -78,6 +78,10 @@ enum Cmd {
         /// uses are checked too.
         #[arg(long)]
         fixtures: bool,
+        /// Leave out scenarios marked `slow = true` (when no names are given).
+        /// quickcheck uses this; fullcheck runs them all.
+        #[arg(long)]
+        skip_slow: bool,
     },
     /// Boot every cartridge in the ROM dir and report one row each. With a
     /// baseline (tests/smoke-baseline.tsv) only changed carts are printed.
@@ -161,7 +165,8 @@ fn run(cli: Cli) -> AnyResult<()> {
             out,
             jobs,
             fixtures,
-        } => cmd::check::run(roms, &scenarios, bless, out, jobs, fixtures),
+            skip_slow,
+        } => cmd::check::run(roms, &scenarios, bless, out, jobs, fixtures, skip_slow),
         Cmd::Smoke {
             frames,
             press,

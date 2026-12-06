@@ -1,4 +1,5 @@
 description = "Batman and Robin high refresh: positions the game moves outside its update passes (here the camera Y during the fight at the car) start a new slide, so the picture does not step back. Without that, frames 1380-1381 went back to frame 1378's picture (A9D81028)."
+slow = true  # cold fixture chain or 6x CPU: fullcheck only, not quickcheck
 fixture = "batman-hr-cheats"
 press = ["0:right:1300", "0:b:4:20:65", "1300:c:4:15:41"]
 
