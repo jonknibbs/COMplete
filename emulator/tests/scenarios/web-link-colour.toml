@@ -1,0 +1,26 @@
+description = "Tiger Web Link colour pack: the title screen, LINKING... with its ring, and ESTABLISHED with a text message from the link-port host (hello, then command 0B with 'Hello from the PC! Colour test.')."
+cart = "Tiger Web Link (1997) (71-747).tgc"
+colour_pack = "../../colour-packs/tiger-web-link.gcpack"
+tap = ["1200:30:40:60"]           # launch the cart from the BIOS menu
+press = ["1700:a:5"]              # START
+link_send = [
+    "1960:01 FE",
+    "2150:0B F4 48 65 6C 6C 6F 20 66 72 6F 6D 20 74 68 65 20 50 43 21 20 43 6F 6C 6F 75 72 20 74 65 73 74 2E 01 60",
+]
+
+[[check]]
+frame = 1650   # title: TIGER WEB LINK in cyan on navy, bevelled frame
+not_blank = true
+hash = "F181534D"
+rgba_hash = "B7D2D6A2"
+
+[[check]]
+frame = 1930   # LINKING... and the ring on the starfield
+hash = "9B0880FB"
+rgba_hash = "6846C368"
+
+[[check]]
+frame = 2400   # ESTABLISHED with the message strip
+link_sent = "02 FD 0C F3"
+hash = "17EE87ED"
+rgba_hash = "3CAF3F22"
