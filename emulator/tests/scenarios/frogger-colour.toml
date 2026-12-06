@@ -1,0 +1,51 @@
+description = "Frogger colour pack from boot: game.com splash and Konami copyright on navy, the title frog after the Parker Brothers box art, the main menu, both credits screens, the level screen, and play in the 1981 arcade look (black road, navy river, purple verges, green home hedges)."
+cart = "Frogger (1999) (71-756).tgc"
+colour_pack = "../../colour-packs/frogger.gcpack"
+tap = ["700:30:40:30"]
+# Up three times from PLAY GAME to CREDITS, then A through the credits into a game.
+press = ["1400:a:5", "1800:a:5", "2200:up:6:60:3", "2450:a:6", "3000:a:6", "3500:a:6", "4000:a:6"]
+
+[[check]]
+frame = 1300  # game.com splash
+not_blank = true
+hash = "14E1A3EA"
+
+[[check]]
+frame = 1600  # Konami copyright, red years
+not_blank = true
+hash = "E928E9E4"
+
+[[check]]
+frame = 2100  # title: green frog, orange FROGGER logo
+not_blank = true
+hash = "0C6C2815"
+
+[[check]]
+frame = 2300  # main menu over the FROGGER watermark
+not_blank = true
+hash = "972A3091"
+
+[[check]]
+frame = 2600  # credits: Handheld Games
+not_blank = true
+hash = "5B84D836"
+
+[[check]]
+frame = 2800  # credits: Tiger
+not_blank = true
+hash = "6713F6EA"
+
+[[check]]
+frame = 3200  # PLAYER 1 level screen
+not_blank = true
+hash = "E26D2D56"
+
+[[check]]
+frame = 3800  # play: logs, turtles, traffic
+not_blank = true
+hash = "4F8DA62E"
+
+[[check]]
+frame = 4400  # play, later
+not_blank = true
+hash = "E0BD2A6A"
