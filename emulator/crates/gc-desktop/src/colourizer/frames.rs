@@ -357,6 +357,19 @@ impl Colourizer {
             );
             return;
         };
+        self.group_name_row(ui, system, &shown);
+        if self.frame_grid(ui, system, &shown) {
+            return;
+        }
+        self.selection_buttons(ui, system, &shown);
+        self.whole_set_buttons(ui, system, &shown);
+        ui.separator();
+        self.shade_rows(ui, system, &shown);
+    }
+
+    /// The saved group's editable name, or a note that the frames were found
+    /// automatically.
+    fn group_name_row(&mut self, ui: &mut egui::Ui, system: &mut System, shown: &Shown) {
         match shown.saved {
             Some(index) => {
                 let mut name = self
@@ -373,7 +386,7 @@ impl Colourizer {
                                 .as_ref()
                                 .is_some_and(|p| p.groups()[index].name != name)
                         {
-                            self.edit_group(system, &shown, |pack, i, _| {
+                            self.edit_group(system, shown, |pack, i, _| {
                                 pack.groups_mut()[i].name = name;
                                 true
                             });
@@ -385,6 +398,12 @@ impl Colourizer {
                 ui.label("Found automatically; not saved as a group yet.");
             }
         }
+    }
+
+    /// The shown frames as thumbnails: click picks, double-click jumps to the
+    /// sprite sheet, right-click removes from the group. Returns whether a
+    /// frame was removed, after which the rest of the panel waits a frame.
+    fn frame_grid(&mut self, ui: &mut egui::Ui, system: &mut System, shown: &Shown) -> bool {
         ui.label(format!(
             "{} frames. Click to select frames for Paint selected; double-click shows one \
              on the sprite sheet{}.",
@@ -457,16 +476,20 @@ impl Colourizer {
             self.view = View::Sheet;
         }
         if let Some(cel) = remove {
-            self.edit_group(system, &shown, |pack, i, _| {
+            self.edit_group(system, shown, |pack, i, _| {
                 pack.groups_mut()[i].cels.retain(|c| *c != cel);
                 true
             });
             if self.frames.selected == Some(cel) {
                 self.frames.selected = shown.cels.iter().find(|c| **c != cel).copied();
             }
-            return;
+            return true;
         }
+        false
+    }
 
+    /// Paint, erase and pick buttons for the picked frames.
+    fn selection_buttons(&mut self, ui: &mut egui::Ui, system: &mut System, shown: &Shown) {
         let picked: Vec<Cel> = shown
             .cels
             .iter()
@@ -508,6 +531,11 @@ impl Colourizer {
                 self.frames.picked.clear();
             }
         });
+    }
+
+    /// Paint and erase buttons for every shown frame, and saving, extending
+    /// or deleting the group.
+    fn whole_set_buttons(&mut self, ui: &mut egui::Ui, system: &mut System, shown: &Shown) {
         ui.horizontal_wrapped(|ui| {
             let ramp = self.active_ramp;
             if ui
@@ -531,7 +559,7 @@ impl Colourizer {
                         .on_hover_text("Keeps these frames together in the pack")
                         .clicked()
                     {
-                        self.edit_group(system, &shown, |_, _, _| true);
+                        self.edit_group(system, shown, |_, _, _| true);
                     }
                 }
                 Some(_) => {
@@ -541,7 +569,7 @@ impl Colourizer {
                             .clicked()
                     {
                         let new = shown.new.clone();
-                        self.edit_group(system, &shown, |pack, i, bytes| {
+                        self.edit_group(system, shown, |pack, i, bytes| {
                             let shades = pack.groups()[i].shades;
                             for cel in &new {
                                 pack.apply_shades(cel, bytes.get(cel.source), [None; 4], shades);
@@ -555,7 +583,7 @@ impl Colourizer {
                         .on_hover_text("Forgets the group; its colours stay painted")
                         .clicked()
                     {
-                        self.edit_group(system, &shown, |pack, i, _| {
+                        self.edit_group(system, shown, |pack, i, _| {
                             pack.groups_mut().remove(i);
                             true
                         });
@@ -563,8 +591,11 @@ impl Colourizer {
                 }
             }
         });
+    }
 
-        ui.separator();
+    /// One row per artwork value, choosing the ramp that colours that value in
+    /// every shown frame.
+    fn shade_rows(&mut self, ui: &mut egui::Ui, system: &mut System, shown: &Shown) {
         ui.strong("Colour by shade");
         ui.label("Gives each shade of the artwork a colour in every frame at once.");
         let shades = shown
@@ -612,7 +643,7 @@ impl Colourizer {
             });
         }
         if let Some((value, ramp)) = changed {
-            self.set_shade(system, &shown, value, ramp);
+            self.set_shade(system, shown, value, ramp);
         }
     }
 
