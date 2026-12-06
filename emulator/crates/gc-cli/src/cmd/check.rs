@@ -92,18 +92,19 @@ pub fn run(
     bless: bool,
     out: Option<PathBuf>,
     jobs: Option<usize>,
+    fixtures: bool,
 ) -> AnyResult<()> {
     QUIET.store(true, Ordering::Relaxed);
+    if fixtures {
+        if bless {
+            return Err("--bless does not apply to --fixtures".into());
+        }
+        return run_fixtures(roms, names, jobs);
+    }
     let dir = workspace_root().join("tests/scenarios");
     let out = out.unwrap_or_else(|| workspace_root().join("target/check"));
     let files: Vec<PathBuf> = if names.is_empty() {
-        let mut v: Vec<PathBuf> = fs::read_dir(&dir)
-            .map_err(|e| format!("{}: {e}", dir.display()))?
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|x| x == "toml"))
-            .collect();
-        v.sort();
-        v
+        toml_files(&dir)?
     } else {
         names
             .iter()
@@ -119,26 +120,89 @@ pub fn run(
     if files.is_empty() {
         return Err(format!("no scenarios in {}", dir.display()).into());
     }
+    let failed = run_pool(files.len(), jobs, |i| check_line(roms, &files[i], bless, &out));
+    if failed > 0 {
+        return Err(format!("{failed} of {} scenarios failed", files.len()).into());
+    }
+    if files.len() > 1 {
+        println!("all {} passed", files.len());
+    }
+    Ok(())
+}
 
-    // Scenarios share no state (each builds its own machine and `PatchSet`,
-    // fixtures lock while they build), so they run on a worker pool. Lines
-    // still come out in file order: each finished line is held until every
-    // scenario before it has printed.
+/// The `.toml` files in `dir`, sorted.
+fn toml_files(dir: &Path) -> AnyResult<Vec<PathBuf>> {
+    let mut v: Vec<PathBuf> = fs::read_dir(dir)
+        .map_err(|e| format!("{}: {e}", dir.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|x| x == "toml"))
+        .collect();
+    v.sort();
+    Ok(v)
+}
+
+/// `check --fixtures`: builds every fixture (or the named ones) that is not
+/// cached for this binary yet and restores each, so a fixture that no
+/// scenario uses still fails loudly when the game no longer reaches it.
+fn run_fixtures(roms: &Option<PathBuf>, names: &[String], jobs: Option<usize>) -> AnyResult<()> {
+    let names: Vec<String> = if names.is_empty() {
+        toml_files(&workspace_root().join("tests/fixtures"))?
+            .iter()
+            .filter_map(|p| p.file_stem().map(|s| s.to_string_lossy().into_owned()))
+            .collect()
+    } else {
+        names.iter().map(|n| n.trim_end_matches(".toml").to_owned()).collect()
+    };
+    if names.is_empty() {
+        return Err("no fixtures in tests/fixtures".into());
+    }
+    let failed = run_pool(names.len(), jobs, |i| fixture_line(roms, &names[i]));
+    if failed > 0 {
+        return Err(format!("{failed} of {} fixtures failed", names.len()).into());
+    }
+    if names.len() > 1 {
+        println!("all {} fixtures built", names.len());
+    }
+    Ok(())
+}
+
+/// Builds (if needed) and restores one fixture; returns its result line and
+/// whether it passed.
+fn fixture_line(roms: &Option<PathBuf>, name: &str) -> (String, bool) {
+    let t = Instant::now();
+    let result = crate::fixture::prepare(roms, name).and_then(|setup| {
+        start_system_with_carts(roms, [setup.cart, setup.cart2], &setup.state).map(|_| ())
+    });
+    match result {
+        Ok(()) => (format!("PASS {name}  {:.1}s", t.elapsed().as_secs_f32()), true),
+        Err(e) => (format!("ERR  {name}  {e}"), false),
+    }
+}
+
+/// Runs `job(0..count)` on a worker pool of `jobs` threads (default: one per
+/// CPU thread) and prints each job's line in index order: a finished line is
+/// held until every line before it has printed. Returns how many jobs failed.
+/// Jobs must share no state; scenarios and fixtures each build their own
+/// machine and `PatchSet`, and fixtures lock while they build.
+fn run_pool(count: usize, jobs: Option<usize>, job: impl Fn(usize) -> (String, bool) + Sync) -> usize {
     let jobs = jobs
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()))
-        .clamp(1, files.len());
+        .clamp(1, count.max(1));
     let next = AtomicUsize::new(0);
     let failed = AtomicUsize::new(0);
     // (lines finished but not yet printed, index of the next line to print)
-    let pending: Mutex<(Vec<Option<String>>, usize)> = Mutex::new((vec![None; files.len()], 0));
+    let pending: Mutex<(Vec<Option<String>>, usize)> = Mutex::new((vec![None; count], 0));
     std::thread::scope(|s| {
         for _ in 0..jobs {
             s.spawn(|| loop {
                 let i = next.fetch_add(1, Ordering::Relaxed);
-                let Some(path) = files.get(i) else {
+                if i >= count {
                     break;
-                };
-                let line = check_line(roms, path, bless, &out, &failed);
+                }
+                let (line, passed) = job(i);
+                if !passed {
+                    failed.fetch_add(1, Ordering::Relaxed);
+                }
                 let mut guard = pending.lock().unwrap_or_else(|e| e.into_inner());
                 let (lines, printed) = &mut *guard;
                 lines[i] = Some(line);
@@ -149,46 +213,29 @@ pub fn run(
             });
         }
     });
-    let failed = failed.into_inner();
-    if failed > 0 {
-        return Err(format!("{failed} of {} scenarios failed", files.len()).into());
-    }
-    if files.len() > 1 {
-        println!("all {} passed", files.len());
-    }
-    Ok(())
+    failed.into_inner()
 }
 
-/// Runs one scenario and returns its result line, counting it in `failed`
-/// unless it passed.
-fn check_line(
-    roms: &Option<PathBuf>,
-    path: &Path,
-    bless: bool,
-    out: &Path,
-    failed: &AtomicUsize,
-) -> String {
+/// Runs one scenario; returns its result line and whether it passed.
+fn check_line(roms: &Option<PathBuf>, path: &Path, bless: bool, out: &Path) -> (String, bool) {
     let name = path
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
     let t = Instant::now();
     match run_one(roms, path, &name, bless, out) {
-        Ok(r) if r.failures.is_empty() => format!(
-            "PASS {name}  {}f {} checks {:.1}s{}",
-            r.frames,
-            r.checks,
-            t.elapsed().as_secs_f32(),
-            if r.blessed { " (blessed)" } else { "" }
+        Ok(r) if r.failures.is_empty() => (
+            format!(
+                "PASS {name}  {}f {} checks {:.1}s{}",
+                r.frames,
+                r.checks,
+                t.elapsed().as_secs_f32(),
+                if r.blessed { " (blessed)" } else { "" }
+            ),
+            true,
         ),
-        Ok(r) => {
-            failed.fetch_add(1, Ordering::Relaxed);
-            format!("FAIL {name}  {}", r.failures.join("; "))
-        }
-        Err(e) => {
-            failed.fetch_add(1, Ordering::Relaxed);
-            format!("ERR  {name}  {e}")
-        }
+        Ok(r) => (format!("FAIL {name}  {}", r.failures.join("; ")), false),
+        Err(e) => (format!("ERR  {name}  {e}"), false),
     }
 }
 

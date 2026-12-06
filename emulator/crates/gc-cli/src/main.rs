@@ -73,6 +73,11 @@ enum Cmd {
         /// Scenarios to run at once (default: one per CPU thread).
         #[arg(long)]
         jobs: Option<usize>,
+        /// Build and restore every fixture (tests/fixtures/*.toml), or the
+        /// named ones, instead of running scenarios, so fixtures no scenario
+        /// uses are checked too.
+        #[arg(long)]
+        fixtures: bool,
     },
     /// Boot every cartridge in the ROM dir and report one row each. With a
     /// baseline (tests/smoke-baseline.tsv) only changed carts are printed.
@@ -155,7 +160,8 @@ fn run(cli: Cli) -> AnyResult<()> {
             bless,
             out,
             jobs,
-        } => cmd::check::run(roms, &scenarios, bless, out, jobs),
+            fixtures,
+        } => cmd::check::run(roms, &scenarios, bless, out, jobs, fixtures),
         Cmd::Smoke {
             frames,
             press,
