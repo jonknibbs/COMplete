@@ -1,0 +1,4 @@
+description = "CastleVania: Symphony of the Night (Prototype) launched from the BIOS menu and on its title screen (PRESS A BUTTON)."
+cart = "CastleVania - Symphony of the Night (Prototype).tgc"
+frames = 3000
+tap = ["1200:30:40:60"]

@@ -1,0 +1,4 @@
+description = "CastleVania: Symphony of the Night (Prototype) on its moon-and-castle menu (NEW GAME / PASSWORD), cursor on NEW GAME."
+fixture = "castlevania-title"
+frames = 300
+press = ["0:a:5"]

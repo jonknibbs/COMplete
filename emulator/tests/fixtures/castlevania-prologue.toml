@@ -1,0 +1,4 @@
+description = "CastleVania: Symphony of the Night (Prototype): NEW GAME chosen; the Richter vs Dracula prologue in the throne room, during the dialogue (Dracula: It was not my hand...)."
+fixture = "castlevania-menu"
+frames = 300
+press = ["0:a:5"]

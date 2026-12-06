@@ -1,0 +1,4 @@
+description = "CastleVania: Symphony of the Night (Prototype): Alucard in the stone corridor after the Entrance hall, at the rock pile above the stairs (walked right from the forest, jumping)."
+fixture = "castlevania-level1"
+frames = 2500
+press = ["0:right:2500", "100:b:10:120:20"]

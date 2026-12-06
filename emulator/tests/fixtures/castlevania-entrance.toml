@@ -1,0 +1,4 @@
+description = "CastleVania: Symphony of the Night (Prototype): Alucard in the castle Entrance hall, a zombie rising beside him and a candle (walked right from the forest, jumping)."
+fixture = "castlevania-level1"
+frames = 900
+press = ["0:right:900", "100:b:10:120:7"]

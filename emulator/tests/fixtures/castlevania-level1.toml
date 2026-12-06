@@ -1,0 +1,5 @@
+description = "CastleVania: Symphony of the Night (Prototype): Alucard in the first playable area (forest before the castle gate), HUD shown, after skipping the prologue and story with A."
+cart = "CastleVania - Symphony of the Night (Prototype).tgc"
+frames = 7400
+tap = ["1200:30:40:60"]
+press = ["2900:a:5:80:55"]

@@ -1,0 +1,4 @@
+description = "CastleVania: Symphony of the Night (Prototype): Alucard dropped off the corridor ledge into the lower room, facing a fire-spitting gremlin by the gargoyle-head alcoves."
+fixture = "castlevania-corridor"
+frames = 450
+press = ["0:left:400"]
