@@ -17,8 +17,8 @@ cargo build --release -q -p gc-cli
 ```
 
 - Quickest full check: `tools/quickcheck.sh` (build + check + smoke; prints nothing on success,
-  skips if no sources changed; `--force` to rerun). A Stop hook runs it automatically at the end of
-  each turn and reports failures back, so don't re-run check/smoke just to confirm a pass. Runs are
+  skips if no sources changed; `--force` to rerun, and exits 3 if the lock or `gc-cli.exe` makes it
+  skip). A Stop hook runs it automatically at the end of each turn and reports failures back, so don't re-run check/smoke just to confirm a pass. Runs are
   serialized by a lock (`target/.quickcheck-lock`); if `gc-cli.exe` is busy, the run skips and retries
   next turn instead of reporting a build failure. It also runs `cargo check --workspace --all-targets`,
   so a broken desktop or test build is reported too. It skips scenarios marked `slow = true` (Batman,
@@ -36,7 +36,7 @@ cargo build --release -q -p gc-cli
 - To start deep in a game, use a fixture (`tests/fixtures/<name>.toml`, a boot script whose state is
   cached): `fixture = "<name>"` in a scenario, or `gc-cli run --fixture <name> ...`. Add a fixture
   rather than repeating long boot input. `check --fixtures` builds and restores every fixture, including
-  ones no scenario uses, and checks each end state against the fixture's `[end]` hash; run it after
+  ones no scenario uses, and checks each end state against the fixture's `[end]` table; run it after
   core changes (about 7 min cold, mostly `batman-hr-*`; instant once cached). It writes the end frames
   to `target/check/fixtures.png`; view that before `check --fixtures --bless`. A new fixture needs
   an `[end]` (bless it after checking the sheet). See `tests/fixtures/` for the existing ones (one per cart state, named
