@@ -472,7 +472,7 @@ lines from P1/P2 in RAM and take the current input as latched. From version
 per section a `u8`-length tag, a `u32` length and the bytes (Sonic Jam's
 physics state, and from version 14 its dispatcher run, enemy motion history
 and death arc, is the `sonic-jam` section, and Batman and Robin's high-refresh
-run history is the `batman-and-robin` section, layout version 2; each Williams high-refresh game has its own `williams-*` section). Unknown tags are ignored; the Sonic fields that
+run history is the `batman-and-robin` section, layout version 2; each Williams high-refresh game has its own `williams-*` section; Robotron's is `williams-robotron`, or `williams-robotron-hud` for the HUD skip alone). Unknown tags are ignored; the Sonic fields that
 versions 7-11 stored after the machine fields are handed to the enhancement
 as a `legacy` section. ROM bytes are not embedded. A
 load requires the same BIOS CRCs and the same cartridge identity in each slot.
@@ -689,7 +689,7 @@ crates/
       batman.rs       Batman & Robin high refresh
       high_refresh.rs Shared high-refresh technique (draw-only renders, tick clock, GateTimer)
       williams.rs     Williams Arcade Classics high refresh (Defender, Joust, Sinistar)
-      robotron.rs     Robotron 60 fps presentation (sprite glide, extra playfield render)
+      robotron.rs     Robotron 60 fps presentation (sprite glide, extra playfield render) and the HUD-skip patch
       patches.rs      Built-in per-cartridge patches (ROM edits, display holds, enhancement ids)
       compat.rs       Per-cartridge compatibility database
   gc-host/

@@ -10,7 +10,7 @@ The emulator is a Rust workspace of five crates. `gc-core` models the Tiger
 Game.com hardware and knows nothing about individual games. `gc-enhance`
 holds every game-specific feature: BIOS colour, Sonic Jam's physics and
 high-refresh modes, Batman and Robin's high refresh, and the Williams Arcade
-Classics high-refresh patches and the Robotron walk and 60 fps presentation.
+Classics high-refresh patches, the Robotron walk, 60 fps presentation and HUD skip.
 Cartridge colouring, Lights Out included, is a colour pack instead. These features plug into the core
 through one `Enhancement` trait. `gc-cli` and `gc-desktop` are frontends that
 drive `gc_core::System` through a narrow public API.
@@ -226,6 +226,7 @@ A `Patch` has these fields:
 | `sonic-jam/high-refresh-movement` | `sonic-jam/high-refresh` |
 | `batman-and-robin/high-refresh` | `batman-and-robin/high-refresh` |
 | `williams-arcade-classics/{defender,joust,sinistar,robotron}-high-refresh` | same as the patch id |
+| `williams-arcade-classics/robotron-hud-skip` | same as the patch id (HUD-only mode of `robotron.rs`) |
 | `lights-out/no-flicker`, `lights-out/fast-title`, `frogger/vblank-gate`, `williams-arcade-classics/robotron-timed-walk` | none (ROM edits or display holds only) |
 
 Each `System` holds the `Registry` it was built with. Frontends build
@@ -373,7 +374,7 @@ back is replaced.
 | `sonic_jam/` (`mod.rs`, `sonic_physics.rs`, `state.rs`) | `sonic-jam/physics`, `sonic-jam/high-refresh` | all CPU hooks, `overclock`, `reset`, state | Fixed-point momentum physics through ROM hooks. High refresh adds machine-time substeps at 8x CPU, native-cadence logic, extra draw-only renders (dispatcher writes undone, enemy motion smoothed with blit shifts) and a substepped death arc. Physics-only mode paces gameplay to at least 5 vblanks per loop. |
 | `batman.rs` | `batman-and-robin/high-refresh` | `before_step`, `after_step`, `overclock`, state | Extra renders between the game's ~21 Hz updates at 6x CPU, with every RAM write undone except the page state, and the camera, Batman and objects drawn part-way between updates. Its run history is saved in states, and the core saves the undo log of a render in progress. |
 | `williams.rs` | `williams-arcade-classics/{defender,joust,sinistar}-high-refresh` | `before_step`, `after_step`, `overclock`, `save_state`, `check_state`, `load_state` | One `Spec` per game (hook, render block, overlays, flip call, skipped calls, timer slot, positions). Extra renders between the game's ~11–20 Hz updates at 4x (Defender, Defender II), 3x (Joust) and 5x (Sinistar) CPU, with RAM writes undone apart from the page flip. Sinistar's renders are placed within its two-update motion. Each game has its own state section. The Robotron walk patch is a ROM edit with no engine code. |
-| `robotron.rs` | `williams-arcade-classics/robotron-high-refresh` | `before_step`, `after_step`, `overclock`, `reset`, `save_state`, `check_state`, `load_state`, `state_tag`, `detach`, `reattach` | Robotron's sprite draws (`85:717F`) take their pixel position from a per-sprite glide: a one-cell move is chased at 9/8 of a cell per step interval, and the offset goes into `r8`/`r9` for the draw only. While anything slides, an extra playfield render (`7189` to `71B6`) runs once a vblank at the end of a gameplay pass, with its RAM writes undone. The player steps on shot ticks, as the walk patch does. CPU 4x. Its glide state is one section (`williams-robotron`). |
+| `robotron.rs` | `williams-arcade-classics/robotron-high-refresh`, `williams-arcade-classics/robotron-hud-skip` | `before_step`, `after_step`, `overclock`, `reset`, `save_state`, `check_state`, `load_state`, `state_tag`, `detach`, `reattach` | Robotron's sprite draws (`85:717F`) take their pixel position from a per-sprite glide: a one-cell move is chased at 9/8 of a cell per step interval, and the offset goes into `r8`/`r9` for the draw only. While anything slides, an extra playfield render (`7189` to `71B6`) runs once a vblank at the end of a gameplay pass, with its RAM writes undone. The HUD skip (`85:71F5`) jumps over the HUD text redraw while its inputs match the last full draw, drawing only the lives icons; a full draw runs at least every 30 vblanks. The player steps on shot ticks, as the walk patch does. High refresh is 4x CPU; the HUD skip alone has no overclock. Its state is one section: `williams-robotron` (version 2, glide and HUD cache) in high refresh, `williams-robotron-hud` for the HUD skip alone. |
 
 `high_refresh.rs` holds the technique the high-refresh enhancements use:
 `DrawOnlyCall` follows a call to the game's drawing routine and undoes its
