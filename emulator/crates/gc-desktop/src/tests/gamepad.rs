@@ -172,3 +172,120 @@ fn only_presses_after_the_click_and_while_focused_bind() {
     );
     let _ = fs::remove_dir_all(directory);
 }
+
+#[test]
+fn the_right_stick_moves_a_stylus_cursor_and_rb_taps() {
+    use gilrs::Button;
+    let (directory, mut app) = player_app("pad-stylus");
+    app.gamepads.fake = Some(("Xbox Wireless Controller".to_owned(), vec![]));
+    let ctx = egui::Context::default();
+    settled(&ctx, &mut app);
+    let stylus = |app: &DesktopApp| app.system.as_ref().unwrap().bus().input().stylus;
+    let cell = |x: u32, y: u32| {
+        let mut input = gc_core::bus::InputState::default();
+        input.set_stylus_pixel(x, y);
+        input.stylus
+    };
+
+    // Lean right for a few frames: the cursor leaves the centre.
+    app.gamepads.fake_stick = (1.0, 0.0);
+    for _ in 0..10 {
+        focused_frame(&ctx, &mut app);
+    }
+    app.gamepads.fake_stick = (0.0, 0.0);
+    focused_frame(&ctx, &mut app);
+    let (x, y) = app.pad_cursor.pixel().unwrap();
+    assert!(x > 100 && y == 80, "{x},{y}");
+    assert_eq!(stylus(&app), None, "moving does not touch");
+
+    // RB touches at the cursor; letting go lifts it.
+    app.gamepads.fake = Some((
+        "Xbox Wireless Controller".to_owned(),
+        vec![Button::RightTrigger],
+    ));
+    focused_frame(&ctx, &mut app);
+    assert_eq!(stylus(&app), cell(x, y));
+    app.gamepads.fake = Some(("Xbox Wireless Controller".to_owned(), vec![]));
+    focused_frame(&ctx, &mut app);
+    assert_eq!(stylus(&app), None);
+
+    // A tap button bound to a console control presses that instead.
+    app.controls.pad.bind(Control::B, Button::RightTrigger);
+    app.gamepads.fake = Some((
+        "Xbox Wireless Controller".to_owned(),
+        vec![Button::RightTrigger],
+    ));
+    focused_frame(&ctx, &mut app);
+    assert_eq!(stylus(&app), None);
+    assert_eq!(console_buttons(&app), button::B);
+    let _ = fs::remove_dir_all(directory);
+}
+
+fn settled(ctx: &egui::Context, app: &mut DesktopApp) {
+    for _ in 0..4 {
+        focused_frame(ctx, app);
+    }
+}
+
+#[test]
+fn the_mouse_wins_over_a_pad_tap_and_focus_loss_lifts_it() {
+    use gilrs::Button;
+    let (directory, mut app) = player_app("pad-stylus-mouse");
+    let pad = |buttons: Vec<Button>| Some(("Xbox Wireless Controller".to_owned(), buttons));
+    app.gamepads.fake = pad(vec![]);
+    let ctx = egui::Context::default();
+    settled(&ctx, &mut app);
+    let stylus = |app: &DesktopApp| app.system.as_ref().unwrap().bus().input().stylus;
+
+    // A tap while the cursor is hidden only shows it.
+    app.gamepads.fake = pad(vec![Button::RightThumb]);
+    focused_frame(&ctx, &mut app);
+    assert_eq!(stylus(&app), None, "no unseen tap");
+    assert!(!app.pad_touching);
+    app.gamepads.fake = pad(vec![]);
+    focused_frame(&ctx, &mut app);
+    // Pressing the stick (R3) then touches at the cursor.
+    app.gamepads.fake = pad(vec![Button::RightThumb]);
+    focused_frame(&ctx, &mut app);
+    assert!(stylus(&app).is_some());
+    assert!(app.pad_touching);
+
+    // The mouse on the screen takes over while it is down.
+    let rect = app.screen_rect.unwrap();
+    let corner = rect.min + Vec2::splat(1.0);
+    let pointer = |pressed| {
+        vec![
+            egui::Event::PointerMoved(corner),
+            egui::Event::PointerButton {
+                pos: corner,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+    ui_frame(&ctx, &mut app, pointer(true));
+    let mut corner_cell = gc_core::bus::InputState::default();
+    corner_cell.set_stylus_pixel(0, 0);
+    assert_eq!(stylus(&app), corner_cell.stylus);
+    assert!(
+        !app.pad_touching,
+        "the ring does not fill for a mouse touch"
+    );
+    ui_frame(&ctx, &mut app, pointer(false));
+    assert!(app.pad_touching, "the held pad tap resumes");
+
+    // Losing focus lifts it.
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(1100.0, 720.0),
+        )),
+        focused: false,
+        ..Default::default()
+    };
+    let _ = ctx.run(input, |ctx| app.update_ui(ctx));
+    assert_eq!(stylus(&app), None);
+    assert!(!app.pad_touching);
+    let _ = fs::remove_dir_all(directory);
+}

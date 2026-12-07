@@ -405,6 +405,7 @@ impl DesktopApp {
         let pad_buttons = self.gamepads.buttons(&self.controls.pad);
         ctx.input(|input| {
             let shortcuts_enabled = keyboard_enabled && input.focused;
+            self.pad_input_allowed = shortcuts_enabled;
             if shortcuts_enabled {
                 self.typing.collect(input);
             }
@@ -477,6 +478,7 @@ impl DesktopApp {
             || self.debugger.cpu.blocks_pointer(ctx)
             || self.library.open
         {
+            self.pad_touching = false;
             if let Some(system) = &mut self.system {
                 system.input_mut().stylus = None;
             }
@@ -779,6 +781,7 @@ impl DesktopApp {
     /// The touch grid, when shown, and the rewind overlay while rewinding.
     fn paint_screen_overlays(&self, ui: &egui::Ui, rect: egui::Rect) {
         self.paint_paused_overlay(ui, rect);
+        self.paint_pad_cursor(ui, rect);
         if self.settings.show_touch_grid {
             self.paint_touch_grid(ui.painter(), rect, self.hovered_touch_cell(ui.ctx()));
         }

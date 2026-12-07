@@ -69,6 +69,13 @@ struct DesktopApp {
     presenter: presentation::Presenter,
     /// Game controllers; none in tests.
     gamepads: gamepad::Gamepads,
+    /// The stylus cursor the right stick moves.
+    pad_cursor: gamepad::PadCursor,
+    /// Whether pad input reaches the console this frame (set while reading
+    /// the keyboard).
+    pad_input_allowed: bool,
+    /// Whether the console's stylus is down from a pad tap, not the mouse.
+    pad_touching: bool,
     /// Eases the screen into a new layout.
     screen_move: screen_frame::ScreenMove,
     screen_rect: Option<egui::Rect>,
@@ -237,6 +244,9 @@ impl DesktopApp {
             screen: None,
             presenter: presentation::Presenter::default(),
             gamepads: gamepad::Gamepads::default(),
+            pad_cursor: gamepad::PadCursor::default(),
+            pad_input_allowed: false,
+            pad_touching: false,
             screen_move: screen_frame::ScreenMove::default(),
             screen_rect: None,
             running,

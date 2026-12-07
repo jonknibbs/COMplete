@@ -10,6 +10,7 @@ use std::path::Path;
 use gilrs::{Axis, Button, EventType, Gilrs};
 
 use crate::controls::Control;
+use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 /// The file the pad bindings are kept in, beside `controls.txt`.
 pub(crate) const FILE_NAME: &str = "gamepad.txt";
@@ -315,6 +316,84 @@ pub(crate) fn held_buttons(
         .fold(0, |buttons, control| buttons | control.mask())
 }
 
+/// How far the right stick moves the stylus cursor at full lean, in console
+/// pixels a second: about a screen width a second.
+pub(crate) const CURSOR_SPEED: f32 = 220.0;
+/// Right-stick lean ignored, so a resting stick does not drift.
+pub(crate) const CURSOR_DEAD_ZONE: f32 = 0.2;
+/// How long the cursor stays drawn after the stick or tap button was last used.
+pub(crate) const CURSOR_SHOW_SECONDS: f64 = 3.0;
+/// The buttons that tap the stylus at the cursor, when no console control
+/// uses them: RB/R1/R, and pressing the right stick.
+pub(crate) const TAP_BUTTONS: [Button; 2] = [Button::RightTrigger, Button::RightThumb];
+
+/// The stylus cursor the right stick moves over the screen, in console
+/// pixels.
+#[derive(Default)]
+pub(crate) struct PadCursor {
+    pos: Option<(f32, f32)>,
+    last_used: f64,
+    /// Whether a tap button was held last update.
+    tap_held: bool,
+    /// Whether the held tap began while the cursor was hidden, so it only
+    /// shows the cursor instead of touching somewhere unseen.
+    tap_blocked: bool,
+}
+
+impl PadCursor {
+    /// Moves the cursor by the stick's lean over `dt` seconds. The cursor
+    /// appears at the screen's centre the first time it is used. Returns
+    /// whether it moved.
+    pub(crate) fn update(&mut self, (x, y): (f32, f32), tapping: bool, dt: f32, now: f64) -> bool {
+        let lean = x.hypot(y);
+        let moving = lean > CURSOR_DEAD_ZONE;
+        if tapping && !self.tap_held {
+            self.tap_blocked = self.visible(now).is_none();
+        }
+        self.tap_held = tapping;
+        if !moving && !tapping {
+            return false;
+        }
+        self.last_used = now;
+        let (width, height) = (SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32);
+        let pos = self.pos.get_or_insert((width / 2.0, height / 2.0));
+        if moving {
+            // Gentle near the centre for aiming, quick at full lean.
+            let strength = ((lean - CURSOR_DEAD_ZONE) / (1.0 - CURSOR_DEAD_ZONE)).min(1.0);
+            let step = CURSOR_SPEED * strength * strength * dt.clamp(0.0, 0.1) / lean;
+            // Stick y is up-positive; screen y grows downward.
+            pos.0 = (pos.0 + x * step).clamp(0.0, width - 1.0);
+            pos.1 = (pos.1 - y * step).clamp(0.0, height - 1.0);
+        }
+        moving
+    }
+
+    /// The pixel to draw the cursor on, while it has been used recently.
+    pub(crate) fn visible(&self, now: f64) -> Option<(u32, u32)> {
+        self.pixel()
+            .filter(|_| now - self.last_used < CURSOR_SHOW_SECONDS)
+    }
+
+    /// The console pixel the cursor is on.
+    pub(crate) fn pixel(&self) -> Option<(u32, u32)> {
+        self.pos.map(|(x, y)| (x as u32, y as u32))
+    }
+
+    /// The pixel a held tap button touches: none if the tap began while
+    /// the cursor was hidden.
+    pub(crate) fn touch(&self) -> Option<(u32, u32)> {
+        (self.tap_held && !self.tap_blocked)
+            .then(|| self.pixel())
+            .flatten()
+    }
+
+    /// Seconds until the cursor hides, if it is showing.
+    pub(crate) fn hides_in(&self, now: f64) -> Option<f64> {
+        self.visible(now)
+            .map(|_| CURSOR_SHOW_SECONDS - (now - self.last_used))
+    }
+}
+
 /// What happened on the pads since the last poll.
 #[derive(Default)]
 pub(crate) struct PadNews {
@@ -335,6 +414,9 @@ pub(crate) struct Gamepads {
     /// Buttons the pretend pad reports pressed at the next poll.
     #[cfg(test)]
     pub(crate) fake_pressed: Vec<Button>,
+    /// The pretend pad's right stick.
+    #[cfg(test)]
+    pub(crate) fake_stick: (f32, f32),
 }
 
 impl Default for Gamepads {
@@ -347,6 +429,8 @@ impl Default for Gamepads {
             fake: None,
             #[cfg(test)]
             fake_pressed: Vec::new(),
+            #[cfg(test)]
+            fake_stick: (0.0, 0.0),
         }
     }
 }
@@ -413,6 +497,57 @@ impl Gamepads {
                         |axis| pad.value(axis),
                         bindings,
                     )
+            })
+    }
+
+    /// The right stick leaning furthest across the connected pads.
+    pub(crate) fn right_stick(&self) -> (f32, f32) {
+        #[cfg(test)]
+        if self.fake.is_some() {
+            return self.fake_stick;
+        }
+        let Some(gilrs) = &self.gilrs else {
+            return (0.0, 0.0);
+        };
+        gilrs
+            .gamepads()
+            .filter(|(_, pad)| pad.is_connected())
+            .map(|(_, pad)| (pad.value(Axis::RightStickX), pad.value(Axis::RightStickY)))
+            .fold((0.0, 0.0), |best: (f32, f32), stick| {
+                if stick.0.hypot(stick.1) > best.0.hypot(best.1) {
+                    stick
+                } else {
+                    best
+                }
+            })
+    }
+
+    /// Whether a tap button is held on any pad. A tap button bound to a
+    /// console control presses that control instead.
+    pub(crate) fn tapping(&self, bindings: &PadBindings) -> bool {
+        let free = |button: &Button| {
+            Control::ALL
+                .iter()
+                .all(|&c| bindings.button(c) != Some(*button))
+        };
+        #[cfg(test)]
+        if let Some((_, held)) = &self.fake {
+            return TAP_BUTTONS
+                .iter()
+                .filter(|b| free(b))
+                .any(|b| held.contains(b));
+        }
+        let Some(gilrs) = &self.gilrs else {
+            return false;
+        };
+        gilrs
+            .gamepads()
+            .filter(|(_, pad)| pad.is_connected())
+            .any(|(_, pad)| {
+                TAP_BUTTONS
+                    .iter()
+                    .filter(|b| free(b))
+                    .any(|&b| pad.is_pressed(b))
             })
     }
 
@@ -522,6 +657,37 @@ mod tests {
             let result = PadBindings::parse(contents).unwrap_err();
             assert!(result.contains(error), "{contents:?}: {result}");
         }
+    }
+
+    #[test]
+    fn the_right_stick_moves_the_cursor_with_a_dead_zone() {
+        let mut cursor = PadCursor::default();
+        assert!(!cursor.update((0.1, 0.1), false, 0.016, 0.0), "dead zone");
+        assert_eq!(cursor.visible(0.0), None);
+        // A tenth of a second at full lean moves CURSOR_SPEED / 10 pixels.
+        cursor.update((1.0, 0.0), false, 0.1, 0.0);
+        assert_eq!(cursor.visible(0.0), Some((122, 80)));
+        // Half a second more runs into the edge.
+        for step in 0..30 {
+            cursor.update((1.0, 0.0), false, 1.0 / 60.0, step as f64 / 60.0);
+        }
+        assert_eq!(cursor.visible(0.5), Some((199, 80)), "clamped at the edge");
+        // Up on the stick is up on the screen; half lean is slower.
+        let before = cursor.pixel().unwrap().1;
+        cursor.update((0.0, 0.6), false, 0.1, 1.0);
+        let after = cursor.pixel().unwrap().1;
+        assert!(after < before && before - after < 10, "{before} -> {after}");
+        // It hides a while after it was last used.
+        assert!(cursor.visible(1.0 + CURSOR_SHOW_SECONDS - 0.1).is_some());
+        assert_eq!(cursor.visible(1.0 + CURSOR_SHOW_SECONDS), None);
+        // A tap while hidden only shows the cursor; the next one touches.
+        let later = 10.0;
+        cursor.update((0.0, 0.0), true, 0.016, later);
+        assert_eq!(cursor.touch(), None, "no unseen tap");
+        assert!(cursor.visible(later).is_some());
+        cursor.update((0.0, 0.0), false, 0.016, later + 0.1);
+        cursor.update((0.0, 0.0), true, 0.016, later + 0.2);
+        assert_eq!(cursor.touch(), cursor.pixel());
     }
 
     #[test]
