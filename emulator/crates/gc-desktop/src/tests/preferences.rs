@@ -67,3 +67,94 @@ fn every_page_shows_and_a_change_applies_and_is_saved_at_once() {
     assert!(!ctx.style().visuals.dark_mode);
     let _ = fs::remove_dir_all(directory);
 }
+
+#[test]
+fn search_finds_settings_on_every_page_and_choosing_a_page_ends_it() {
+    let directory = test_directory("preferences-search");
+    let mut app = test_app(directory.join("controls.txt"));
+    app.settings.developer_mode = false;
+    app.open_preferences(None);
+    let ctx = egui::Context::default();
+    ui_frame(&ctx, &mut app, vec![]);
+
+    // Ctrl+F puts the cursor in the search box; typing searches.
+    let ctrl_f = egui::Event::Key {
+        key: egui::Key::F,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    ui_frame(&ctx, &mut app, vec![ctrl_f]);
+    ui_frame(&ctx, &mut app, vec![egui::Event::Text("Gamma".to_owned())]);
+    assert_eq!(app.preferences.search, "Gamma");
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "Search results").is_some());
+    assert!(visible_text_position(&output, "Video  ›  Picture").is_some());
+    assert!(visible_text_position(&output, "Brightness").is_some());
+    assert!(
+        visible_text_position(&output, "Theme").is_none(),
+        "other settings are hidden"
+    );
+
+    // Words match on any page, in any order and case.
+    app.preferences.search = "SOUND volume".to_owned();
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "Audio  ›  Sound").is_some());
+    app.preferences.search = "zzz".to_owned();
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "No settings match the search.").is_some());
+
+    let label = format!("{}  {}", Page::Paths.icon(), Page::Paths.label());
+    click_text(&ctx, &mut app, &output, &label);
+    assert!(app.preferences.search.is_empty());
+    assert_eq!(app.preferences.page, Page::Paths);
+    let _ = fs::remove_dir_all(directory);
+}
+
+/// Words too common to need finding.
+const COMMON: [&str; 21] = [
+    "the", "and", "for", "with", "not", "yet", "this", "its", "one", "are", "from", "see",
+    "all", "game", "games", "each", "like", "belong", "loaded", "chosen", "com",
+];
+
+/// Every word a setting shows can be searched for, so labels and search
+/// terms cannot drift apart.
+#[test]
+fn every_word_a_setting_shows_finds_it() {
+    let directory = test_directory("preferences-terms");
+    let mut app = test_app(directory.join("controls.txt"));
+    let ctx = egui::Context::default();
+    let mut missing = Vec::new();
+    for (index, entry) in crate::preferences::ENTRIES.iter().enumerate() {
+        let output = ctx.run(egui::RawInput::default(), |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                let mut requests = Vec::new();
+                (entry.show)(&mut app, ui, &mut requests);
+            });
+        });
+        for shape in &output.shapes {
+            let egui::Shape::Text(text) = &shape.shape else {
+                continue;
+            };
+            let line = text.galley.text();
+            // File paths are the user's, not the setting's.
+            if line.contains(":\\") || line.contains('/') {
+                continue;
+            }
+            for word in line
+                .to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|word| word.len() > 2 && word.chars().all(char::is_alphabetic))
+                .filter(|word| !COMMON.contains(word))
+            {
+                if !entry.matches(word) {
+                    missing.push(format!("{index} {}/{}: {word}", entry.page.label(), entry.section));
+                }
+            }
+        }
+    }
+    missing.dedup();
+    assert!(missing.is_empty(), "not searchable:\n{}", missing.join("\n"));
+    let _ = fs::remove_dir_all(directory);
+}

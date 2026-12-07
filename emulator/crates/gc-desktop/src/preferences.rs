@@ -65,6 +65,276 @@ const PAGE_LIST_WIDTH: f32 = 150.0;
 pub(crate) struct Preferences {
     pub(crate) open: bool,
     pub(crate) page: Page,
+    /// The search box: when not blank, matching settings from every page
+    /// show in place of the page.
+    pub(crate) search: String,
+}
+
+/// Draws one setting (or a few that belong together) into the window.
+pub(crate) type Show = fn(&mut DesktopApp, &mut egui::Ui, &mut Requests);
+
+/// One row of the window: where it lives, the words search matches
+/// (besides the page and section names), and how it is drawn.
+pub(crate) struct Entry {
+    pub(crate) page: Page,
+    pub(crate) section: &'static str,
+    terms: &'static str,
+    pub(crate) show: Show,
+}
+
+const fn entry(page: Page, section: &'static str, terms: &'static str, show: Show) -> Entry {
+    Entry {
+        page,
+        section,
+        terms,
+        show,
+    }
+}
+
+/// Every setting in the window, in page order.
+pub(crate) const ENTRIES: &[Entry] = &[
+    entry(
+        Page::General,
+        "Theme",
+        "theme dark light follow system appearance colours mode",
+        |app, ui, r| {
+            app.theme_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::General,
+        "Startup",
+        "auto-load last cartridge startup prompt",
+        |app, ui, r| {
+            app.auto_load_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::General,
+        "Startup",
+        "auto-launch cartridge bios menu select automatically",
+        |app, ui, r| {
+            app.auto_launch_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::General,
+        "Window",
+        "pause in background inactive focus",
+        |app, ui, r| {
+            app.pause_in_background_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Video,
+        "Scaling",
+        "scaling fit integer stretch size window",
+        |app, ui, r| {
+            app.scaling_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Video,
+        "Filter",
+        "filter pixels sharp bilinear soft smooth edges scaled",
+        |app, ui, r| {
+            app.filter_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Video,
+        "Picture",
+        "picture brightness contrast gamma shades reset",
+        |app, ui, r| {
+            app.picture_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Video,
+        "LCD effects",
+        "lcd pixel grid lines",
+        |app, ui, r| {
+            app.lcd_grid_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Video,
+        "LCD effects",
+        "lcd ghosting subtle real blur motion trails",
+        |app, ui, r| {
+            app.ghosting_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Video,
+        "Screen",
+        "device frame handheld bezel",
+        |app, ui, r| {
+            app.device_frame_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Video,
+        "Screen",
+        "smooth transitions fade crossfade animation",
+        |app, ui, r| {
+            app.transitions_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Video,
+        "Screen",
+        "show touch grid stylus overlay f3",
+        |app, ui, r| {
+            app.touch_grid_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Video,
+        "Colour",
+        "bios colour color logo menu",
+        |app, ui, r| {
+            app.bios_colour_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Video,
+        "Colour",
+        "colour packs color colourize cartridges",
+        |app, ui, r| {
+            app.colour_packs_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Video,
+        "Palette",
+        "palette shades colours color edit palettes lcd greyscale grayscale paper pea soup backlit blue amber red night inverted",
+        |app, ui, r| {
+            app.palette_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Audio,
+        "Sound",
+        "mute silence sound",
+        |app, ui, r| {
+            app.mute_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Audio,
+        "Sound",
+        "volume loud sound",
+        |app, ui, r| {
+            app.volume_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Audio,
+        "Sound",
+        "smooth sample starts pop click digitised",
+        |app, ui, r| {
+            app.smooth_samples_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Audio,
+        "Output",
+        "output accurate speaker clean headphones device restart audio sg2 noise experimental unverified feedback circuit",
+        |app, ui, r| {
+            app.audio_output_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Input,
+        "Console controls",
+        "controls keys keyboard bindings controller gamepad buttons remap",
+        |app, ui, r| {
+            ui.label("Keys and controller buttons, for all games or this one.");
+            app.controls_button(ui, r);
+        },
+    ),
+    entry(
+        Page::Input,
+        "Typing",
+        "keyboard typing on-screen keyboard text f8",
+        |app, ui, r| {
+            app.keyboard_typing_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Paths,
+        "BIOS",
+        "bios files folder internal external kernel choose",
+        DesktopApp::bios_paths,
+    ),
+    entry(
+        Page::Paths,
+        "Games",
+        "games folder library cartridges roms tgc choose",
+        DesktopApp::games_path,
+    ),
+    entry(
+        Page::Enhancements,
+        "CPU",
+        "cpu speed overclock faster fps stock reset",
+        |app, ui, r| {
+            app.cpu_speed_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Enhancements,
+        "CPU",
+        "dma timing real hardware graphics transfers speed",
+        |app, ui, r| {
+            app.dma_timing_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Enhancements,
+        "BIOS",
+        "disable bios auto power-off sleep inactivity",
+        |app, ui, r| {
+            app.auto_power_off_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Enhancements,
+        "Patches and cheats",
+        "patches cheats cartridge per game emulation",
+        |_, ui, _| {
+            ui.label(
+                egui::RichText::new(
+                    "Patches and cheats belong to each cartridge: see Emulation > \
+                     Patches and Emulation > Cheats.",
+                )
+                .color(theme::tokens(ui).text_weak),
+            );
+        },
+    ),
+    entry(
+        Page::Advanced,
+        "Developer",
+        "developer mode debugger memory graphics profiler",
+        |app, ui, r| {
+            app.developer_mode_setting(ui, r);
+        },
+    ),
+];
+
+impl Entry {
+    /// Whether every word of `query` (lower case) is in the entry's page,
+    /// section or terms.
+    pub(crate) fn matches(&self, query: &str) -> bool {
+        // Hyphens count as spaces, so "power-off" and "power off" both match.
+        let haystack = format!("{} {} {}", self.page.label(), self.section, self.terms)
+            .to_lowercase()
+            .replace('-', " ");
+        query
+            .split(|c: char| c.is_whitespace() || c == '-')
+            .filter(|word| !word.is_empty())
+            .all(|word| haystack.contains(word))
+    }
 }
 
 /// A titled group of settings on a page.
@@ -80,6 +350,7 @@ impl DesktopApp {
         self.preferences.open = true;
         if let Some(page) = page {
             self.preferences.page = page;
+            self.preferences.search.clear();
         }
     }
 
@@ -99,22 +370,13 @@ impl DesktopApp {
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(PAGE_LIST_WIDTH);
-                        ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
-                            ui.spacing_mut().button_padding.y = space::S;
-                            for page in Page::ALL {
-                                let text = format!("{}  {}", page.icon(), page.label());
-                                let chosen = self.preferences.page == page;
-                                if ui.selectable_label(chosen, text).clicked() {
-                                    self.preferences.page = page;
-                                }
-                            }
-                        });
+                        self.page_list(ui);
                     });
                     ui.separator();
                     ui.vertical(|ui| {
                         egui::ScrollArea::vertical()
                             .auto_shrink(false)
-                            .show(ui, |ui| self.preferences_page(ui, &mut requests));
+                            .show(ui, |ui| self.preferences_content(ui, &mut requests));
                     });
                 });
             });
@@ -124,132 +386,148 @@ impl DesktopApp {
         }
     }
 
-    fn preferences_page(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        let page = self.preferences.page;
-        ui.heading(page.label());
-        match page {
-            Page::General => {
-                section(ui, "Theme", |ui| {
-                    self.theme_setting(ui, requests);
-                });
-                section(ui, "Startup", |ui| {
-                    self.auto_load_setting(ui, requests);
-                    self.auto_launch_setting(ui, requests);
-                });
-                section(ui, "Window", |ui| {
-                    self.pause_in_background_setting(ui, requests);
-                });
-            }
-            Page::Video => {
-                section(ui, "Scaling", |ui| {
-                    self.scaling_setting(ui, requests);
-                });
-                section(ui, "Filter", |ui| {
-                    self.filter_setting(ui, requests);
-                });
-                section(ui, "Picture", |ui| {
-                    self.picture_setting(ui, requests);
-                });
-                section(ui, "LCD effects", |ui| {
-                    self.lcd_grid_setting(ui, requests);
-                    self.ghosting_setting(ui, requests);
-                });
-                section(ui, "Screen", |ui| {
-                    self.device_frame_setting(ui, requests);
-                    self.transitions_setting(ui, requests);
-                    self.touch_grid_setting(ui, requests);
-                });
-                section(ui, "Colour", |ui| {
-                    self.bios_colour_setting(ui, requests);
-                    self.colour_packs_setting(ui, requests);
-                });
-                section(ui, "Palette", |ui| {
-                    self.palette_setting(ui, requests);
-                });
-            }
-            Page::Audio => {
-                section(ui, "Sound", |ui| {
-                    self.mute_setting(ui, requests);
-                    self.volume_setting(ui, requests);
-                    self.smooth_samples_setting(ui, requests);
-                });
-                section(ui, "Output", |ui| {
-                    self.audio_output_setting(ui, requests);
-                });
-            }
-            Page::Input => {
-                section(ui, "Console controls", |ui| {
-                    ui.label("Keys and controller buttons, for all games or this one.");
-                    self.controls_button(ui, requests);
-                });
-                section(ui, "Typing", |ui| {
-                    self.keyboard_typing_setting(ui, requests);
-                });
-            }
-            Page::Paths => self.paths_page(ui, requests),
-            Page::Enhancements => {
-                section(ui, "CPU", |ui| {
-                    self.cpu_speed_setting(ui, requests);
-                    self.dma_timing_setting(ui, requests);
-                });
-                section(ui, "BIOS", |ui| {
-                    self.auto_power_off_setting(ui, requests);
-                });
-                ui.add_space(space::M);
-                ui.label(
-                    egui::RichText::new(
-                        "Patches and cheats belong to each cartridge: see Emulation > \
-                         Patches and Emulation > Cheats.",
-                    )
+    /// The search box and the pages; while searching no page is chosen,
+    /// and choosing one ends the search.
+    fn page_list(&mut self, ui: &mut egui::Ui) {
+        let search = ui
+            .add(
+                egui::TextEdit::singleline(&mut self.preferences.search)
+                    .id(egui::Id::new(SEARCH_ID))
+                    .hint_text(format!("{}  Search", egui_phosphor::regular::MAGNIFYING_GLASS))
+                    .desired_width(PAGE_LIST_WIDTH),
+            )
+            .on_hover_text("Find a setting on any page (Ctrl+F)");
+        if ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+            search.request_focus();
+        }
+        ui.add_space(space::S);
+        let searching = !self.preferences.search.trim().is_empty();
+        ui.with_layout(
+            egui::Layout::top_down_justified(egui::Align::Min),
+            |ui| {
+                ui.spacing_mut().button_padding.y = space::S;
+                for page in Page::ALL {
+                    let text = format!("{}  {}", page.icon(), page.label());
+                    let chosen = !searching && self.preferences.page == page;
+                    if ui.selectable_label(chosen, text).clicked() {
+                        self.preferences.page = page;
+                        self.preferences.search.clear();
+                    }
+                }
+            },
+        );
+    }
+
+    /// The chosen page, or the search results from every page.
+    fn preferences_content(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
+        let query = self.preferences.search.trim().to_lowercase();
+        let entries: Vec<&Entry> = if query.is_empty() {
+            let page = self.preferences.page;
+            ui.heading(page.label());
+            ENTRIES.iter().filter(|entry| entry.page == page).collect()
+        } else {
+            ui.heading("Search results");
+            ENTRIES.iter().filter(|entry| entry.matches(&query)).collect()
+        };
+        if entries.is_empty() {
+            ui.add_space(space::M);
+            ui.label(
+                egui::RichText::new("No settings match the search.")
                     .color(theme::tokens(ui).text_weak),
-                );
-            }
-            Page::Advanced => {
-                section(ui, "Developer", |ui| {
-                    self.developer_mode_setting(ui, requests);
-                });
-            }
+            );
+            return;
+        }
+        // Consecutive entries of one section share its heading; results
+        // name their page too.
+        let mut index = 0;
+        while index < entries.len() {
+            let first = entries[index];
+            let group: Vec<&Entry> = entries[index..]
+                .iter()
+                .take_while(|entry| entry.page == first.page && entry.section == first.section)
+                .copied()
+                .collect();
+            index += group.len();
+            let title = if query.is_empty() {
+                first.section.to_owned()
+            } else {
+                format!("{}  ›  {}", first.page.label(), first.section)
+            };
+            section(ui, &title, |ui| {
+                for entry in group {
+                    (entry.show)(self, ui, requests);
+                }
+            });
         }
     }
 
-    /// Where the BIOS and the games are.
-    fn paths_page(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
+    /// Where the BIOS files are, and a way to choose others.
+    fn bios_paths(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         let weak = theme::tokens(ui).text_weak;
-        let bios = self.settings.bios.clone();
-        let loaded = self.system.is_some();
-        section(ui, "BIOS", |ui| {
-            match &bios {
-                Some((internal, external)) => {
-                    ui.label(format!("Internal: {}", internal.display()));
-                    ui.label(format!("External: {}", external.display()));
-                }
-                None => {
-                    let text = if loaded { "Loaded" } else { "Not loaded yet" };
-                    ui.label(egui::RichText::new(text).color(weak));
-                }
+        match &self.settings.bios {
+            Some((internal, external)) => {
+                ui.label(format!("Internal: {}", internal.display()));
+                ui.label(format!("External: {}", external.display()));
             }
-            if ui
-                .button("Choose BIOS files…")
-                .on_hover_text("Pick the internal BIOS, then the external one (two dialogs)")
-                .clicked()
-            {
-                requests.push(ToolbarRequest::LoadBiosDialog);
+            None => {
+                let text = if self.system.is_some() {
+                    "Loaded"
+                } else {
+                    "Not loaded yet"
+                };
+                ui.label(egui::RichText::new(text).color(weak));
             }
-        });
-        let games = self.library_folder();
-        let mut choose_games = false;
-        section(ui, "Games", |ui| {
-            match &games {
-                Some(folder) => ui.label(folder.display().to_string()),
-                None => ui.label(egui::RichText::new("No folder chosen yet").color(weak)),
-            };
-            choose_games = ui
-                .button("Choose folder…")
-                .on_hover_text("The folder your .tgc files are in (not its subfolders)")
-                .clicked();
-        });
-        if choose_games {
+        }
+        if ui
+            .button("Choose BIOS files…")
+            .on_hover_text("Pick the internal BIOS, then the external one (two dialogs)")
+            .clicked()
+        {
+            requests.push(ToolbarRequest::LoadBiosDialog);
+        }
+    }
+
+    /// The games folder the library shows, and a way to choose another.
+    fn games_path(&mut self, ui: &mut egui::Ui, _requests: &mut Requests) {
+        match self.library_folder() {
+            Some(folder) => ui.label(folder.display().to_string()),
+            None => ui.label(
+                egui::RichText::new("No folder chosen yet").color(theme::tokens(ui).text_weak),
+            ),
+        };
+        if ui
+            .button("Choose folder…")
+            .on_hover_text("The folder your .tgc files are in (not its subfolders)")
+            .clicked()
+        {
             self.apply_library_action(LibraryAction::ChooseFolder);
         }
+    }
+}
+
+/// The search box's id, so tests and Ctrl+F can find it.
+pub(crate) const SEARCH_ID: &str = "preferences_search";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_page_has_settings_and_entries_are_in_page_order() {
+        for page in Page::ALL {
+            assert!(ENTRIES.iter().any(|entry| entry.page == page), "{page:?}");
+        }
+        let order = |page| Page::ALL.iter().position(|p| *p == page).unwrap();
+        assert!(ENTRIES.windows(2).all(|pair| order(pair[0].page) <= order(pair[1].page)));
+    }
+
+    #[test]
+    fn search_needs_every_word_in_any_case() {
+        let volume = ENTRIES.iter().find(|entry| entry.terms.starts_with("volume")).unwrap();
+        assert!(volume.matches("audio volume"));
+        assert!(volume.matches("sound"));
+        assert!(!volume.matches("volume gamma"));
+        let power = ENTRIES.iter().find(|entry| entry.terms.contains("power-off")).unwrap();
+        assert!(power.matches("power off") && power.matches("power-off"));
     }
 }
