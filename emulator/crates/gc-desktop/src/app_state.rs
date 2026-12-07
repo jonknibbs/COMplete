@@ -151,12 +151,18 @@ pub(crate) struct CartSlots {
     pub(crate) fast_launch: bool,
 }
 
-/// Keyboard bindings, the keys held and the Controls window.
+/// Keyboard and controller bindings, the keys held and the Controls window.
 pub(crate) struct ControlsState {
     pub(crate) bindings: ConfigFile<KeyBindings>,
+    /// Controller buttons (`gamepad.txt`).
+    pub(crate) pad: ConfigFile<crate::gamepad::PadBindings>,
     pub(crate) keyboard: KeyboardState,
     pub(crate) open: bool,
     pub(crate) rebinding: Option<Control>,
+    /// The control waiting for a controller button.
+    pub(crate) rebinding_pad: Option<Control>,
+    /// The UI pass the wait began in; presses from that pass do not count.
+    pub(crate) pad_wait_from: u64,
     pub(crate) notice: String,
 }
 

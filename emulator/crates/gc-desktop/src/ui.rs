@@ -394,13 +394,15 @@ impl DesktopApp {
     /// behind another app or the Controls window.
     fn read_keyboard(&mut self, ctx: &egui::Context, keyboard_enabled: bool) -> Shortcuts {
         let typing = self.sync_typing();
-        for news in self.gamepads.poll() {
+        let news = self.gamepads.poll();
+        for message in news.messages {
             // Pad news never hides another message, such as a load error.
             if self.status.is_empty() || gamepad::is_news(&self.status) {
-                self.status = news;
+                self.status = message;
             }
         }
-        let pad_buttons = self.gamepads.buttons();
+        self.capture_pad_button(ctx, &news.pressed);
+        let pad_buttons = self.gamepads.buttons(&self.controls.pad);
         ctx.input(|input| {
             let shortcuts_enabled = keyboard_enabled && input.focused;
             if shortcuts_enabled {
@@ -804,6 +806,10 @@ impl DesktopApp {
             // Keep reading the pads, so their events do not pile up and
             // plugging or unplugging one shows.
             ctx.request_repaint_after(gamepad::IDLE_POLL);
+        }
+        if self.controls.open && self.gamepads.has_any() {
+            // The Controls window's live preview and button capture.
+            ctx.request_repaint_after(gamepad::PREVIEW_POLL);
         }
     }
 

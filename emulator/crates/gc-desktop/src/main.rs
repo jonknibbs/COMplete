@@ -159,6 +159,16 @@ impl DesktopApp {
             |path| KeyBindings::load(path).map_err(|error| format!("{error}; using defaults.")),
             KeyBindings::default,
         );
+        let pad_bindings = ConfigFile::load(
+            bindings_path
+                .as_ref()
+                .map(|path| path.with_file_name(gamepad::FILE_NAME))
+                .map_err(Clone::clone),
+            |path| {
+                gamepad::PadBindings::load(path).map_err(|error| format!("{error}; using defaults."))
+            },
+            gamepad::PadBindings::default,
+        );
         let states_dir = match &bindings_path {
             Ok(path) => Ok(path.with_file_name("states")),
             Err(_) => Err(
@@ -238,9 +248,12 @@ impl DesktopApp {
             ui_fps: FpsCounter::new(Instant::now()),
             controls: ControlsState {
                 bindings,
+                pad: pad_bindings,
                 keyboard: KeyboardState::default(),
                 open: false,
                 rebinding: None,
+                rebinding_pad: None,
+                pad_wait_from: 0,
                 notice: String::new(),
             },
             typing: typing::Typing::default(),

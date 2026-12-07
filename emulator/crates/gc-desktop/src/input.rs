@@ -82,6 +82,7 @@ impl DesktopApp {
         if self.controls.open != open {
             self.controls.open = open;
             self.controls.rebinding = None;
+            self.controls.rebinding_pad = None;
             if let Some(id) = ctx.memory(|memory| memory.focused()) {
                 ctx.memory_mut(|memory| memory.surrender_focus(id));
             }
@@ -152,32 +153,128 @@ impl DesktopApp {
         }
     }
 
+    pub(crate) fn save_pad_bindings(&mut self) {
+        self.controls
+            .pad
+            .store(crate::gamepad::PadBindings::save, |path, error| {
+                format!(
+                    "Could not save controller settings to {}: {error}; changes last only for this session.",
+                    path.display()
+                )
+            });
+    }
+
+    /// Binds the first pad button pressed while the Controls window waits
+    /// for one. Presses count only while the window is focused, and only from
+    /// the frame after the wait began, so a press made just before the click,
+    /// or in another app, does not bind.
+    pub(crate) fn capture_pad_button(&mut self, ctx: &egui::Context, pressed: &[gilrs::Button]) {
+        let Some(control) = self.controls.rebinding_pad else {
+            return;
+        };
+        let pass = ctx.cumulative_pass_nr();
+        let focused = ctx.input(|input| input.focused);
+        let Some(&button) = pressed
+            .first()
+            .filter(|_| focused && pass > self.controls.pad_wait_from)
+        else {
+            return;
+        };
+        let family = self.gamepads.family();
+        let previous = self.controls.pad.button(control);
+        let swapped = self.controls.pad.bind(control, button);
+        self.controls.rebinding_pad = None;
+        self.controls.notice = match (swapped, previous) {
+            (Some(other), Some(previous)) => format!(
+                "{} is {}; {} was moved to {}.",
+                control.label(),
+                family.label(button),
+                other.label(),
+                family.label(previous)
+            ),
+            (Some(other), None) => format!(
+                "{} is {}; {} now has no controller button.",
+                control.label(),
+                family.label(button),
+                other.label()
+            ),
+            (None, _) => format!("{} is {}.", control.label(), family.label(button)),
+        };
+        self.save_pad_bindings();
+    }
+
+    /// The console controls held right now on the keyboard or a pad, for the
+    /// Controls window's live preview (game input is off while it is open).
+    /// Nothing is lit while the window is in the background.
+    pub(crate) fn held_controls(&self, ctx: &egui::Context) -> u16 {
+        let (focused, keys) = ctx.input(|input| {
+            let keys = Control::ALL
+                .into_iter()
+                .filter(|&control| {
+                    input
+                        .keys_down
+                        .contains(&self.controls.bindings.key(control))
+                })
+                .fold(0, |held, control| held | control.mask());
+            (input.focused, keys)
+        });
+        if focused {
+            keys | self.gamepads.buttons(&self.controls.pad)
+        } else {
+            0
+        }
+    }
+
     pub(crate) fn show_controls(&mut self, ctx: &egui::Context) {
         let mut open = self.controls.open;
         let mut close_requested = false;
         let mut restore_requested = false;
         let mut cancel_requested = false;
+        let mut unassign_requested = false;
         let mut selected = None;
-        egui::Window::new("Keyboard controls")
+        let mut selected_pad = None;
+        if self.controls.rebinding_pad.is_some()
+            && ctx.input(|input| input.key_pressed(egui::Key::Escape))
+        {
+            cancel_requested = true;
+        }
+        let held = self.held_controls(ctx);
+        let family = self.gamepads.family();
+        let pads = self.gamepads.connected();
+        egui::Window::new("Controls")
             .open(&mut open)
             .resizable(false)
             .vscroll(true)
             .show(ctx, |ui| {
-                ui.label("Select a binding, then press a key. Esc cancels.");
-                ui.label(
-                    "Tab, F2/F3/F5/F10 and F6/F9 (save states) are reserved; modifiers and combinations are not supported.",
-                );
-                ui.label("If a key is already assigned, the two bindings are swapped.");
-                ui.label(
-                    "Close this window to use game inputs. Emulation continues unless paused.",
-                );
+                let tokens = crate::theme::tokens(ui);
+                ui.set_max_width(460.0);
+                ui.label(CONTROLS_HELP);
+                ui.label(match pads.first() {
+                    Some(name) => format!(
+                        "Controller: {name} (the left stick also moves). Controls light up \
+                         while held; close this window to play."
+                    ),
+                    None => "No controller connected. Controls light up while held; close \
+                             this window to play."
+                        .to_owned(),
+                });
                 ui.separator();
                 egui::Grid::new("keyboard_bindings")
-                    .num_columns(2)
+                    .num_columns(3)
                     .spacing([16.0, 4.0])
                     .show(ui, |ui| {
+                        ui.strong("Control");
+                        ui.strong("Key");
+                        ui.strong("Controller");
+                        ui.end_row();
                         for control in Control::ALL {
-                            ui.label(control.label());
+                            let name = egui::RichText::new(control.label());
+                            if held & control.mask() != 0 {
+                                ui.label(name.strong().color(tokens.accent))
+                                    .on_hover_text("Held now");
+                            } else {
+                                ui.label(name);
+                            }
                             let label = if self.controls.rebinding == Some(control) {
                                 "Press a key..."
                             } else {
@@ -189,20 +286,55 @@ impl DesktopApp {
                             {
                                 selected = Some(control);
                             }
+                            let label = if self.controls.rebinding_pad == Some(control) {
+                                "Press a button..."
+                            } else {
+                                self.controls
+                                    .pad
+                                    .button(control)
+                                    .map_or("None", |button| family.label(button))
+                            };
+                            if ui
+                                .add(egui::Button::new(label).min_size(Vec2::new(120.0, 0.0)))
+                                .on_hover_text("Click, then press a button on the controller")
+                                .clicked()
+                            {
+                                selected_pad = Some(control);
+                            }
                             ui.end_row();
                         }
                     });
                 if !self.controls.notice.is_empty() {
                     ui.label(&self.controls.notice);
                 }
-                if let Some(error) = &self.controls.bindings.error {
+                // Both files share a folder, so a bad path is reported once.
+                let pad_error = self
+                    .controls
+                    .pad
+                    .error
+                    .as_ref()
+                    .filter(|error| self.controls.bindings.error.as_ref() != Some(*error));
+                for error in [self.controls.bindings.error.as_ref(), pad_error]
+                    .into_iter()
+                    .flatten()
+                {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
                 ui.horizontal(|ui| {
                     if ui.button("Restore defaults").clicked() {
                         restore_requested = true;
                     }
-                    if self.controls.rebinding.is_some() && ui.button("Cancel").clicked() {
+                    if self.controls.rebinding_pad.is_some()
+                        && ui
+                            .button("Unassign")
+                            .on_hover_text("No controller button for this control")
+                            .clicked()
+                    {
+                        unassign_requested = true;
+                    }
+                    if (self.controls.rebinding.is_some() || self.controls.rebinding_pad.is_some())
+                        && ui.button("Cancel").clicked()
+                    {
                         cancel_requested = true;
                     }
                     if ui.button("Close").clicked() {
@@ -215,17 +347,44 @@ impl DesktopApp {
             self.set_controls_open(false, ctx);
         } else if restore_requested {
             *self.controls.bindings = KeyBindings::default();
+            *self.controls.pad = crate::gamepad::PadBindings::default();
             self.controls.rebinding = None;
-            self.controls.notice = "Default keyboard controls restored.".to_owned();
+            self.controls.rebinding_pad = None;
+            self.controls.notice = "Default keyboard and controller controls restored.".to_owned();
             self.save_controls();
+            self.save_pad_bindings();
+        } else if unassign_requested && let Some(control) = self.controls.rebinding_pad {
+            self.controls.pad.unassign(control);
+            self.controls.rebinding_pad = None;
+            self.controls.notice = format!("{} has no controller button.", control.label());
+            self.save_pad_bindings();
         } else if cancel_requested {
             self.controls.rebinding = None;
+            self.controls.rebinding_pad = None;
             self.controls.notice = "Remapping cancelled.".to_owned();
         } else if let Some(control) = selected {
             self.controls.rebinding = Some(control);
+            self.controls.rebinding_pad = None;
             self.controls.notice = format!("Press a key for {}.", control.label());
+        } else if let Some(control) = selected_pad {
+            self.controls.rebinding_pad = Some(control);
+            self.controls.pad_wait_from = ctx.cumulative_pass_nr();
+            self.controls.rebinding = None;
+            self.controls.notice = if pads.is_empty() {
+                format!(
+                    "Plug in a controller, then press a button for {}.",
+                    control.label()
+                )
+            } else {
+                format!("Press a controller button for {}.", control.label())
+            };
         }
-        if restore_requested || cancel_requested || selected.is_some() {
+        if restore_requested
+            || cancel_requested
+            || unassign_requested
+            || selected.is_some()
+            || selected_pad.is_some()
+        {
             ctx.request_repaint();
         }
     }
@@ -290,3 +449,8 @@ pub(crate) fn menu_open(ctx: &egui::Context) -> bool {
             .any(|layer| layer.order == egui::Order::Foreground)
     })
 }
+
+/// The Controls window's instructions.
+pub(crate) const CONTROLS_HELP: &str = "Select a binding, then press a key or a controller \
+    button; a binding already in use swaps. Esc cancels. Tab, F2/F3/F5/F10 and F6/F9 are \
+    reserved, and key combinations are not supported.";

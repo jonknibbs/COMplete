@@ -135,9 +135,8 @@ fn controls_window_scrolls_on_a_small_display() {
     let size = Vec2::new(800.0, 400.0);
     let mut output = ui_frame_at_size(&ctx, &mut app, vec![], size);
     if visible_text_position(&output, "Close").is_none() {
-        let pos =
-            visible_text_position(&output, "Select a binding, then press a key. Esc cancels.")
-                .expect("controls instructions should be visible");
+        let pos = visible_text_position(&output, crate::input::CONTROLS_HELP)
+            .expect("controls instructions should be visible");
         let _ = ui_frame_at_size(&ctx, &mut app, vec![egui::Event::PointerMoved(pos)], size);
         for _ in 0..5 {
             output = ui_frame_at_size(
@@ -233,6 +232,7 @@ fn controls_window_remaps_swaps_saves_and_restores_defaults() {
     assert!(!app.controls.open);
 
     fs::remove_file(path).unwrap();
+    fs::remove_file(directory.join(crate::gamepad::FILE_NAME)).unwrap();
     fs::remove_dir(directory).unwrap();
 }
 
