@@ -1,5 +1,6 @@
 //! ROM integration tests of the patches and enhancements (Sonic Jam physics
-//! and high refresh, Batman high refresh, Lights Out patches, BIOS colour).
+//! and high refresh, Batman and Williams high refresh, Lights Out patches,
+//! BIOS colour).
 
 #[path = "../../gc-core/tests/common/roms.rs"]
 mod roms;
@@ -926,4 +927,241 @@ fn lights_out_fast_title_patch_matches_documented_image() {
     let (system, _) = run_lights_out(gc_enhance::REGISTRY, &bios, patched, 1900, 0..0);
     assert_eq!(crc32(&plain.framebuffer()[..]), 0xBF89_E09E);
     assert_eq!(crc32(&system.framebuffer()[..]), 0xD686_8D79);
+}
+
+const WILLIAMS: &str = "Williams Arcade Classics (1997) (71-722).tgc";
+
+/// A Williams game booted at stock speed into its first moments of play,
+/// with the inputs of its `williams-*-play` fixture (frames as `run`).
+fn williams_route(
+    until: u64,
+    taps: &[(u64, u32, u32)],
+    presses: &[(u64, u16)],
+) -> Option<(System, Cart)> {
+    let bios = known_bios()?;
+    let path = rom_dir().join(WILLIAMS);
+    if !path.exists() {
+        eprintln!("skipping Williams test; missing {}", path.display());
+        return None;
+    }
+    let cart = Cart::load(&path).unwrap();
+    let mut system = System::with_registry(bios, gc_enhance::REGISTRY);
+    system.insert_cart(0, cart.clone());
+    while system.frame() < until {
+        let frame = system.frame();
+        let tap = [(1200, 30, 40, 60)]
+            .into_iter()
+            .chain(taps.iter().map(|&(at, x, y)| (at, x, y, 20)))
+            .find(|&(at, _, _, len)| (at..at + len).contains(&frame));
+        match tap {
+            Some((_, x, y, _)) => system.bus_mut().input_mut().set_stylus_pixel(x, y),
+            None => system.bus_mut().input_mut().stylus = None,
+        }
+        system.bus_mut().input_mut().buttons = presses
+            .iter()
+            .filter(|&&(at, _)| (at..at + 20).contains(&frame))
+            .fold(0, |buttons, &(_, button)| buttons | button);
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    Some((system, cart))
+}
+
+/// Saves `system`'s state, loads it into `fresh()`, and checks that both run
+/// on identically for 60 frames.
+fn assert_state_replays(system: &mut System, fresh: &dyn Fn() -> System, label: &str) {
+    let state = system.save_state();
+    let mut restored = fresh();
+    restored.load_state(&state).unwrap();
+    assert!(restored.save_state() == state, "{label}: save after load must round-trip");
+    for _ in 0..60 {
+        assert_eq!(system.run_frame(), restored.run_frame());
+    }
+    assert!(
+        system.save_state() == restored.save_state(),
+        "{label}: the loaded run diverged from the uninterrupted one"
+    );
+}
+
+/// BIOS page flip service, called by every Williams render (`call $4950`).
+const FLIP_SERVICE: u16 = 0x4950;
+
+/// Steps an extra render to the given phase: inside its page flip (the undo
+/// log is off), or, with `after`, back recording after the flip.
+fn step_into_extra_flip(system: &mut System, after: bool) {
+    let mut recorded = 0;
+    for _ in 0..4_000_000 {
+        let was = system.bus().undo_recording();
+        system.step();
+        recorded = if system.bus().undo_recording() { recorded + 1 } else { 0 };
+        // Recording stops at the flip call; the call has just run.
+        if was && recorded == 0 && system.cpu().pc == FLIP_SERVICE {
+            for _ in 0..5 {
+                system.step();
+            }
+            assert!(!system.bus().undo_recording(), "the flip ended within 5 steps");
+            if !after {
+                return;
+            }
+            // The flip service is short: recording resumes as it returns.
+            for _ in 0..200 {
+                system.step();
+                if system.bus().undo_recording() {
+                    for _ in 0..20 {
+                        system.step();
+                    }
+                    assert!(system.bus().undo_recording(), "the post-flip drawing ended at once");
+                    return;
+                }
+            }
+            panic!("recording did not resume as the flip returned");
+        }
+    }
+    panic!("no extra render reached its page flip");
+}
+
+/// The patched machine for a Williams route, started from `stock`'s state
+/// and run 30 frames with `buttons` held.
+fn williams_patched(
+    stock: &System,
+    cart: &Cart,
+    patch: &str,
+    buttons: u16,
+) -> (System, Cart, impl Fn() -> System) {
+    let patch = gc_enhance::patches::find(patch).unwrap();
+    let patched = cart.with_patches(&[patch]).unwrap();
+    let fresh = {
+        let patched = patched.clone();
+        move || {
+            let mut system = System::with_registry(known_bios().unwrap(), gc_enhance::REGISTRY);
+            system.insert_cart(0, patched.clone());
+            system
+        }
+    };
+    let mut system = fresh();
+    system.load_state(&stock.save_state()).unwrap();
+    system.bus_mut().input_mut().buttons = buttons;
+    for _ in 0..30 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    (system, patched, fresh)
+}
+
+/// States saved in each phase of an extra render (drawing, inside the flip,
+/// and with `after`, drawing after the flip) replay identically, and
+/// switching the patch off mid-render finishes the render as the patch does.
+fn assert_williams_mid_render_states_replay(
+    stock: &System,
+    cart: &Cart,
+    patch: &str,
+    buttons: u16,
+    after: bool,
+) {
+    let (mut system, patched, fresh) = williams_patched(stock, cart, patch, buttons);
+    let playing = system.save_state();
+    assert_mid_draw_only_state_replays(&mut system, &fresh);
+    for (phase_after, label) in [(false, "inside the flip"), (true, "after the flip")] {
+        if phase_after && !after {
+            continue;
+        }
+        let mut system = fresh();
+        system.load_state(&playing).unwrap();
+        step_into_extra_flip(&mut system, phase_after);
+        assert_state_replays(&mut system, &fresh, label);
+    }
+    let mut system = fresh();
+    system.load_state(&playing).unwrap();
+    assert_patch_off_mid_render_finishes_it(&mut system, &fresh, &patched, cart);
+}
+
+#[test]
+fn williams_defender_high_refresh_state_saved_mid_render_replays() {
+    // williams-select + williams-defender-play.
+    let Some((stock, cart)) = williams_route(
+        3440,
+        &[],
+        &[(2350, button::LEFT), (2600, button::LEFT), (2900, button::A), (3250, button::A)],
+    ) else {
+        return;
+    };
+    // The render clears the back page after its flip: all three phases.
+    let patch = "williams-arcade-classics/defender-high-refresh";
+    assert_williams_mid_render_states_replay(&stock, &cart, patch, button::RIGHT, true);
+}
+
+#[test]
+fn williams_joust_high_refresh_state_saved_mid_render_replays() {
+    // williams-select + williams-joust-play.
+    let Some((stock, cart)) = williams_route(2940, &[(2350, 25, 50)], &[(2700, button::A)]) else {
+        return;
+    };
+    // The block draws the HUD after its flip: all three phases.
+    let patch = "williams-arcade-classics/joust-high-refresh";
+    assert_williams_mid_render_states_replay(&stock, &cart, patch, button::RIGHT, true);
+}
+
+fn sinistar_route() -> Option<(System, Cart)> {
+    // williams-select + williams-sinistar-play.
+    williams_route(3190, &[(2350, 170, 50)], &[(2700, button::A), (2990, button::A)])
+}
+
+#[test]
+fn williams_sinistar_high_refresh_state_saved_mid_render_replays() {
+    let Some((stock, cart)) = sinistar_route() else {
+        return;
+    };
+    // The flip is the render's last call, so there is no post-flip phase.
+    let patch = "williams-arcade-classics/sinistar-high-refresh";
+    assert_williams_mid_render_states_replay(&stock, &cart, patch, button::RIGHT, false);
+}
+
+/// Sinistar's own render does not flip (an extra render straight after it is
+/// shown instead): a state saved as that flip is skipped replays, and
+/// switching the patch off there leaves a game that still flips pages.
+#[test]
+fn williams_sinistar_hidden_native_flip_state_replays() {
+    let Some((stock, cart)) = sinistar_route() else {
+        return;
+    };
+    let patch = "williams-arcade-classics/sinistar-high-refresh";
+    let (mut system, _, fresh) = williams_patched(&stock, &cart, patch, button::RIGHT);
+    // 84:6E0F `call $4950` in a native render (no undo log).
+    let at_native_flip = |system: &System| {
+        system.cpu().pc == 0x6E0F && !system.bus().undo_recording()
+    };
+    let mut found = false;
+    for _ in 0..4_000_000 {
+        system.step();
+        if at_native_flip(&system) {
+            found = true;
+            break;
+        }
+    }
+    assert!(found, "no native render reached its flip");
+    let page = system.bus().ram()[0x94] & 1;
+    let state = system.save_state();
+    system.step();
+    assert_ne!(system.cpu().pc, FLIP_SERVICE, "the native flip was not skipped");
+    assert_eq!(system.bus().ram()[0x94] & 1, page, "the page flipped");
+    let mut restored = fresh();
+    restored.load_state(&state).unwrap();
+    restored.step();
+    assert_eq!(restored.cpu().pc, system.cpu().pc, "the restored run did not skip it");
+    let mut system = fresh();
+    system.load_state(&state).unwrap();
+    assert_state_replays(&mut system, &fresh, "at the hidden flip");
+    // Patch off right there: the game carries on flipping on its own.
+    let mut off = fresh();
+    off.load_state(&state).unwrap();
+    off.insert_cart(0, cart.clone());
+    assert!(off.patch_overclock().is_none(), "the patch is still on");
+    let mut flips = 0;
+    let mut page = off.bus().ram()[0x94] & 1;
+    for _ in 0..120 {
+        assert_eq!(off.run_frame(), StopReason::Done);
+        let now = off.bus().ram()[0x94] & 1;
+        flips += usize::from(now != page);
+        page = now;
+    }
+    // Stock flips about 20 times a second.
+    assert!(flips >= 30, "only {flips} flips in 120 vblanks with the patch off");
 }
