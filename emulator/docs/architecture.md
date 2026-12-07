@@ -509,6 +509,10 @@ cart_panel.rs      cartridge slot panel (Developer mode), patches, cheats
 options.rs         CPU speed, DMA timing, auto power-off, settings persistence
 input.rs           controls window, key capture, stylus, touch grid
 controls.rs        key bindings model and file format
+gamepad.rs         game controllers (gilrs): hot-plugging, pad bindings (gamepad.txt),
+                   default layout, right-stick stylus cursor and tap buttons
+input_profile.rs   per-game key and controller bindings in profiles/<CRC32>/
+hotkeys.rs         Help > Keyboard shortcuts window and printable HTML page
 settings.rs        settings file
 memory_viewer/     MemoryViewer (own state) + heatmap.rs
 graphics_viewer.rs, audio.rs, state_preview.rs

@@ -9,6 +9,9 @@ The repository does not include BIOS dumps or cartridge ROMs; provide your own.
 - Rust and Cargo (edition 2024).
 - A Game.com internal BIOS image (4 KiB) and external BIOS image (256 KiB).
 - Optional `.tgc` cartridge images in `Roms\` or another directory.
+- On Linux, building the desktop app needs `libudev-dev` and `pkg-config`
+  (for example `sudo apt install libudev-dev pkg-config`), because game
+  controller support uses `gilrs`.
 
 Set `GC_ROM_DIR` to the directory containing the BIOS images. BIOS selection
 prefers known-good CRCs when more than one image of a matching size is present.
@@ -304,16 +307,17 @@ cargo run -p gc-desktop -- --cart "..\Roms\Lights Out (1997) (71-735).tgc"
 The app loads BIOS images from `GC_ROM_DIR` on startup, falls back to the
 BIOS files used last time, or lets you choose the internal and external BIOS
 files through **File → BIOS**. It displays the 200×160 screen and provides
-keyboard/mouse controller input. The left mouse button held over the screen
-drives the stylus.
+keyboard, mouse and gamepad controller input. The left mouse button held over
+the screen drives the stylus, and a gamepad's right stick can move a stylus
+cursor instead.
 
 By default the window shows only the menu bar, the screen and the status bar.
 The menus are **File** (the game library, cartridges, save states and the BIOS), **Emulation**
 (run control, reset, rewind, launching, speed, patches, cheats and startup
 options), **Video** (fullscreen, scaling, filter, picture, LCD effects, device frame, smooth transitions, the touch grid, palette and theme),
 **Audio**, **Input** (controls and keyboard typing), **Tools** (the Colourizer,
-link-port devices and Developer mode) and **Help**. Shortcuts are shown beside
-their commands. The **Audio** label shows `!` for an audio error, and the
+link-port devices and Developer mode) and **Help** (About, and Keyboard
+shortcuts). Shortcuts are shown beside their commands. The **Audio** label shows `!` for an audio error, and the
 **Emulation** label shows the CPU multiplier when it is not at stock speed.
 
 **Tools → Developer mode** (saved as `developer_mode=` in `desktop.txt`) shows
@@ -389,7 +393,7 @@ Editing is enabled only while paused, and only for writable RAM, VRAM, or
 extended RAM—not ROM or hardware registers. Select a byte to add a named write
 watch or breakpoint; watch lists are saved per cartridge configuration and
 installed as debugger write watches. Memory reads are side-effect-free.
-Keyboard game controls operate in the main window.
+Keyboard and gamepad game controls operate in the main window.
 
 ### Colourizing cartridges
 
@@ -682,7 +686,7 @@ compatibility list, and cartridges with a colour pack. A star marks a favourite.
 
 Double-click a cartridge to boot into it. Emulation pauses while the library is
 open and resumes when you go back. Starting a cartridge closes the library, and
-keyboard and stylus input do not reach the console while it is showing. With no
+keyboard, gamepad and stylus input do not reach the console while it is showing. With no
 cartridge to load at startup, the library takes the place of the cartridge
 prompt when its folder has cartridges. The prompt still appears for a load error
 or an empty folder.
@@ -839,13 +843,42 @@ Default controls:
 | Open the Colourizer | F7 |
 | Fullscreen on/off (Esc leaves) | F11 or Alt+Enter |
 
-Select **Input → Controls...** to view or change any Game.com button.
-Click its current key and press the replacement; Escape cancels. Assigning a
-key already in use swaps the two bindings. **Restore defaults** resets all
-bindings. Tab is reserved for interface navigation, and F2, F5, and F10 are
-reserved for debugger shortcuts; F6 and F9 are reserved for save states, F7
-opens the Colourizer, and F11 is reserved for fullscreen.
+Default gamepad controls. The layout goes by button position, so Xbox,
+PlayStation and Switch pads play alike:
+
+| Game.com input | Default gamepad input |
+|---|---|
+| Direction pad | D-pad or left stick |
+| A / B / C / D | Bottom / right / left / top face buttons |
+| Menu / Pause / Sound / Power | Select (View, Share or −) / Start (Menu, Options or +) / LB / unbound |
+| Stylus | Right stick moves a cursor; RB, R1, R or pressing the right stick taps |
+
+The stylus cursor hides three seconds after the stick or tap button was last
+used. A tap while it is hidden only shows it. A mouse press takes precedence
+over a pad tap. Pads press only while the window is focused and the game is
+shown.
+
+Select **Input → Controls...** to view or change any Game.com button. Each
+control has a Key column and a Controller column. Click the cell you want, then
+press the replacement key or pad button; Escape cancels. Assigning a key or
+button already in use swaps the two bindings. **Unassign** clears a cell, and
+**Restore defaults** resets all bindings. A row lights up while its key or
+button is held. Controller bindings are kept in `gamepad.txt`, beside
+`controls.txt`. Tab is reserved for interface navigation, and F2, F3, F5, and
+F10 are reserved for debugger and display shortcuts; F6 and F9 are reserved for
+save states, F7 opens the Colourizer, and F11 is reserved for fullscreen.
 Bindings use single logical keys, not modifier keys or combinations.
+
+The **Separate controls for** checkbox in the Controls window (it names the
+game) gives the inserted cartridge its own key and controller bindings. Ticking it starts the game's
+profile from the bindings in use, and unticking it deletes the profile. A
+profile is kept in `profiles/<CRC32>/` beside `controls.txt`, keyed by the CRC-32
+of the unpatched cartridge file, so ROM patches keep it. The profile switches
+on when the cartridge is inserted and off when it is ejected.
+
+**Help → Keyboard shortcuts** lists every shortcut and the console controls as
+bound now. **Save printable page…** writes the same list as an HTML page and
+opens it in the browser.
 
 The **File → State slot** submenu selects one of nine per-game slots. F6 saves to the
 selected slot and F9 loads it; **Save state as…** and **Load state…** provide
@@ -868,7 +901,9 @@ the settings file is `%APPDATA%\Game.comPLETE\controls.txt`; on macOS it
 is `~/Library/Application Support/Game.comPLETE/controls.txt`; on Linux
 it is `$XDG_CONFIG_HOME/gamecomplete/controls.txt`, or
 `~/.config/gamecomplete/controls.txt` if `XDG_CONFIG_HOME` is unset or
-not absolute. A settings folder from before the rename (`Game.com Emulator`,
+not absolute. The controller bindings are in `gamepad.txt` in the same folder,
+and each game with its own bindings has a `profiles/<CRC32>` folder there. A
+settings folder from before the rename (`Game.com Emulator`,
 or `gamecom-emulator` on Linux) is moved to the new name on first launch.
 The BIOS paths, remembered cartridges (path and CRC32 per slot), recent cartridges,
 the library folder, and cartridge settings are stored in `desktop.txt` in the same
@@ -880,7 +915,7 @@ A settings file that cannot be read is copied to `<file>.bad` (for example
 `desktop.txt.bad`) before the next save writes defaults over it.
 The app displays an error if settings cannot be read or saved.
 
-Game keyboard and stylus input are disabled while the controls window or the
+Game keyboard, gamepad and stylus input are disabled while the controls window or the
 cartridge prompt is open, and while the game library is showing. Emulation
 continues unless paused, except that the library pauses it. Keyboard input and debugger shortcuts
 are also disabled while an interface widget has keyboard focus; click outside

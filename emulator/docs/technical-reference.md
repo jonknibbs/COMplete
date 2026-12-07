@@ -548,9 +548,9 @@ are available via `gc-cli --help` and `gc-cli <command> --help`.
 
 The desktop application loads BIOS images from `GC_ROM_DIR` at launch or lets
 the user select internal and external BIOS files. It can load/eject a
-cartridge, display a scaled 200 × 160 framebuffer, accept keyboard and stylus
-input, and expose CPU registers, disassembly, step/run/pause/reset controls,
-and breakpoints. By default the window shows only the menu bar, the screen and
+cartridge, display a scaled 200 × 160 framebuffer, accept keyboard, stylus and
+gamepad input (through `gilrs`), and expose CPU registers,
+disassembly, step/run/pause/reset controls, and breakpoints. By default the window shows only the menu bar, the screen and
 the status bar; the debugger, cartridge slots, run controls and inspection
 tools appear under Tools > Developer mode (`developer_mode=`).
 
@@ -576,9 +576,19 @@ Default Game.com-to-key mappings are:
 | Open the Colourizer | F7 |
 | Fullscreen (Esc leaves) | F11 or Alt+Enter |
 
-Bindings can be changed through the controls UI. Tab is reserved for interface
-navigation, F2/F5/F10 for debugger actions, F6/F9 for save states, F7 for the
-Colourizer, and F11 for fullscreen. The app has nine per-game state slots and
+Gamepads use a positional default layout (D-pad or left stick for directions,
+the face buttons for A-D, Start for Pause, Select for Menu, LB for Sound, and
+Power unbound). The right stick moves a stylus cursor, and RB/R1/R or the
+right-stick press taps it unless bound to a console control. Pad input is
+read only while the window is focused and the game is shown.
+
+Bindings can be changed through the controls UI, where each control has a
+key and a controller column. Controller bindings are saved in `gamepad.txt`.
+A game can have its own bindings in `profiles/<CRC32>/`, keyed by the CRC-32 of
+its unpatched cartridge file. Tab is reserved for interface
+navigation, F2/F3/F5/F10 for debugger and display actions, F6/F9 for save states, F7 for the
+Colourizer, and F11 for fullscreen. Help > Keyboard shortcuts lists the
+shortcuts and can save a printable HTML page. The app has nine per-game state slots and
 file-based save/load. Slot files are grouped by cartridge title and CRC under a
 `states` directory adjacent to the keyboard-settings location.
 
@@ -593,8 +603,10 @@ configuration directory. On Windows this is
 `~/Library/Application Support/Game.comPLETE/controls.txt`; on Linux it is
 `$XDG_CONFIG_HOME/gamecomplete/controls.txt`, or
 `~/.config/gamecomplete/controls.txt` when the variable is unset or not
-absolute. Keyboard and stylus game input is disabled while controls are being
-edited or a UI widget has keyboard focus.
+absolute. Controller bindings are in `gamepad.txt` in the same folder, and
+per-game profiles in `profiles/<CRC32>/`. Keyboard, gamepad and stylus game
+input is disabled while controls are being edited or a UI widget has keyboard
+focus.
 
 The game library keeps its play log (favourites, last played, play frames per
 cartridge CRC-32) in `library.txt` beside `desktop.txt`, and its pictures in
@@ -724,6 +736,9 @@ crates/
                       play time), thumbs.rs (thumbnail worker, box art PNGs)
       cart_panel.rs   Cartridge slot panel (Developer mode), patches, cheats
       input.rs, controls.rs  Input bindings, controls window, stylus
+      gamepad.rs      Game controllers (gilrs): pad bindings (gamepad.txt), default layout, stylus cursor
+      input_profile.rs Per-game key and controller bindings (profiles/<CRC32>/)
+      hotkeys.rs      Help > Keyboard shortcuts window and printable HTML page
       theme.rs        Handheld LCD theme (dark/light), fonts, icons
       about.rs        Help > About dialog
       input_indicator.rs  Status bar input indicator
