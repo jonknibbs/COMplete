@@ -512,7 +512,12 @@ controls.rs        key bindings model and file format
 gamepad.rs         game controllers (gilrs): hot-plugging, pad bindings (gamepad.txt),
                    default layout, right-stick stylus cursor and tap buttons
 input_profile.rs   per-game key and controller bindings in profiles/<CRC32>/
-hotkeys.rs         Help > Keyboard shortcuts window and printable HTML page
+hotkeys.rs         the Hotkey table (key handling, menu text, tooltips); Help > Keyboard
+                   shortcuts window and printable HTML page
+toast.rs           toast notifications: results of player actions, bottom-right, click-through
+explain.rs         plain-language BIOS, cartridge and save-state errors, with a next step
+welcome.rs         first-run welcome guide (BIOS, games folder, controls)
+state_picker.rs    File > Save states window: slot cards with thumbnails and save times
 settings.rs        settings file
 memory_viewer/     MemoryViewer (own state) + heatmap.rs
 graphics_viewer.rs, audio.rs, state_preview.rs

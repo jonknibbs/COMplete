@@ -588,8 +588,9 @@ A game can have its own bindings in `profiles/<CRC32>/`, keyed by the CRC-32 of
 its unpatched cartridge file. Tab is reserved for interface
 navigation, F2/F3/F5/F10 for debugger and display actions, F6/F9 for save states, F7 for the
 Colourizer, and F11 for fullscreen. Help > Keyboard shortcuts lists the
-shortcuts and can save a printable HTML page. The app has nine per-game state slots and
-file-based save/load. Slot files are grouped by cartridge title and CRC under a
+shortcuts and can save a printable HTML page. Key handling, menu shortcut text,
+that window and the tooltips all read one table in `hotkeys.rs`. The app has nine
+per-game state slots, a File > Save states window with thumbnails, and file-based save/load. Slot files are grouped by cartridge title and CRC under a
 `states` directory adjacent to the keyboard-settings location.
 
 The **Emulation > Launch cartridge** action (and the **Launch cart** run
@@ -731,6 +732,10 @@ crates/
       screen_frame.rs Device frame around the screen, eased screen moves
       player_status.rs Status bar cart name and state icons, paused overlay, pause in background
       session.rs      BIOS, cartridge slots, auto-launch, state slots
+      toast.rs        Toast notifications (bottom-right, click-through, fading by kind)
+      explain.rs      Plain-language BIOS, cartridge and save-state errors with a next step
+      welcome.rs      First-run welcome guide (BIOS, games folder, controls)
+      state_picker.rs File > Save states window: slot cards with thumbnails and times
       library/        Game library (File > Game library, Ctrl+L): mod.rs (cart list, play
                       log, search and sort), view.rs (home screen, launch, pausing,
                       play time), thumbs.rs (thumbnail worker, box art PNGs)
@@ -738,7 +743,7 @@ crates/
       input.rs, controls.rs  Input bindings, controls window, stylus
       gamepad.rs      Game controllers (gilrs): pad bindings (gamepad.txt), default layout, stylus cursor
       input_profile.rs Per-game key and controller bindings (profiles/<CRC32>/)
-      hotkeys.rs      Help > Keyboard shortcuts window and printable HTML page
+      hotkeys.rs      The Hotkey table (keys, menu text, tooltips); Help > Keyboard shortcuts window and printable HTML page
       theme.rs        Handheld LCD theme (dark/light), fonts, icons
       about.rs        Help > About dialog
       input_indicator.rs  Status bar input indicator

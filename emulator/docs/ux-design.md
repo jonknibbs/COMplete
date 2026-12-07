@@ -133,8 +133,9 @@ menus on the same band.
 
 Left to right: the cartridge name and the state icons (Paused, Rewinding,
 Fast, overclock; each appears only while it applies, in `player_status.rs`),
-then the status message (truncated with "…" when space runs out) and the
-typing badge. From the right edge: the FPS monitor and the **input
+then the status message for ongoing state (truncated with "…" when space runs
+out) and the typing badge. Results of player actions are toasts, not status
+text (see the item 33 note under Follow-ups). From the right edge: the FPS monitor and the **input
 indicator** (`input_indicator.rs`). The indicator shows what the console
 sees this frame, after keyboard, typing and stylus input are combined: a
 D-pad cross, A–D as round buttons, Menu/Pause/Sound as icon pills, and a
@@ -222,8 +223,9 @@ in a wrapped toolbar, with the folder and Rescan on a row below.
 - Item 31 (done): the device frame (Video > Device frame) uses fixed charcoal
   shell colours rather than theme tokens, so it looks the same in both themes.
   The LCD-grid and ghosting effects belong to the output stage, not the theme.
-- Item 33: toasts use `surface` with a 3 px left bar in `ok`, `warn` or
-  `error`, plus the matching icon.
+- Item 33 (done): toasts use `surface` with a 3 px left bar in `ok`, `warn` or
+  `error`, plus the matching icon. Tooltips with shortcuts are not yet on the
+  graphics and memory viewers' controls, or on the game library's buttons.
 - Item 34: Preferences gets the Theme choice as well as Video > Theme.
 - Reference screenshots: capture the main window and About in both themes,
   now that item 29 has settled the layout.

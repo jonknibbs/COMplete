@@ -306,7 +306,8 @@ cargo run -p gc-desktop -- --cart "..\Roms\Lights Out (1997) (71-735).tgc"
 
 The app loads BIOS images from `GC_ROM_DIR` on startup, falls back to the
 BIOS files used last time, or lets you choose the internal and external BIOS
-files through **File → BIOS**. It displays the 200×160 screen and provides
+files through **File → BIOS**. When no BIOS is found, a BIOS panel says what is
+missing and why, with buttons to choose the files or a folder that holds both. It displays the 200×160 screen and provides
 keyboard, mouse and gamepad controller input. The left mouse button held over
 the screen drives the stylus, and a gamepad's right stick can move a stylus
 cursor instead.
@@ -316,8 +317,10 @@ The menus are **File** (the game library, cartridges, save states and the BIOS),
 (run control, reset, rewind, launching, speed, patches, cheats and startup
 options), **Video** (fullscreen, scaling, filter, picture, LCD effects, device frame, smooth transitions, the touch grid, palette and theme),
 **Audio**, **Input** (controls and keyboard typing), **Tools** (the Colourizer,
-link-port devices and Developer mode) and **Help** (About, and Keyboard
-shortcuts). Shortcuts are shown beside their commands. The **Audio** label shows `!` for an audio error, and the
+link-port devices and Developer mode) and **Help** (About, the Welcome guide,
+and Keyboard shortcuts). Shortcuts are shown beside their commands, and menu
+items and the main controls have tooltips; a control with a shortcut names its key
+in its tooltip. The **Audio** label shows `!` for an audio error, and the
 **Emulation** label shows the CPU multiplier when it is not at stock speed.
 
 **Tools → Developer mode** (saved as `developer_mode=` in `desktop.txt`) shows
@@ -707,7 +710,9 @@ cartridge in slot 1), remove it, or take the thumbnail again. Box art is stored 
 
 ### Cartridges
 
-On first launch, once a BIOS is available, the app asks for a cartridge:
+On first launch (a new settings file) the welcome guide opens first: the BIOS,
+the games folder and the controls, in three steps. **Help → Welcome guide** opens
+it again. Once it closes, and once a BIOS is available, the app asks for a cartridge:
 **Choose cartridge…**, one of the recently used cartridges, or **Start without
 cartridge** (BIOS only). Cancelling the prompt also boots the BIOS without a
 cartridge. When the library folder has cartridges, the game library is shown
@@ -826,6 +831,12 @@ name) and short-lived icons that appear only while they apply: Paused,
 Rewinding, Fast (boot into game) and the overclock. Fast-forward is not a
 feature yet, so Fast covers only boot-into-game.
 
+Results of things you do, such as a save or load state, a rewind, or a cheat or
+patch change, and errors you can recover from, appear as toasts in the bottom-right
+corner of the free space, not on the status bar. A toast fades after 3, 5 or 8
+seconds, depending on its kind. Toasts take no mouse input, and errors are the
+last to be pushed out when there are too many.
+
 Default controls:
 
 | Game.com input | Desktop input |
@@ -882,7 +893,10 @@ opens it in the browser.
 
 The **File → State slot** submenu selects one of nine per-game slots. F6 saves to the
 selected slot and F9 loads it; **Save state as…** and **Load state…** provide
-file dialogs. Slot files are stored under a `states` directory alongside the
+file dialogs. **File → Save states…** opens a window with the same nine slots as
+cards, each showing its thumbnail, the time it was saved, and Save and Load
+buttons. The card that F6 and F9 use is highlighted. The window is available
+once a BIOS is loaded. Slot files are stored under a `states` directory alongside the
 keyboard settings, grouped by cartridge title and CRC (and both cartridge slots
 when two are inserted). Patched ROMs have separate slots.
 Desktop saves also write a screenshot sidecar (`slot1.gcs.png`, for example),
@@ -915,8 +929,8 @@ A settings file that cannot be read is copied to `<file>.bad` (for example
 `desktop.txt.bad`) before the next save writes defaults over it.
 The app displays an error if settings cannot be read or saved.
 
-Game keyboard, gamepad and stylus input are disabled while the controls window or the
-cartridge prompt is open, and while the game library is showing. Emulation
+Game keyboard, gamepad and stylus input are disabled while the welcome guide, the
+controls window or the cartridge prompt is open, and while the game library is showing. Emulation
 continues unless paused, except that the library pauses it. Keyboard input and debugger shortcuts
 are also disabled while an interface widget has keyboard focus; click outside
 it or press Escape to return to the game.
