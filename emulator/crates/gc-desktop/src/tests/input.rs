@@ -301,3 +301,107 @@ fn debugger_text_focus_blocks_game_and_debugger_keys() {
         "Enter must not reach the game on focus loss"
     );
 }
+
+fn press(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
+    vec![
+        egui::Event::PointerMoved(pos),
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        },
+    ]
+}
+
+/// Runs frames until the layout settles (the side panels size themselves
+/// over the first frames), returning the last output.
+fn settled_frame(ctx: &egui::Context, app: &mut DesktopApp) -> egui::FullOutput {
+    let mut output = ui_frame(ctx, app, vec![]);
+    for _ in 0..3 {
+        output = ui_frame(ctx, app, vec![]);
+    }
+    output
+}
+
+fn stylus(app: &DesktopApp) -> Option<(u8, u8)> {
+    app.system.as_ref().unwrap().bus().input().stylus
+}
+
+/// A tap on the screen and back off it, checking it touched.
+fn tap_touches(ctx: &egui::Context, app: &mut DesktopApp, pos: egui::Pos2) -> bool {
+    ui_frame(ctx, app, press(pos, true));
+    let touched = stylus(app).is_some();
+    ui_frame(ctx, app, press(pos, false));
+    assert_eq!(stylus(app), None, "releasing lifts the stylus");
+    touched
+}
+
+#[test]
+fn choosing_a_menu_item_over_the_screen_does_not_touch_it() {
+    let directory = test_directory("menu-over-screen");
+    let mut app = test_app(directory.join("controls.txt"));
+    app.running = false;
+    let ctx = egui::Context::default();
+    let output = settled_frame(&ctx, &mut app);
+    let screen = app.screen_rect.expect("the screen is shown");
+    assert!(
+        tap_touches(&ctx, &mut app, screen.center()),
+        "a plain tap touches"
+    );
+
+    // Open View and press an item that lies over the screen.
+    click_text(&ctx, &mut app, &output, "View");
+    // The menu is drawn from the frame after the click.
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    let item = visible_text_position(&output, "Colour packs").expect("View menu is open");
+    assert!(
+        screen.contains(item),
+        "the item {item:?} is over the screen {screen:?}"
+    );
+    ui_frame(&ctx, &mut app, press(item, true));
+    assert_eq!(stylus(&app), None, "pressing a menu item is not a tap");
+    ui_frame(&ctx, &mut app, press(item, false));
+    assert_eq!(stylus(&app), None, "releasing on a menu item is not a tap");
+}
+
+#[test]
+fn a_click_that_closes_a_menu_does_not_touch_the_screen() {
+    let directory = test_directory("menu-dismiss");
+    let mut app = test_app(directory.join("controls.txt"));
+    app.running = false;
+    let ctx = egui::Context::default();
+    let output = settled_frame(&ctx, &mut app);
+    let screen = app.screen_rect.expect("the screen is shown");
+    // Somewhere on the screen away from the View menu.
+    let spot = egui::pos2(screen.right() - 20.0, screen.bottom() - 20.0);
+
+    click_text(&ctx, &mut app, &output, "View");
+    ui_frame(&ctx, &mut app, vec![]);
+    assert!(
+        !tap_touches(&ctx, &mut app, spot),
+        "the dismissing click is not a tap"
+    );
+    // The closed menu's layer counts as visible for one more frame.
+    ui_frame(&ctx, &mut app, vec![]);
+    assert!(tap_touches(&ctx, &mut app, spot), "the next tap touches");
+}
+
+#[test]
+fn a_press_that_starts_off_the_screen_does_not_touch_it_when_dragged_on() {
+    let directory = test_directory("drag-onto-screen");
+    let mut app = test_app(directory.join("controls.txt"));
+    app.running = false;
+    let ctx = egui::Context::default();
+    settled_frame(&ctx, &mut app);
+    let screen = app.screen_rect.expect("the screen is shown");
+    let outside = egui::pos2(screen.left() + 10.0, screen.bottom() + 5.0);
+    ui_frame(&ctx, &mut app, press(outside, true));
+    ui_frame(
+        &ctx,
+        &mut app,
+        vec![egui::Event::PointerMoved(screen.center())],
+    );
+    assert_eq!(stylus(&app), None);
+    ui_frame(&ctx, &mut app, press(screen.center(), false));
+}

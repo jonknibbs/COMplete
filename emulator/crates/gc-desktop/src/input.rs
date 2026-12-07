@@ -234,14 +234,23 @@ impl DesktopApp {
         let Some(rect) = self.screen_rect else {
             return;
         };
-        let (down, pos) = ctx.input(|input| {
+        let (pressed, down, origin, pos) = ctx.input(|input| {
             (
+                input.pointer.primary_pressed(),
                 input.focused && input.pointer.primary_down(),
+                input.pointer.press_origin(),
                 input.pointer.interact_pos(),
             )
         });
-        let stylus = if down {
-            pos.filter(|pos| rect.contains(*pos)).map(|pos| {
+        // A press touches the screen only if it began there, on the screen
+        // itself rather than a menu or window drawn over it, and no menu was
+        // open (so a click that dismisses a menu is not a tap).
+        if pressed {
+            self.stylus_press_blocked =
+                menu_open(ctx) || !origin.is_some_and(|origin| screen_on_top(ctx, rect, origin));
+        }
+        let stylus = if down && !self.stylus_press_blocked {
+            pos.filter(|pos| screen_on_top(ctx, rect, *pos)).map(|pos| {
                 let x = ((pos.x - rect.left()) * SCREEN_WIDTH as f32 / rect.width()) as u32;
                 let y = ((pos.y - rect.top()) * SCREEN_HEIGHT as f32 / rect.height()) as u32;
                 (
@@ -260,4 +269,24 @@ impl DesktopApp {
             system.input_mut().stylus = None;
         }
     }
+}
+
+/// Whether `pos` is on the game screen and nothing is drawn over it there.
+fn screen_on_top(ctx: &egui::Context, screen: egui::Rect, pos: egui::Pos2) -> bool {
+    screen.contains(pos)
+        && ctx
+            .layer_id_at(pos)
+            .is_none_or(|layer| layer.order == egui::Order::Background)
+}
+
+/// Whether a drop-down menu or popup is showing (egui draws them in the
+/// foreground layer).
+fn menu_open(ctx: &egui::Context) -> bool {
+    ctx.memory(|memory| {
+        memory
+            .areas()
+            .visible_layer_ids()
+            .iter()
+            .any(|layer| layer.order == egui::Order::Foreground)
+    })
 }

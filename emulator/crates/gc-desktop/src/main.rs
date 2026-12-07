@@ -79,6 +79,9 @@ struct DesktopApp {
     modem: modem_window::ModemWindow,
     palette_editor: palettes::PaletteEditor,
     about: about::AboutWindow,
+    /// The current mouse press must not touch the screen: it began off the
+    /// screen, on something drawn over it, or while a menu was open.
+    stylus_press_blocked: bool,
     /// The console's battery-backed RAM file.
     battery: battery::BatteryRam,
 }
@@ -210,6 +213,7 @@ impl DesktopApp {
             modem: modem_window::ModemWindow::default(),
             palette_editor: palettes::PaletteEditor::default(),
             about: about::AboutWindow::default(),
+            stylus_press_blocked: false,
             battery: battery::BatteryRam::new(battery_path),
         }
     }
