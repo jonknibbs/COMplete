@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::fullscreen::Chrome;
+use crate::presentation::Look;
 
 pub(crate) const TARGET_FPS: f64 = 59.732155;
 
@@ -664,8 +665,24 @@ impl DesktopApp {
             );
             let scale = whole_device_scale(rect, pixels_per_point);
             if let Some(texture) = self.update_screen_texture(ui.ctx(), scale) {
+                if self.presenter.settling() {
+                    // Ghosting fades on even while the game is paused.
+                    ui.ctx().request_repaint();
+                }
                 let response = ui.allocate_rect(rect, egui::Sense::hover());
                 egui::Image::new((texture, rect.size())).paint_at(ui, rect);
+                if self.settings.lcd_grid {
+                    let unlit = crate::presentation::unlit_colour(
+                        &self.settings.lcd_pens(),
+                        self.settings.picture,
+                    );
+                    crate::presentation::paint_pixel_grid(
+                        ui.painter(),
+                        rect,
+                        pixels_per_point,
+                        unlit,
+                    );
+                }
                 self.screen_rect = Some(response.rect);
                 self.paint_screen_overlays(ui, response.rect);
             } else {
@@ -688,11 +705,17 @@ impl DesktopApp {
             self.presenter.invalidate();
         }
         // Only a changed frame or setting is rebuilt and uploaded.
+        let look = Look {
+            filter: self.settings.screen_filter,
+            adjust: self.settings.picture,
+            ghosting: self.settings.lcd_ghosting,
+        };
+        let now = ctx.input(|input| input.time);
         if let Some((image, options)) = self.presenter.update(
             &system.framebuffer_rgba_with_bios_colour(self.settings.bios_colour),
-            self.settings.screen_filter,
-            self.settings.picture,
+            look,
             scale,
+            now,
         ) {
             match &mut self.screen {
                 Some(texture) => texture.set(image, options),

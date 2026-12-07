@@ -3,7 +3,7 @@
 //! It only changes what the window shows; screenshots, recordings and
 //! thumbnails read the framebuffer and stay exact.
 
-use eframe::egui::{Color32, ColorImage, TextureOptions};
+use eframe::egui::{self, Color32, ColorImage, TextureOptions};
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 /// The largest whole-number prescale "Sharp bilinear" uses (a 1600x1280
@@ -115,100 +115,208 @@ impl PictureAdjust {
     }
 }
 
-/// Turns framebuffers into screen images, keeping the lookup table and the
-/// last input between frames.
+/// Video > LCD effects > Ghosting: how slowly the shown pixels follow the
+/// game, like the real panel's slow liquid crystal.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Ghosting {
+    #[default]
+    Off,
+    /// Half the real panel's response times.
+    Subtle,
+    /// Time constants fitted to real-hardware footage (see
+    /// `docs/hardware-reference-videos.md`, "LCD response and ghosting").
+    Hardware,
+}
+
+impl Ghosting {
+    pub(crate) const ALL: [Self; 3] = [Self::Off, Self::Subtle, Self::Hardware];
+
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Subtle => "subtle",
+            Self::Hardware => "hardware",
+        }
+    }
+
+    pub(crate) fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|ghosting| ghosting.id() == id)
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Off => "No ghosting",
+            Self::Subtle => "Subtle ghosting",
+            Self::Hardware => "Ghosting like the real LCD",
+        }
+    }
+
+    pub(crate) fn hint(self) -> &'static str {
+        match self {
+            Self::Off => "Every frame is shown exactly",
+            Self::Subtle => "Moving things leave a faint trail",
+            Self::Hardware => {
+                "Pixels lighten in about 70 ms and darken in about 200 ms, as measured \
+                 on a real Game.com"
+            }
+        }
+    }
+
+    /// Time constants in seconds for a pixel getting lighter and darker.
+    /// Hardware values come from fitting a per-pixel exponential response to
+    /// the boot logo -> white -> menu change in `boot_up.mp4`.
+    fn time_constants(self) -> Option<(f32, f32)> {
+        match self {
+            Self::Off => None,
+            Self::Subtle => Some((0.035, 0.100)),
+            Self::Hardware => Some((0.070, 0.200)),
+        }
+    }
+}
+
+/// How much a grid line moves a pixel toward the unlit panel colour.
+const GRID_STRENGTH: f32 = 0.2;
+/// The smallest whole scale with room for a grid line between pixels.
+pub(crate) const GRID_MIN_SCALE: usize = 3;
+
+/// Everything that decides how a frame is shown.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Look {
+    pub filter: ScreenFilter,
+    pub adjust: PictureAdjust,
+    pub ghosting: Ghosting,
+}
+
+impl Look {
+    #[cfg(test)]
+    pub(crate) fn new(filter: ScreenFilter, adjust: PictureAdjust) -> Self {
+        Self {
+            filter,
+            adjust,
+            ..Self::default()
+        }
+    }
+}
+
+/// Turns framebuffers into screen images, keeping the lookup table, the
+/// ghosting state and the last input between frames.
 #[derive(Default)]
 pub(crate) struct Presenter {
     table: Option<(PictureAdjust, [u8; 256])>,
     pixels: Vec<Color32>,
+    ghost: Ghost,
     /// What the last image was made from, so an unchanged screen is not
     /// rebuilt and uploaded again on every repaint.
-    last: Option<(Vec<u8>, ScreenFilter, PictureAdjust, usize)>,
+    last: Option<(Vec<u8>, Look, usize)>,
+    /// When the last image was made, in seconds, for ghosting.
+    last_time: Option<f64>,
 }
 
 impl Presenter {
     /// Like [`Self::present`], but `None` when the framebuffer and settings
-    /// are the same as for the last image this returned.
+    /// are the same as for the last image and nothing is still fading.
+    /// `now` is the time in seconds; ghosting advances by the time since the
+    /// last call.
     pub(crate) fn update(
         &mut self,
         rgba: &[u8],
-        filter: ScreenFilter,
-        adjust: PictureAdjust,
+        look: Look,
         scale: usize,
+        now: f64,
     ) -> Option<(ColorImage, TextureOptions)> {
         let scale = scale.clamp(1, MAX_PRESCALE);
-        if let Some((last, last_filter, last_adjust, last_scale)) = &mut self.last {
-            if (*last_filter, *last_adjust, *last_scale) == (filter, adjust, scale)
-                && last.as_slice() == rgba
-            {
+        let fading = look.ghosting != Ghosting::Off && !self.ghost.settled;
+        if let Some((last, last_look, last_scale)) = &mut self.last {
+            if !fading && (*last_look, *last_scale) == (look, scale) && last.as_slice() == rgba {
+                self.last_time = Some(now);
                 return None;
             }
             last.clear();
             last.extend_from_slice(rgba);
-            (*last_filter, *last_adjust, *last_scale) = (filter, adjust, scale);
+            (*last_look, *last_scale) = (look, scale);
         } else {
-            self.last = Some((rgba.to_vec(), filter, adjust, scale));
+            self.last = Some((rgba.to_vec(), look, scale));
         }
-        Some(self.present(rgba, filter, adjust, scale))
+        let elapsed = self
+            .last_time
+            .map_or(f32::INFINITY, |then| (now - then).max(0.0) as f32);
+        self.last_time = Some(now);
+        Some(self.render(rgba, look, scale, elapsed))
     }
 
-    /// Forgets the last input, so the next [`Self::update`] builds an image.
+    /// Whether ghosting is still moving pixels toward the current frame, so
+    /// the screen needs repainting even when the game is paused.
+    pub(crate) fn settling(&self) -> bool {
+        self.last
+            .as_ref()
+            .is_some_and(|(_, look, _)| look.ghosting != Ghosting::Off)
+            && !self.ghost.settled
+    }
+
+    /// Forgets the last input and any ghosting, so the next
+    /// [`Self::update`] builds an image of the frame as it is.
     pub(crate) fn invalidate(&mut self) {
         self.last = None;
+        self.last_time = None;
     }
 
     /// The image to upload for `rgba` (a 200x160 RGBA framebuffer) and how
-    /// to sample it. `scale` is the whole number of device pixels each
-    /// console pixel covers on screen (at least 1); filters that prescale
-    /// use it to pick their size.
+    /// to sample it, with any ghosting settled. `scale` is the whole number
+    /// of device pixels each console pixel covers on screen (at least 1);
+    /// filters that prescale use it to pick their size.
+    #[cfg(test)]
     pub(crate) fn present(
         &mut self,
         rgba: &[u8],
-        filter: ScreenFilter,
-        adjust: PictureAdjust,
+        look: Look,
         scale: usize,
     ) -> (ColorImage, TextureOptions) {
+        self.render(rgba, look, scale, f32::INFINITY)
+    }
+
+    fn render(
+        &mut self,
+        rgba: &[u8],
+        look: Look,
+        scale: usize,
+        elapsed: f32,
+    ) -> (ColorImage, TextureOptions) {
         debug_assert_eq!(rgba.len(), SCREEN_WIDTH * SCREEN_HEIGHT * 4);
-        self.adjust(rgba, adjust);
-        let (width, height, pixels) = match filter {
-            ScreenFilter::Pixels | ScreenFilter::Soft => (
-                SCREEN_WIDTH,
-                SCREEN_HEIGHT,
-                std::mem::take(&mut self.pixels),
-            ),
-            ScreenFilter::SharpBilinear => {
-                let factor = scale.clamp(1, MAX_PRESCALE);
-                let mut out = Vec::new();
-                nearest(&self.pixels, SCREEN_WIDTH, SCREEN_HEIGHT, factor, &mut out);
-                (SCREEN_WIDTH * factor, SCREEN_HEIGHT * factor, out)
-            }
+        let scale = scale.clamp(1, MAX_PRESCALE);
+        self.adjust(rgba, look.adjust);
+        match look.ghosting.time_constants() {
+            Some(constants) => self.ghost.step(&mut self.pixels, elapsed, constants),
+            None => self.ghost.clear(),
+        }
+        let (factor, pixels) = match look.filter {
+            ScreenFilter::SharpBilinear => (scale, self.prescaled(scale)),
+            ScreenFilter::Pixels | ScreenFilter::Soft => (1, std::mem::take(&mut self.pixels)),
             // Below 2x a doubled image would only be shrunk and blurred again.
-            ScreenFilter::SmoothEdges if scale < 2 => (
-                SCREEN_WIDTH,
-                SCREEN_HEIGHT,
-                std::mem::take(&mut self.pixels),
-            ),
+            ScreenFilter::SmoothEdges if scale < 2 => (1, std::mem::take(&mut self.pixels)),
             ScreenFilter::SmoothEdges => {
                 let mut once = Vec::new();
                 scale2x(&self.pixels, SCREEN_WIDTH, SCREEN_HEIGHT, &mut once);
                 if scale >= 3 {
                     let mut twice = Vec::new();
                     scale2x(&once, SCREEN_WIDTH * 2, SCREEN_HEIGHT * 2, &mut twice);
-                    (SCREEN_WIDTH * 4, SCREEN_HEIGHT * 4, twice)
+                    (4, twice)
                 } else {
-                    (SCREEN_WIDTH * 2, SCREEN_HEIGHT * 2, once)
+                    (2, once)
                 }
             }
         };
-        let options = match filter {
+        let size = [SCREEN_WIDTH * factor, SCREEN_HEIGHT * factor];
+        let options = match look.filter {
             ScreenFilter::Pixels => TextureOptions::NEAREST,
             _ => TextureOptions::LINEAR,
         };
-        let image = ColorImage {
-            size: [width, height],
-            pixels,
-        };
-        (image, options)
+        (ColorImage { size, pixels }, options)
+    }
+
+    fn prescaled(&self, factor: usize) -> Vec<Color32> {
+        let mut out = Vec::new();
+        nearest(&self.pixels, SCREEN_WIDTH, SCREEN_HEIGHT, factor, &mut out);
+        out
     }
 
     /// Fills `self.pixels` with `rgba` through the adjustment table.
@@ -234,6 +342,131 @@ impl Presenter {
                 table[usize::from(p[2])],
             )
         }));
+    }
+}
+
+/// The LCD's slow response: each shown pixel moves exponentially toward the
+/// game's pixel, faster when getting lighter than when getting darker.
+#[derive(Default)]
+struct Ghost {
+    shown: Vec<[f32; 3]>,
+    /// Every shown pixel has reached the game's.
+    settled: bool,
+}
+
+impl Ghost {
+    fn clear(&mut self) {
+        self.shown.clear();
+        self.settled = true;
+    }
+
+    /// Moves the shown pixels `elapsed` seconds toward `pixels`, then
+    /// writes them back into `pixels`. An infinite `elapsed`, or a first
+    /// frame, shows `pixels` as they are.
+    fn step(&mut self, pixels: &mut [Color32], elapsed: f32, (lighten, darken): (f32, f32)) {
+        let target = |pixel: Color32| [pixel.r(), pixel.g(), pixel.b()].map(f32::from);
+        if self.shown.len() != pixels.len() || !elapsed.is_finite() {
+            self.shown.clear();
+            self.shown.extend(pixels.iter().map(|&pixel| target(pixel)));
+            self.settled = true;
+            return;
+        }
+        let lighten = 1.0 - (-elapsed / lighten).exp();
+        let darken = 1.0 - (-elapsed / darken).exp();
+        let luma = |[r, g, b]: [f32; 3]| 0.299 * r + 0.587 * g + 0.114 * b;
+        let mut settled = true;
+        for (shown, pixel) in self.shown.iter_mut().zip(pixels.iter_mut()) {
+            let goal = target(*pixel);
+            if *shown == goal {
+                continue;
+            }
+            let rate = if luma(goal) > luma(*shown) {
+                lighten
+            } else {
+                darken
+            };
+            let mut close = true;
+            for (value, goal) in shown.iter_mut().zip(goal) {
+                *value += (goal - *value) * rate;
+                close &= (goal - *value).abs() < 0.5;
+            }
+            if close {
+                *shown = goal;
+            } else {
+                settled = false;
+                *pixel = Color32::from_rgb(
+                    shown[0].round() as u8,
+                    shown[1].round() as u8,
+                    shown[2].round() as u8,
+                );
+            }
+        }
+        self.settled = settled;
+    }
+}
+
+/// The unlit panel's colour: the lightest of the palette's shades, through
+/// the picture adjustment. Colour packs and BIOS colour keep the palette's
+/// panel, as the glass does.
+pub(crate) fn unlit_colour(pens: &[[u8; 3]], adjust: PictureAdjust) -> Color32 {
+    let luma =
+        |[r, g, b]: &[u8; 3]| 299 * u32::from(*r) + 587 * u32::from(*g) + 114 * u32::from(*b);
+    let [r, g, b] = pens
+        .iter()
+        .max_by_key(|pen| luma(pen))
+        .copied()
+        .unwrap_or([255; 3]);
+    let table = adjust.table();
+    Color32::from_rgb(
+        table[usize::from(r)],
+        table[usize::from(g)],
+        table[usize::from(b)],
+    )
+}
+
+/// Video > LCD effects > Pixel grid: thin lines between the console's
+/// pixels on the screen in `rect`, one device pixel wide and on whole device
+/// pixels, where the unlit panel shows through. Drawn over the picture, so
+/// it follows the pixel edges at any size and with any filter; nothing below
+/// 3 device pixels per console pixel.
+pub(crate) fn paint_pixel_grid(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    pixels_per_point: f32,
+    unlit: Color32,
+) {
+    let device = rect.size() * pixels_per_point;
+    if (device.x / SCREEN_WIDTH as f32).min(device.y / SCREEN_HEIGHT as f32) < GRID_MIN_SCALE as f32
+    {
+        return;
+    }
+    let colour = Color32::from_rgba_unmultiplied(
+        unlit.r(),
+        unlit.g(),
+        unlit.b(),
+        (GRID_STRENGTH * 255.0).round() as u8,
+    );
+    // The last device pixel before each pixel edge, like the gap after
+    // each LCD cell.
+    let line = |start: f32, length: f32, count: usize, index: usize| {
+        let edge = ((start + length * index as f32 / count as f32) * pixels_per_point).round();
+        ((edge - 1.0) / pixels_per_point, edge / pixels_per_point)
+    };
+    for column in 1..=SCREEN_WIDTH {
+        let (left, right) = line(rect.min.x, rect.width(), SCREEN_WIDTH, column);
+        painter.rect_filled(
+            egui::Rect::from_x_y_ranges(left..=right, rect.y_range()),
+            0.0,
+            colour,
+        );
+    }
+    for row in 1..=SCREEN_HEIGHT {
+        let (top, bottom) = line(rect.min.y, rect.height(), SCREEN_HEIGHT, row);
+        painter.rect_filled(
+            egui::Rect::from_x_y_ranges(rect.x_range(), top..=bottom),
+            0.0,
+            colour,
+        );
     }
 }
 
@@ -364,7 +597,7 @@ mod tests {
             (ScreenFilter::SmoothEdges, 3, 4, TextureOptions::LINEAR),
         ];
         for (filter, scale, factor, sampling) in cases {
-            let (image, options) = presenter.present(&rgba, filter, neutral, scale);
+            let (image, options) = presenter.present(&rgba, Look::new(filter, neutral), scale);
             assert_eq!(
                 image.size,
                 [SCREEN_WIDTH * factor, SCREEN_HEIGHT * factor],
@@ -388,13 +621,25 @@ mod tests {
         let mut presenter = Presenter::default();
         let neutral = PictureAdjust::NEUTRAL;
         let filter = ScreenFilter::SharpBilinear;
-        assert!(presenter.update(&rgba, filter, neutral, 3).is_some());
-        assert!(presenter.update(&rgba, filter, neutral, 3).is_none());
-        // Any change of input, filter, adjustment or scale makes a new image.
-        assert!(presenter.update(&rgba, filter, neutral, 4).is_some());
         assert!(
             presenter
-                .update(&rgba, ScreenFilter::Soft, neutral, 4)
+                .update(&rgba, Look::new(filter, neutral), 3, 0.0)
+                .is_some()
+        );
+        assert!(
+            presenter
+                .update(&rgba, Look::new(filter, neutral), 3, 0.0)
+                .is_none()
+        );
+        // Any change of input, filter, adjustment or scale makes a new image.
+        assert!(
+            presenter
+                .update(&rgba, Look::new(filter, neutral), 4, 0.0)
+                .is_some()
+        );
+        assert!(
+            presenter
+                .update(&rgba, Look::new(ScreenFilter::Soft, neutral), 4, 0.0)
                 .is_some()
         );
         let darker = PictureAdjust {
@@ -403,26 +648,113 @@ mod tests {
         };
         assert!(
             presenter
-                .update(&rgba, ScreenFilter::Soft, darker, 4)
+                .update(&rgba, Look::new(ScreenFilter::Soft, darker), 4, 0.0)
                 .is_some()
         );
         rgba[0] ^= 1;
         assert!(
             presenter
-                .update(&rgba, ScreenFilter::Soft, darker, 4)
+                .update(&rgba, Look::new(ScreenFilter::Soft, darker), 4, 0.0)
                 .is_some()
         );
         assert!(
             presenter
-                .update(&rgba, ScreenFilter::Soft, darker, 4)
+                .update(&rgba, Look::new(ScreenFilter::Soft, darker), 4, 0.0)
                 .is_none()
         );
         presenter.invalidate();
         assert!(
             presenter
-                .update(&rgba, ScreenFilter::Soft, darker, 4)
+                .update(&rgba, Look::new(ScreenFilter::Soft, darker), 4, 0.0)
                 .is_some()
         );
+    }
+
+    fn ghosting(ghosting: Ghosting) -> Look {
+        Look {
+            ghosting,
+            ..Look::default()
+        }
+    }
+
+    #[test]
+    fn ghosting_follows_the_measured_panel_response() {
+        let white = frame(|_, _| [255, 255, 255]);
+        let black = frame(|_, _| [0, 0, 0]);
+        let look = ghosting(Ghosting::Hardware);
+        let mut presenter = Presenter::default();
+        let shown = |image: &ColorImage| image.pixels[0].r();
+        // The first frame is shown as it is.
+        let (image, _) = presenter.update(&white, look, 1, 10.0).unwrap();
+        assert_eq!(shown(&image), 255);
+        assert!(!presenter.settling());
+
+        // Darkening: about 63% of the way after one 200 ms time constant.
+        let (image, _) = presenter.update(&black, look, 1, 10.2).unwrap();
+        assert!((90..=97).contains(&shown(&image)), "{}", shown(&image));
+        assert!(presenter.settling());
+        // Lightening is faster: 70 ms for the same share.
+        let mut presenter = Presenter::default();
+        presenter.update(&black, look, 1, 0.0);
+        let (image, _) = presenter.update(&white, look, 1, 0.07).unwrap();
+        assert!((158..=165).contains(&shown(&image)), "{}", shown(&image));
+
+        // An unchanged frame keeps fading in, then settles and stops updating.
+        let (image, _) = presenter.update(&white, look, 1, 0.2).unwrap();
+        assert!(shown(&image) > 230);
+        let (image, _) = presenter.update(&white, look, 1, 2.0).unwrap();
+        assert_eq!(shown(&image), 255);
+        assert!(!presenter.settling());
+        assert!(presenter.update(&white, look, 1, 2.1).is_none());
+
+        // Subtle halves the time constants; Off shows frames at once.
+        let mut subtle = Presenter::default();
+        subtle.update(&white, ghosting(Ghosting::Subtle), 1, 0.0);
+        let (image, _) = subtle
+            .update(&black, ghosting(Ghosting::Subtle), 1, 0.1)
+            .unwrap();
+        assert!((90..=97).contains(&shown(&image)), "{}", shown(&image));
+        let (image, _) = subtle
+            .update(&black, ghosting(Ghosting::Off), 1, 0.11)
+            .unwrap();
+        assert_eq!(shown(&image), 0);
+        assert!(!subtle.settling());
+    }
+
+    #[test]
+    fn a_change_after_a_still_screen_still_fades() {
+        let white = frame(|_, _| [255, 255, 255]);
+        let black = frame(|_, _| [0, 0, 0]);
+        let look = ghosting(Ghosting::Hardware);
+        let mut presenter = Presenter::default();
+        presenter.update(&white, look, 1, 0.0).unwrap();
+        assert!(presenter.update(&white, look, 1, 5.0).is_none());
+        let (image, _) = presenter.update(&black, look, 1, 5.016).unwrap();
+        assert!(image.pixels[0].r() > 200, "{:?}", image.pixels[0]);
+        // A long gap mid-fade (window hidden, library open) lands settled.
+        let (image, _) = presenter.update(&black, look, 1, 60.0).unwrap();
+        assert_eq!(image.pixels[0].r(), 0);
+        assert!(!presenter.settling());
+    }
+
+    #[test]
+    fn the_unlit_colour_is_the_palettes_lightest_shade() {
+        let pens = [
+            [0, 0, 0],
+            [15, 79, 47],
+            [223, 255, 143],
+            [111, 143, 79],
+            [143, 207, 143],
+        ];
+        assert_eq!(
+            unlit_colour(&pens, PictureAdjust::NEUTRAL),
+            Color32::from_rgb(223, 255, 143)
+        );
+        let darker = PictureAdjust {
+            brightness: -20,
+            ..PictureAdjust::NEUTRAL
+        };
+        assert!(unlit_colour(&pens, darker).g() < 255);
     }
 
     #[test]
@@ -430,8 +762,7 @@ mod tests {
         let rgba = frame(|x, y| [x as u8, y as u8, 0]);
         let (image, _) = Presenter::default().present(
             &rgba,
-            ScreenFilter::SharpBilinear,
-            PictureAdjust::NEUTRAL,
+            Look::new(ScreenFilter::SharpBilinear, PictureAdjust::NEUTRAL),
             3,
         );
         let width = SCREEN_WIDTH * 3;
@@ -475,7 +806,7 @@ mod tests {
         let expected = adjust.table()[128];
         let mut presenter = Presenter::default();
         for filter in ScreenFilter::ALL {
-            let (image, _) = presenter.present(&rgba, filter, adjust, 2);
+            let (image, _) = presenter.present(&rgba, Look::new(filter, adjust), 2);
             assert!(image.pixels.iter().all(|p| p.r() == expected), "{filter:?}");
         }
     }
@@ -511,20 +842,12 @@ mod sheet {
         for (row, (name, [cx, cy])) in carts.into_iter().enumerate() {
             let cart = Cart::load(&dir.join(name)).unwrap();
             let picture = capture_title(&bios, cart, &AtomicBool::new(false)).expect(name);
-            for (column, filter) in [ScreenFilter::Pixels, ScreenFilter::SmoothEdges]
-                .into_iter()
-                .enumerate()
-            {
-                let (image, _) = Presenter::default().present(
-                    &picture.rgba,
-                    if filter == ScreenFilter::Pixels {
-                        ScreenFilter::SharpBilinear
-                    } else {
-                        filter
-                    },
-                    PictureAdjust::NEUTRAL,
-                    4,
-                );
+            let looks = [
+                Look::new(ScreenFilter::SharpBilinear, PictureAdjust::NEUTRAL),
+                Look::new(ScreenFilter::SmoothEdges, PictureAdjust::NEUTRAL),
+            ];
+            for (column, look) in looks.into_iter().enumerate() {
+                let (image, _) = Presenter::default().present(&picture.rgba, look, 4);
                 let image_w = image.size[0];
                 for y in 0..tile_h {
                     for x in 0..tile_w {

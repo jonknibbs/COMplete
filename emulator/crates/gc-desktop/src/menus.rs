@@ -539,6 +539,31 @@ impl DesktopApp {
         })
         .response
         .on_hover_text("Brightness, contrast and gamma of the game screen (not screenshots)");
+        ui.menu_button("LCD effects", |ui| {
+            if ui
+                .checkbox(&mut self.settings.lcd_grid, "Pixel grid")
+                .on_hover_text(
+                    "Thin light lines between pixels, where the unlit panel shows through. \
+                     Shown from 3x size up.",
+                )
+                .changed()
+            {
+                requests.push(ToolbarRequest::SaveSettings);
+            }
+            ui.separator();
+            for ghosting in Ghosting::ALL {
+                if ui
+                    .radio_value(&mut self.settings.lcd_ghosting, ghosting, ghosting.label())
+                    .on_hover_text(ghosting.hint())
+                    .clicked()
+                {
+                    requests.push(ToolbarRequest::SaveSettings);
+                    ui.close_menu();
+                }
+            }
+        })
+        .response
+        .on_hover_text("Make the screen look like the real LCD (not screenshots)");
         ui.separator();
         if ui
             .checkbox(&mut self.settings.show_touch_grid, "Show touch grid (F3)")

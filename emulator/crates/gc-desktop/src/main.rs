@@ -51,7 +51,7 @@ use gc_core::patches::Patch;
 use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK, SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Bios, Cart, StopReason, System, savestate};
 use gc_enhance::patches::PatchSet;
-use presentation::{PictureAdjust, ScreenFilter};
+use presentation::{Ghosting, PictureAdjust, ScreenFilter};
 use settings::{DesktopSettings, RememberedCart};
 
 /// Where eframe keeps the main window's geometry, beside the settings.

@@ -130,3 +130,40 @@ fn sharp_bilinear_prescales_by_the_whole_scale_at_150_percent() {
     }
     let _ = fs::remove_dir_all(directory);
 }
+
+#[test]
+fn lcd_effects_are_chosen_from_the_video_menu_and_fade_while_paused() {
+    let (directory, mut app) = player_app("lcd-effects");
+    let ctx = egui::Context::default();
+    let output = open_menu_at_size(&ctx, &mut app, "Video", "LCD effects", SIZE);
+    let output = hover_submenu_at_size(&ctx, &mut app, &output, "LCD effects", SIZE);
+    let output = click_text_at_size(&ctx, &mut app, &output, "Pixel grid", SIZE);
+    assert!(app.settings.lcd_grid);
+    click_text_at_size(&ctx, &mut app, &output, "Ghosting like the real LCD", SIZE);
+    assert_eq!(app.settings.lcd_ghosting, Ghosting::Hardware);
+    let saved = DesktopSettings::load(&directory.join(settings::FILE_NAME)).unwrap();
+    assert!(saved.lcd_grid);
+    assert_eq!(saved.lcd_ghosting, Ghosting::Hardware);
+
+    // The grid is drawn over the picture: a line after every column and
+    // row, while the texture stays as the filter makes it.
+    let shapes = |app: &mut DesktopApp| ui_frame_at_size(&ctx, app, vec![], SIZE).shapes.len();
+    let with_grid = shapes(&mut app);
+    assert_eq!(texture_size(&app), [SCREEN_WIDTH, SCREEN_HEIGHT]);
+    app.settings.lcd_grid = false;
+    let without = shapes(&mut app);
+    assert_eq!(with_grid - without, SCREEN_WIDTH + SCREEN_HEIGHT);
+    app.settings.lcd_grid = true;
+
+    // A change of picture starts a fade; the paused app keeps repainting
+    // until it has settled.
+    assert!(!app.running);
+    app.settings.picture.brightness = 40;
+    let output = ui_frame_at_size(&ctx, &mut app, vec![], SIZE);
+    assert!(app.presenter.settling());
+    assert_eq!(
+        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        std::time::Duration::ZERO
+    );
+    let _ = fs::remove_dir_all(directory);
+}

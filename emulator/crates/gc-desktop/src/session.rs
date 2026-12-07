@@ -422,6 +422,7 @@ impl DesktopApp {
         let result = data.and_then(|data| system.load_state(&data));
         self.status = match result {
             Ok(()) => {
+                self.presenter.invalidate();
                 self.states.rewind.clear();
                 self.state_restored();
                 format!(
@@ -625,6 +626,8 @@ impl DesktopApp {
         // Switching off: what the batteries keep is saved first.
         self.battery.save(system);
         system.power_on();
+        // A new picture appears at once, not out of the last game's.
+        self.presenter.invalidate();
         self.web_link.unplug();
         self.modem.unplug();
         self.states.rewind.clear();

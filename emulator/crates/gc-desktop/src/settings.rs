@@ -13,7 +13,7 @@ use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK};
 use gc_host::audio_output::OutputProfile;
 
 use crate::palettes::{self, Palette};
-use crate::presentation::{PictureAdjust, ScreenFilter};
+use crate::presentation::{Ghosting, PictureAdjust, ScreenFilter};
 use crate::theme::ThemeChoice;
 use crate::ui::ScreenScaling;
 
@@ -126,6 +126,10 @@ pub(crate) struct DesktopSettings {
     pub screen_filter: ScreenFilter,
     /// Video -> Picture: brightness, contrast and gamma of the shown screen.
     pub picture: PictureAdjust,
+    /// Video -> LCD effects -> Pixel grid.
+    pub lcd_grid: bool,
+    /// Video -> LCD effects: ghosting.
+    pub lcd_ghosting: Ghosting,
     /// Emulation -> Pause in background.
     pub pause_in_background: bool,
     /// The folder File -> Game library shows; when unset, the startup or
@@ -170,6 +174,8 @@ impl Default for DesktopSettings {
             scaling: ScreenScaling::Fit,
             screen_filter: ScreenFilter::Pixels,
             picture: PictureAdjust::NEUTRAL,
+            lcd_grid: false,
+            lcd_ghosting: Ghosting::Off,
             pause_in_background: false,
             library_folder: None,
         }
@@ -331,6 +337,12 @@ impl DesktopSettings {
                                  soft or smooth-edges"
                             )
                         })?;
+                }
+                "lcd_grid" => settings.lcd_grid = flag(value)?,
+                "lcd_ghosting" => {
+                    settings.lcd_ghosting = Ghosting::from_id(value.trim()).ok_or_else(|| {
+                        format!("line {line_no} lcd_ghosting must be off, subtle or hardware")
+                    })?;
                 }
                 "brightness" => {
                     settings.picture.brightness = value
@@ -521,6 +533,12 @@ impl DesktopSettings {
         }
         if self.screen_filter != ScreenFilter::Pixels {
             out.push_str(&format!("screen_filter={}\n", self.screen_filter.id()));
+        }
+        if self.lcd_grid {
+            out.push_str("lcd_grid=true\n");
+        }
+        if self.lcd_ghosting != Ghosting::Off {
+            out.push_str(&format!("lcd_ghosting={}\n", self.lcd_ghosting.id()));
         }
         let picture = self.picture;
         if picture.brightness != PictureAdjust::NEUTRAL.brightness {
@@ -717,6 +735,8 @@ mod tests {
                 contrast: 130,
                 gamma: 180,
             },
+            lcd_grid: true,
+            lcd_ghosting: Ghosting::Hardware,
             pause_in_background: true,
             library_folder: Some(directory.join("my = games")),
             palette: "My palette".to_owned(),
@@ -856,6 +876,8 @@ mod tests {
             ("version=1\nscaling=zoom\n", "fit, integer or stretch"),
             ("version=1\nscreen_filter=crt\n", "pixels, sharp-bilinear"),
             ("version=1\nbrightness=51\n", "-50 to 50"),
+            ("version=1\nlcd_grid=yes\n", "true or false"),
+            ("version=1\nlcd_ghosting=heavy\n", "off, subtle or hardware"),
             ("version=1\nbrightness=bright\n", "-50 to 50"),
             ("version=1\ncontrast=49\n", "50 to 150"),
             ("version=1\ngamma=201\n", "50 to 200"),
