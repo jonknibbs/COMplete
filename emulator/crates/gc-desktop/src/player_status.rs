@@ -1,0 +1,223 @@
+//! What a player sees of the emulator's state: the cartridge title and the
+//! short-lived icons in the status bar (paused, fast, rewinding,
+//! overclocked), the paused overlay on the screen, and pausing while the
+//! window is in the background (Emulation > Pause in background).
+
+use super::*;
+use egui_phosphor::regular as icon;
+
+/// How long, in seconds, no window of the app may have focus before Pause in
+/// background pauses.
+pub(crate) const FOCUS_GRACE: f64 = 0.25;
+
+/// Titles longer than this are cut short in the status bar.
+const MAX_TITLE_CHARS: usize = 40;
+
+/// Why emulation is paused, for the overlay.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PauseReason {
+    /// Paused by the player (F5 or Emulation > Pause).
+    Player,
+    /// Paused because the window lost focus; resumes when it is back.
+    Background,
+}
+
+impl DesktopApp {
+    /// The inserted cartridge's name: its file name without the extension,
+    /// or the title in its header. Slot 1 first.
+    pub(crate) fn cart_title(&self) -> Option<String> {
+        let system = self.system.as_ref()?;
+        let (slot, cart) = system
+            .bus()
+            .carts()
+            .iter()
+            .enumerate()
+            .find_map(|(slot, cart)| cart.as_ref().map(|cart| (slot, cart)))?;
+        let name = self.carts.files[slot]
+            .as_ref()
+            .and_then(|(_, path)| path.file_stem())
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| cart.title().trim().to_owned());
+        Some(if name.chars().count() > MAX_TITLE_CHARS {
+            let short: String = name.chars().take(MAX_TITLE_CHARS - 1).collect();
+            format!("{short}…")
+        } else {
+            name
+        })
+    }
+
+    /// Why emulation is paused, or `None` while it runs (or there is nothing
+    /// to run, or a prompt or rewind has the screen).
+    pub(crate) fn pause_reason(&self) -> Option<PauseReason> {
+        (self.system.is_some()
+            && !self.running
+            && self.carts.prompt.is_none()
+            && self.states.rewind_hold.is_none())
+        .then_some(if self.auto_paused {
+            PauseReason::Background
+        } else {
+            PauseReason::Player
+        })
+    }
+
+    /// The cartridge title and the state icons, left of the status message.
+    pub(crate) fn status_badges(&self, ui: &mut egui::Ui) {
+        let tokens = crate::theme::tokens(ui);
+        if let Some(title) = self.cart_title() {
+            ui.label(egui::RichText::new(format!("{}  {title}", icon::GAME_CONTROLLER)).strong())
+                .on_hover_text("The cartridge inserted");
+            ui.separator();
+        }
+        let badge = |ui: &mut egui::Ui, text: String, colour: egui::Color32, hint: &str| {
+            ui.label(egui::RichText::new(text).color(colour).strong())
+                .on_hover_text(hint);
+        };
+        match self.pause_reason() {
+            Some(PauseReason::Player) => badge(
+                ui,
+                format!("{} Paused", icon::PAUSE),
+                tokens.warn,
+                "Emulation is paused; F5 resumes it",
+            ),
+            Some(PauseReason::Background) => badge(
+                ui,
+                format!("{} Paused", icon::PAUSE),
+                tokens.warn,
+                "Paused while the window is in the background; it resumes when you come back",
+            ),
+            None => {}
+        }
+        if self.states.rewind_hold.is_some() {
+            badge(
+                ui,
+                format!("{} Rewinding", icon::REWIND),
+                tokens.accent,
+                "Rewinding while Backspace is held",
+            );
+        }
+        if self.running && self.fast_launching() {
+            badge(
+                ui,
+                format!("{} Fast", icon::FAST_FORWARD),
+                tokens.accent,
+                "Running unthrottled and silent to boot into the game",
+            );
+        }
+        let overclock = self.effective_overclock();
+        if overclock != OVERCLOCK_STOCK {
+            badge(
+                ui,
+                format!("{} {}", icon::GAUGE, overclock_label(overclock)),
+                tokens.accent,
+                "The CPU runs faster than stock (Emulation > Speed)",
+            );
+        }
+    }
+
+    /// The paused overlay: the picture dimmed, with a label saying how to
+    /// resume. In Developer mode only the label shows, so the frame stays
+    /// readable for debugging. Drawn on the window only, never into the
+    /// emulated frame, save states or captures.
+    pub(crate) fn paint_paused_overlay(&self, ui: &egui::Ui, rect: egui::Rect) {
+        let Some(reason) = self.pause_reason() else {
+            return;
+        };
+        let painter = ui.painter_at(rect);
+        if !self.settings.developer_mode {
+            painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(110));
+        }
+        let (title, hint) = match reason {
+            PauseReason::Player => ("Paused", "F5 to resume"),
+            PauseReason::Background => ("Paused", "Resumes when the window is active"),
+        };
+        let tokens = crate::theme::tokens(ui);
+        let title = painter.layout_no_wrap(
+            format!("{}  {title}", icon::PAUSE),
+            egui::FontId {
+                size: 22.0,
+                ..egui::TextStyle::Heading.resolve(ui.style())
+            },
+            tokens.text,
+        );
+        let hint = painter.layout_no_wrap(
+            hint.to_owned(),
+            egui::FontId::proportional(13.0),
+            tokens.text_weak,
+        );
+        let gap = 4.0;
+        let padding = egui::vec2(16.0, 10.0);
+        let size = egui::vec2(
+            title.size().x.max(hint.size().x),
+            title.size().y + gap + hint.size().y,
+        ) + padding * 2.0;
+        let centre = if self.settings.developer_mode {
+            // Out of the way: the top-left corner.
+            rect.min + size / 2.0 + egui::vec2(8.0, 8.0)
+        } else {
+            rect.center()
+        };
+        let card = egui::Rect::from_center_size(centre, size);
+        painter.rect_filled(
+            card,
+            crate::theme::radius::MENU,
+            tokens.panel.gamma_multiply(0.92),
+        );
+        let mut y = card.top() + padding.y;
+        painter.galley(
+            egui::pos2(card.center().x - title.size().x / 2.0, y),
+            title.clone(),
+            tokens.text,
+        );
+        y += title.size().y + gap;
+        painter.galley(
+            egui::pos2(card.center().x - hint.size().x / 2.0, y),
+            hint,
+            tokens.text_weak,
+        );
+    }
+
+    /// With Emulation > Pause in background on, pauses once none of the
+    /// app's windows has had focus for [`FOCUS_GRACE`] (focus passes through
+    /// no window while moving between the main window and a tool window)
+    /// and resumes when one has it again, if it did the pausing. Returns
+    /// whether to toggle running this frame. A player's own pause or resume,
+    /// or anything else that starts emulation, takes over from it.
+    pub(crate) fn background_pause(&mut self, ctx: &egui::Context, player_toggled: bool) -> bool {
+        let (focused, now) = ctx.input(|input| {
+            let any_window = input
+                .raw
+                .viewports
+                .values()
+                .any(|viewport| viewport.focused == Some(true));
+            (input.focused || any_window, input.time)
+        });
+        if focused {
+            self.unfocused_since = None;
+        } else {
+            self.unfocused_since.get_or_insert(now);
+        }
+        if player_toggled || (self.auto_paused && self.running) {
+            self.auto_paused = false;
+            return false;
+        }
+        if self.system.is_none() {
+            return false;
+        }
+        if focused {
+            let resume = self.auto_paused;
+            self.auto_paused = false;
+            resume
+        } else if self.settings.pause_in_background && self.running && !self.auto_paused {
+            let since = self.unfocused_since.unwrap_or(now);
+            if now - since >= FOCUS_GRACE {
+                self.auto_paused = true;
+                true
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f64(FOCUS_GRACE - (now - since)));
+                false
+            }
+        } else {
+            false
+        }
+    }
+}

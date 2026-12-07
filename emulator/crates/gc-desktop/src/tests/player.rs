@@ -199,3 +199,172 @@ fn f10_steps_only_in_developer_mode() {
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F10, true)]);
     assert!(app.system.as_ref().unwrap().cycles() > cycles, "F10 steps");
 }
+
+/// A frame at `time` seconds in which the main window has focus or not,
+/// and optionally a tool window does.
+fn focus_frame(
+    ctx: &egui::Context,
+    app: &mut DesktopApp,
+    time: f64,
+    focused: bool,
+    tool_focused: bool,
+) -> egui::FullOutput {
+    let mut input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            Vec2::new(1100.0, 720.0),
+        )),
+        time: Some(time),
+        focused,
+        events: vec![egui::Event::WindowFocused(focused)],
+        ..Default::default()
+    };
+    input
+        .viewports
+        .entry(egui::ViewportId::from_hash_of("tool"))
+        .or_default()
+        .focused = Some(tool_focused);
+    ctx.run(input, |ctx| app.update_ui(ctx))
+}
+
+fn shows(output: &egui::FullOutput, text: &str) -> bool {
+    visible_text_position(output, text).is_some()
+}
+
+#[test]
+fn status_bar_shows_the_cart_title_and_state_icons() {
+    let directory = test_directory("status-badges");
+    let (cart, _) = write_cart(&directory, "Lights Out (USA).tgc", b"LIGHTSOUT", 0);
+    let mut app = launch(&directory, Some(cart));
+    app.settings.developer_mode = false;
+    let ctx = egui::Context::default();
+    app.running = true;
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    let title = format!(
+        "{}  Lights Out (USA)",
+        egui_phosphor::regular::GAME_CONTROLLER
+    );
+    assert!(
+        shows(&output, &title),
+        "the file name, not the header title"
+    );
+    let paused = format!("{} Paused", egui_phosphor::regular::PAUSE);
+    assert!(!shows(&output, &paused), "no icon while running");
+
+    app.running = false;
+    app.set_overclock(200);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(shows(&output, &paused));
+    assert!(shows(
+        &output,
+        &format!("{} {}", egui_phosphor::regular::GAUGE, overclock_label(200))
+    ));
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn paused_overlay_says_how_to_resume_and_leaves_the_frame_alone() {
+    let (directory, mut app) = player_app("paused-overlay");
+    let ctx = egui::Context::default();
+    app.running = true;
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(!shows(&output, "F5 to resume"));
+    let frame = app
+        .system
+        .as_ref()
+        .unwrap()
+        .framebuffer_rgba_with_bios_colour(false);
+
+    let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
+    assert!(!app.running);
+    let output = if shows(&output, "F5 to resume") {
+        output
+    } else {
+        ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, false)])
+    };
+    let hint = visible_text_position(&output, "F5 to resume").expect("overlay shows");
+    assert!(app.screen_rect.unwrap().contains(hint), "on the screen");
+    assert_eq!(
+        app.system
+            .as_ref()
+            .unwrap()
+            .framebuffer_rgba_with_bios_colour(false),
+        frame,
+        "the emulated frame is untouched"
+    );
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn pause_in_background_pauses_and_resumes_only_its_own_pause() {
+    let (directory, mut app) = player_app("pause-in-background");
+    let ctx = egui::Context::default();
+    app.running = true;
+    ui_frame(&ctx, &mut app, vec![]);
+
+    // Off by default: losing focus changes nothing.
+    focus_frame(&ctx, &mut app, 1.0, false, false);
+    focus_frame(&ctx, &mut app, 2.0, false, false);
+    assert!(app.running);
+    focus_frame(&ctx, &mut app, 3.0, true, false);
+
+    let output = open_menu_at_size(
+        &ctx,
+        &mut app,
+        "Emulation",
+        "Pause in background",
+        Vec2::new(1100.0, 720.0),
+    );
+    click_text(&ctx, &mut app, &output, "Pause in background");
+    assert!(app.settings.pause_in_background);
+    let saved = DesktopSettings::load(&directory.join(settings::FILE_NAME)).unwrap();
+    assert!(saved.pause_in_background);
+    ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Escape, true)]);
+    ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Escape, false)]);
+    assert!(app.running);
+
+    // A tool window of the app (Colourizer, Memory, Graphics) having focus
+    // is not the background, nor is focus briefly passing between windows.
+    focus_frame(&ctx, &mut app, 10.0, false, true);
+    focus_frame(&ctx, &mut app, 11.0, false, true);
+    assert!(app.running, "a focused tool window keeps the game running");
+    focus_frame(&ctx, &mut app, 12.0, false, false);
+    focus_frame(&ctx, &mut app, 12.1, true, false);
+    assert!(app.running, "a moment without focus is ignored");
+
+    focus_frame(&ctx, &mut app, 20.0, false, false);
+    assert!(app.running, "waits out the grace period");
+    let output = focus_frame(&ctx, &mut app, 20.5, false, false);
+    assert!(!app.running, "pauses when no window of the app is active");
+    assert!(shows(&output, "Resumes when the window is active"));
+    focus_frame(&ctx, &mut app, 21.0, true, false);
+    assert!(app.running, "resumes on return");
+
+    // A pause the player chose stays when focus comes back.
+    ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
+    ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, false)]);
+    assert!(!app.running);
+    focus_frame(&ctx, &mut app, 30.0, false, false);
+    focus_frame(&ctx, &mut app, 31.0, false, false);
+    focus_frame(&ctx, &mut app, 32.0, true, false);
+    assert!(!app.running, "the player's pause is kept");
+
+    // Something else starting emulation while paused in the background
+    // (a cartridge dropped on the window) ends the background pause, so a
+    // later stop is not undone on return.
+    ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
+    ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, false)]);
+    focus_frame(&ctx, &mut app, 40.0, false, false);
+    focus_frame(&ctx, &mut app, 41.0, false, false);
+    assert!(app.auto_paused);
+    app.running = true;
+    focus_frame(&ctx, &mut app, 41.1, false, false);
+    assert!(!app.auto_paused);
+    app.running = false; // e.g. a breakpoint
+    focus_frame(&ctx, &mut app, 42.0, true, false);
+    assert!(
+        !app.running,
+        "a stop that was not the background pause stays"
+    );
+    let _ = fs::remove_dir_all(directory);
+}

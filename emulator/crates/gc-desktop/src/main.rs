@@ -15,6 +15,7 @@ mod menus;
 mod modem_window;
 mod options;
 mod palettes;
+mod player_status;
 mod rewind;
 mod session;
 mod settings;
@@ -91,6 +92,10 @@ struct DesktopApp {
     fullscreen: fullscreen::Fullscreen,
     /// How the menu and status bars are drawn this frame.
     chrome: fullscreen::Chrome,
+    /// Emulation was paused because the window lost focus.
+    auto_paused: bool,
+    /// Since when (egui input time) none of the app's windows has had focus.
+    unfocused_since: Option<f64>,
 }
 
 impl DesktopApp {
@@ -224,6 +229,8 @@ impl DesktopApp {
             battery: battery::BatteryRam::new(battery_path),
             fullscreen: fullscreen::Fullscreen::default(),
             chrome: fullscreen::Chrome::Docked,
+            auto_paused: false,
+            unfocused_since: None,
         }
     }
 

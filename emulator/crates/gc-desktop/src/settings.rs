@@ -121,6 +121,8 @@ pub(crate) struct DesktopSettings {
     pub developer_mode: bool,
     /// Video -> Scaling: how the screen fills the window.
     pub scaling: ScreenScaling,
+    /// Emulation -> Pause in background.
+    pub pause_in_background: bool,
 }
 
 /// How a cartridge's colour pack differs from the default: turned off,
@@ -158,6 +160,7 @@ impl Default for DesktopSettings {
             theme: ThemeChoice::System,
             developer_mode: false,
             scaling: ScreenScaling::Fit,
+            pause_in_background: false,
         }
     }
 }
@@ -302,6 +305,7 @@ impl DesktopSettings {
                 "smooth_sample_starts" => settings.smooth_sample_starts = flag(value)?,
                 "muted" => settings.muted = flag(value)?,
                 "developer_mode" => settings.developer_mode = flag(value)?,
+                "pause_in_background" => settings.pause_in_background = flag(value)?,
                 "scaling" => {
                     settings.scaling = ScreenScaling::from_id(value.trim()).ok_or_else(|| {
                         format!("line {line_no} scaling must be fit, integer or stretch")
@@ -455,6 +459,9 @@ impl DesktopSettings {
         }
         if !self.colour_packs {
             out.push_str("colour_packs=false\n");
+        }
+        if self.pause_in_background {
+            out.push_str("pause_in_background=true\n");
         }
         if self.developer_mode {
             out.push_str("developer_mode=true\n");
@@ -641,6 +648,7 @@ mod tests {
             theme: ThemeChoice::Light,
             developer_mode: true,
             scaling: ScreenScaling::Integer,
+            pause_in_background: true,
             palette: "My palette".to_owned(),
             custom_palettes: vec![Palette {
                 name: "My palette".to_owned(),

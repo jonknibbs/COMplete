@@ -251,6 +251,7 @@ impl DesktopApp {
             self.apply_cart_action(CartAction::Insert(0));
         }
         self.route_stylus(ctx, controls_were_open);
+        run.toggle |= self.background_pause(ctx, run.toggle || run.step);
         self.apply_run_requests(ctx, &run);
         self.advance_emulation(ctx, run.step);
 
@@ -585,6 +586,7 @@ impl DesktopApp {
                 input_indicator::show(ui, input);
                 ui.separator();
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    self.status_badges(ui);
                     ui.add(egui::Label::new(&self.status).truncate());
                     self.show_typing_badge(ui);
                 });
@@ -640,6 +642,7 @@ impl DesktopApp {
 
     /// The touch grid, when shown, and the rewind overlay while rewinding.
     fn paint_screen_overlays(&self, ui: &egui::Ui, rect: egui::Rect) {
+        self.paint_paused_overlay(ui, rect);
         if self.settings.show_touch_grid {
             self.paint_touch_grid(ui.painter(), rect, self.hovered_touch_cell(ui.ctx()));
         }

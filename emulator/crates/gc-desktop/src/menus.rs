@@ -327,6 +327,13 @@ impl DesktopApp {
                 self.carts.fast_launch = false;
             }
         }
+        changed |= ui
+            .checkbox(
+                &mut self.settings.pause_in_background,
+                "Pause in background",
+            )
+            .on_hover_text("Pause while the window is not active, and carry on when you come back")
+            .changed();
         if changed {
             requests.push(ToolbarRequest::SaveSettings);
         }
