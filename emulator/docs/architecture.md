@@ -9,7 +9,8 @@ later moves of the enhancement lifecycle and presentation out of `System`.
 The emulator is a Rust workspace of five crates. `gc-core` models the Tiger
 Game.com hardware and knows nothing about individual games. `gc-enhance`
 holds every game-specific feature: BIOS colour, Sonic Jam's physics and
-high-refresh modes, and Batman and Robin's high refresh. Cartridge colouring,
+high-refresh modes, Batman and Robin's high refresh, and the Williams Arcade
+Classics high-refresh and Robotron walk patches. Cartridge colouring,
 Lights Out included, is a colour pack instead. These features plug into the core
 through one `Enhancement` trait. `gc-cli` and `gc-desktop` are frontends that
 drive `gc_core::System` through a narrow public API.
@@ -224,7 +225,8 @@ A `Patch` has these fields:
 | `sonic-jam/physics` | `sonic-jam/physics` |
 | `sonic-jam/high-refresh-movement` | `sonic-jam/high-refresh` |
 | `batman-and-robin/high-refresh` | `batman-and-robin/high-refresh` |
-| `lights-out/no-flicker`, `lights-out/fast-title`, `frogger/vblank-gate` | none (ROM edits or display holds only) |
+| `williams-arcade-classics/{defender,joust,sinistar}-high-refresh` | same as the patch id |
+| `lights-out/no-flicker`, `lights-out/fast-title`, `frogger/vblank-gate`, `williams-arcade-classics/robotron-timed-walk` | none (ROM edits or display holds only) |
 
 Each `System` holds the `Registry` it was built with. Frontends build
 systems with `System::with_registry(bios, gc_enhance::REGISTRY)`;
@@ -370,13 +372,16 @@ back is replaced.
 | `bios_colour/` (`mod.rs`, `solitaire.rs`) | `bios/colour` (always on) | `present`, `finish` | Colours the intro, logo, main menu, built-in apps (Solitaire felt and cards included) and the Exit dialog when the host option is on. `finish` carries coloured BIOS columns across the first frames after a cartridge launch. |
 | `sonic_jam/` (`mod.rs`, `sonic_physics.rs`, `state.rs`) | `sonic-jam/physics`, `sonic-jam/high-refresh` | all CPU hooks, `overclock`, `reset`, state | Fixed-point momentum physics through ROM hooks. High refresh adds machine-time substeps at 8x CPU, native-cadence logic, extra draw-only renders (dispatcher writes undone, enemy motion smoothed with blit shifts) and a substepped death arc. Physics-only mode paces gameplay to at least 5 vblanks per loop. |
 | `batman.rs` | `batman-and-robin/high-refresh` | `before_step`, `after_step`, `overclock`, state | Extra renders between the game's ~21 Hz updates at 6x CPU, with every RAM write undone except the page state, and the camera, Batman and objects drawn part-way between updates. Its run history is saved in states, and the core saves the undo log of a render in progress. |
+| `williams.rs` | `williams-arcade-classics/{defender,joust,sinistar}-high-refresh` | `before_step`, `after_step`, `overclock`, `save_state`, `check_state`, `load_state` | One `Spec` per game (hook, render block, overlays, flip call, skipped calls, timer slot, positions). Extra renders between the game's ~11–20 Hz updates at 4x (Defender, Defender II), 3x (Joust) and 5x (Sinistar) CPU, with RAM writes undone apart from the page flip. Sinistar's renders are placed within its two-update motion. Each game has its own state section. The Robotron walk patch is a ROM edit with no engine code. |
 
-`high_refresh.rs` holds the technique both high-refresh enhancements use:
+`high_refresh.rs` holds the technique the high-refresh enhancements use:
 `DrawOnlyCall` follows a call to the game's drawing routine and undoes its
 RAM writes on return (through `GameView`'s undo log), `TickClock` times the
 native updates and gives how far an extra render is towards the next, and
 `offset_back` turns that into how far back from the new position to draw.
 `cart_bank_mapped` recognises the game's routines by their mapped ROM bank.
+`GateTimer` (moved here from `batman.rs`) times the slide for games paced by
+a BIOS software timer; Batman and the Williams games both use it.
 How each game's routines are found and what is interpolated stay in the
 game's module.
 
