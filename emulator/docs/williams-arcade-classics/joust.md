@@ -310,3 +310,71 @@ tools/agent-cli.sh trace --fixture williams-joust-play --steps 3000000 \
 # patched: boot with --patch-defs joust/exp-patches.toml --patch joust-exp/vblank-gate
 #   --tap 1200:30:40:60 --tap 2350:25:50:20 --frames 2700 --save-state pre-gate.gcs
 ```
+
+## Native 60 fps feasibility (research, 2026-12-07)
+
+Question: could Joust have run at 60 fps on a stock (1x) Game.com? Same method as
+`defender.md`: `profile --fixture williams-joust-play --frames 600`, with and without
+`--dma-timing`, while playing (Right 300 vblanks then Left 300, A for 6 of every 20 vblanks;
+about six enemies on screen). Costs are split from folded stacks and averaged over 105 updates.
+Wave 1 only; DMA timing is our estimate.
+
+**Verdict:** much closer than Defender. A 60 fps *display* with the native 11.5 Hz logic
+(interpolated renders, as the high-refresh patch does) fits at 1x with instant DMA and is
+about 10k cycles short per logic frame with DMA timing, which small changes would cover.
+True 60 Hz *logic* would also need the fixed-point movement rewrite from section 4a, but its
+CPU cost is in the same range.
+
+### Budget per vblank (1x)
+
+Unlike Defender (Timer 1 interrupt 27% of all cycles), Joust's interrupts take only 2-6%, so
+about **87-90k** cycles per vblank are left for the game.
+
+| Part (per update) | Instant DMA | DMA timing |
+|---|---:|---:|
+| Logic (`643C` list; `6AC5` enemy AI 18.7k, `80:5AE3` 5.9k, `749C` 3.7k) | 33.2k | 32.7k |
+| Render (`647A` list, 24 `draw_image` blits) | 30.5k | 43.3k |
+| Flip + page clear (`80:4950`, `80:5322`) | 1.2k | 1.5k |
+| HUD (`71E0`, `723F`, `7349`) | 7.9k | 15.8k |
+| Score bookkeeping (`80:43E0`, `80:599A`) | 3.2k | 6.3k |
+
+With DMA timing part of the DMA wait shows up as game code (render game code 11.8k -> 15.7k),
+so read those columns as totals, not as a split.
+
+- **Display at 60 fps, logic at 11.5 Hz:** each vblank needs flip + clear + render + HUD,
+  39.6k (instant) / 60.6k (timed). The vblank that also runs logic + score needs 76k / 97k
+  against about 88k. Interpolation and undo add a few k per extra render.
+- **Logic at 60 Hz:** about 76k / 97k every vblank, the same peak but with no light frames.
+  Enemy count drives `6AC5` and `80:5AE3`, so later waves would cost more.
+
+### CPU wins (estimates, largest first)
+
+1. **Keep the HUD between frames: 8-16k per frame.** `80:5322` clears the whole back page
+   (one full-screen kernel blit) and the HUD is then redrawn every update, mostly through BIOS
+   service `06` (about 5.2k per call, once per update, from `7349`) plus font and text-window
+   setup. Clearing only the playfield and redrawing the HUD into each page when it changes
+   would remove it from most frames.
+2. **Bypass `draw_image`: about 12-15k.** 24 blits per render at about 750 cycles each (same
+   BIOS overhead as in Defender: wrapper, bank thunk, dispatcher at kernel `3D90`, clipping,
+   DMA kick at kernel `34AE`). A cart-side blitter would plausibly cost 100-150 per blit.
+3. **Score bookkeeping only on score change: about 3-6k** on logic frames (`80:43E0`).
+4. **Spread logic across vblanks** (display route only): run the enemy AI (`6AC5`, 18.7k,
+   no single hot loop; the per-enemy step `6C4C` is 9.3k) for half the enemies per vblank so
+   no vblank carries the whole 33k.
+
+Wins 1-2 alone bring the timed logic frame from about 97k to about 70-77k, inside the budget,
+and the light frames to about 35-40k. The existing `joust-high-refresh` patch uses 3x because
+it runs the unchanged routines plus interpolation and undo, with headroom; the stock code
+itself is not far off 1x.
+
+### Compared with Defender
+
+| | Defender | Joust |
+|---|---:|---:|
+| Interrupt share of CPU | 27% | 2-6% |
+| Render path per frame, timed DMA (excl. interrupts) | about 101k | about 61k |
+| Native logic rate | 20.1 Hz | 11.5 Hz |
+| 60 fps display at 1x | needs about 40% cut | fits after wins 1-2 |
+
+Scratch profiles and folded stacks: `target/agents/main/joust*.{txt,folded}`, sheet
+`joustp.png`.
