@@ -95,7 +95,12 @@ fn scaling_is_chosen_from_the_video_menu_and_saved() {
     let saved = DesktopSettings::load(&directory.join(settings::FILE_NAME)).unwrap();
     assert_eq!(saved.scaling, ScreenScaling::Integer);
 
+    // The screen eases into its new place over a few frames.
     ui_frame(&ctx, &mut app, vec![]);
+    assert!(app.screen_move.moving());
+    while app.screen_move.moving() {
+        ui_frame(&ctx, &mut app, vec![]);
+    }
     let screen = app.screen_rect.unwrap();
     assert_eq!(
         screen.width() % SCREEN_WIDTH as f32,

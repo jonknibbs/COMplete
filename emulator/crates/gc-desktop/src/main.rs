@@ -19,6 +19,7 @@ mod palettes;
 mod player_status;
 mod presentation;
 mod rewind;
+mod screen_frame;
 mod session;
 mod settings;
 mod state_preview;
@@ -65,6 +66,8 @@ struct DesktopApp {
     screen: Option<TextureHandle>,
     /// Applies the picture adjustment and filter to each shown frame.
     presenter: presentation::Presenter,
+    /// Eases the screen into a new layout.
+    screen_move: screen_frame::ScreenMove,
     screen_rect: Option<egui::Rect>,
     running: bool,
     next_frame_at: Instant,
@@ -213,6 +216,7 @@ impl DesktopApp {
             system,
             screen: None,
             presenter: presentation::Presenter::default(),
+            screen_move: screen_frame::ScreenMove::default(),
             screen_rect: None,
             running,
             next_frame_at: Instant::now(),

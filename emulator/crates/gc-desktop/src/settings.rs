@@ -130,6 +130,11 @@ pub(crate) struct DesktopSettings {
     pub lcd_grid: bool,
     /// Video -> LCD effects: ghosting.
     pub lcd_ghosting: Ghosting,
+    /// Video -> Device frame: draw a handheld around the screen.
+    pub device_frame: bool,
+    /// Video -> Smooth transitions: crossfade changes of look and resets,
+    /// and ease the screen into a new layout.
+    pub transitions: bool,
     /// Emulation -> Pause in background.
     pub pause_in_background: bool,
     /// The folder File -> Game library shows; when unset, the startup or
@@ -176,6 +181,8 @@ impl Default for DesktopSettings {
             picture: PictureAdjust::NEUTRAL,
             lcd_grid: false,
             lcd_ghosting: Ghosting::Off,
+            device_frame: false,
+            transitions: true,
             pause_in_background: false,
             library_folder: None,
         }
@@ -339,6 +346,8 @@ impl DesktopSettings {
                         })?;
                 }
                 "lcd_grid" => settings.lcd_grid = flag(value)?,
+                "device_frame" => settings.device_frame = flag(value)?,
+                "transitions" => settings.transitions = flag(value)?,
                 "lcd_ghosting" => {
                     settings.lcd_ghosting = Ghosting::from_id(value.trim()).ok_or_else(|| {
                         format!("line {line_no} lcd_ghosting must be off, subtle or hardware")
@@ -536,6 +545,12 @@ impl DesktopSettings {
         }
         if self.lcd_grid {
             out.push_str("lcd_grid=true\n");
+        }
+        if self.device_frame {
+            out.push_str("device_frame=true\n");
+        }
+        if !self.transitions {
+            out.push_str("transitions=false\n");
         }
         if self.lcd_ghosting != Ghosting::Off {
             out.push_str(&format!("lcd_ghosting={}\n", self.lcd_ghosting.id()));
@@ -737,6 +752,8 @@ mod tests {
             },
             lcd_grid: true,
             lcd_ghosting: Ghosting::Hardware,
+            device_frame: true,
+            transitions: false,
             pause_in_background: true,
             library_folder: Some(directory.join("my = games")),
             palette: "My palette".to_owned(),
@@ -877,6 +894,8 @@ mod tests {
             ("version=1\nscreen_filter=crt\n", "pixels, sharp-bilinear"),
             ("version=1\nbrightness=51\n", "-50 to 50"),
             ("version=1\nlcd_grid=yes\n", "true or false"),
+            ("version=1\ndevice_frame=yes\n", "true or false"),
+            ("version=1\ntransitions=no\n", "true or false"),
             ("version=1\nlcd_ghosting=heavy\n", "off, subtle or hardware"),
             ("version=1\nbrightness=bright\n", "-50 to 50"),
             ("version=1\ncontrast=49\n", "50 to 150"),

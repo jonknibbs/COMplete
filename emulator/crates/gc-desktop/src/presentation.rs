@@ -176,6 +176,8 @@ impl Ghosting {
 
 /// How much a grid line moves a pixel toward the unlit panel colour.
 const GRID_STRENGTH: f32 = 0.2;
+/// How long a crossfade between two looks of the screen takes, in seconds.
+pub(crate) const FADE_SECONDS: f64 = 0.25;
 /// The smallest whole scale with room for a grid line between pixels.
 pub(crate) const GRID_MIN_SCALE: usize = 3;
 
@@ -185,6 +187,12 @@ pub(crate) struct Look {
     pub filter: ScreenFilter,
     pub adjust: PictureAdjust,
     pub ghosting: Ghosting,
+    /// Identifies how the framebuffer is coloured (palette, BIOS colour,
+    /// colour packs); a change crossfades like a change of picture.
+    pub source: u64,
+    /// Video > Smooth transitions: crossfade changes of colouring and
+    /// picture, and resets. Filters switch at once: they act after the blend.
+    pub transitions: bool,
 }
 
 impl Look {
@@ -210,6 +218,12 @@ pub(crate) struct Presenter {
     last: Option<(Vec<u8>, Look, usize)>,
     /// When the last image was made, in seconds, for ghosting.
     last_time: Option<f64>,
+    /// The last picture shown, at console size, to crossfade from.
+    shown: Vec<Color32>,
+    /// A crossfade in progress: the picture it started from, and when.
+    fade: Option<(Vec<Color32>, f64)>,
+    /// Crossfade into the next picture (after a reset or state load).
+    fade_next: bool,
 }
 
 impl Presenter {
@@ -225,7 +239,17 @@ impl Presenter {
         now: f64,
     ) -> Option<(ColorImage, TextureOptions)> {
         let scale = scale.clamp(1, MAX_PRESCALE);
-        let fading = look.ghosting != Ghosting::Off && !self.ghost.settled;
+        let restyled = self
+            .last
+            .as_ref()
+            .is_some_and(|(_, last, _)| (last.adjust, last.source) != (look.adjust, look.source));
+        if !look.transitions {
+            self.fade = None;
+        } else if (restyled || self.fade_next) && !self.shown.is_empty() {
+            self.fade = Some((self.shown.clone(), now));
+        }
+        self.fade_next = false;
+        let fading = look.ghosting != Ghosting::Off && !self.ghost.settled || self.fade.is_some();
         if let Some((last, last_look, last_scale)) = &mut self.last {
             if !fading && (*last_look, *last_scale) == (look, scale) && last.as_slice() == rgba {
                 self.last_time = Some(now);
@@ -241,23 +265,35 @@ impl Presenter {
             .last_time
             .map_or(f32::INFINITY, |then| (now - then).max(0.0) as f32);
         self.last_time = Some(now);
-        Some(self.render(rgba, look, scale, elapsed))
+        Some(self.render(rgba, look, scale, elapsed, now))
     }
 
-    /// Whether ghosting is still moving pixels toward the current frame, so
+    /// Whether ghosting or a crossfade is still changing the picture, so
     /// the screen needs repainting even when the game is paused.
     pub(crate) fn settling(&self) -> bool {
-        self.last
-            .as_ref()
-            .is_some_and(|(_, look, _)| look.ghosting != Ghosting::Off)
-            && !self.ghost.settled
+        self.fade.is_some()
+            || self
+                .last
+                .as_ref()
+                .is_some_and(|(_, look, _)| look.ghosting != Ghosting::Off)
+                && !self.ghost.settled
     }
 
-    /// Forgets the last input and any ghosting, so the next
-    /// [`Self::update`] builds an image of the frame as it is.
+    /// Starts the next picture afresh, as after a reset or state load:
+    /// ghosting snaps to it, and with transitions on it crossfades from the
+    /// last picture shown.
     pub(crate) fn invalidate(&mut self) {
         self.last = None;
         self.last_time = None;
+        self.fade_next = true;
+    }
+
+    /// Like [`Self::invalidate`], but the next picture appears at once: a
+    /// newly booted game does not fade out of whatever was shown before.
+    pub(crate) fn restart(&mut self) {
+        self.invalidate();
+        self.shown.clear();
+        self.fade = None;
     }
 
     /// The image to upload for `rgba` (a 200x160 RGBA framebuffer) and how
@@ -271,7 +307,7 @@ impl Presenter {
         look: Look,
         scale: usize,
     ) -> (ColorImage, TextureOptions) {
-        self.render(rgba, look, scale, f32::INFINITY)
+        self.render(rgba, look, scale, f32::INFINITY, 0.0)
     }
 
     fn render(
@@ -280,6 +316,7 @@ impl Presenter {
         look: Look,
         scale: usize,
         elapsed: f32,
+        now: f64,
     ) -> (ColorImage, TextureOptions) {
         debug_assert_eq!(rgba.len(), SCREEN_WIDTH * SCREEN_HEIGHT * 4);
         let scale = scale.clamp(1, MAX_PRESCALE);
@@ -288,6 +325,18 @@ impl Presenter {
             Some(constants) => self.ghost.step(&mut self.pixels, elapsed, constants),
             None => self.ghost.clear(),
         }
+        if let Some((from, start)) = &self.fade {
+            let t = ((now - start) / FADE_SECONDS).clamp(0.0, 1.0) as f32;
+            if t >= 1.0 || from.len() != self.pixels.len() {
+                self.fade = None;
+            } else {
+                let eased = t * t * (3.0 - 2.0 * t);
+                for (pixel, &from) in self.pixels.iter_mut().zip(from) {
+                    *pixel = from.lerp_to_gamma(*pixel, eased);
+                }
+            }
+        }
+        self.shown.clone_from(&self.pixels);
         let (factor, pixels) = match look.filter {
             ScreenFilter::SharpBilinear => (scale, self.prescaled(scale)),
             ScreenFilter::Pixels | ScreenFilter::Soft => (1, std::mem::take(&mut self.pixels)),
@@ -719,6 +768,58 @@ mod tests {
             .unwrap();
         assert_eq!(shown(&image), 0);
         assert!(!subtle.settling());
+    }
+
+    #[test]
+    fn changes_of_look_and_resets_crossfade() {
+        let white = frame(|_, _| [255, 255, 255]);
+        let black = frame(|_, _| [0, 0, 0]);
+        let look = Look {
+            transitions: true,
+            ..Look::default()
+        };
+        let shown = |update: Option<(ColorImage, TextureOptions)>| update.unwrap().0.pixels[0].r();
+        let mut presenter = Presenter::default();
+        assert_eq!(shown(presenter.update(&white, look, 1, 0.0)), 255);
+        // A new colouring of the same frame starts from the old picture.
+        let recoloured = Look { source: 1, ..look };
+        assert_eq!(shown(presenter.update(&black, recoloured, 1, 1.0)), 255);
+        let halfway = shown(presenter.update(&black, recoloured, 1, 1.0 + FADE_SECONDS / 2.0));
+        assert!((40..=215).contains(&halfway), "{halfway}");
+        assert!(presenter.settling());
+        assert_eq!(
+            shown(presenter.update(&black, recoloured, 1, 1.0 + FADE_SECONDS)),
+            0
+        );
+        assert!(!presenter.settling());
+        assert!(presenter.update(&black, recoloured, 1, 2.0).is_none());
+
+        // A reset crossfades into whatever comes next.
+        presenter.invalidate();
+        assert_eq!(shown(presenter.update(&white, recoloured, 1, 3.0)), 0);
+        assert!(presenter.settling());
+        // The game's own frame changes do not crossfade.
+        let mut presenter = Presenter::default();
+        presenter.update(&white, look, 1, 0.0);
+        assert_eq!(shown(presenter.update(&black, look, 1, 0.1)), 0);
+        // A change of filter alone switches at once.
+        let soft = Look {
+            filter: ScreenFilter::Soft,
+            ..look
+        };
+        assert_eq!(shown(presenter.update(&white, soft, 1, 0.15)), 255);
+        assert!(!presenter.settling());
+        // A newly booted game appears at once.
+        presenter.restart();
+        assert_eq!(shown(presenter.update(&black, soft, 1, 0.16)), 0);
+        assert!(!presenter.settling());
+        // Nor does anything with transitions off.
+        let off = Look {
+            source: 2,
+            ..Look::default()
+        };
+        assert_eq!(shown(presenter.update(&white, off, 1, 0.2)), 255);
+        assert!(!presenter.settling());
     }
 
     #[test]

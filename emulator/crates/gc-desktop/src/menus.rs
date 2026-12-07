@@ -564,6 +564,23 @@ impl DesktopApp {
         })
         .response
         .on_hover_text("Make the screen look like the real LCD (not screenshots)");
+        if ui
+            .checkbox(&mut self.settings.device_frame, "Device frame")
+            .on_hover_text("Draw a handheld around the screen; the stylus still uses the screen")
+            .changed()
+        {
+            requests.push(ToolbarRequest::SaveSettings);
+        }
+        if ui
+            .checkbox(&mut self.settings.transitions, "Smooth transitions")
+            .on_hover_text(
+                "Fade between palettes, colours and picture settings, and on reset or \
+                 state load; ease the screen into a new scaling or frame",
+            )
+            .changed()
+        {
+            requests.push(ToolbarRequest::SaveSettings);
+        }
         ui.separator();
         if ui
             .checkbox(&mut self.settings.show_touch_grid, "Show touch grid (F3)")

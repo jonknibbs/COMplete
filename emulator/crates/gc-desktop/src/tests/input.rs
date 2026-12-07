@@ -405,3 +405,36 @@ fn a_press_that_starts_off_the_screen_does_not_touch_it_when_dragged_on() {
     assert_eq!(stylus(&app), None);
     ui_frame(&ctx, &mut app, press(screen.center(), false));
 }
+
+#[test]
+fn the_stylus_follows_the_picture_inside_the_device_frame() {
+    let directory = test_directory("frame-stylus");
+    let mut app = test_app(directory.join("controls.txt"));
+    app.settings.developer_mode = false;
+    app.settings.device_frame = true;
+    let ctx = egui::Context::default();
+    settled_frame(&ctx, &mut app);
+    let screen = app.screen_rect.unwrap();
+    let body = crate::screen_frame::body_rect(screen);
+    assert!(body.width() > screen.width() * 1.5, "the frame is drawn");
+    let cell = |x: u32, y: u32| {
+        let mut input = InputState::default();
+        input.set_stylus_pixel(x, y);
+        input.stylus
+    };
+    // Just inside the picture's corners: the corner cells.
+    let inset = Vec2::splat(screen.width() / SCREEN_WIDTH as f32 * 0.5);
+    ui_frame(&ctx, &mut app, press(screen.min + inset, true));
+    assert_eq!(stylus(&app), cell(0, 0));
+    ui_frame(&ctx, &mut app, press(screen.min + inset, false));
+    ui_frame(&ctx, &mut app, press(screen.max - inset, true));
+    assert_eq!(
+        stylus(&app),
+        cell(SCREEN_WIDTH as u32 - 1, SCREEN_HEIGHT as u32 - 1)
+    );
+    ui_frame(&ctx, &mut app, press(screen.max - inset, false));
+    // The frame itself is not the touch screen.
+    let on_frame = egui::pos2((body.min.x + screen.min.x) / 2.0, screen.center().y);
+    assert!(!tap_touches(&ctx, &mut app, on_frame));
+    let _ = fs::remove_dir_all(directory);
+}

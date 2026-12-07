@@ -627,7 +627,7 @@ impl DesktopApp {
         self.battery.save(system);
         system.power_on();
         // A new picture appears at once, not out of the last game's.
-        self.presenter.invalidate();
+        self.presenter.restart();
         self.web_link.unplug();
         self.modem.unplug();
         self.states.rewind.clear();

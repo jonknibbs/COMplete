@@ -489,6 +489,7 @@ impl DesktopApp {
             && let Some(system) = &mut self.system
         {
             system.reset();
+            self.presenter.invalidate();
             // The restarted program knows nothing of a call or link session.
             self.web_link.unplug();
             self.modem.unplug();
@@ -643,6 +644,8 @@ impl DesktopApp {
         }
         if self.library.open {
             self.screen_rect = None;
+            // The game screen comes back in place, not from where it was.
+            self.screen_move = Default::default();
             let actions = egui::CentralPanel::default()
                 .show(ctx, |ui| self.show_library(ui))
                 .inner;
@@ -658,16 +661,37 @@ impl DesktopApp {
         }
         panel.show(ctx, |ui| {
             let pixels_per_point = ui.ctx().pixels_per_point();
-            let rect = screen_rect_in(
-                ui.available_rect_before_wrap(),
-                self.settings.scaling,
-                pixels_per_point,
+            let area = ui.available_rect_before_wrap();
+            // Where the frame does not fit, the screen is shown without it.
+            let framed = self
+                .settings
+                .device_frame
+                .then(|| {
+                    crate::screen_frame::framed_screen_rect(
+                        area,
+                        self.settings.scaling,
+                        pixels_per_point,
+                    )
+                })
+                .flatten();
+            let frame = framed.is_some();
+            let target = framed
+                .unwrap_or_else(|| screen_rect_in(area, self.settings.scaling, pixels_per_point));
+            let now = ui.ctx().input(|input| input.time);
+            let rect = self.screen_move.place(
+                target,
+                (self.settings.scaling, frame),
+                now,
+                self.settings.transitions,
             );
             let scale = whole_device_scale(rect, pixels_per_point);
             if let Some(texture) = self.update_screen_texture(ui.ctx(), scale) {
-                if self.presenter.settling() {
-                    // Ghosting fades on even while the game is paused.
+                if self.presenter.settling() || self.screen_move.moving() {
+                    // Fades and moves go on even while the game is paused.
                     ui.ctx().request_repaint();
+                }
+                if frame {
+                    crate::screen_frame::paint_device_frame(ui.painter(), rect);
                 }
                 let response = ui.allocate_rect(rect, egui::Sense::hover());
                 egui::Image::new((texture, rect.size())).paint_at(ui, rect);
@@ -709,6 +733,8 @@ impl DesktopApp {
             filter: self.settings.screen_filter,
             adjust: self.settings.picture,
             ghosting: self.settings.lcd_ghosting,
+            source: self.colouring_id(),
+            transitions: self.settings.transitions,
         };
         let now = ctx.input(|input| input.time);
         if let Some((image, options)) = self.presenter.update(
@@ -723,6 +749,17 @@ impl DesktopApp {
             }
         }
         self.screen.as_ref().map(TextureHandle::id)
+    }
+
+    /// Identifies how the framebuffer is coloured, so a change of palette,
+    /// BIOS colour or colour packs crossfades.
+    fn colouring_id(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.settings.lcd_pens().hash(&mut hasher);
+        self.settings.bios_colour.hash(&mut hasher);
+        self.settings.colour_packs.hash(&mut hasher);
+        hasher.finish()
     }
 
     /// The touch grid, when shown, and the rewind overlay while rewinding.
