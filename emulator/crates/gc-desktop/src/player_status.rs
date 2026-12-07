@@ -112,6 +112,16 @@ impl DesktopApp {
                 "The CPU runs faster than stock (Emulation > Speed)",
             );
         }
+        let pads = self.gamepads.connected();
+        if let Some(first) = pads.first() {
+            let text = match pads.len() {
+                1 => format!("{} {first}", icon::JOYSTICK),
+                count => format!("{} {count} controllers", icon::JOYSTICK),
+            };
+            let names: Vec<&str> = pads.iter().map(String::as_str).collect();
+            ui.label(text)
+                .on_hover_text(format!("Controllers connected: {}", names.join(", ")));
+        }
     }
 
     /// The paused overlay: the picture dimmed, with a label saying how to

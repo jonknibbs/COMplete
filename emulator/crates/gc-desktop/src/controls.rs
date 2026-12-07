@@ -73,7 +73,7 @@ impl Control {
         }
     }
 
-    fn mask(self) -> u16 {
+    pub(crate) fn mask(self) -> u16 {
         match self {
             Self::Up => button::UP,
             Self::Down => button::DOWN,

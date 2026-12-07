@@ -7,6 +7,7 @@ mod colourizer;
 mod controls;
 mod cpu_window;
 mod fullscreen;
+mod gamepad;
 mod graphics_viewer;
 mod input;
 mod input_indicator;
@@ -66,6 +67,8 @@ struct DesktopApp {
     screen: Option<TextureHandle>,
     /// Applies the picture adjustment and filter to each shown frame.
     presenter: presentation::Presenter,
+    /// Game controllers; none in tests.
+    gamepads: gamepad::Gamepads,
     /// Eases the screen into a new layout.
     screen_move: screen_frame::ScreenMove,
     screen_rect: Option<egui::Rect>,
@@ -133,6 +136,13 @@ impl DesktopApp {
                 cart_panel::load_patch_files(&path.with_file_name("patches"));
         }
         app.open_audio();
+        app.gamepads = gamepad::Gamepads::open();
+        if let Some(error) = &app.gamepads.error {
+            eprintln!("{error}");
+            if app.status.is_empty() {
+                app.status = error.clone();
+            }
+        }
         app.carts.command_line = command_line_cart;
         app.load_startup_bios();
         app
@@ -216,6 +226,7 @@ impl DesktopApp {
             system,
             screen: None,
             presenter: presentation::Presenter::default(),
+            gamepads: gamepad::Gamepads::default(),
             screen_move: screen_frame::ScreenMove::default(),
             screen_rect: None,
             running,

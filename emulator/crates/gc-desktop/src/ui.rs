@@ -388,19 +388,31 @@ impl DesktopApp {
         toggle
     }
 
-    /// Reads this frame's keyboard: the console buttons held, typing, and
-    /// the function-key shortcuts.
+    /// Reads this frame's keyboard and controllers: the console buttons
+    /// held, typing, and the function-key shortcuts. Controllers press
+    /// buttons only while the keyboard would, so a pad does not play a game
+    /// behind another app or the Controls window.
     fn read_keyboard(&mut self, ctx: &egui::Context, keyboard_enabled: bool) -> Shortcuts {
         let typing = self.sync_typing();
+        for news in self.gamepads.poll() {
+            // Pad news never hides another message, such as a load error.
+            if self.status.is_empty() || gamepad::is_news(&self.status) {
+                self.status = news;
+            }
+        }
+        let pad_buttons = self.gamepads.buttons();
         ctx.input(|input| {
             let shortcuts_enabled = keyboard_enabled && input.focused;
             if shortcuts_enabled {
                 self.typing.collect(input);
             }
-            let buttons =
+            let mut buttons =
                 self.controls
                     .keyboard
                     .update(input, keyboard_enabled, &self.controls.bindings);
+            if shortcuts_enabled {
+                buttons |= pad_buttons;
+            }
             Shortcuts::read(input, buttons, shortcuts_enabled, typing)
         })
     }
@@ -788,6 +800,10 @@ impl DesktopApp {
         } else if self.emu_fps.fps > 0.0 {
             // Keep repainting until the paused readout has decayed to zero.
             ctx.request_repaint_after(FPS_WINDOW);
+        } else if self.gamepads.has_any() {
+            // Keep reading the pads, so their events do not pile up and
+            // plugging or unplugging one shows.
+            ctx.request_repaint_after(gamepad::IDLE_POLL);
         }
     }
 

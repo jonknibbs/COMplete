@@ -5,6 +5,7 @@ mod cart_panel;
 mod cpu;
 mod fullscreen;
 mod game_library;
+mod gamepad;
 mod input;
 mod modem;
 mod options;
