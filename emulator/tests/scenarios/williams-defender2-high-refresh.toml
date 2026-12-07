@@ -1,0 +1,20 @@
+description = "Williams Arcade Classics, Defender II high refresh: the same engine as Defender, drawn on every vblank between updates (4x CPU)."
+slow = true  # cold fixture from power-on at 4x: fullcheck only, not quickcheck
+fixture = "williams-defender2-hr-play"
+press = ["0:right:300", "90:a:3:15:10", "300:left:200"]
+
+[[check]]
+frame = 200
+not_blank = true
+moving = 1
+hash = "76CA17E0"
+
+[[check]]
+frame = 450
+moving = 1
+hash = "BD68BF69"
+
+[[check]]
+frame = 500
+not_blank = true
+hash = "3A284E5C"

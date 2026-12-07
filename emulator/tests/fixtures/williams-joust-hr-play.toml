@@ -1,0 +1,9 @@
+description = "Williams Arcade Classics: Joust with the joust-high-refresh patch, one player, first moments of gameplay."
+cart = "Williams Arcade Classics (1997) (71-722).tgc"
+frames = 2940
+tap = ["1200:30:40:60", "2350:25:50:20"]
+press = ["2700:a:20"]
+patches = ["williams-arcade-classics/joust-high-refresh"]
+
+[end]
+hash = "953778E6"

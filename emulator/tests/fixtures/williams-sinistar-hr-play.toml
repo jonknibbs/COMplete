@@ -1,0 +1,9 @@
+description = "Williams Arcade Classics: Sinistar with the sinistar-high-refresh patch, one player, first moments of gameplay."
+cart = "Williams Arcade Classics (1997) (71-722).tgc"
+frames = 3190
+tap = ["1200:30:40:60", "2350:170:50:20"]
+press = ["2700:a:20", "2990:a:20"]
+patches = ["williams-arcade-classics/sinistar-high-refresh"]
+
+[end]
+hash = "535DAF33"

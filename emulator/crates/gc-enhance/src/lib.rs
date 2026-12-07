@@ -12,6 +12,7 @@ pub mod detect;
 pub mod high_refresh;
 pub mod patches;
 pub mod sonic_jam;
+pub mod williams;
 
 use gc_core::enhance::{Enhancement, Registry, Request};
 
@@ -21,6 +22,9 @@ pub const IDS: &[&str] = &[
     batman::ID,
     sonic_jam::PHYSICS_ID,
     sonic_jam::HIGH_REFRESH_ID,
+    williams::DEFENDER_ID,
+    williams::JOUST_ID,
+    williams::SINISTAR_ID,
 ];
 
 /// Ids built for every system.
@@ -36,6 +40,18 @@ pub fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
         sonic_jam::PHYSICS_ID if request.requested.contains(&sonic_jam::HIGH_REFRESH_ID) => None,
         sonic_jam::PHYSICS_ID => Some(Box::new(sonic_jam::SonicJam::new(false, slot))),
         sonic_jam::HIGH_REFRESH_ID => Some(Box::new(sonic_jam::SonicJam::new(true, slot))),
+        williams::DEFENDER_ID => Some(Box::new(williams::WilliamsHighRefresh::new(
+            &williams::DEFENDER,
+            slot,
+        ))),
+        williams::JOUST_ID => Some(Box::new(williams::WilliamsHighRefresh::new(
+            &williams::JOUST,
+            slot,
+        ))),
+        williams::SINISTAR_ID => Some(Box::new(williams::WilliamsHighRefresh::new(
+            &williams::SINISTAR,
+            slot,
+        ))),
         _ => None,
     }
 }

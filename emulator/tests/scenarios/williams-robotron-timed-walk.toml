@@ -1,0 +1,24 @@
+description = "Williams Arcade Classics, Robotron timed walk: at 3x CPU the player walks one cell per shot tick (about 14 a second) and the robots keep moving while it walks."
+slow = true  # cold fixture from power-on at 3x: fullcheck only, not quickcheck
+fixture = "williams-robotron-walk-play"
+press = ["20:up:120", "140:right:120", "260:a:3:9:20", "300:down:60"]
+
+[[check]]
+frame = 20
+not_blank = true
+hash = "56A03CF1"
+
+[[check]]
+frame = 140  # 6 steps up from the start cell (0B,06) to the top row
+ram = ["DA=0B", "DB=00"]
+hash = "EA77D176"
+
+[[check]]
+frame = 220  # walking right: a step every 3-4 vblanks
+moving = 6
+hash = "103D84E0"
+
+[[check]]
+frame = 360
+not_blank = true
+hash = "7669431D"

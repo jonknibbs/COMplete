@@ -1,0 +1,9 @@
+description = "Williams Arcade Classics: Defender II with the defender-high-refresh patch, one player, first moments of gameplay."
+cart = "Williams Arcade Classics (1997) (71-722).tgc"
+frames = 2940
+tap = ["1200:30:40:60"]
+press = ["2350:a:20", "2700:a:20"]
+patches = ["williams-arcade-classics/defender-high-refresh"]
+
+[end]
+hash = "E4D286BC"

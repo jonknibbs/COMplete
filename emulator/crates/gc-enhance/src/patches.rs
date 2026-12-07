@@ -189,6 +189,121 @@ pub static PATCHES: &[Patch] = &[
         runtime: true,
         overclock: None,
     },
+    Patch {
+        id: "williams-arcade-classics/defender-high-refresh",
+        game: "Williams Arcade Classics",
+        name: "Defender and Defender II: 60 fps rendering (prototype)",
+        description: "Experimental emulator-only prototype: game logic keeps \
+            its native rate (about 20 updates/s, set by the game's BIOS timer \
+            gate at 81:6224), and the renderer (81:6B63) also runs on the \
+            passes in between, once per vblank, drawing the camera, ship and \
+            enemy shots part-way between updates; its RAM writes are undone \
+            apart from the page flip, and collisions are skipped. The \
+            explosion, hyperspace and wave-clear sequences, which ignore the \
+            gate, are held to their stock-speed length. Automatically runs \
+            the CPU at 4x; vblank, timers and sound remain at real time. See \
+            docs/williams-arcade-classics-design.md.",
+        cart_crc: 0xF894_065D,
+        cart_size: 0x10_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[],
+        display_holds: &[],
+        enhancement: Some("williams-arcade-classics/defender-high-refresh"),
+        runtime: true,
+        overclock: None,
+    },
+    Patch {
+        id: "williams-arcade-classics/joust-high-refresh",
+        game: "Williams Arcade Classics",
+        name: "Joust: 60 fps rendering (prototype)",
+        description: "Experimental emulator-only prototype: game logic keeps \
+            its native rate (about 11.5 updates/s, set by the game's BIOS \
+            timer gate at 82:666E), and the render block (82:647A) also runs \
+            on the passes in between, once per vblank, drawing every rider \
+            carried on along its last step; its RAM writes are undone apart \
+            from the page flip. Automatically runs the CPU at 3x; vblank, \
+            timers and sound remain at real time. See \
+            docs/williams-arcade-classics-design.md.",
+        cart_crc: 0xF894_065D,
+        cart_size: 0x10_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[],
+        display_holds: &[],
+        enhancement: Some("williams-arcade-classics/joust-high-refresh"),
+        runtime: true,
+        overclock: None,
+    },
+    Patch {
+        id: "williams-arcade-classics/robotron-timed-walk",
+        game: "Williams Arcade Classics",
+        name: "Robotron: real-time player speed, 3x CPU",
+        description: "Robotron moves the player one cell on every main-loop \
+            pass while the d-pad is held, so walking speed follows CPU speed, \
+            and each step's sound resets the BIOS timer divider, which stops \
+            the robots and shots while you walk once the CPU is overclocked. \
+            This moves the player only on passes that carry a shot tick (a \
+            BIOS timer, nominally 20 a second; about 14 cells a second while \
+            walking, inside the 12-17 estimated for hardware), through a \
+            17-byte stub in free space at 85:7AA0, and runs the CPU at 3x so \
+            crowded waves no longer slow down. Experimental; see \
+            docs/williams-arcade-classics-design.md.",
+        cart_crc: 0xF894_065D,
+        cart_size: 0x10_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[
+            RomEdit {
+                // 85:654E bbc $D8,#5,$657F (no move) -> jmp $7AA0
+                offset: 0x0A54E,
+                original: &[0x85, 0xD8, 0x2E],
+                patched: &[0x98, 0x7A, 0xA0],
+            },
+            RomEdit {
+                // 7AA0 bbs $D8,#5,$7AA6 / jmp $657F       no move requested
+                // 7AA6 bbs $D8,#0,$7AAE / bclr $D8,#5 / jmp $657F   no shot tick
+                // 7AAE jmp $6551                          step (or turn)
+                offset: 0x0BAA0,
+                original: &[0xFF; 17],
+                patched: &[
+                    0x8D, 0xD8, 0x03, 0x98, 0x65, 0x7F, 0x88, 0xD8, 0x05, 0xA5, 0xD8, 0x98,
+                    0x65, 0x7F, 0x98, 0x65, 0x51,
+                ],
+            },
+        ],
+        display_holds: &[],
+        enhancement: None,
+        runtime: false,
+        overclock: Some(300),
+    },
+    Patch {
+        id: "williams-arcade-classics/sinistar-high-refresh",
+        game: "Williams Arcade Classics",
+        name: "Sinistar: 60 fps rendering (prototype)",
+        description: "Experimental emulator-only prototype: game logic keeps \
+            its native rate (about 20 updates/s, set by the game's BIOS \
+            timer gate at 84:7E35), and the render (84:6DF1) also runs on the \
+            passes in between, once per vblank. Things move only on every \
+            second update, so each frame is drawn at its place in that \
+            two-update motion: the game's own renders still run (they hold \
+            the collision checks) but are not shown. Stars and planetoids \
+            scroll on smoothly; enemies, crystals and Sinistar show the scroll \
+            at once and their own movement one step late, so they never \
+            overshoot a turn. Its RAM writes are undone apart from the page \
+            flip. Automatically runs the CPU at 5x; \
+            vblank, timers and sound remain at real time. See \
+            docs/williams-arcade-classics-design.md.",
+        cart_crc: 0xF894_065D,
+        cart_size: 0x10_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[],
+        display_holds: &[],
+        enhancement: Some("williams-arcade-classics/sinistar-high-refresh"),
+        runtime: true,
+        overclock: None,
+    },
 ];
 
 /// The patches a frontend offers: the built-in table, then patches loaded

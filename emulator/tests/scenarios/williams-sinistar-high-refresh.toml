@@ -1,0 +1,20 @@
+description = "Williams Arcade Classics, Sinistar high refresh: flying scrolls the stars, planetoids and enemies on every vblank instead of every sixth (5x CPU)."
+slow = true  # cold fixture from power-on at 5x: fullcheck only, not quickcheck
+fixture = "williams-sinistar-hr-play"
+press = ["0:right:300", "300:up:200", "100:a:3:20:10"]
+
+[[check]]
+frame = 200
+not_blank = true
+moving = 1
+hash = "E284B175"
+
+[[check]]
+frame = 450
+moving = 1
+hash = "9ECD9887"
+
+[[check]]
+frame = 500
+not_blank = true
+hash = "E6F3301A"

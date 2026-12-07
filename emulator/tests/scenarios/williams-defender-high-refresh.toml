@@ -1,0 +1,20 @@
+description = "Williams Arcade Classics, Defender high refresh: flying and firing scrolls the landscape on every vblank between the game's ~20 updates/s (4x CPU)."
+slow = true  # cold fixture from power-on at 4x: fullcheck only, not quickcheck
+fixture = "williams-defender-hr-play"
+press = ["0:right:200", "60:a:3:15:10", "200:left:120", "320:right:280", "350:up:20", "420:down:20"]
+
+[[check]]
+frame = 120
+not_blank = true
+moving = 1
+hash = "A0AA4738"
+
+[[check]]
+frame = 400
+moving = 1
+hash = "5D2B7EDB"
+
+[[check]]
+frame = 600
+not_blank = true
+hash = "26FB5901"

@@ -1,238 +1,311 @@
-# Williams Arcade Classics: design, timing, and a path to 60 Hz
+# Williams Arcade Classics: performance report and a path to 60 fps
 
-These notes cover the supplied Game.com *Williams Arcade Classics* cartridge.
-They are observations from this emulator, not recovered source code or
-measurements on the physical console. Addresses and bank numbers are
-hexadecimal. No ROM patch has been established or applied.
+Report of 2026-12-07. It covers all five games on the cartridge: what limits each one's frame rate,
+how its speeds compare with the original arcade game, and the recommended patch route.
+The numbers are measurements from this emulator, not from a physical console. Addresses are hex
+`bank:addr`. The detailed per-game analyses, with every address, RAM variable and measurement,
+are in [`williams-arcade-classics/`](williams-arcade-classics/):
+
+| Game | Detail | Fixture |
+|---|---|---|
+| Defender | [defender.md](williams-arcade-classics/defender.md) | `williams-defender-play` |
+| Defender II (Stargate) | [defender2.md](williams-arcade-classics/defender2.md) | `williams-defender2-play` |
+| Joust | [joust.md](williams-arcade-classics/joust.md) | `williams-joust-play` |
+| Robotron: 2084 | [robotron.md](williams-arcade-classics/robotron.md) | `williams-robotron-play` |
+| Sinistar | [sinistar.md](williams-arcade-classics/sinistar.md) | `williams-sinistar-play` |
+| Original arcade hardware | [arcade-original-timing.md](williams-arcade-classics/arcade-original-timing.md) | — |
+
+(Those notes mention scratch files under `target/agents/`, which is not committed; rerun the
+measurements from the fixtures to regenerate them.)
 
 ## Summary
 
-- The cartridge contains Joust, Defender II, and Sinistar. All three reached
-  their respective gameplay screens using the scripted inputs below.
-- In one 300-vblank Joust gameplay sample, the display-page bit changed about
-  **22.3 times per second**, but the framebuffer changed at 139 of the 300
-  vblanks. Page flips are therefore not equivalent to visible frames or
-  necessarily to simulation updates.
-- Defender II and Sinistar also flip well below 60 times per second in these
-  samples, but the scenes and workload change during measurement. Holding
-  Right returned Defender II to its menu and took Sinistar to an instructional
-  screen; their full-window rates are not sustained gameplay FPS.
-- A 60 Hz output needs more than a faster display refresh. Preserving game
-  speed while adding genuinely new images requires identifying each game's
-  simulation and render state, then interpolating or re-rendering presentation
-  without advancing the original simulation. The proposed steps and
-  acceptance tests are [below](#path-to-60-hz); this is not yet implemented.
+- **None of the five games is CPU-bound in normal play.** The compat entry's "CPU-bound" label
+  is wrong. Four of them (Defender, Defender II, Joust and Sinistar) cap their logic rate with a
+  BIOS software timer: they check service 50, re-arm the timer with service 31, and busy-poll
+  input in between. Robotron runs on three BIOS timers plus one CPU-paced clock.
+- **Native logic rates are far below 60 Hz:** about 20 Hz for Defender, Defender II and Sinistar,
+  and about 11.5 Hz for Joust. Robotron's robots step at about 10 Hz and its shots at about 20 Hz.
+  The arcade originals update most objects at 60 Hz.
+- **Movement is a fixed whole number of pixels per update** in every game. No game scales by
+  elapsed time, and positions have no sub-pixel part. Running the logic at 60 Hz therefore makes
+  the game 3x faster (5x for Joust); the analysts confirmed this with test patches.
+  Joust lost every life within about 3 s.
+- **Overclocking alone changes almost nothing,** because the timer gates are on the real-time
+  clock. It does cure the slowdowns where an update overruns its slot (with DMA timing, or on
+  crowded Robotron waves). Its side effects are listed under [Quick wins](#quick-wins).
+- **This port is a re-implementation, not the arcade code.** It uses 8-direction steps, a grid of
+  8 px cells in Robotron, and motion at 10 Hz in Sinistar. The arcade's 60 Hz logic cannot be
+  restored with a constants patch.
 
-## Identity and model
+**Recommendation:** the 60 fps goal is reachable for all five games, but as **60 fps
+presentation**: keep each game's native logic and draw interpolated frames in between, as the
+`batman-and-robin/high-refresh` enhancement does. Four games share the same kernel-timer gate,
+so one generic interpolation framework can serve them all. Separately, an optional **"arcade
+tempo"** patch per game can bring the speeds closer to the arcade. Both are described below,
+with an implementation order.
 
-The measurements use
-[`Williams Arcade Classics (1997) (71-722).tgc`](<../../Roms/Williams Arcade Classics (1997) (71-722).tgc>)
-and the following BIOS images:
+## Implementation status
+
+Implemented on 2026-12-07 (all experimental, off by default; enable per game in Patches):
+
+| Patch | Game(s) | What it does | Result (emulator) |
+|---|---|---|---|
+| `williams-arcade-classics/defender-high-refresh` | Defender, Defender II | Extra render on each waiting pass once a vblank has gone by; camera, ship and enemy shots carried on along their last step by the gate-timer phase; collisions, pickup and flash-counter calls skipped; the explosion, hyperspace and wave-clear sequences held to stock length. CPU 4x. | 59.7 and 58.4 flips/s (stock 20). Scroll moves 1–2 px every vblank instead of 4 px every third. Extra renders leave game RAM untouched. |
+| `williams-arcade-classics/joust-high-refresh` | Joust | Same engine; every rider record carried on; the `$EB` animation drawn by the player logic is repeated as an overlay; extras run with the update flag set (the STAGE banner draws only then) and undo everything after the flip as well. CPU 3x. | 57.5 flips/s (stock 11.5). |
+| `williams-arcade-classics/sinistar-high-refresh` | Sinistar | Same engine, in its `Period` mode. Motion happens only on every second update (`$035D` bit 6), so one motion spans two updates. The game's own render still runs (the collision checks are in it), but its flip is skipped and an extra render straight after it is shown instead, so every frame on screen is drawn at its place in the two-update motion. Stars and planetoids (background) carry on along their last motion. Objects, crystals and Sinistar's position (actors, whose AI picks a new 4–7 px step each move) get the scroll (the commonest background step) carried on and their own part of the motion drawn one motion late, so a change of course never overshoots. Crystal pickup calls are skipped in extras. The back-page clear at `61A0` runs as an overlay. CPU 5x. | 59.9 flips/s (stock 20); the playfield changes on 116 of 119 vblanks (stock 1 in 6), and a planetoid moves exactly 1 px per frame while flying. Sprite direction reversals over 120 busy frames: 25 in 644 moves, mostly 1 px seams where the scroll speed changes (the first version, which carried the AI step on, had 94 in 422 and visibly wobbled). The game makes the same number of updates as stock (204 against 199 in 600 vblanks; stock loses a few to overruns). |
+| `williams-arcade-classics/robotron-timed-walk` | Robotron | ROM patch P1: `85:654E` jumps to a 17-byte stub at `85:7AA0` that lets the player step only on passes carrying a shot tick (and drops the move request otherwise, so no redraw). CPU 3x. | About 14 cells/s while walking (stock: 24 at 1x with instant DMA, 157 at 3x), inside the 12–17 estimated for hardware. Robots keep their ~10 Hz while the player walks; at 3x stock they stopped completely. |
+
+The engine for the first three is `crates/gc-enhance/src/williams.rs`: one `Spec` per game (hook,
+render block, overlays, flip call, skipped calls, timer slot, positions), sharing the gate-timer
+phase (`GateTimer`) with Batman. Scenarios: `williams-{defender,defender2,joust,sinistar}-high-refresh`
+and `williams-robotron-timed-walk` (fixtures `williams-*-hr-play`, `williams-robotron-walk-play`;
+all `slow`, so they run in fullcheck only). The compat entry now names five games and points at
+these patches.
+
+Not done (see [Recommended order](#recommended-order)):
+
+- Robotron P2 (HUD skip): it needs an 18-byte cache in RAM that could not be shown to be free,
+  and 3x already covers the render cost it would save. P4 (60 fps presentation for Robotron's
+  8 px grid) is not started.
+- The "arcade tempo" patches (faster native logic, e.g. Joust's 1-unit timer) are not started:
+  every step is whole pixels per update, so any tempo change needs per-game speed tables and
+  play-testing.
+- Extrapolation overshoots by under one step for a vblank or two when something stops or turns.
+  Input is still read at the native rate.
+
+Before/after recordings (same start state and input, 12 s each, with sound) are made by
+`recordings/williams/record.sh` into the git-ignored `recordings/williams/` at the repository
+root: `<game>_before.mp4`, `<game>_after.mp4` and a side-by-side `<game>_compare.mp4`.
+
+## How the games compare with the arcade
+
+Arcade figures come from the published Williams 6809 sources and MAME
+([details](williams-arcade-classics/arcade-original-timing.md)). They are scaled from 292x240 to
+the 200x160 LCD (x0.685 horizontally, x0.667 vertically).
+
+| Game | Port logic rate | Port speed (native) | Arcade speed, scaled to the LCD | Port vs arcade |
+|---|---|---|---|---|
+| Defender / Defender II | 20.1 Hz (timer, 1 unit) | ship scroll up to ~161 px/s; ship Y 40 px/s; enemies move in 5–7 px jumps at ~4 Hz | scroll ~247 px/s (top speed derived from the source; the 8 px/frame cap would be higher); Y ~80 lines/s; all objects at 60 Hz | scroll ~65%, climb 50%, enemies very jerky |
+| Joust | ~11.5 Hz (timer, 2 units) | player ~34 px/s flat out, ~23 px/s rising and falling | top speed 2 px/frame → ~82 px/s; player updated at 60 Hz, enemies at 30–60 Hz | ~41% of arcade speed; the slowest game on the cart |
+| Robotron | robots ~10 Hz, shots ~20 Hz, player once per loop pass | player 100–130 px/s in 8 px cells; wave-1 grunts 8–16 px/s; shots ~163 px/s | player 1 px/frame → ~41 px/s; shots 6 px/frame | the player is about **3x faster** than the arcade, the robots slower |
+| Sinistar | 20.1 Hz, most motion only every second update (10 Hz) | scroll up to 50–60 px/s; shots ~200 px/s | task rates of 1, 2, 4, 8 or 16 frames; top speed not derived | visible motion at 10 Hz; speeds not yet compared |
+
+The arcade games also handle overload differently. Defender and Stargate never slow down: they
+cut the star count, then remove an enemy. Robotron keeps the player and the fast objects at
+60 Hz and lets only the robot logic lag. Joust and Sinistar do slow down. In the port, every
+game slows down when its update overruns the timer slot, and Robotron slows down badly at
+high waves.
+
+## Shared structure
+
+- Launcher: `80:4020` dispatches on `r2`; `$BE` selects the game and its bank at `80:42B8`
+  (Defender `$BE=1` → `81:6000`; Defender II `$BE=3` → `81:7D82`; Sinistar `$BE=4`, bank 84;
+  Joust runs in banks 82/83; Robotron in banks 85/83).
+- The page flip is BIOS service 57 through the wrapper `80:4950`, which reaches kernel `05:5B60`.
+  Robotron never flips; it redraws in place.
+- The timer gate (Defender, Defender II, Joust, Sinistar) works as follows. Each pass polls input,
+  then calls service 50 (`80:4911`) on a timer handle. When the timer has expired, the game
+  re-arms it with service 31 (`80:4873`), sets an update bit and runs one logic pass and one
+  render. One timer unit is 10 kernel ticks; the kernel ticks at about 200 Hz, so a unit is about
+  50 ms. The tick divider is `$B4`, and the timer slots are at `$0150 + 3*handle`. This is the
+  same mechanism that paces Batman and Robin, so the update fraction can be computed the same
+  way: from `$B4` and the slot, not by counting interrupts.
+- Starting a sound sample resets the 10-tick divider (kernel `210C`), which delays every
+  software timer. It matters most in Robotron (see below). Joust also changes `TM1D` (`$15` or
+  `$18`) while samples play, which moves its native speed by about 14%.
+
+## Per-game findings and routes
+
+### Defender and Defender II (one engine)
+
+Both games run the same main loop at `81:60FA` in bank 81. Defender II only sets `$D1` bit 0 for
+its extras. **Every patch point below covers both games**; to limit a patch to one game, test
+`$BE`.
+
+- Loop: input `81:620A`, then the gate `81:6224` (timer handle `$034E`, re-armed at `81:6BBE`).
+  An update runs player `80:4D86`, enemies `81:626D`, `69E8`, then the renderer `81:6B63` (all
+  drawing plus the flip).
+- Cost: about 160k cycles per update (1.7 vblanks), almost all of it rendering. With DMA timing,
+  thrusting and firing drops the rate to 15–17 updates/s; a 1.5–2x overclock restores 20/s.
+- **Four effect sequences skip the gate** and run at CPU speed: the explosion (`$FA` bit 2),
+  hyperspace (`$FA` bit 4), a 22-render `$D1` bit 1 sequence, and the wave clear (`$D0` bit 4).
+  Under overclock they play too fast (the explosion takes 34 vblanks at 1x and about 5 at 4x).
+- **Collision detection runs inside the renderer** (`81:6839`, `81:6977`), so an extra render
+  would also run collisions; extra renders must skip both calls.
+- State to interpolate: camera `$D4:$D5` (wraps at `0x600`), ship `$FB`/`$FC`, lasers `$EE–$F9`,
+  enemy shots `$02BC+3n`, enemy records `021C–02B7` (a round-robin on `$0353` moves only a
+  fifth of them per update).
+
+Route:
+1. **Gate the four effect sequences** to the 20 Hz timer (gate points `81:611E`, `612D`, `6137`,
+   `6118`; stub in the 175 free bytes at `80:5F51`). This is a small ROM patch, about a day of
+   work. It makes overclocking safe.
+2. **High-refresh interpolation** at 3–4x: on a waiting pass after a new vblank, run `81:6B63`
+   with the collision calls suppressed, undo its RAM writes except the page state, and draw
+   interpolated positions. Snap rather than interpolate on death, smart bomb, hyperspace and
+   wave end. Enemies move only every fifth update, so either interpolate each enemy over its own
+   5-update step (up to 250 ms of visual lag) or extrapolate along its motion. Moderate to hard;
+   several days.
+3. Optional **arcade tempo**: the camera step table at `80:504B` and the `$D3` thrust levels and
+   caps set the ship's speed. Raising the top step towards about 12 px per update would match the
+   arcade's scroll speed. Shortening the enemy round-robin from 5 phases to fewer at `81:627F`
+   would make enemies less jerky but faster. Both change the difficulty and need play-testing.
+   True 60 Hz logic (gate plus a 15-phase round-robin plus sub-steps for the player and camera
+   hooked at `80:4D86`) is possible only as a runtime enhancement, and the risk is high.
+
+### Joust
+
+- Loop: gameplay state `$C4=5` at `82:642E`; gate `82:666E` (2-unit timer, handle `$D5`, update
+  bit `$D1` bit 0). An update runs logic (`82:643C–645A`), then render (`82:647A–648C`), the flip,
+  and a full clear of the back page. That gives about 11.5 updates/s, 5–6 vblanks apart.
+- Cost: 63–88k cycles per update; a 4x overclock still gives 115 flips per 600 vblanks.
+- Objects: 7-byte records at `0220–02B9`, with whole-byte X/Y. Player 1 is `02AC` (X `02AD`,
+  Y `02AE`). Enemy steps are at `82:6B5C`/`6B80` with tables `83:84D1`/`83:84CB`; player steps at
+  `82:7474`/`73FA` with tables `83:8A50`/`83:8A5B`.
+- Tested: a vblank gate (stub at `80:5FE0`, edits at `82:6680/6696/66AC`) reaches 60 updates/s at
+  2x, but the game runs about 5.2x too fast. A 1-unit timer doubles the rate to 21.9 updates/s and
+  doubles the game speed.
+- The RNG (`83:9201`) mixes in `TM1D` every pass, so overclocked runs diverge from stock runs
+  (the games stay playable, but runs aren't comparable).
+
+Route:
+1. **High-refresh interpolation** (recommended; medium difficulty). Joust is the best fit of the
+   five: logic and render are separate call lists, every update redraws and clears the whole
+   screen, and all objects sit in one flat array. Hook `82:64A4` on idle passes, run the render
+   block with interpolated X/Y, and undo its writes. Take the fraction from the gate's timer slot
+   so it stays right when `TM1D` changes. Budget about 2x CPU. Costs: about 87 ms of added lag;
+   the blit in the player logic at `82:749C` and the two-player path still need checking.
+2. **Arcade tempo** (recommended to try, since Joust is the furthest from the arcade). Changing
+   the gate's timer from 2 units to 1 doubles the game speed: the player would move at about
+   68 px/s against the arcade's ~82. This is one byte at the re-arm, and it doubles the logic rate
+   too (about 22 Hz), so interpolation then has less to cover. Gravity, flap and spawn pacing all
+   double with it; this needs play-testing for difficulty.
+
+### Robotron: 2084
+
+- Controls: the d-pad moves in 8 directions; A, B, C and D fire left, up, down and right, and
+  two buttons together fire diagonally. Fire triggers only on press, whereas the arcade fires
+  continuously while held; autofire could be added at `85:7A64`.
+- Structure: a 23x13 grid of 8 px cells; everything moves one whole cell per step. The main
+  loop is at `85:602C` (gameplay state 7, `85:64C2`). The game never page-flips; any pass that
+  changed something redraws everything at `85:7189`, including the HUD, which is about 60% of a
+  wave-1 redraw.
+- Three clocks:
+  - shots: a 1-unit timer (`$D2`, re-armed at `85:6DDF`), about 20 Hz;
+  - robots: a 2-unit timer (`$D7`, `85:6DE8`) with per-class step counters `$D3–$D6` reloaded
+    from `85:6D5E`;
+  - **the player: one cell per loop pass** (`85:654E`), so the player's speed depends on CPU
+    speed: 100–130 px/s at 1x with DMA timing, about 3x the arcade's.
+- **Overclock is broken here.** Each player step plays the walk sound, and each sound resets the
+  timer divider. Once steps arrive faster than every 10 ticks, no timer fires, so robots and shots
+  freeze while the player walks. This happens partly at 1x and fully from 1.5x up; at 3x the
+  player runs at about 714 px/s while the robots stand still.
+- Crowded waves are slow: a redraw costs 135k cycles on wave 1 and 290k on wave 20, so wave 20
+  runs at about half speed at 1x.
+
+Route:
+1. **P1: put the player's step on the shot timer** (every second shot tick, about 10 steps/s,
+   independent of CPU speed). The stub goes at `85:654E` → free space at `85:7AA0–7FFF`. This
+   fixes the freeze and the player's arcade-breaking speed. About a day of work; required before
+   any of the steps below.
+2. **P2: skip the HUD redraw** when score and lives haven't changed (`85:7201` onwards). Saves
+   30–60% of each redraw.
+3. **P3: overclock 2.5–3x** with P1. Crowded waves then hold full speed, as the arcade's player
+   did.
+4. **P4: 60 fps presentation.** The redraw writes no game state, so extra redraws are safe. Draw
+   objects offset within their cell along each object's facing (extrapolate rather than blend:
+   blending two cells adds up to 0.5 s of lag); a robot that turns snaps by up to 8 px. Needs
+   about 4x (3x with P2). Medium-high effort.
+
+### Sinistar
+
+- Loop: bank 84, `84:6170–7E63`; gate `84:7E35` (timer handle `$0342`, slot `$0150`, update bit
+  `$D0` bit 0); the renderer `84:6DF1` ends with the flip.
+- Native rate: 19.5 updates/s at 1x, 16.7 with DMA timing (the game then runs at about 83%
+  speed), 20.1 from 2x up. Most motion happens on every second update (phase counter `$035D`), so
+  visible motion is about 10 Hz. The earlier measurement of "38 flips/s" was taken when the
+  emulator's timers ran too fast.
+- Cost: render about 180k cycles per update, logic about 17k; the Timer 1 interrupt (PCM samples
+  and the system tick) takes 37% of all cycles.
+- Tested: a vblank gate (`84:7E37` → stub at `84:7FB0`) at 3x gives 59.5 updates/s, but the game
+  runs 3.2x too fast, and the speech timer `$036B` fires every 3.3 s instead of every 10 s.
+
+Route:
+1. **Quick win:** with DMA timing on, a 2x overclock alone restores full stock speed. There is no
+   risk, because the gate holds the rate.
+2. **High-refresh interpolation** at 4x (medium difficulty). Hook the wait loop at `84:6190`; for
+   an extra frame, call the page clear `84:65C6` and the renderer `84:6DF1`, then undo writes to
+   `0300–03FF` and `$D0–$DB`. In extra renders, skip collisions (`84:6F40`, `84:6E57`), sample
+   starts (`80:4738`) and scoring (`7F9E`). Interpolate stars `0345`, planetoids `027A`, objects
+   `0220`, shots `DF–EA` and the `0310` list. Because motion is half-rate, interpolate across
+   two updates or extrapolate the scroll from `$DB`/`$D7`; plain update-to-update interpolation
+   would stutter.
+3. True 60 Hz logic is not viable: the steps (4–7 px, `$DB`+1, 10 px) don't divide by 3, and the
+   game's timers are scattered across the code.
+
+## Quick wins
+
+These need no new patch code, only compat-table and settings changes:
+
+| Change | Effect |
+|---|---|
+| Correct the compat entry: pacing is timer-gated (not CPU-bound), there are **five** games (the note says four), and overclocking does not make Joust or Sinistar "play faster" | Accurate frontend warnings |
+| Recommend a 2x overclock for Defender, Defender II and Sinistar | Removes their DMA-timing slowdown without changing game speed. In Defender the four ungated effect sequences then play faster, so ship this with the effect-sequence gate. |
+| **Do not** recommend an overclock for Robotron until P1 is in | Overclocking freezes the robots |
+
+## Recommended order
+
+| # | Work | Games | Kind | Effort |
+|---|---|---|---|---|
+| 1 | Compat entry fixes, 2x recommendation | all | data | hours |
+| 2 | Defender effect-sequence gate | Defender, Defender II | ROM patch | ~1 day |
+| 3 | Robotron P1 (player on a real-time clock) + P2 (HUD skip) | Robotron | ROM patch | ~1–2 days |
+| 4 | Generic **kernel-timer high-refresh** framework: phase from `$B4` and the timer slot, extra render on waiting passes, RAM undo, a per-game list of what to interpolate and which calls to skip. Generalised from `batman-and-robin/high-refresh` | shared | enhancement | several days |
+| 5 | Plug in Defender/Defender II (two games for one mapping) | Defender, Defender II | enhancement | ~2–3 days |
+| 6 | Plug in Joust, then try the "arcade tempo" 1-unit timer | Joust | enhancement + patch | ~2–3 days |
+| 7 | Plug in Sinistar (half-rate motion) | Sinistar | enhancement | ~2–3 days |
+| 8 | Robotron P4 (cell-offset extrapolation) | Robotron | enhancement | ~3+ days |
+| 9 | Optional arcade-tempo tuning per game (speed tables), checked against arcade speeds and with play-testing | all | patches | open-ended |
+
+Each step needs a scenario that checks two things. With the enhancement off, state and frames
+must be identical to stock. With it on, the native logic state at matching times must be
+unchanged, there must be genuine intermediate positions during motion, and there must be 60
+distinct presented frames per second under load. Profile before and after each change, as
+`CLAUDE.md` describes.
+
+## Limits of the 60 fps result
+
+- **Smoothness, not responsiveness.** Interpolation draws new frames, but input is still read at
+  the native 11–20 Hz, and interpolating between two updates adds up to one update of latency
+  (50–90 ms). Extrapolation avoids the lag but overshoots at turns and stops.
+- **Feel.** The game rules stay the port's, not the arcade's: Robotron's 8 px grid and
+  Sinistar's 10 Hz motion remain underneath the smoothing.
+- **Unverified:** the speeds of the port on real hardware (there are no reference videos for
+  these games yet); whether the 4x budget holds on the heaviest waves of each game; Defender's
+  exact arcade top speed (by my arithmetic it is 192 units per frame, below the hard cap of 256);
+  Joust's arcade velocity units; Sinistar's arcade top speed.
+
+## Identity
 
 | Property | Value |
 |---|---|
-| Cartridge size | 1,048,576 bytes |
-| Header title / ID | `ARCADE CL` / `1A15` |
-| Header location | File offset `000000` |
-| Header entry bank / address | `80:4020` |
-| Cartridge CRC32 | `F894065D` |
-| Cartridge SHA-256 | `53C07D5D086D0A4A435907271880FAE5C718A8BDF8A7B95552C89FBCF49B53F2` |
-| Internal / external BIOS CRC32 | `A0CEC361` / `E235A589` |
+| File | `Williams Arcade Classics (1997) (71-722).tgc` |
+| Size | 1,048,576 bytes (mirrored into 2 MiB of cartridge space) |
+| Header title / ID | `ARCADE CL` / `1A15`, entry `80:4020` |
+| CRC32 | `F894065D` |
+| SHA-256 | `53C07D5D086D0A4A435907271880FAE5C718A8BDF8A7B95552C89FBCF49B53F2` |
 
-The modeled CPU is 5,529,600 Hz and the LCD is approximately 59.732155
-vblanks per second, or about 92,573 CPU cycles per vblank. The core renders a
-snapshot at vblank; its DMA currently completes without modeled elapsed time.
-Timer, audio, LCD, touch and DMA behavior are approximations; see the
-[hardware model](hardware.md) and [compatibility notes](mame-compat.md).
-These measurements do not establish physical hardware timing.
+File offset for a cart bank: `((bank << 13) + (pc - window_start)) % 0x100000`.
 
-## Cartridge organization
+## Reproduce
 
-In the emulator, this 1 MiB image is mirrored into a 2 MiB cartridge space.
-For a window actually mapped to this cart, its original file offset is
-`((bank << 13) + (pc - window_start)) % 0x100000`. Bank `80:4020`, for
-example, maps to file offset `000020`. CPU addresses alone do not identify
-the executing ROM: BIOS/kernel banks and cartridge selection matter.
+From `emulator/`:
 
-Static disassembly at `80:4020` dispatches on `r2`: `0` to `403B`, `1` to
-`407E`, `2` to `4066`, and `3` to `4063`; other values return `r0=3`.
-The code at `407E` uses `$BF` as an index into a table of state handlers.
-The path at `80:42B8` selects a bank and jumps through a table indexed by
-`$BE`. In the idle timing samples, bank-qualified tracing observed this
-dispatch with `$BE=3`, bank `81`, `r2=1` 138 times for Defender II, and with
-`$BE=4`, bank `84`, `r2=1` 149 times for Sinistar. This is not a complete
-map of either game: the same dispatch was not observed during the Joust
-sample, which executed cartridge code in banks `82` and `83`.
-
-The cartridge has BIOS-service wrappers including `80:4950` for service
-`57`, which reaches kernel `05:5B60` and toggles LCDC bit `40`. In the
-six timing samples below, each observed display-page change occurred at that
-kernel instruction. The service itself does not wait for vblank; this alone
-does **not** prove that the games have no other busy-wait or pacing mechanism.
-The common cartridge trampoline at `80:491B` is not a unique game-loop entry.
-
-## Reproducible game entry
-
-Starting from cold boot, hold the BIOS cartridge icon at `(30,40)` for frames
-1200-1259. At frame 2005 choose a game as follows, then hold A during frames
-2450-2479 to select the one-player option:
-
-| Game | Selection at frame 2005 | Frame 3100 screen | Framebuffer CRC32 |
-|---|---|---|---|
-| Defender II | A for 30 frames | Ship, terrain and scanner | `94DF8EE6` |
-| Joust | Touch `(25,50)` for 30 frames | Platforms and riders | `E0AE08E3` |
-| Sinistar | Touch `(170,50)` for 30 frames | Ship, playfield and HUD | `7B865369` |
-
-The initial menu at frame 2000 has CRC `3C02B261`. These are snapshots of
-one BIOS/emulator configuration, not proof of complete playability. The
-timing starts from the frame-3100 saved state, with either no buttons or Right
-held for the next 300 vblanks.
-
-## Timing observations
-
-The [timing example](../crates/gc-enhance/examples/cartridge_timing.rs) steps
-the complete machine, compares LCDC bit `40` after every step, compares
-framebuffer CRCs at consecutive vblanks, and collects optional DMA
-diagnostics. Intervals are from frame 3100 to frame 3400. Rates below are
-the total number of page changes divided by the **entire** interval, not just
-the span between first and last changes. The example also reports the latter
-for comparison.
-
-| Game / input | Page changes | Page changes/s | Vblanks with different framebuffer CRC | Changes in each successive 100-vblank window |
-|---|---:|---:|---:|---|
-| Defender II / idle | 141 | 28.07 | 122 | 49, 59, 33 |
-| Defender II / Right | 58 | 11.55 | 54 | 46, 12, 0 |
-| Joust / idle | 112 | 22.30 | 139 | 38, 37, 37 |
-| Joust / Right | 116 | 23.10 | 153 | 40, 38, 38 |
-| Sinistar / idle | 190 | 37.83 | 61 | 58, 72, 60 |
-| Sinistar / Right | 86 | 17.12 | 19 | 28, 29, 29 |
-
-By frame 3400 the Defender II Right run is back at its title menu and the
-Sinistar Right run shows instructions about Sinibombs. In that latter run
-the last 100 vblanks had **zero** changed framebuffer CRCs despite 29 page
-changes. Conversely, Joust's idle framebuffer changed more often than its
-page bit, so some changes occurred without a page switch. Different pages can
-contain identical pixels, and a displayed page or palette can change without
-a switch. CRC changes are a useful screen-change proxy, not a count of
-independently rendered animation frames.
-
-For Joust idle, consecutive page changes were 204,085-282,443 modeled cycles
-apart: 36 gaps spanned two vblanks and 75 spanned three. This is about
-2.2-3.1 vblank budgets per observed page interval, but it does not isolate
-rendering time or rule out software waits. It is not a proven required CPU
-multiplier.
-
-Across each complete 300-vblank sample, the CPU reported halted for 0.05%
-to 0.19% of modeled cycles, and no unknown opcodes or LCDC interrupts were
-taken. The Timer 1 vector `1012` was taken 2,242 times in Joust idle,
-38,108 in Defender II idle, and 19,411 in Sinistar idle. A low halted fraction
-does not rule out a busy-wait or establish CPU utilization on real hardware.
-
-| Idle sample | DMA transfers | Requested pixels |
-|---|---:|---:|
-| Defender II | 10,434 | 6,262,176 |
-| Joust | 3,438 | 5,100,688 |
-| Sinistar | 12,917 | 7,185,253 |
-
-Requested pixels are transfer width times height, including transparent or
-clipped pixels; they are not unique drawn pixels. Graphics tracing starts at
-the saved instruction boundary, so its first captured frame can be partial.
-As modeled DMA has no duration, these totals cannot predict physical-console
-rendering time.
-
-## Path to 60 Hz
-
-| Approach | What it provides | Limitation |
-|---|---|---|
-| Present the unchanged framebuffer at 60 host Hz | Smooth host presentation cadence | Repeated images are not new animation frames; the native LCD model runs at 59.732 Hz. |
-| Increase emulated CPU speed | An experiment to test CPU headroom | Not yet tested here; may change simulation speed, timers, audio, input and game behavior. It does not by itself prove a faithful 60 Hz result. |
-| Patch a wait or force a page flip | Potentially faster execution or different cadence | No safe wait or patch has been identified, and page flips are not a reliable gameplay-frame signal. |
-| Preserve native simulation and synthesize presentation | New intermediate images without intentionally speeding up game logic | Requires game-specific object/camera mapping, draw ordering, transitions and timing; not implemented. |
-
-Recommended implementation sequence:
-
-1. **Establish gameplay baselines.** Record longer, separately scripted active
-   play for all three games, including movement, collisions, death, menus,
-   pause, audio and game-over transitions. Identify simulation tick boundaries
-   independently of page flips and validate positions and game-time counters.
-2. **Investigate pacing before modifying it.** Profile busy loops, timer
-   polling and rendering separately. If adding a CPU multiplier, decouple it
-   from peripheral clocks, make it opt-in, and compare state evolution and
-   audio against the native run. Do not assume that a 2.2-3.1× multiplier
-   follows from Joust's flip intervals.
-3. **Prototype Joust presentation first.** Trace its banks `82`/`83` to map
-   player, enemies, platforms and animation states; identify draw operations
-   and camera/coordinate transforms. Keep the unmodified native simulation
-   authoritative. At host presentation times, re-render matching objects at
-   interpolated positions between consecutive simulation snapshots. Keep
-   static layers and HUD stable; handle sprite identity, transparency,
-   occlusion and changing animation frames explicitly.
-4. **Handle discontinuities and latency.** Use native images or snap at
-   spawns, deaths, collisions, scene changes and unrecognized states rather
-   than interpolating across them. Two-snapshot interpolation normally adds a
-   simulation interval of latency; measure that and input responsiveness.
-   Never write interpolated state back into the emulated machine.
-5. **Validate and generalize separately.** With enhancement disabled, require
-   identical native state, audio and framebuffer checkpoints. With it enabled,
-   compare native simulation state at matching times, demonstrate genuinely
-   intermediate positions during motion, verify at least 60 host
-   presentations per second under load, and inspect transitions for artifacts.
-   Only then repeat the mapping for Defender II and Sinistar.
-
-The physical model's 59.732155 Hz is not exactly 60 Hz: simply presenting its
-unchanged vblank images on a 60 Hz host repeats roughly one image every
-3.7 seconds. A 60 Hz synthesis schedule should use timestamps, not change the
-emulated hardware clock to 60 Hz or silently alter game speed.
-
-## Reproduce the measurements
-
-From `emulator`, with the identified BIOS and cartridge in `..\Roms`, the
-following builds the CLI and timing example, verifies the three gameplay
-checkpoints, and measures idle and Right from each saved state. The temporary
-directory contains save states only, not ROM data; its path is printed for
-later inspection or removal.
-
-```powershell
-$ErrorActionPreference = 'Stop'
-$romDir = (Resolve-Path '..\Roms').Path
-$cart = Join-Path $romDir 'Williams Arcade Classics (1997) (71-722).tgc'
-$sha = '53C07D5D086D0A4A435907271880FAE5C718A8BDF8A7B95552C89FBCF49B53F2'
-if ((Get-FileHash -LiteralPath $cart -Algorithm SHA256).Hash -ne $sha) {
-    throw 'Cartridge SHA-256 does not match the analyzed revision.'
-}
-cargo build --release -p gc-cli
-if ($LASTEXITCODE -ne 0) { throw 'CLI build failed.' }
-cargo build --release -p gc-enhance --example cartridge_timing
-if ($LASTEXITCODE -ne 0) { throw 'Timing example build failed.' }
-$cli = '.\target\release\gc-cli.exe'
-& $cli --roms $romDir bios
-if ($LASTEXITCODE -ne 0) { throw 'BIOS selection failed.' }
-$dir = Join-Path $env:TEMP ('williams-analysis-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $dir | Out-Null
-$cases = @(
-    @{ Name = 'defender'; Selection = @('--press', '2005:a:30'); Crc = '94DF8EE6' },
-    @{ Name = 'joust'; Selection = @('--tap', '2005:25:50:30'); Crc = 'E0AE08E3' },
-    @{ Name = 'sinistar'; Selection = @('--tap', '2005:170:50:30'); Crc = '7B865369' }
-)
-foreach ($case in $cases) {
-    $state = Join-Path $dir ($case.Name + '.gcs')
-    $args = @('--roms', $romDir, 'run', '--cart', $cart, '--frames', '3100',
-              '--tap', '1200:30:40:60') + $case.Selection +
-            @('--press', '2450:a:30', '--save-state', $state)
-    $out = & $cli @args
-    if ($LASTEXITCODE -ne 0) { throw "$($case.Name): gameplay run failed." }
-    if (-not ($out -match "framebuffer crc32 $($case.Crc)")) {
-        throw "$($case.Name): unexpected gameplay framebuffer."
-    }
-    foreach ($input in @('idle', 'right')) {
-        Write-Host "`n$($case.Name) / $input"
-        & .\target\release\examples\cartridge_timing.exe $romDir $cart $state $input
-        if ($LASTEXITCODE -ne 0) { throw "$($case.Name): timing run failed." }
-    }
-}
-Write-Host "States saved in $dir"
+```
+./target/release/gc-cli.exe profile --fixture williams-joust-play --frames 600 --top 15
+./target/release/gc-cli.exe run --fixture williams-defender-play --frames 300 --sheet d.png --every 10
+./target/release/gc-cli.exe run --fixture williams-sinistar-play --frames 300 --overclock 2 --dma-timing
 ```
 
-Different emulator revisions may legitimately change checkpoints or timing.
-The game-specific bank observations were obtained with an additional
-pre-instruction, bank-qualified probe; the timing example does not report them.
+Each per-game note has its own reproduction commands and the test patch definitions it used.

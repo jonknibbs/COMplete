@@ -12,8 +12,9 @@
 //!    moving things part of the way between where the last update left them
 //!    and where the next one will ([`offset_back`]), so motion looks smooth.
 //!
-//! What a game draws, and how its routines are recognised, stays in the
-//! game's own module.
+//! Games paced by a BIOS software timer can time the slide from the timer
+//! itself ([`GateTimer`]). What a game draws, and how its routines are
+//! recognised, stays in the game's own module.
 
 use gc_core::bus::{Bank, BankSource};
 use gc_core::enhance::{GameView, StepCtx};
@@ -64,6 +65,100 @@ impl TickClock {
             return None;
         }
         Some(cycle.saturating_sub(tick).min(period) as f64 / period as f64)
+    }
+}
+
+/// The BIOS software-timer table: three bytes per slot (state, big-endian
+/// count). The kernel's tick handler counts every active timer down once per
+/// [`TICKS_PER_UNIT`] ticks; `$B4` counts the ticks left until then.
+pub const TIMER_TABLE: usize = 0x0150;
+pub const TIMER_SLOTS: usize = 8;
+pub const TICK_DIVIDER: usize = 0xB4;
+pub const TICKS_PER_UNIT: u64 = 10;
+/// Plausible periods (machine cycles) between two changes of `$B4`. Gaps
+/// outside this range (state loads, pauses) are not used.
+pub const TICK_PERIOD_RANGE: std::ops::RangeInclusive<u64> = 2_000..=200_000;
+
+/// Game time as a BIOS software timer gate sees it, from watching `$B4`.
+///
+/// Games that pace their main loop with a BIOS software timer (Batman and
+/// Robin, the Williams Arcade Classics games) update on the first main-loop
+/// pass after the timer expires. Watching `$B4` gives the tick period and the
+/// last unit boundary, and the timer's slot gives the ticks left, so the time
+/// of the next update is known in advance.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GateTimer {
+    /// `$B4` after the last step, or `None` before the first.
+    pub last_count: Option<u8>,
+    /// Cycle of the last tick (a change of `$B4`).
+    pub last_irq: Option<u64>,
+    /// Cycles between the last two ticks that each counted down once.
+    pub irq_period: Option<u64>,
+    /// Cycle of the last unit boundary (`$B4` reloaded).
+    pub last_tick: Option<u64>,
+    /// When the current slide started: the tick that opened the update, or
+    /// the moment positions were found moved outside an update.
+    pub slide_start: Option<u64>,
+}
+
+impl GateTimer {
+    pub fn observe(&mut self, count: u8, cycle: u64) {
+        let Some(last) = self.last_count.replace(count) else {
+            return;
+        };
+        if count == last {
+            return;
+        }
+        if count == last.wrapping_sub(1) {
+            if let Some(irq) = self.last_irq {
+                let gap = cycle.saturating_sub(irq);
+                if TICK_PERIOD_RANGE.contains(&gap) {
+                    self.irq_period = Some(gap);
+                }
+            }
+        } else if count > last {
+            self.last_tick = Some(cycle);
+        }
+        self.last_irq = Some(cycle);
+    }
+
+    /// Ticks left until the timer whose slot number is in RAM at `slot_addr`
+    /// expires: `(count - 1) * 10 + $B4`, 0 if it has expired, `None` if the
+    /// slot number is not a slot.
+    pub fn remaining(ram: &[u8], slot_addr: usize) -> Option<u64> {
+        let slot = usize::from(ram[slot_addr]);
+        if slot >= TIMER_SLOTS {
+            return None;
+        }
+        let entry = TIMER_TABLE + 3 * slot;
+        let count = u64::from(u16::from_be_bytes([ram[entry + 1], ram[entry + 2]]));
+        Some(if ram[entry] == 0 || count == 0 {
+            0
+        } else {
+            (count - 1) * TICKS_PER_UNIT + u64::from(ram[TICK_DIVIDER])
+        })
+    }
+
+    /// How far (0.0 to 1.0) `cycle` is through the current slide, which ends
+    /// when the gate timer (slot number at `slot_addr`) expires. `None` when
+    /// unknown or when the slide would be longer than `max_period` cycles.
+    pub fn fraction(
+        &self,
+        ram: &[u8],
+        cycle: u64,
+        slot_addr: usize,
+        max_period: u64,
+    ) -> Option<f64> {
+        let (start, irq, period) = (self.slide_start?, self.last_irq?, self.irq_period?);
+        let remaining = Self::remaining(ram, slot_addr)?;
+        if remaining == 0 {
+            return Some(1.0);
+        }
+        let end = irq.checked_add(remaining.checked_mul(period)?)?;
+        if end <= start || end - start > max_period {
+            return None;
+        }
+        Some((cycle.saturating_sub(start) as f64 / (end - start) as f64).min(1.0))
     }
 }
 
@@ -137,6 +232,47 @@ mod tests {
         assert_eq!(clock.fraction(350, 1000), Some(0.25));
         assert_eq!(clock.fraction(900, 1000), Some(1.0));
         assert_eq!(clock.fraction(350, 199), None);
+    }
+
+    #[test]
+    fn gate_timer_predicts_the_next_update() {
+        const SLOT_ADDR: usize = 0x021C;
+        let mut gate = GateTimer::default();
+        // Ticks every 10,000 cycles count $B4 down; a unit boundary reloads it.
+        for (count, cycle) in [
+            (3, 0),
+            (2, 10_000),
+            (1, 20_000),
+            (10, 30_000),
+            (9, 40_000),
+            (8, 50_000),
+        ] {
+            gate.observe(count, cycle);
+        }
+        assert_eq!(
+            (gate.last_tick, gate.irq_period, gate.last_irq),
+            (Some(30_000), Some(10_000), Some(50_000))
+        );
+        gate.slide_start = gate.last_tick;
+        let mut ram = vec![0u8; 0x400];
+        ram[SLOT_ADDR] = 2;
+        let entry = TIMER_TABLE + 3 * 2;
+        ram[entry..entry + 3].copy_from_slice(&[1, 0, 1]);
+        ram[TICK_DIVIDER] = 8;
+        let max = 930_000;
+        // The timer expires 8 ticks after the last one, at 130,000.
+        assert_eq!(GateTimer::remaining(&ram, SLOT_ADDR), Some(8));
+        assert_eq!(gate.fraction(&ram, 50_000, SLOT_ADDR, max), Some(0.2));
+        assert_eq!(gate.fraction(&ram, 80_000, SLOT_ADDR, max), Some(0.5));
+        // A count of 2 adds a unit of 10 ticks: expiry at 230,000.
+        ram[entry + 2] = 2;
+        assert_eq!(gate.fraction(&ram, 80_000, SLOT_ADDR, max), Some(0.25));
+        assert_eq!(gate.fraction(&ram, 80_000, SLOT_ADDR, 100_000), None);
+        // Expired: the update is due, so the slide is complete.
+        ram[entry..entry + 3].copy_from_slice(&[0, 0, 0]);
+        assert_eq!(gate.fraction(&ram, 80_000, SLOT_ADDR, max), Some(1.0));
+        ram[SLOT_ADDR] = 0xFF;
+        assert_eq!(GateTimer::remaining(&ram, SLOT_ADDR), None);
     }
 
     #[test]

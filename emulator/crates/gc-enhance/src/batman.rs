@@ -23,7 +23,9 @@
 use gc_core::cpu::StepInfo;
 use gc_core::enhance::{Enhancement, GameView, StateSection, StepAction, StepCtx};
 
-use crate::high_refresh::{DrawOnlyCall, TickClock, cart_bank_mapped, offset_back};
+use crate::high_refresh::{
+    self, DrawOnlyCall, GateTimer, TICK_PERIOD_RANGE, TickClock, cart_bank_mapped, offset_back,
+};
 
 /// Enhancement id of the `batman-and-robin/high-refresh` patch.
 pub const ID: &str = "batman-and-robin/high-refresh";
@@ -45,10 +47,10 @@ const PAGE_FLAGS: usize = 0xD0;
 /// BIOS display-page byte written by the flip service.
 const BIOS_PAGE: usize = 0x94;
 
-/// Timer 1 interrupts left until the game's next timer tick (the handler at
-/// `20:57D0` reloads it with 10). The update gate opens on that tick, and
-/// Timer 1 runs about four times a vblank.
-const TICK_DIVIDER: usize = 0xB4;
+/// `$B4`: Timer 1 interrupts left until the game's next timer tick (the
+/// handler at `20:57D0` reloads it with 10). The update gate opens on that
+/// tick, and Timer 1 runs about four times a vblank.
+const TICK_DIVIDER: usize = high_refresh::TICK_DIVIDER;
 
 /// An extra render is skipped when the next tick is this close, so that it
 /// does not land just before the update's own render in the same vblank.
@@ -79,81 +81,10 @@ const STREAK_MAX_STEP: i32 = 64;
 const MAX_PERIOD: u64 = 930_000;
 
 /// The update gate's software timer: `$021C` is its slot in the BIOS timer
-/// table at `$0150` (three bytes per slot: state, big-endian count). The
-/// Timer 1 handler counts every active timer down once per ten interrupts
-/// (`$B4` counts the interrupts left), and the first main-loop pass after the
-/// timer expires is the next update.
+/// table ([`GateTimer`]). The Timer 1 handler counts every active timer down
+/// once per ten interrupts, and the first main-loop pass after the timer
+/// expires is the next update.
 const GATE_SLOT: usize = 0x021C;
-const TIMER_TABLE: usize = 0x0150;
-const TIMER_SLOTS: usize = 8;
-const INTERRUPTS_PER_TICK: u64 = 10;
-/// Plausible Timer 1 interrupt periods (machine cycles); about 23,800 in
-/// gameplay. Gaps outside this range (state loads, pauses) are not used.
-const IRQ_PERIOD_RANGE: std::ops::RangeInclusive<u64> = 2_000..=200_000;
-
-/// Game time as the update gate sees it, from watching `$B4`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct GateTimer {
-    /// `$B4` after the last step, or `None` before the first.
-    last_count: Option<u8>,
-    /// Cycle of the last Timer 1 interrupt (a change of `$B4`).
-    last_irq: Option<u64>,
-    /// Cycles between the last two interrupts that each counted down once.
-    irq_period: Option<u64>,
-    /// Cycle of the last tick (`$B4` reloaded).
-    last_tick: Option<u64>,
-    /// When the current slide started: the tick that opened the update, or
-    /// the moment positions were found moved outside an update.
-    slide_start: Option<u64>,
-}
-
-impl GateTimer {
-    fn observe(&mut self, count: u8, cycle: u64) {
-        let Some(last) = self.last_count.replace(count) else {
-            return;
-        };
-        if count == last {
-            return;
-        }
-        if count == last.wrapping_sub(1) {
-            if let Some(irq) = self.last_irq {
-                let gap = cycle.saturating_sub(irq);
-                if IRQ_PERIOD_RANGE.contains(&gap) {
-                    self.irq_period = Some(gap);
-                }
-            }
-        } else if count > last {
-            self.last_tick = Some(cycle);
-        }
-        self.last_irq = Some(cycle);
-    }
-
-    /// How far (0.0 to 1.0) `cycle` is through the current slide, which ends
-    /// when the gate timer expires: `(count - 1) * 10 + $B4` interrupts after
-    /// the last one, or at once if it has expired.
-    fn fraction(&self, ram: &[u8], cycle: u64) -> Option<f64> {
-        let (start, irq, period) = (self.slide_start?, self.last_irq?, self.irq_period?);
-        let slot = usize::from(ram[GATE_SLOT]);
-        if slot >= TIMER_SLOTS {
-            return None;
-        }
-        let entry = TIMER_TABLE + 3 * slot;
-        let count = u64::from(u16::from_be_bytes([ram[entry + 1], ram[entry + 2]]));
-        let remaining = if ram[entry] == 0 || count == 0 {
-            0
-        } else {
-            (count - 1) * INTERRUPTS_PER_TICK + u64::from(ram[TICK_DIVIDER])
-        };
-        if remaining == 0 {
-            return Some(1.0);
-        }
-        let end = irq.checked_add(remaining.checked_mul(period)?)?;
-        if end <= start || end - start > MAX_PERIOD {
-            return None;
-        }
-        Some((cycle.saturating_sub(start) as f64 / (end - start) as f64).min(1.0))
-    }
-}
 
 /// The positions one update left behind: (address, value) per word.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -314,7 +245,7 @@ impl BatmanHighRefresh {
             // next update; the last update gap is the fallback.
             let fraction = self
                 .gate
-                .fraction(ctx.game.ram(), ctx.cycles)
+                .fraction(ctx.game.ram(), ctx.cycles, GATE_SLOT, MAX_PERIOD)
                 .or_else(|| self.clock.fraction(ctx.cycles, MAX_PERIOD))
                 .unwrap_or(1.0);
             self.draw_between(&mut ctx.game, &truth, fraction);
@@ -704,7 +635,7 @@ fn decode_gate(r: &mut Reader, saved: Saved) -> Option<Saved> {
         slide_start: r.option()?,
     };
     // `observe` stores only periods in this range.
-    if gate.irq_period.is_some_and(|p| !IRQ_PERIOD_RANGE.contains(&p)) {
+    if gate.irq_period.is_some_and(|p| !TICK_PERIOD_RANGE.contains(&p)) {
         return None;
     }
     Some(Saved { gate, ..saved })
@@ -821,41 +752,6 @@ mod tests {
         let back = decode(&data, 100, 2_000).unwrap();
         assert_eq!(back.gate, GateTimer::default());
         assert_eq!(back.current, saved.current);
-    }
-
-    #[test]
-    fn gate_timer_predicts_the_next_update() {
-        let mut gate = GateTimer::default();
-        // Interrupts every 10,000 cycles count $B4 down; a tick reloads it.
-        for (count, cycle) in [
-            (3, 0),
-            (2, 10_000),
-            (1, 20_000),
-            (10, 30_000),
-            (9, 40_000),
-            (8, 50_000),
-        ] {
-            gate.observe(count, cycle);
-        }
-        assert_eq!(
-            (gate.last_tick, gate.irq_period, gate.last_irq),
-            (Some(30_000), Some(10_000), Some(50_000))
-        );
-        gate.slide_start = gate.last_tick;
-        let mut ram = vec![0u8; 0x400];
-        ram[GATE_SLOT] = 2;
-        let entry = TIMER_TABLE + 3 * 2;
-        ram[entry..entry + 3].copy_from_slice(&[1, 0, 1]);
-        ram[TICK_DIVIDER] = 8;
-        // The timer expires 8 interrupts after the last one, at 130,000.
-        assert_eq!(gate.fraction(&ram, 50_000), Some(0.2));
-        assert_eq!(gate.fraction(&ram, 80_000), Some(0.5));
-        // A count of 2 adds a tick of 10 interrupts: expiry at 230,000.
-        ram[entry + 2] = 2;
-        assert_eq!(gate.fraction(&ram, 80_000), Some(0.25));
-        // Expired: the update is due, so the slide is complete.
-        ram[entry..entry + 3].copy_from_slice(&[0, 0, 0]);
-        assert_eq!(gate.fraction(&ram, 80_000), Some(1.0));
     }
 
     #[test]

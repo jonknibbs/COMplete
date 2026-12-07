@@ -294,7 +294,11 @@ pub static ENTRIES: &[Entry] = &[
         cart_size: MIB,
         pacing: Pacing::CpuBound,
         overclock: None,
-        notes: &["Each of the four games paces itself differently; see williams-arcade-classics-design.md."],
+        notes: &[
+            "Five games. Defender, Defender II, Joust and Sinistar update on a BIOS timer, but some sequences (Defender's explosions, hyperspace, wave clear) run once per pass and shorten when overclocked.",
+            "Robotron moves the player once per pass: overclocking makes the player faster and stops the robots while walking. Use the robotron-timed-walk patch (3x) instead of a plain overclock.",
+            "60 fps patches: defender-high-refresh (4x), joust-high-refresh (3x), sinistar-high-refresh (5x); see williams-arcade-classics-design.md.",
+        ],
     },
 ];
 

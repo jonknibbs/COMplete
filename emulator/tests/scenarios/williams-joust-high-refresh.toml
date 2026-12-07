@@ -1,0 +1,20 @@
+description = "Williams Arcade Classics, Joust high refresh: flapping and riding draws the riders on every vblank between the game's ~11.5 updates/s (3x CPU)."
+slow = true  # cold fixture from power-on at 3x: fullcheck only, not quickcheck
+fixture = "williams-joust-hr-play"
+press = ["60:a:3:8:40", "60:right:150", "220:left:150", "380:a:3:10:20"]
+
+[[check]]
+frame = 150
+not_blank = true
+moving = 1
+hash = "677626A0"
+
+[[check]]
+frame = 300
+moving = 1
+hash = "5775E6A6"
+
+[[check]]
+frame = 500
+not_blank = true
+hash = "F5BFCAC3"
