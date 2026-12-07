@@ -298,7 +298,7 @@ impl DesktopApp {
                     }
                 });
             if let Some(warning) = &self.carts.warning {
-                ui.colored_label(egui::Color32::YELLOW, warning);
+                ui.colored_label(ui.visuals().warn_fg_color, warning);
             }
         });
         action
@@ -311,7 +311,7 @@ impl DesktopApp {
             ui.set_max_width(460.0);
             ui.heading("Choose a cartridge");
             if let Some(message) = &prompt.message {
-                ui.colored_label(egui::Color32::YELLOW, message);
+                ui.colored_label(ui.visuals().warn_fg_color, message);
             }
             ui.label("The cartridge is inserted into slot 1 before the BIOS starts.");
             if ui.button("Choose cartridge…").clicked() {

@@ -316,7 +316,7 @@ impl PaletteEditor {
                         change.changed = true;
                     } else {
                         ui.colored_label(
-                            egui::Color32::YELLOW,
+                            ui.visuals().warn_fg_color,
                             "That name is empty or already used.",
                         );
                     }

@@ -1,5 +1,5 @@
 //! The toolbar: View, Cartridge, System and Tools menus plus the run
-//! controls and FPS monitor.
+//! controls. The FPS monitor is in the status bar.
 
 use super::*;
 
@@ -32,6 +32,8 @@ pub(crate) enum ToolbarRequest {
     BootIntoGame,
     /// View > Palette chose another palette.
     PaletteChanged,
+    /// View > Theme chose another theme.
+    SetTheme(theme::ThemeChoice),
 }
 
 pub(crate) type Requests = Vec<ToolbarRequest>;
@@ -39,16 +41,25 @@ pub(crate) type Requests = Vec<ToolbarRequest>;
 impl DesktopApp {
     pub(crate) fn show_toolbar(&mut self, ctx: &egui::Context) -> Requests {
         let mut requests = Requests::new();
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.menu_button("View", |ui| self.view_menu(ui, &mut requests));
-                self.system_menu(ui, &mut requests);
-                ui.menu_button("Tools", |ui| self.tools_menu(ui, ctx, &mut requests));
-                ui.menu_button("Cartridge", |ui| self.cartridge_menu(ui, &mut requests));
-                self.states_menu(ui, &mut requests);
-                self.run_controls(ui, &mut requests);
+        // One band in the button colour: buttons blend in at rest and show
+        // only on hover (docs/ux-design.md, "Toolbar").
+        let band = ctx.style().visuals.widgets.inactive.weak_bg_fill;
+        egui::TopBottomPanel::top("toolbar")
+            .frame(egui::Frame::side_top_panel(&ctx.style()).fill(band))
+            .show(ctx, |ui| {
+                let widgets = &mut ui.visuals_mut().widgets;
+                widgets.inactive.bg_fill = band;
+                widgets.inactive.weak_bg_fill = band;
+                ui.horizontal_wrapped(|ui| {
+                    ui.menu_button("View", |ui| self.view_menu(ui, &mut requests));
+                    self.system_menu(ui, &mut requests);
+                    ui.menu_button("Tools", |ui| self.tools_menu(ui, ctx, &mut requests));
+                    ui.menu_button("Cartridge", |ui| self.cartridge_menu(ui, &mut requests));
+                    self.states_menu(ui, &mut requests);
+                    ui.menu_button("Help", |ui| self.help_menu(ui));
+                    self.run_controls(ui, &mut requests);
+                });
             });
-        });
         requests
     }
 
@@ -97,6 +108,14 @@ impl DesktopApp {
         if edit {
             self.palette_editor.open = true;
         }
+        ui.menu_button("Theme", |ui| {
+            if let Some(choice) = theme::menu(ui, self.settings.theme) {
+                requests.push(ToolbarRequest::SetTheme(choice));
+                ui.close_menu();
+            }
+        })
+        .response
+        .on_hover_text("Colours of the app's own windows and menus (not the game screen)");
         if self.settings.bios_colour {
             if self
                 .system
@@ -104,7 +123,7 @@ impl DesktopApp {
                 .is_some_and(|system| !system.bios_colour_supported())
             {
                 ui.colored_label(
-                    egui::Color32::YELLOW,
+                    ui.visuals().warn_fg_color,
                     "BIOS colour requires the known internal and external BIOS ROMs.",
                 );
             } else {
@@ -169,7 +188,7 @@ impl DesktopApp {
                     .is_some_and(|system| !system.auto_power_off_disable_supported())
             {
                 ui.colored_label(
-                    egui::Color32::YELLOW,
+                    ui.visuals().warn_fg_color,
                     "This setting requires the known internal and external BIOS ROMs.",
                 );
             }
@@ -231,7 +250,7 @@ impl DesktopApp {
         ui.separator();
         ui.label("SG2 noise is experimental (unverified feedback circuit).");
         if let Some(error) = &self.audio.error {
-            ui.colored_label(egui::Color32::YELLOW, error);
+            ui.colored_label(ui.visuals().warn_fg_color, error);
         }
         if ui.button("Restart audio device").clicked() {
             requests.push(ToolbarRequest::RestartAudio);
@@ -279,7 +298,7 @@ impl DesktopApp {
             ));
         }
         if let Some(warning) = self.overclock_warning() {
-            ui.colored_label(egui::Color32::YELLOW, warning);
+            ui.colored_label(ui.visuals().warn_fg_color, warning);
         }
         if ui
             .add_enabled(
@@ -483,7 +502,7 @@ impl DesktopApp {
             ui.label("No patches for the inserted cartridges");
         }
         if let Some(error) = &self.patch_files_error {
-            ui.colored_label(egui::Color32::YELLOW, error);
+            ui.colored_label(ui.visuals().warn_fg_color, error);
         }
         for patch in available {
             let mut enabled = self.settings.patch_enabled(patch);
@@ -531,7 +550,7 @@ impl DesktopApp {
         }
         ui.label("Cheats are off by default and apply only while cartridge code runs.");
         if let Some(error) = &self.cheats.error {
-            ui.colored_label(egui::Color32::YELLOW, error);
+            ui.colored_label(ui.visuals().warn_fg_color, error);
         }
         if ui.button("Reload cheats").clicked() {
             requests.push(ToolbarRequest::Cart(CartAction::ReloadCheats));
@@ -617,7 +636,7 @@ impl DesktopApp {
         }
     }
 
-    /// Run, step, reset, cartridge launch and the FPS readout.
+    /// Run, step, reset and cartridge launch.
     fn run_controls(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         if ui
             .button(if self.running {
@@ -657,6 +676,10 @@ impl DesktopApp {
         {
             requests.push(ToolbarRequest::BootIntoGame);
         }
+    }
+
+    /// The emulated and UI frame rates, shown at the right of the status bar.
+    pub(crate) fn fps_readout(&self, ui: &mut egui::Ui) {
         ui.add(
             egui::Label::new(
                 egui::RichText::new(format!(
@@ -712,6 +735,25 @@ impl DesktopApp {
                 self.apply_palette();
                 self.save_settings();
             }
+            ToolbarRequest::SetTheme(choice) => {
+                self.settings.theme = choice;
+                theme::set_choice(ctx, choice);
+                self.save_settings();
+            }
+        }
+    }
+
+    fn help_menu(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .button(format!(
+                "{}  About {}",
+                egui_phosphor::regular::INFO,
+                about::APP_NAME
+            ))
+            .clicked()
+        {
+            self.about.open = true;
+            ui.close_menu();
         }
     }
 }

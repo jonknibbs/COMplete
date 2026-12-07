@@ -1,3 +1,4 @@
+mod about;
 mod app_state;
 mod audio;
 mod battery;
@@ -16,6 +17,7 @@ mod rewind;
 mod session;
 mod settings;
 mod state_preview;
+mod theme;
 mod typing;
 mod ui;
 mod web_link_window;
@@ -75,6 +77,7 @@ struct DesktopApp {
     web_link: web_link_window::WebLinkWindow,
     modem: modem_window::ModemWindow,
     palette_editor: palettes::PaletteEditor,
+    about: about::AboutWindow,
     /// The console's battery-backed RAM file.
     battery: battery::BatteryRam,
 }
@@ -95,9 +98,9 @@ impl DesktopApp {
     }
 
     fn new(cc: &eframe::CreationContext<'_>, command_line_cart: Option<PathBuf>) -> Self {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
         let settings_path = controls::settings_path();
         let mut app = Self::with_settings(None, String::new(), settings_path.clone());
+        theme::apply(&cc.egui_ctx, app.settings.theme);
         // Before any cartridge goes in, so its file patches are offered.
         if let Ok(path) = &settings_path {
             (app.patch_set, app.patch_files_error) =
@@ -205,6 +208,7 @@ impl DesktopApp {
             web_link: web_link_window::WebLinkWindow::default(),
             modem: modem_window::ModemWindow::default(),
             palette_editor: palettes::PaletteEditor::default(),
+            about: about::AboutWindow::default(),
             battery: battery::BatteryRam::new(battery_path),
         }
     }
@@ -264,11 +268,12 @@ fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 720.0])
-            .with_drag_and_drop(true),
+            .with_drag_and_drop(true)
+            .with_icon(about::window_icon()),
         ..Default::default()
     };
     eframe::run_native(
-        "Game.comPLETE",
+        about::APP_NAME,
         options,
         Box::new(|cc| Ok(Box::new(DesktopApp::new(cc, command_line_cart)))),
     )

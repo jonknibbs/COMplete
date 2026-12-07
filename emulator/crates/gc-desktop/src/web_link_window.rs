@@ -133,7 +133,7 @@ impl WebLinkWindow {
         );
         if !web_link_inserted {
             ui.colored_label(
-                egui::Color32::YELLOW,
+                ui.visuals().warn_fg_color,
                 "Tiger Web Link is not inserted; nothing will answer.",
             );
         }
@@ -141,9 +141,9 @@ impl WebLinkWindow {
 
         ui.horizontal(|ui| {
             let (dot, text) = if self.pc.connected() {
-                (egui::Color32::GREEN, "Connected")
+                (crate::theme::tokens(ui).ok, "Connected")
             } else {
-                (egui::Color32::GRAY, "Not connected")
+                (ui.visuals().weak_text_color(), "Not connected")
             };
             ui.colored_label(dot, "●");
             ui.label(text);
@@ -154,7 +154,7 @@ impl WebLinkWindow {
         });
         if let Some((text, error)) = &self.status {
             let colour = if *error {
-                egui::Color32::LIGHT_RED
+                ui.visuals().error_fg_color
             } else {
                 ui.visuals().text_color()
             };

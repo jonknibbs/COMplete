@@ -468,7 +468,7 @@ impl GraphicsViewer {
         ));
         if frame.omitted_previews != 0 {
             ui.colored_label(
-                Color32::YELLOW,
+                ui.visuals().warn_fg_color,
                 format!(
                     "{} blit previews omitted: the frame exceeded the preview memory limit; transfer details and overlays are retained.",
                     frame.omitted_previews
@@ -481,10 +481,10 @@ impl GraphicsViewer {
             );
         }
         if let Some(notice) = &self.notice {
-            ui.colored_label(Color32::LIGHT_GREEN, notice);
+            ui.colored_label(crate::theme::tokens(ui).ok, notice);
         }
         if let Some(error) = &self.error {
-            ui.colored_label(Color32::LIGHT_RED, error);
+            ui.colored_label(ui.visuals().error_fg_color, error);
         }
         ui.separator();
         match self.tab {
@@ -681,14 +681,14 @@ impl GraphicsViewer {
         let start = match self.browser.start_offset(system) {
             Ok(start) => start,
             Err(error) => {
-                ui.colored_label(Color32::LIGHT_RED, error);
+                ui.colored_label(ui.visuals().error_fg_color, error);
                 return None;
             }
         };
         let (image, invalid) = browser_image(&self.browser, system, start, self.palette());
         if invalid > 0 {
             ui.colored_label(
-                Color32::YELLOW,
+                ui.visuals().warn_fg_color,
                 format!("{invalid} pixels are outside the available region (shown in red)."),
             );
         }

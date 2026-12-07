@@ -136,7 +136,7 @@ impl crate::DesktopApp {
                 } else {
                     "⌨ Typing".to_owned()
                 };
-                ui.colored_label(egui::Color32::LIGHT_GREEN, text)
+                ui.colored_label(crate::theme::tokens(ui).ok, text)
                     .on_hover_text("Keys type on the cartridge's on-screen keyboard. F8 to stop.");
             } else {
                 ui.weak("⌨ Typing (no keyboard for this cart)")

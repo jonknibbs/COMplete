@@ -619,7 +619,7 @@ impl MemoryViewer {
         ui.horizontal(|ui| self.address_bar(ui, system));
 
         if let Some(error) = &self.error {
-            ui.colored_label(egui::Color32::LIGHT_RED, error);
+            ui.colored_label(ui.visuals().error_fg_color, error);
         }
 
         let region = self.region;
@@ -1126,7 +1126,7 @@ impl MemoryViewer {
             Ok(start) if start < 0x2000 => start,
             _ => {
                 ui.colored_label(
-                    egui::Color32::LIGHT_RED,
+                    ui.visuals().error_fg_color,
                     "Start offset must be within 0000-1FFF.",
                 );
                 0

@@ -1,40 +1,97 @@
-//! Main window layout: toolbar, menus and the FPS monitor.
+//! Main window layout: toolbar, menus and the status bar's FPS monitor.
 
 use super::*;
 
+/// Every text shape drawn, with its text and bounds.
+fn text_shapes(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
+    fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(text) => {
+                out.push((text.galley.text().to_owned(), text.visual_bounding_rect()));
+            }
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| collect(shape, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for shape in &output.shapes {
+        collect(&shape.shape, &mut out);
+    }
+    out
+}
+
 #[test]
-fn toolbar_controls_do_not_overlap_the_fps_monitor() {
-    let directory = test_directory("toolbar");
+fn fps_monitor_sits_at_the_right_of_the_status_bar() {
+    let directory = test_directory("status-fps");
     let mut app = test_app(directory.join("controls.txt"));
+    app.status = format!("Loaded {}", "a very long cartridge path/".repeat(20));
     let ctx = egui::Context::default();
-    let output = ui_frame(&ctx, &mut app, vec![]);
+    let size = Vec2::new(1100.0, 720.0);
+    let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
     let fps_text = format!("Emu {:5.1} FPS ({:3.0}%)  UI {:5.1} FPS", 0.0, 0.0, 0.0);
-    let find_rect = |text| {
-        output
-            .shapes
-            .iter()
-            .find_map(|shape| text_rect(&shape.shape, text))
-            .unwrap_or_else(|| panic!("could not find UI text {text:?}"))
-    };
-    let states = find_rect("States (slot 1)");
-    let fps = find_rect(&fps_text);
+    let shapes = text_shapes(&output);
+    let fps = shapes
+        .iter()
+        .find(|(text, _)| *text == fps_text)
+        .map(|(_, rect)| *rect)
+        .expect("FPS monitor is drawn");
+    let toolbar = shapes
+        .iter()
+        .find(|(text, _)| text == "View")
+        .map(|(_, rect)| *rect)
+        .unwrap();
     assert!(
-        !states.expand(2.0).intersects(fps),
-        "toolbar overlaps FPS monitor: {states:?} and {fps:?}"
+        fps.top() > size.y - 60.0,
+        "FPS monitor should be in the bottom status bar: {fps:?}"
     );
+    assert!(fps.top() > toolbar.bottom());
     assert!(
-        fps.right() <= 1100.0,
+        fps.right() <= size.x,
         "FPS monitor is outside the window: {fps:?}"
+    );
+    let status = shapes
+        .iter()
+        .find(|(text, _)| text.starts_with("Loaded a very long"))
+        .map(|(_, rect)| *rect)
+        .expect("status message is drawn");
+    assert!(
+        status.right() < fps.left(),
+        "a long status is truncated before the FPS monitor: {status:?} and {fps:?}"
+    );
+    // The status bar ends where the debugger panel starts; the FPS monitor is
+    // flush with that edge.
+    let debugger = shapes
+        .iter()
+        .find(|(text, _)| text == "Debugger")
+        .map(|(_, rect)| *rect)
+        .unwrap();
+    assert!(
+        (debugger.left() - fps.right()).abs() < 24.0,
+        "FPS monitor should be right-aligned in the status bar: {fps:?}, debugger at {debugger:?}"
     );
 }
 
 #[test]
 fn toolbar_wraps_without_hiding_controls_on_a_small_display() {
+    toolbar_fits_a_small_display(None);
+}
+
+#[test]
+fn toolbar_fits_a_small_display_in_the_app_fonts() {
+    toolbar_fits_a_small_display(Some(crate::theme::ThemeChoice::Light));
+}
+
+fn toolbar_fits_a_small_display(theme_choice: Option<crate::theme::ThemeChoice>) {
     let directory = test_directory("small-toolbar");
     let mut app = test_app(directory.join("controls.txt"));
     app.set_overclock(OVERCLOCK_MAX);
     app.audio.error = Some("Test audio failure".to_owned());
     let ctx = egui::Context::default();
+    if let Some(choice) = theme_choice {
+        crate::theme::apply(&ctx, choice);
+        // Fonts set now take effect from the next frame.
+        ui_frame_at_size(&ctx, &mut app, vec![], Vec2::new(800.0, 400.0));
+    }
     let output = ui_frame_at_size(&ctx, &mut app, vec![], Vec2::new(800.0, 400.0));
     let fps_text = format!("Emu {:5.1} FPS ({:3.0}%)  UI {:5.1} FPS", 0.0, 0.0, 0.0);
     let fps_rect = output
@@ -49,6 +106,7 @@ fn toolbar_wraps_without_hiding_controls_on_a_small_display() {
         "Tools",
         "Cartridge",
         "States (slot 1)",
+        "Help",
         "Run (F5)",
         "Step (F10)",
         "Reset (F2)",

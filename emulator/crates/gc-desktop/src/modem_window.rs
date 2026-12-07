@@ -94,7 +94,7 @@ impl ModemWindow {
         );
         if !internet_inserted {
             ui.colored_label(
-                egui::Color32::YELLOW,
+                ui.visuals().warn_fg_color,
                 "Game.com Internet is not inserted; nothing will dial.",
             );
         }
@@ -103,9 +103,9 @@ impl ModemWindow {
         let line = self.link.modem.line().clone();
         ui.horizontal(|ui| {
             let dot = match line {
-                Line::Online { .. } | Line::Escaped { .. } => egui::Color32::GREEN,
-                Line::Dialing { .. } => egui::Color32::YELLOW,
-                Line::OnHook => egui::Color32::GRAY,
+                Line::Online { .. } | Line::Escaped { .. } => crate::theme::tokens(ui).ok,
+                Line::Dialing { .. } => ui.visuals().warn_fg_color,
+                Line::OnHook => ui.visuals().weak_text_color(),
             };
             ui.colored_label(dot, "●");
             ui.label(line.describe());
@@ -117,7 +117,7 @@ impl ModemWindow {
             ui.label(format!("Logged in as {}", self.link.service.user()));
         }
         if let Some(notice) = &self.notice {
-            ui.colored_label(egui::Color32::LIGHT_RED, notice);
+            ui.colored_label(ui.visuals().error_fg_color, notice);
         }
         if ui
             .add_enabled(line != Line::OnHook, egui::Button::new("Hang up"))

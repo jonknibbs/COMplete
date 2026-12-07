@@ -7,6 +7,7 @@ mod input;
 mod modem;
 mod options;
 mod session;
+mod theme;
 mod ui;
 mod viewers;
 mod web_link;

@@ -13,6 +13,7 @@ use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK};
 use gc_host::audio_output::OutputProfile;
 
 use crate::palettes::{self, Palette};
+use crate::theme::ThemeChoice;
 
 pub(crate) const FILE_NAME: &str = "desktop.txt";
 pub(crate) const MAX_RECENT: usize = 8;
@@ -112,6 +113,8 @@ pub(crate) struct DesktopSettings {
     pub palette: String,
     /// Palettes the user made, in the order they were added.
     pub custom_palettes: Vec<Palette>,
+    /// View -> Theme.
+    pub theme: ThemeChoice,
 }
 
 /// How a cartridge's colour pack differs from the default: turned off,
@@ -146,6 +149,7 @@ impl Default for DesktopSettings {
             colour_pack_choices: BTreeMap::new(),
             palette: palettes::DEFAULT_NAME.to_owned(),
             custom_palettes: Vec::new(),
+            theme: ThemeChoice::System,
         }
     }
 }
@@ -289,6 +293,11 @@ impl DesktopSettings {
                 "dma_timing" => settings.dma_timing = flag(value)?,
                 "smooth_sample_starts" => settings.smooth_sample_starts = flag(value)?,
                 "muted" => settings.muted = flag(value)?,
+                "theme" => {
+                    settings.theme = ThemeChoice::from_id(value.trim()).ok_or_else(|| {
+                        format!("line {line_no} theme must be system, dark or light")
+                    })?;
+                }
                 "volume" => {
                     settings.volume = value
                         .trim()
@@ -432,6 +441,9 @@ impl DesktopSettings {
         }
         if !self.colour_packs {
             out.push_str("colour_packs=false\n");
+        }
+        if self.theme != ThemeChoice::System {
+            out.push_str(&format!("theme={}\n", self.theme.id()));
         }
         if self.palette != palettes::DEFAULT_NAME {
             out.push_str(&format!("palette={}\n", one_line(&self.palette)));
@@ -606,6 +618,7 @@ mod tests {
             audio_profile: OutputProfile::Speaker,
             muted: true,
             volume: 25,
+            theme: ThemeChoice::Light,
             palette: "My palette".to_owned(),
             custom_palettes: vec![Palette {
                 name: "My palette".to_owned(),
@@ -739,6 +752,7 @@ mod tests {
             ("version=1\ncart2=1234ABCD\n", "<CRC32> <path>"),
             ("version=1\nbios_internal=a.bin\n", "both BIOS paths"),
             ("version=1\ncolour=green\n", "unknown setting"),
+            ("version=1\ntheme=sepia\n", "system, dark or light"),
             ("version=1\npatch=lights-out/no-flicker\n", "<patch id>"),
             (
                 "version=1\npatch=lights-out/no-flicker yes\n",

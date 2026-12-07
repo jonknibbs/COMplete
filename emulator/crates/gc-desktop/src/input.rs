@@ -196,7 +196,7 @@ impl DesktopApp {
                     ui.label(&self.controls.notice);
                 }
                 if let Some(error) = &self.controls.bindings.error {
-                    ui.colored_label(egui::Color32::LIGHT_RED, error);
+                    ui.colored_label(ui.visuals().error_fg_color, error);
                 }
                 ui.horizontal(|ui| {
                     if ui.button("Restore defaults").clicked() {

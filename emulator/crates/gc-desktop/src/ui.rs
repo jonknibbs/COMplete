@@ -264,6 +264,7 @@ impl DesktopApp {
         self.modem.show(ctx, self.system.as_ref());
         self.debugger.cpu.show(ctx, self.system.as_ref());
         self.show_palette_editor(ctx);
+        self.about.show(ctx);
         self.show_colourizer(ctx)
     }
 
@@ -519,14 +520,20 @@ impl DesktopApp {
         }
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
             ui.horizontal(|ui| {
-                ui.label(&self.status);
-                self.show_typing_badge(ui);
+                // FPS first, from the right; the status takes what is left.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.fps_readout(ui);
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(&self.status).truncate());
+                        self.show_typing_badge(ui);
+                    });
+                });
             });
             for error in [&self.controls.bindings.error, &self.settings.error]
                 .into_iter()
                 .flatten()
             {
-                ui.colored_label(egui::Color32::LIGHT_RED, error);
+                ui.colored_label(ui.visuals().error_fg_color, error);
             }
         });
     }
@@ -682,7 +689,7 @@ fn disassembly(ui: &mut egui::Ui, system: &System) {
             ui.monospace(
                 egui::RichText::new(text)
                     .strong()
-                    .color(egui::Color32::YELLOW),
+                    .color(crate::theme::tokens(ui).accent),
             );
         } else {
             ui.monospace(text);
