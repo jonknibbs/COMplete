@@ -112,6 +112,42 @@ fn double_click_boots_into_the_game_and_records_when_it_was_played() {
 }
 
 #[test]
+fn grid_tiles_line_up_in_rows() {
+    let (directory, _) = library_session("library-grid-rows");
+    let mut app = player_launch(&directory);
+    assert!(app.library.grid);
+    let ctx = egui::Context::default();
+    let titles = |output: &egui::FullOutput| {
+        ["Alpha Quest", "Beta Racer", "Gamma Golf"]
+            .map(|title| visible_text_position(output, title).expect(title))
+    };
+
+    // Wide: one row, every tile at the same height (they used to step down).
+    ui_frame(&ctx, &mut app, vec![]);
+    let [alpha, beta, gamma] = titles(&ui_frame(&ctx, &mut app, vec![]));
+    // Titles' text bounds differ by under a pixel; the old stagger was 10.
+    let level = |a: egui::Pos2, b: egui::Pos2| (a.y - b.y).abs() < 1.0;
+    assert!(alpha.x < beta.x && beta.x < gamma.x, "side by side");
+    assert!(
+        level(alpha, beta) && level(beta, gamma),
+        "{alpha:?} {beta:?} {gamma:?}"
+    );
+
+    // Narrow: two per row, the third wrapping under the first (the long
+    // folder path once widened the panel past the window, so it did not).
+    let size = Vec2::new(480.0, 720.0);
+    ui_frame_at_size(&ctx, &mut app, vec![], size);
+    let [alpha, beta, gamma] = titles(&ui_frame_at_size(&ctx, &mut app, vec![], size));
+    assert!(level(alpha, beta), "{alpha:?} {beta:?}");
+    assert!(
+        gamma.y > alpha.y,
+        "wrapped to a new row: {alpha:?} {beta:?} {gamma:?}"
+    );
+    assert!(gamma.x < beta.x, "in the first column");
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
 fn ctrl_l_pauses_for_the_library_and_resumes_on_return() {
     let (directory, roms) = library_session("library-toggle");
     let mut app = player_launch(&directory);

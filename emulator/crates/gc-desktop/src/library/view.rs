@@ -390,7 +390,12 @@ impl DesktopApp {
             .auto_shrink(false)
             .show(ui, |ui| {
                 if self.library.grid {
-                    ui.horizontal_wrapped(|ui| {
+                    // Top-aligned rows: `horizontal_wrapped` centres items
+                    // vertically, and a tile allocated at height 0 grows from
+                    // the row's centre line, so each one landed lower than the
+                    // last.
+                    let rows = egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true);
+                    ui.with_layout(rows, |ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
                         for &index in &shown {
                             self.library_tile(ui, index, now, &mut actions);
@@ -463,13 +468,19 @@ impl DesktopApp {
                 || "No folder chosen".to_owned(),
                 |folder| folder.display().to_string(),
             );
-            ui.weak(format!("{} {folder}", icon::FOLDER));
             if ui.small_button("Change folder…").clicked() {
                 actions.push(LibraryAction::ChooseFolder);
             }
             if ui.small_button("Rescan").clicked() {
                 actions.push(LibraryAction::Rescan);
             }
+            // Truncated, last: a long path would otherwise widen the panel
+            // past a narrow window, and the grid would not wrap.
+            ui.add(
+                egui::Label::new(egui::RichText::new(format!("{} {folder}", icon::FOLDER)).weak())
+                    .truncate(),
+            )
+            .on_hover_text(folder.as_str());
         });
         for message in library.message.iter().chain(&library.log.error) {
             ui.colored_label(ui.visuals().warn_fg_color, message);
@@ -639,10 +650,12 @@ fn favourite_star(ui: &mut egui::Ui, tile: egui::Rect, stats: &PlayStats) -> egu
     } else {
         egui::Color32::from_black_alpha(140)
     };
-    ui.put(
-        rect,
-        egui::Button::new(egui::RichText::new(text).size(18.0).color(colour)).frame(false),
-    )
+    // A child UI, not `ui.put`: the star sits over the tile without moving
+    // the layout cursor, which would start the next tile lower.
+    ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(
+        egui::Layout::centered_and_justified(egui::Direction::TopDown),
+    ))
+    .add(egui::Button::new(egui::RichText::new(text).size(18.0).color(colour)).frame(false))
     .on_hover_text(hint)
 }
 
