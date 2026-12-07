@@ -554,6 +554,13 @@ and breakpoints. By default the window shows only the menu bar, the screen and
 the status bar; the debugger, cartridge slots, run controls and inspection
 tools appear under Tools > Developer mode (`developer_mode=`).
 
+The screen's look is saved in `desktop.txt` and written only when it differs from
+the default: `screen_filter=pixels|sharp-bilinear|soft|smooth-edges`,
+`brightness=` (-50 to 50), `contrast=` (50 to 150), `gamma=` (50 to 200),
+`lcd_grid=true`, `lcd_ghosting=subtle|hardware`, `device_frame=true` and
+`transitions=false`. These affect only the on-screen texture and frame, never
+the framebuffer, screenshots or save-state previews.
+
 Default Game.com-to-key mappings are:
 
 | Game.com control | Default desktop input |
@@ -708,6 +715,8 @@ crates/
       app_state.rs    DesktopApp sub-states, ConfigFile
       ui.rs, menus.rs Frame loop, menu bar and menus, debugger panel (Developer mode)
       fullscreen.rs   Borderless fullscreen, bar overlay, cursor hiding
+      presentation.rs Output stage: filters, picture, LCD grid and ghosting, fades
+      screen_frame.rs Device frame around the screen, eased screen moves
       player_status.rs Status bar cart name and state icons, paused overlay, pause in background
       session.rs      BIOS, cartridge slots, auto-launch, state slots
       library/        Game library (File > Game library, Ctrl+L): mod.rs (cart list, play

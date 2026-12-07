@@ -514,6 +514,12 @@ graphics_viewer.rs, audio.rs, state_preview.rs
 colourizer.rs      Tools > Colourizer: edits colour packs directly
 colourizer/        frames.rs (sprite-frame brush), sheet.rs (artwork sheets)
 palettes.rs        Video > Palette: LCD shade colours, built-in and user palettes
+presentation.rs    Output stage from the frame to the screen texture: Video > Filter,
+                   Picture, LCD effects (pixel grid, ghosting) and the crossfades of
+                   Smooth transitions. Screenshots and previews bypass it.
+screen_frame.rs    Video > Device frame: the handheld shell around the screen, and the
+                   eased move when scaling or the frame changes. The screen rect stays
+                   the stylus area.
 theme.rs           Handheld LCD theme: dark/light Tokens, egui styles, fonts, Video > Theme
 about.rs           Help > About: version, build commit, licences
 input_indicator.rs Status bar indicator of held buttons and the stylus cell

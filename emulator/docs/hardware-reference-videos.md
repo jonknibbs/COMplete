@@ -333,10 +333,20 @@ The real LCD responds slowly. A digit change blends across about one to two
 video frames, which is about 33–66 ms. Moving sprites leave visible trails,
 which you can see in the Fighters MegaMix fights and the Robotron transition.
 
-The emulator shows each frame exactly, with no persistence. A simple
-exponential blend in the frontend, using a time constant of tens of
-milliseconds, would approximate the real look. It should stay a display option
-so that screenshots and CRCs remain exact.
+The emulator now has an optional response model, a display option in
+`gc-desktop` (Video > LCD effects > Ghosting, `lcd_ghosting=hardware`; `subtle`
+is a fainter version). Each pixel eases toward the game's value with an
+exponential response, in `crates/gc-desktop/src/presentation.rs`. Screenshots,
+recordings and CRCs stay exact. The constants were fitted to the boot logo to
+white to menu change in `boot_up.mp4`:
+
+- Lightening time constant: 70 ms.
+- Darkening time constant: 200 ms. Lightening is faster than darkening.
+- Fit residual 43, against about 10,700 with no response and about 2,150 for
+  the best single time constant.
+- The fit predicts a trail about 3 px long at 40 px/s, which is consistent with
+  the Batman footage.
+- `subtle` halves both constants (35 ms and 100 ms).
 
 ### Timing and animation speed comparison
 
@@ -648,7 +658,9 @@ This also changes other timer-paced behaviour:
    merged-sphere and logo holds.
 4. Implement the two-slot cartridge chooser using `cartsel-dual-slot` as the
    visual target.
-5. Add an optional LCD persistence or ghosting filter to `gc-desktop`.
+5. Done: an optional LCD ghosting filter is in `gc-desktop` (see "LCD response
+   and ghosting" above). Compare it against more footage before changing the
+   constants.
 6. Cross-check the mid-shade brightness with other real-hardware photos.
 7. As cartridges boot further, add `emulator.frames` hints, plus `--press` and
    `--tap` scripts, to the game keyframes so `compare` can cover them. Use

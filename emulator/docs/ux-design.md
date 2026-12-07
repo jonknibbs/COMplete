@@ -219,8 +219,9 @@ in a wrapped toolbar, with the folder and Rescan on a row below.
 - Item 30 (done): the colour-pack icon uses `accent`, which the rules above
   reserve for focus, selection and the primary action. Decide whether it
   should be `text_weak` or `lcd` when item 34 settles the look.
-- Item 31: frame the game screen with `bg`. The LCD-grid and ghosting effects
-  belong to the output stage, not the theme.
+- Item 31 (done): the device frame (Video > Device frame) uses fixed charcoal
+  shell colours rather than theme tokens, so it looks the same in both themes.
+  The LCD-grid and ghosting effects belong to the output stage, not the theme.
 - Item 33: toasts use `surface` with a 3 px left bar in `ok`, `warn` or
   `error`, plus the matching icon.
 - Item 34: Preferences gets the Theme choice as well as Video > Theme.

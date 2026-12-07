@@ -307,7 +307,7 @@ drives the stylus.
 By default the window shows only the menu bar, the screen and the status bar.
 The menus are **File** (the game library, cartridges, save states and the BIOS), **Emulation**
 (run control, reset, rewind, launching, speed, patches, cheats and startup
-options), **Video** (fullscreen, scaling, the touch grid, palette and theme),
+options), **Video** (fullscreen, scaling, filter, picture, LCD effects, device frame, smooth transitions, the touch grid, palette and theme),
 **Audio**, **Input** (controls and keyboard typing), **Tools** (the Colourizer,
 link-port devices and Developer mode) and **Help**. Shortcuts are shown beside
 their commands. The **Audio** label shows `!` for an audio error, and the
@@ -338,6 +338,27 @@ settings.
 **Video → Theme** chooses follow system (the default), dark, or light; the
 choice is saved as `theme=` in `desktop.txt`. **Help → About** shows the
 version, the build commit, and the licences of the bundled fonts and icons.
+
+The screen's look is set under **Video**; none of these change screenshots,
+recordings or save-state previews, which stay exact:
+
+- **Filter** (`screen_filter=`): **Pixels** (the default, nearest neighbour),
+  **Sharp bilinear** (whole-number scale up to 8x, then linear), **Soft**
+  (bilinear) and **Smooth edges** (Scale2x).
+- **Picture** (`brightness=`, `contrast=`, `gamma=`): sliders and a Reset,
+  applied after the palette and colour pack. Brightness is -50 to 50, contrast
+  50 to 150 %, and gamma 0.50 to 2.00 (stored as 50 to 200).
+- **LCD effects**: **Pixel grid** (`lcd_grid=true`, off by default) draws light
+  lines between pixels from 3x up. **Ghosting** (`lcd_ghosting=off|subtle|hardware`,
+  off by default) makes pixels lighten and darken over time. **Ghosting like the
+  real LCD** (`hardware`) uses the fitted response; **Subtle ghosting** (`subtle`)
+  is a fainter trail.
+- **Device frame** (`device_frame=true`, off by default) draws a handheld shell
+  around the screen. The stylus still maps to the picture. The frame is dropped
+  when the window is too small for it.
+- **Smooth transitions** (`transitions=false` turns it off; on by default)
+  fades between palettes, colours, picture settings, resets and state loads,
+  and eases the screen into a new scaling mode or frame.
 
 Select **Tools → Developer mode → Memory...** to open the memory visualizer in a separate
 window. Its **Hex** tab shows live hex/ASCII data for CPU-visible memory, RAM,
