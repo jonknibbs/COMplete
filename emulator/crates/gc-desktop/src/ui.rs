@@ -341,6 +341,7 @@ impl DesktopApp {
         self.show_palette_editor(ctx);
         self.about.show(ctx);
         self.show_hotkeys(ctx);
+        self.show_state_picker(ctx);
         self.show_colourizer(ctx)
     }
 

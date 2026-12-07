@@ -221,6 +221,15 @@ impl DesktopApp {
             requests.push(ToolbarRequest::QuickLoad);
             ui.close_menu();
         }
+        if ui
+            .add_enabled(self.system.is_some(), egui::Button::new("Save states…"))
+            .on_hover_text("Every slot for this game, with pictures and save times")
+            .clicked()
+        {
+            self.state_picker.open = true;
+            self.state_picker.stale = true;
+            ui.close_menu();
+        }
         let mut slots_open = false;
         ui.menu_button("State slot", |ui| {
             slots_open = true;

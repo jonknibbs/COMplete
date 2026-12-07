@@ -298,16 +298,19 @@ impl DesktopApp {
     /// Slot files live in a per-game folder so slot numbers are not shared
     /// between cartridges.
     pub(crate) fn slot_path(&self) -> Result<PathBuf, String> {
+        self.slot_path_for(self.states.slot)
+    }
+
+    /// The file of state slot `slot` for the inserted game.
+    pub(crate) fn slot_path_for(&self, slot: u8) -> Result<PathBuf, String> {
         let system = self
             .system
             .as_ref()
             .ok_or("Load a BIOS before using save states")?;
         let dir = self.states.dir.as_ref().map_err(Clone::clone)?;
-        Ok(dir.join(game_state_key(system)).join(format!(
-            "slot{}.{}",
-            self.states.slot,
-            savestate::EXTENSION
-        )))
+        Ok(dir
+            .join(game_state_key(system))
+            .join(format!("slot{slot}.{}", savestate::EXTENSION)))
     }
 
     pub(crate) fn quick_save(&mut self) {
@@ -334,6 +337,8 @@ impl DesktopApp {
         match self.slot_path() {
             Ok(path) if !path.exists() => {
                 self.notify(ToastKind::Warn, format!("{label} is empty for this game"));
+                // Deleted outside the app: the Save states window catches up.
+                self.state_picker.stale = true;
             }
             Ok(path) => self.load_state_from(&path, &label),
             Err(error) => self.notify(ToastKind::Error, error),
@@ -351,6 +356,7 @@ impl DesktopApp {
             &state,
         );
         self.states.preview = None;
+        self.state_picker.stale = true;
         let (kind, message) = match savestate::write_file(path, &state) {
             Ok(()) => {
                 let image_path = path.with_extension("gcs.png");
@@ -458,10 +464,13 @@ impl DesktopApp {
                     ),
                 )
             }
-            Err(error) => (
-                ToastKind::Error,
-                format!("Could not load {label}: {}", explain::state(&error)),
-            ),
+            Err(error) => {
+                self.state_picker.stale = true;
+                (
+                    ToastKind::Error,
+                    format!("Could not load {label}: {}", explain::state(&error)),
+                )
+            }
         };
         self.notify(kind, message);
     }

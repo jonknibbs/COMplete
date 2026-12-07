@@ -10,6 +10,8 @@ use gc_core::{crc32::crc32, savestate};
 #[derive(Debug)]
 pub struct Preview {
     pub saved_at: String,
+    /// When it was saved: the screenshot's time, else the file's.
+    pub saved: DateTime<Local>,
     pub image: Option<ColorImage>,
 }
 
@@ -43,11 +45,11 @@ pub fn read(path: &Path) -> Result<Option<Preview>, String> {
     let modified = metadata
         .modified()
         .map_err(|error| format!("Could not read save date: {error}"))?;
-    let saved_at = DateTime::<Local>::from(modified)
-        .format("%Y-%m-%d %H:%M:%S %:z")
-        .to_string();
+    let saved = DateTime::<Local>::from(modified);
+    let saved_at = saved.format("%Y-%m-%d %H:%M:%S %:z").to_string();
     let mut preview = Preview {
         saved_at,
+        saved,
         image: None,
     };
     let image_path = path.with_extension("gcs.png");
@@ -83,9 +85,7 @@ pub fn read(path: &Path) -> Result<Option<Preview>, String> {
         let timestamp = text("Saved at").ok_or("Screenshot has no save date")?;
         let timestamp = DateTime::parse_from_rfc3339(&timestamp)
             .map_err(|error| format!("Invalid save date: {error}"))?
-            .with_timezone(&Local)
-            .format("%Y-%m-%d %H:%M:%S %:z")
-            .to_string();
+            .with_timezone(&Local);
         let mut rgba = vec![0; SCREEN_WIDTH * SCREEN_HEIGHT * 4];
         reader
             .next_frame(&mut rgba)
@@ -95,7 +95,8 @@ pub fn read(path: &Path) -> Result<Option<Preview>, String> {
     if let Some((timestamp, rgba)) =
         decode().map_err(|error| format!("Could not read {}: {error}", image_path.display()))?
     {
-        preview.saved_at = timestamp;
+        preview.saved_at = timestamp.format("%Y-%m-%d %H:%M:%S %:z").to_string();
+        preview.saved = timestamp;
         preview.image = Some(ColorImage::from_rgba_unmultiplied(
             [SCREEN_WIDTH, SCREEN_HEIGHT],
             &rgba,

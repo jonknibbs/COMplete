@@ -927,3 +927,66 @@ fn startup_bios_errors_read_as_one_message() {
     );
     assert_eq!(session::startup_bios_message(None, None), session::NO_BIOS);
 }
+
+#[test]
+fn the_save_states_window_saves_and_loads_any_slot() {
+    let directory = test_directory("state-picker");
+    let mut app = test_app(directory.join("controls.txt"));
+    app.settings.developer_mode = false;
+    let ctx = egui::Context::default();
+    app.state_picker.open = true;
+    // The window sizes itself over its first frames.
+    for _ in 0..3 {
+        ui_frame(&ctx, &mut app, vec![]);
+    }
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    for text in ["Save states", "No cartridge", "Slot 1", "Slot 9"] {
+        assert!(visible_text_position(&output, text).is_some(), "{text:?}");
+    }
+    assert_eq!(
+        visible_text_positions(&output, "Empty").len(),
+        18,
+        "picture and caption"
+    );
+
+    // Save into the first slot from its card.
+    app.states.slot = 4;
+    for _ in 0..3 {
+        app.system.as_mut().unwrap().run_frame();
+    }
+    let _ = click_text(&ctx, &mut app, &output, "Save");
+    assert_eq!(
+        app.states.slot, 1,
+        "the card's slot becomes the current one"
+    );
+    assert!(toast(&app).starts_with("Saved slot 1"), "{}", toast(&app));
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "Just now").is_some());
+    assert_eq!(visible_text_positions(&output, "Empty").len(), 16);
+
+    // Load it back after running on.
+    let frame = app.system.as_ref().unwrap().frame();
+    for _ in 0..5 {
+        app.system.as_mut().unwrap().run_frame();
+    }
+    let _ = click_text(&ctx, &mut app, &output, "Load");
+    assert_eq!(app.system.as_ref().unwrap().frame(), frame);
+    assert!(toast(&app).starts_with("Loaded slot 1"), "{}", toast(&app));
+
+    // Another game has its own, empty, slots; the window follows it.
+    let (cart, _) = write_cart(&directory, "other.tgc", b"OTHER    ", 0x44);
+    app.insert_cart_file(0, &cart).unwrap();
+    app.running = false;
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(
+        visible_text_position(&output, "other").is_some(),
+        "the heading names it"
+    );
+    assert_eq!(visible_text_positions(&output, "Empty").len(), 18);
+
+    // Closing the window lets the pictures go.
+    app.state_picker.open = false;
+    ui_frame(&ctx, &mut app, vec![]);
+    assert!(app.state_picker.cards.is_empty());
+    let _ = fs::remove_dir_all(directory);
+}
