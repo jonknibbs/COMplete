@@ -7,6 +7,7 @@ use eframe::egui::{self, TextureHandle, TextureOptions, Vec2};
 use std::path::PathBuf;
 
 use crate::DesktopApp;
+use crate::hotkeys::Hotkey;
 use crate::session::STATE_SLOTS;
 use crate::state_preview::{self, Preview};
 use crate::theme::{self, radius, space};
@@ -124,8 +125,12 @@ impl DesktopApp {
                 let tokens = theme::tokens(ui);
                 ui.heading(title.as_deref().unwrap_or("No cartridge"));
                 ui.label(
-                    egui::RichText::new("F6 saves and F9 loads the highlighted slot.")
-                        .color(tokens.text_weak),
+                    egui::RichText::new(format!(
+                        "{} saves and {} loads the highlighted slot.",
+                        Hotkey::SaveState.keys(),
+                        Hotkey::LoadState.keys()
+                    ))
+                    .color(tokens.text_weak),
                 );
                 ui.add_space(space::M);
                 if let Err(error) = &paths {
@@ -222,7 +227,11 @@ fn slot_card(
                 }
                 let response = response.on_hover_text(match &card.preview {
                     Err(error) => error.clone(),
-                    _ => "Make this the slot F6 and F9 use".to_owned(),
+                    _ => format!(
+                        "Make this the slot {} and {} use",
+                        Hotkey::SaveState.keys(),
+                        Hotkey::LoadState.keys()
+                    ),
                 });
                 keep_focus_off(&response);
                 if response.clicked() {
@@ -241,16 +250,29 @@ fn slot_card(
                 };
                 ui.label(egui::RichText::new(detail).color(tokens.text_weak));
                 ui.horizontal(|ui| {
-                    let save = ui.button("Save").on_hover_text(if saved {
+                    let text = if saved {
                         "Replace this save with the game as it is now"
                     } else {
                         "Save the game as it is now"
+                    };
+                    let save = ui.button("Save").on_hover_text(if current {
+                        Hotkey::SaveState.hint(text)
+                    } else {
+                        text.to_owned()
                     });
                     keep_focus_off(&save);
                     if save.clicked() {
                         request = Some(Request::Save(slot));
                     }
-                    let load = ui.add_enabled(saved, egui::Button::new("Load"));
+                    let text = "Go back to the game as saved here";
+                    let load = ui
+                        .add_enabled(saved, egui::Button::new("Load"))
+                        .on_hover_text(if current {
+                            Hotkey::LoadState.hint(text)
+                        } else {
+                            text.to_owned()
+                        })
+                        .on_disabled_hover_text("Nothing saved in this slot yet");
                     keep_focus_off(&load);
                     if load.clicked() {
                         request = Some(Request::Load(slot));

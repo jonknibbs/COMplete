@@ -299,6 +299,7 @@ impl DesktopApp {
                             };
                             if ui
                                 .add(egui::Button::new(label).min_size(Vec2::new(120.0, 0.0)))
+                                .on_hover_text("Click, then press a key")
                                 .clicked()
                             {
                                 selected = Some(control);

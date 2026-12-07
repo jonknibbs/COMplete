@@ -4,6 +4,7 @@
 //! window is in the background (Emulation > Pause in background).
 
 use super::*;
+use crate::hotkeys::Hotkey;
 use egui_phosphor::regular as icon;
 
 /// How long, in seconds, no window of the app may have focus before Pause in
@@ -77,7 +78,7 @@ impl DesktopApp {
                 ui,
                 format!("{} Paused", icon::PAUSE),
                 tokens.warn,
-                "Emulation is paused; F5 resumes it",
+                &format!("Emulation is paused; {} resumes it", Hotkey::RunPause.keys()),
             ),
             Some(PauseReason::Background) => badge(
                 ui,
@@ -92,7 +93,7 @@ impl DesktopApp {
                 ui,
                 format!("{} Rewinding", icon::REWIND),
                 tokens.accent,
-                "Rewinding while Backspace is held",
+                &format!("Rewinding while {} is held", Hotkey::Rewind.key().name()),
             );
         }
         if self.running && self.fast_launching() {
@@ -137,8 +138,8 @@ impl DesktopApp {
             painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(110));
         }
         let (title, hint) = match reason {
-            PauseReason::Player => ("Paused", "F5 to resume"),
-            PauseReason::Background => ("Paused", "Resumes when the window is active"),
+            PauseReason::Player => ("Paused", format!("{} to resume", Hotkey::RunPause.keys())),
+            PauseReason::Background => ("Paused", "Resumes when the window is active".to_owned()),
         };
         let tokens = crate::theme::tokens(ui);
         let title = painter.layout_no_wrap(
@@ -150,7 +151,7 @@ impl DesktopApp {
             tokens.text,
         );
         let hint = painter.layout_no_wrap(
-            hint.to_owned(),
+            hint,
             egui::FontId::proportional(13.0),
             tokens.text_weak,
         );

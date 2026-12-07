@@ -1135,9 +1135,12 @@ impl DesktopApp {
                 egui::RichText::new("Choose BIOS files…").color(tokens.on_accent),
             )
             .fill(tokens.accent);
-            choose_files = ui.add(primary).clicked();
+            choose_files = ui.add(primary).on_hover_text("Pick the internal BIOS, then the external one (two dialogs)").clicked();
             ui.add_space(space::S);
-            choose_folder = ui.button("Choose a folder…").clicked();
+            choose_folder = ui
+                .button("Choose a folder…")
+                .on_hover_text("A folder that holds both BIOS images")
+                .clicked();
         });
         if choose_files {
             self.load_bios_dialog();

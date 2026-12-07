@@ -7,6 +7,7 @@ use eframe::egui;
 
 use crate::DesktopApp;
 use crate::controls::Control;
+use crate::hotkeys::Hotkey;
 use crate::library::LibraryAction;
 use crate::theme::{self, space};
 
@@ -209,10 +210,18 @@ impl DesktopApp {
         }
         ui.add_space(space::M);
         ui.horizontal(|ui| {
-            if ui.button("Choose BIOS files…").clicked() {
+            if ui
+                .button("Choose BIOS files…")
+                .on_hover_text("Pick the internal BIOS, then the external one (two dialogs)")
+                .clicked()
+            {
                 *request = Some(Request::ChooseBiosFiles);
             }
-            if ui.button("Choose a folder…").clicked() {
+            if ui
+                .button("Choose a folder…")
+                .on_hover_text("A folder that holds both BIOS images")
+                .clicked()
+            {
                 *request = Some(Request::ChooseBiosFolder);
             }
         });
@@ -224,10 +233,11 @@ impl DesktopApp {
         tokens: &theme::Tokens,
         request: &mut Option<Request>,
     ) {
-        ui.label(
+        ui.label(format!(
             "Choose the folder your cartridge files (.tgc) are in. They show up in the game \
-             library (File > Game library, Ctrl+L), ready to play.",
-        );
+             library (File > Game library, {}), ready to play.",
+            Hotkey::Library.keys()
+        ));
         ui.add_space(space::M);
         match &self.library.folder {
             Some(folder) => {
@@ -246,7 +256,11 @@ impl DesktopApp {
             }
         }
         ui.add_space(space::S);
-        if ui.button("Choose folder…").clicked() {
+        if ui
+            .button("Choose folder…")
+            .on_hover_text("The folder your .tgc files are in (not its subfolders)")
+            .clicked()
+        {
             *request = Some(Request::ChooseGamesFolder);
         }
     }
@@ -288,10 +302,18 @@ impl DesktopApp {
         );
         ui.add_space(space::M);
         ui.horizontal(|ui| {
-            if ui.button("Change controls…").clicked() {
+            if ui
+                .button("Change controls…")
+                .on_hover_text("Closes this guide and opens Input > Controls")
+                .clicked()
+            {
                 *request = Some(Request::OpenControls);
             }
-            if ui.button("All keyboard shortcuts…").clicked() {
+            if ui
+                .button("All keyboard shortcuts…")
+                .on_hover_text("Closes this guide and opens Help > Keyboard shortcuts")
+                .clicked()
+            {
                 *request = Some(Request::OpenShortcuts);
             }
         });

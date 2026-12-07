@@ -13,51 +13,146 @@ pub(crate) struct Section {
     pub(crate) rows: Vec<(String, String)>,
 }
 
-/// Shortcuts that never change, by section.
-const FIXED: [(&str, &[(&str, &str)]); 3] = [
-    (
-        "General",
-        &[
-            ("Ctrl+O", "Open cartridge"),
-            ("Ctrl+L", "Game library"),
-            ("F11 or Alt+Enter", "Fullscreen"),
-            ("Esc", "Leave fullscreen"),
-            ("Alt+F4", "Quit"),
-        ],
-    ),
-    (
-        "Emulation",
-        &[
-            ("F5", "Run or pause"),
-            ("F2", "Reset"),
-            ("F6", "Save state (current slot)"),
-            ("F9", "Load state (current slot)"),
-            ("Hold Backspace", "Rewind (while keyboard typing is off)"),
-            ("F10", "Step one instruction (developer mode)"),
-        ],
-    ),
-    (
-        "Tools",
-        &[
-            ("F3", "Show the touch grid"),
-            ("F7", "Colourizer"),
-            ("F8", "Keyboard typing on or off"),
-        ],
-    ),
-];
+/// A shortcut that never changes: one table for the menus, tooltips, the
+/// key handling and the reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hotkey {
+    OpenCart,
+    Library,
+    Fullscreen,
+    LeaveFullscreen,
+    Quit,
+    RunPause,
+    Reset,
+    SaveState,
+    LoadState,
+    Rewind,
+    Step,
+    TouchGrid,
+    Colourize,
+    Typing,
+}
+
+impl Hotkey {
+    /// In reference order.
+    pub(crate) const ALL: [Hotkey; 14] = [
+        Hotkey::OpenCart,
+        Hotkey::Library,
+        Hotkey::Fullscreen,
+        Hotkey::LeaveFullscreen,
+        Hotkey::Quit,
+        Hotkey::RunPause,
+        Hotkey::Reset,
+        Hotkey::SaveState,
+        Hotkey::LoadState,
+        Hotkey::Rewind,
+        Hotkey::Step,
+        Hotkey::TouchGrid,
+        Hotkey::Colourize,
+        Hotkey::Typing,
+    ];
+
+    /// The key that triggers it (with Ctrl for Ctrl+ shortcuts).
+    pub(crate) const fn key(self) -> egui::Key {
+        match self {
+            Hotkey::OpenCart => egui::Key::O,
+            Hotkey::Library => egui::Key::L,
+            Hotkey::Fullscreen => egui::Key::F11,
+            Hotkey::LeaveFullscreen => egui::Key::Escape,
+            Hotkey::Quit => egui::Key::F4,
+            Hotkey::RunPause => egui::Key::F5,
+            Hotkey::Reset => egui::Key::F2,
+            Hotkey::SaveState => egui::Key::F6,
+            Hotkey::LoadState => egui::Key::F9,
+            Hotkey::Rewind => egui::Key::Backspace,
+            Hotkey::Step => egui::Key::F10,
+            Hotkey::TouchGrid => egui::Key::F3,
+            Hotkey::Colourize => egui::Key::F7,
+            Hotkey::Typing => egui::Key::F8,
+        }
+    }
+
+    /// The keys as the reference lists them.
+    pub(crate) const fn keys(self) -> &'static str {
+        match self {
+            Hotkey::OpenCart => "Ctrl+O",
+            Hotkey::Library => "Ctrl+L",
+            Hotkey::Fullscreen => "F11 or Alt+Enter",
+            Hotkey::LeaveFullscreen => "Esc",
+            Hotkey::Quit => "Alt+F4",
+            Hotkey::RunPause => "F5",
+            Hotkey::Reset => "F2",
+            Hotkey::SaveState => "F6",
+            Hotkey::LoadState => "F9",
+            Hotkey::Rewind => "Hold Backspace",
+            Hotkey::Step => "F10",
+            Hotkey::TouchGrid => "F3",
+            Hotkey::Colourize => "F7",
+            Hotkey::Typing => "F8",
+        }
+    }
+
+    /// The main keys alone, for menu items: "F11" rather than
+    /// "F11 or Alt+Enter".
+    pub(crate) fn menu_keys(self) -> &'static str {
+        self.keys().split(" or ").next().unwrap_or_default()
+    }
+
+    /// `text` with the keys in brackets, for tooltips and labels.
+    pub(crate) fn hint(self, text: &str) -> String {
+        format!("{text} ({})", self.keys())
+    }
+
+    fn action(self) -> &'static str {
+        match self {
+            Hotkey::OpenCart => "Open cartridge",
+            Hotkey::Library => "Game library",
+            Hotkey::Fullscreen => "Fullscreen",
+            Hotkey::LeaveFullscreen => "Leave fullscreen",
+            Hotkey::Quit => "Quit",
+            Hotkey::RunPause => "Run or pause",
+            Hotkey::Reset => "Reset",
+            Hotkey::SaveState => "Save state (current slot)",
+            Hotkey::LoadState => "Load state (current slot)",
+            Hotkey::Rewind => "Rewind (while keyboard typing is off)",
+            Hotkey::Step => "Step one instruction (developer mode)",
+            Hotkey::TouchGrid => "Show the touch grid",
+            Hotkey::Colourize => "Colourizer",
+            Hotkey::Typing => "Keyboard typing on or off",
+        }
+    }
+
+    fn section(self) -> &'static str {
+        match self {
+            Hotkey::OpenCart
+            | Hotkey::Library
+            | Hotkey::Fullscreen
+            | Hotkey::LeaveFullscreen
+            | Hotkey::Quit => "General",
+            Hotkey::RunPause
+            | Hotkey::Reset
+            | Hotkey::SaveState
+            | Hotkey::LoadState
+            | Hotkey::Rewind
+            | Hotkey::Step => "Emulation",
+            Hotkey::TouchGrid | Hotkey::Colourize | Hotkey::Typing => "Tools",
+        }
+    }
+}
 
 /// The whole reference, with the console controls as bound now.
 pub(crate) fn reference(keys: &KeyBindings, pad: &PadBindings, family: PadFamily) -> Vec<Section> {
-    let mut sections: Vec<Section> = FIXED
-        .iter()
-        .map(|(title, rows)| Section {
-            title,
-            rows: rows
-                .iter()
-                .map(|(keys, action)| ((*keys).to_owned(), (*action).to_owned()))
-                .collect(),
-        })
-        .collect();
+    let mut sections: Vec<Section> = Vec::new();
+    for hotkey in Hotkey::ALL {
+        let row = (hotkey.keys().to_owned(), hotkey.action().to_owned());
+        match sections.last_mut() {
+            Some(section) if section.title == hotkey.section() => section.rows.push(row),
+            _ => sections.push(Section {
+                title: hotkey.section(),
+                rows: vec![row],
+            }),
+        }
+    }
     sections.push(Section {
         title: "Console controls",
         rows: Control::ALL
@@ -237,6 +332,44 @@ impl DesktopApp {
 mod tests {
     use super::*;
     use gilrs::Button;
+
+    #[test]
+    fn every_hotkey_is_listed_once_with_its_key() {
+        let sections = reference(&KeyBindings::default(), &PadBindings::default(), PadFamily::Xbox);
+        for hotkey in Hotkey::ALL {
+            let rows = sections
+                .iter()
+                .flat_map(|section| &section.rows)
+                .filter(|(keys, _)| keys == hotkey.keys())
+                .count();
+            assert_eq!(rows, 1, "{hotkey:?}");
+            // The text names the key that is read (Esc is short for Escape).
+            if hotkey != Hotkey::LeaveFullscreen {
+                assert!(hotkey.keys().contains(hotkey.key().name()), "{hotkey:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn single_key_hotkeys_cannot_be_bound_to_console_controls() {
+        for hotkey in Hotkey::ALL {
+            let keys = hotkey.keys();
+            let combination = keys.starts_with("Ctrl+") || keys.starts_with("Alt+");
+            if !combination {
+                assert!(
+                    crate::controls::unavailable_key_reason(hotkey.key()).is_some(),
+                    "{hotkey:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn menus_show_the_main_keys_only() {
+        assert_eq!(Hotkey::Fullscreen.menu_keys(), "F11");
+        assert_eq!(Hotkey::Rewind.menu_keys(), "Hold Backspace");
+        assert_eq!(Hotkey::RunPause.hint("Run"), "Run (F5)");
+    }
 
     #[test]
     fn the_reference_shows_the_bindings_in_use() {

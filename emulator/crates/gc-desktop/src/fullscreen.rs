@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use crate::hotkeys::Hotkey;
+
 /// How long the cursor stays after the mouse stops moving, and how long the
 /// bars show on entering fullscreen.
 pub(crate) const HIDE_DELAY: Duration = Duration::from_secs(2);
@@ -157,9 +159,9 @@ pub(crate) fn take_key(
             let alt_only =
                 modifiers.alt && !modifiers.ctrl && !modifiers.shift && !modifiers.mac_cmd;
             let action = match key {
-                egui::Key::F11 if modifiers.is_none() => Some(FullscreenKey::Toggle),
+                key if *key == Hotkey::Fullscreen.key() && modifiers.is_none() => Some(FullscreenKey::Toggle),
                 egui::Key::Enter if alt_only => Some(FullscreenKey::Toggle),
-                egui::Key::Escape if fullscreen && !menu_open && modifiers.is_none() => {
+                key if *key == Hotkey::LeaveFullscreen.key() && fullscreen && !menu_open && modifiers.is_none() => {
                     Some(FullscreenKey::Leave)
                 }
                 _ => None,

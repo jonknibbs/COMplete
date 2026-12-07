@@ -323,7 +323,11 @@ impl DesktopApp {
                 ui.colored_label(ui.visuals().warn_fg_color, message);
             }
             ui.label("The cartridge is inserted into slot 1 before the BIOS starts.");
-            if ui.button("Choose cartridge…").clicked() {
+            if ui
+                .button("Choose cartridge…")
+                .on_hover_text("Pick a cartridge file (.tgc)")
+                .clicked()
+            {
                 choice = Some(PromptChoice::Choose);
             }
             if !self.settings.recent.is_empty() {

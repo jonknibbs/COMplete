@@ -425,7 +425,10 @@ pub(crate) fn menu(ui: &mut egui::Ui, selected: &mut String, custom: &[Palette])
         }
     }
     ui.separator();
-    let edit = ui.button("Edit palettes…").clicked();
+    let edit = ui
+        .button("Edit palettes…")
+        .on_hover_text("Change these palettes or make your own")
+        .clicked();
     if edit {
         ui.close_menu();
     }

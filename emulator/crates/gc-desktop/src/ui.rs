@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::fullscreen::Chrome;
+use crate::hotkeys::Hotkey;
 use crate::presentation::Look;
 
 pub(crate) const TARGET_FPS: f64 = 59.732155;
@@ -60,20 +61,20 @@ impl Shortcuts {
         };
         Shortcuts {
             buttons,
-            toggle: shortcut(egui::Key::F5),
-            step: shortcut(egui::Key::F10),
-            reset: shortcut(egui::Key::F2),
-            save: shortcut(egui::Key::F6),
-            load: shortcut(egui::Key::F9),
-            touch_grid: shortcut(egui::Key::F3),
-            colourize: shortcut(egui::Key::F7),
+            toggle: shortcut(Hotkey::RunPause.key()),
+            step: shortcut(Hotkey::Step.key()),
+            reset: shortcut(Hotkey::Reset.key()),
+            save: shortcut(Hotkey::SaveState.key()),
+            load: shortcut(Hotkey::LoadState.key()),
+            touch_grid: shortcut(Hotkey::TouchGrid.key()),
+            colourize: shortcut(Hotkey::Colourize.key()),
             rewind: enabled
                 && !typing
                 && input.modifiers.is_none()
-                && input.key_down(egui::Key::Backspace),
-            typing: shortcut(egui::Key::F8),
-            open_cart: command(egui::Key::O),
-            library: command(egui::Key::L),
+                && input.key_down(Hotkey::Rewind.key()),
+            typing: shortcut(Hotkey::Typing.key()),
+            open_cart: command(Hotkey::OpenCart.key()),
+            library: command(Hotkey::Library.key()),
         }
     }
 }
@@ -896,7 +897,11 @@ fn breakpoint_list(ui: &mut egui::Ui, system: &System, input: &mut String) -> (b
     ui.horizontal(|ui| {
         ui.label("Breakpoint");
         ui.add(egui::TextEdit::singleline(input).id(egui::Id::new("breakpoint_input")));
-        if ui.button("Add").clicked() {
+        if ui
+            .button("Add")
+            .on_hover_text("Pause when the CPU reaches this address (hex)")
+            .clicked()
+        {
             add = true;
         }
     });

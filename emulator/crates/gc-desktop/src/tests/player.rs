@@ -35,8 +35,8 @@ fn player_layout_shows_only_menus_screen_and_status_bar() {
         "Debugger",
         "Registers",
         "Slot 1",
-        "Run (F5)",
-        "Step (F10)",
+        "Run",
+        "Step",
         "Launch cart",
         "Tiger Game.com",
     ] {
@@ -85,7 +85,7 @@ fn developer_mode_restores_the_tools_and_is_saved() {
     assert!(saved.developer_mode);
 
     let output = settle(&ctx, &mut app);
-    for shown in ["Debugger", "Slot 1", "Step (F10)", "Boot into game"] {
+    for shown in ["Debugger", "Slot 1", "Step", "Boot into game"] {
         assert!(
             visible_text_position(&output, shown).is_some(),
             "{shown:?} should return in Developer mode"

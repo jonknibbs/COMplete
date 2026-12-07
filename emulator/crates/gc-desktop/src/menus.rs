@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::fullscreen::Chrome;
+use crate::hotkeys::Hotkey;
 
 /// Something the toolbar asked for this frame. The menus change only view
 /// state themselves (checkbox values, which windows are open); anything
@@ -108,7 +109,7 @@ impl DesktopApp {
                 } else {
                     "Game library"
                 })
-                .shortcut_text("Ctrl+L"),
+                .shortcut_text(Hotkey::Library.menu_keys()),
             )
             .on_hover_text("Your cartridges: search, favourites and play times")
             .on_disabled_hover_text("Load a BIOS first")
@@ -120,7 +121,7 @@ impl DesktopApp {
         if ui
             .add_enabled(
                 self.system.is_some(),
-                egui::Button::new("Open cartridge…").shortcut_text("Ctrl+O"),
+                egui::Button::new("Open cartridge…").shortcut_text(Hotkey::OpenCart.menu_keys()),
             )
             .on_hover_text("Insert a cartridge into slot 1")
             .on_disabled_hover_text("Load a BIOS first")
@@ -134,6 +135,8 @@ impl DesktopApp {
                 self.system.is_some(),
                 egui::Button::new("Insert into slot 2…"),
             )
+            .on_hover_text("Insert a second cartridge, for games that use both slots")
+            .on_disabled_hover_text("Load a BIOS first")
             .clicked()
         {
             requests.push(ToolbarRequest::Cart(CartAction::Insert(1)));
@@ -168,6 +171,8 @@ impl DesktopApp {
                     inserted,
                     egui::Button::new(format!("Eject slot {}", slot + 1)),
                 )
+                .on_hover_text("Take the cartridge out of this slot")
+                .on_disabled_hover_text("No cartridge in this slot")
                 .clicked()
             {
                 requests.push(ToolbarRequest::Cart(CartAction::Eject(slot)));
@@ -178,7 +183,11 @@ impl DesktopApp {
         self.state_items(ui, requests);
         ui.separator();
         ui.menu_button("BIOS", |ui| {
-            if ui.button("Load BIOS…").clicked() {
+            if ui
+                .button("Load BIOS…")
+                .on_hover_text("Choose the BIOS files: the internal one, then the external one")
+                .clicked()
+            {
                 ui.close_menu();
                 requests.push(ToolbarRequest::LoadBiosDialog);
             }
@@ -195,7 +204,8 @@ impl DesktopApp {
         });
         ui.separator();
         if ui
-            .add(egui::Button::new("Quit").shortcut_text("Alt+F4"))
+            .add(egui::Button::new("Quit").shortcut_text(Hotkey::Quit.menu_keys()))
+            .on_hover_text("Close Game.comPLETE")
             .clicked()
         {
             ui.close_menu();
@@ -208,14 +218,22 @@ impl DesktopApp {
     fn state_items(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         let slot = self.states.slot;
         if ui
-            .add(egui::Button::new(format!("Save state (slot {slot})")).shortcut_text("F6"))
+            .add(
+                egui::Button::new(format!("Save state (slot {slot})"))
+                    .shortcut_text(Hotkey::SaveState.menu_keys()),
+            )
+            .on_hover_text("Save the game as it is now into the current slot")
             .clicked()
         {
             requests.push(ToolbarRequest::QuickSave);
             ui.close_menu();
         }
         if ui
-            .add(egui::Button::new(format!("Load state (slot {slot})")).shortcut_text("F9"))
+            .add(
+                egui::Button::new(format!("Load state (slot {slot})"))
+                    .shortcut_text(Hotkey::LoadState.menu_keys()),
+            )
+            .on_hover_text("Go back to the game as saved in the current slot")
             .clicked()
         {
             requests.push(ToolbarRequest::QuickLoad);
@@ -234,7 +252,12 @@ impl DesktopApp {
         ui.menu_button("State slot", |ui| {
             slots_open = true;
             for slot in 1..=STATE_SLOTS {
-                ui.radio_value(&mut self.states.slot, slot, format!("Slot {slot}"));
+                ui.radio_value(&mut self.states.slot, slot, format!("Slot {slot}"))
+                    .on_hover_text(format!(
+                        "Save ({}) and Load ({}) use this slot",
+                        Hotkey::SaveState.keys(),
+                        Hotkey::LoadState.keys()
+                    ));
             }
             ui.separator();
             self.show_state_preview(ui);
@@ -243,11 +266,19 @@ impl DesktopApp {
             self.states.preview = None;
             self.states.preview_texture = None;
         }
-        if ui.button("Save state as…").clicked() {
+        if ui
+            .button("Save state as…")
+            .on_hover_text("Save the game to a file of your choice")
+            .clicked()
+        {
             ui.close_menu();
             requests.push(ToolbarRequest::SaveStateDialog);
         }
-        if ui.button("Load state…").clicked() {
+        if ui
+            .button("Load state…")
+            .on_hover_text("Load a save state from a file")
+            .clicked()
+        {
             ui.close_menu();
             requests.push(ToolbarRequest::LoadStateDialog);
         }
@@ -258,15 +289,17 @@ impl DesktopApp {
         if ui
             .add(
                 egui::Button::new(if self.running { "Pause" } else { "Resume" })
-                    .shortcut_text("F5"),
+                    .shortcut_text(Hotkey::RunPause.menu_keys()),
             )
+            .on_hover_text("Stop or continue the emulation")
             .clicked()
         {
             requests.push(ToolbarRequest::Toggle);
             ui.close_menu();
         }
         if ui
-            .add(egui::Button::new("Reset").shortcut_text("F2"))
+            .add(egui::Button::new("Reset").shortcut_text(Hotkey::Reset.menu_keys()))
+            .on_hover_text("Restart the console, like its reset button (memory is kept)")
             .clicked()
         {
             requests.push(ToolbarRequest::Reset);
@@ -274,7 +307,8 @@ impl DesktopApp {
         }
         if self.settings.developer_mode
             && ui
-                .add(egui::Button::new("Step instruction").shortcut_text("F10"))
+                .add(egui::Button::new("Step instruction").shortcut_text(Hotkey::Step.menu_keys()))
+                .on_hover_text("Run one CPU instruction, then pause")
                 .clicked()
         {
             requests.push(ToolbarRequest::Step);
@@ -289,8 +323,14 @@ impl DesktopApp {
             .add_enabled(
                 self.states.rewind.len() > 0,
                 egui::Button::new(format!("Rewind ({history:.0} s kept)"))
-                    .shortcut_text("Hold Backspace"),
+                    .shortcut_text(Hotkey::Rewind.menu_keys()),
             )
+            .on_hover_text(format!(
+                "Step back to an earlier moment; hold {} to keep going back \
+                 (with keyboard typing off)",
+                Hotkey::Rewind.key().name()
+            ))
+            .on_disabled_hover_text("Nothing to rewind yet")
             .clicked()
         {
             requests.push(ToolbarRequest::Rewind);
@@ -393,13 +433,17 @@ impl DesktopApp {
 
     /// Input: key bindings and keyboard typing.
     fn input_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        if ui.button("Controls…").clicked() {
+        if ui
+            .button("Controls…")
+            .on_hover_text("Choose the keys and controller buttons for the console")
+            .clicked()
+        {
             ui.close_menu();
             requests.push(ToolbarRequest::ToggleControls);
         }
         let mut typing = self.settings.keyboard_typing;
         if ui
-            .checkbox(&mut typing, "Keyboard typing (F8)")
+            .checkbox(&mut typing, Hotkey::Typing.hint("Keyboard typing"))
             .on_hover_text(
                 "Type on the cartridge's on-screen keyboard with the PC keyboard; \
                  the keyboard opens itself when needed. Arrow keys still move.",
@@ -420,7 +464,7 @@ impl DesktopApp {
         if ui
             .add_enabled(
                 has_cart,
-                egui::Button::new("Colourize…").shortcut_text("F7"),
+                egui::Button::new("Colourize…").shortcut_text(Hotkey::Colourize.menu_keys()),
             )
             .on_hover_text("Paint colours onto the game and save them for this cartridge")
             .on_disabled_hover_text("Insert a cartridge to colourize it")
@@ -505,9 +549,13 @@ impl DesktopApp {
             .add(
                 egui::Button::new("Fullscreen")
                     .selected(fullscreen)
-                    .shortcut_text("F11"),
+                    .shortcut_text(Hotkey::Fullscreen.menu_keys()),
             )
-            .on_hover_text("Borderless fullscreen; Alt+Enter also switches it, Esc leaves it")
+            .on_hover_text(format!(
+                "Borderless fullscreen; {} switches it, {} leaves it",
+                Hotkey::Fullscreen.keys(),
+                Hotkey::LeaveFullscreen.keys()
+            ))
             .clicked()
         {
             requests.push(ToolbarRequest::SetFullscreen(!fullscreen));
@@ -592,7 +640,10 @@ impl DesktopApp {
         }
         ui.separator();
         if ui
-            .checkbox(&mut self.settings.show_touch_grid, "Show touch grid (F3)")
+            .checkbox(
+                &mut self.settings.show_touch_grid,
+                Hotkey::TouchGrid.hint("Show touch grid"),
+            )
             .on_hover_text("Overlay the 13×10 stylus grid on the game screen")
             .changed()
         {
@@ -660,11 +711,17 @@ impl DesktopApp {
     }
 
     fn audio_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        if ui.checkbox(&mut self.audio.muted, "Mute").changed() {
+        if ui
+            .checkbox(&mut self.audio.muted, "Mute")
+            .on_hover_text("Silence the emulator")
+            .changed()
+        {
             self.settings.muted = self.audio.muted;
             requests.push(ToolbarRequest::SaveSettings);
         }
-        let volume = ui.add(egui::Slider::new(&mut self.audio.volume, 0.0..=1.0).text("Volume"));
+        let volume = ui
+            .add(egui::Slider::new(&mut self.audio.volume, 0.0..=1.0).text("Volume"))
+            .on_hover_text("How loud the game plays");
         // Saved when the drag ends (or on a click or key change), not per step.
         if volume.drag_stopped() || volume.changed() && !volume.dragged() {
             self.settings.volume = (self.audio.volume * 100.0).round() as u8;
@@ -697,7 +754,11 @@ impl DesktopApp {
         if let Some(error) = &self.audio.error {
             ui.colored_label(ui.visuals().warn_fg_color, error);
         }
-        if ui.button("Restart audio device").clicked() {
+        if ui
+            .button("Restart audio device")
+            .on_hover_text("Reconnect to the sound output, after changing speakers or headphones")
+            .clicked()
+        {
             requests.push(ToolbarRequest::RestartAudio);
         }
     }
@@ -750,6 +811,7 @@ impl DesktopApp {
                 patch_overclock.is_none() && self.settings.overclock != OVERCLOCK_STOCK,
                 egui::Button::new("Reset to stock speed (1×)"),
             )
+            .on_hover_text("Run the CPU at the console's own speed")
             .clicked()
         {
             requests.push(ToolbarRequest::SetOverclock(OVERCLOCK_STOCK));
@@ -837,7 +899,11 @@ impl DesktopApp {
         if let Some(error) = &self.cheats.error {
             ui.colored_label(ui.visuals().warn_fg_color, error);
         }
-        if ui.button("Reload cheats").clicked() {
+        if ui
+            .button("Reload cheats")
+            .on_hover_text("Read the cheat files again, after editing them")
+            .clicked()
+        {
             requests.push(ToolbarRequest::Cart(CartAction::ReloadCheats));
             ui.close_menu();
         }
@@ -874,19 +940,24 @@ impl DesktopApp {
     /// Run, step, reset and cartridge launch.
     fn run_controls(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         if ui
-            .button(if self.running {
-                "Pause (F5)"
-            } else {
-                "Run (F5)"
-            })
+            .button(if self.running { "Pause" } else { "Run" })
+            .on_hover_text(Hotkey::RunPause.hint("Run or pause the emulation"))
             .clicked()
         {
             requests.push(ToolbarRequest::Toggle);
         }
-        if ui.button("Step (F10)").clicked() {
+        if ui
+            .button("Step")
+            .on_hover_text(Hotkey::Step.hint("Run one CPU instruction"))
+            .clicked()
+        {
             requests.push(ToolbarRequest::Step);
         }
-        if ui.button("Reset (F2)").clicked() {
+        if ui
+            .button("Reset")
+            .on_hover_text(Hotkey::Reset.hint("Restart the console"))
+            .clicked()
+        {
             requests.push(ToolbarRequest::Reset);
         }
         let cart_loaded = self
@@ -1029,6 +1100,7 @@ impl DesktopApp {
                 egui_phosphor::regular::INFO,
                 about::APP_NAME
             ))
+            .on_hover_text("Version, credits and licences")
             .clicked()
         {
             self.about.open = true;
@@ -1068,6 +1140,7 @@ fn picture_menu(ui: &mut egui::Ui, picture: &mut PictureAdjust) -> bool {
     );
     if ui
         .add_enabled(!picture.is_neutral(), egui::Button::new("Reset"))
+        .on_hover_text("Back to the unadjusted picture")
         .clicked()
     {
         *picture = PictureAdjust::NEUTRAL;

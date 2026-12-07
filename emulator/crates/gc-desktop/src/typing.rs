@@ -5,6 +5,8 @@ use eframe::egui::{self, Event, Key};
 use gc_core::System;
 use gc_host::typing::Typist;
 
+use crate::hotkeys::Hotkey;
+
 /// Characters queued beyond this are dropped, so a long paste cannot keep
 /// the stylus busy for minutes.
 const MAX_QUEUE: usize = 256;
@@ -114,7 +116,8 @@ impl crate::DesktopApp {
             (false, _) => "Keyboard typing off".to_owned(),
             (true, Some(name)) => format!(
                 "Keyboard typing on: keys type on the {name} on-screen keyboard (arrows still \
-                 move; F8 to stop)"
+                 move; {} to stop)",
+                Hotkey::Typing.keys()
             ),
             (true, None) => {
                 "Keyboard typing on, but this cartridge has no on-screen keyboard profile"
@@ -137,7 +140,10 @@ impl crate::DesktopApp {
                     "⌨ Typing".to_owned()
                 };
                 ui.colored_label(crate::theme::tokens(ui).ok, text)
-                    .on_hover_text("Keys type on the cartridge's on-screen keyboard. F8 to stop.");
+                    .on_hover_text(format!(
+                        "Keys type on the cartridge's on-screen keyboard. {} to stop.",
+                        Hotkey::Typing.keys()
+                    ));
             } else {
                 ui.weak("⌨ Typing (no keyboard for this cart)")
                     .on_hover_text(

@@ -108,9 +108,9 @@ fn toolbar_fits_a_small_display(theme_choice: Option<crate::theme::ThemeChoice>)
         "Input",
         "Tools",
         "Help",
-        "Run (F5)",
-        "Step (F10)",
-        "Reset (F2)",
+        "Run",
+        "Step",
+        "Reset",
         "Launch cart",
         "Boot into game",
         &fps_text,
@@ -264,20 +264,20 @@ fn toolbar_quick_actions_still_control_emulation() {
     let mut app = test_app(test_directory("toolbar-actions").join("controls.txt"));
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
-    click_text(&ctx, &mut app, &output, "Run (F5)");
+    click_text(&ctx, &mut app, &output, "Run");
     assert!(app.running);
 
     let output = ui_frame(&ctx, &mut app, vec![]);
-    click_text(&ctx, &mut app, &output, "Pause (F5)");
+    click_text(&ctx, &mut app, &output, "Pause");
     assert!(!app.running);
     let cycles = app.system.as_ref().unwrap().cycles();
     let output = ui_frame(&ctx, &mut app, vec![]);
-    click_text(&ctx, &mut app, &output, "Step (F10)");
+    click_text(&ctx, &mut app, &output, "Step");
     assert!(app.system.as_ref().unwrap().cycles() > cycles);
 
     app.system.as_mut().unwrap().cpu_mut().pc = 0x4321;
     let output = ui_frame(&ctx, &mut app, vec![]);
-    click_text(&ctx, &mut app, &output, "Reset (F2)");
+    click_text(&ctx, &mut app, &output, "Reset");
     assert_eq!(
         app.system.as_ref().unwrap().cpu().pc,
         gc_core::cpu::RESET_PC
