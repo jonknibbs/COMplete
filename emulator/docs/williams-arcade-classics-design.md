@@ -55,19 +55,19 @@ Implemented on 2026-12-07 (all experimental, off by default; enable per game in 
 | `williams-arcade-classics/joust-high-refresh` | Joust | Same engine; every rider record carried on; the `$EB` animation drawn by the player logic is repeated as an overlay; extras run with the update flag set (the STAGE banner draws only then) and undo everything after the flip as well. CPU 3x. | 57.5 flips/s (stock 11.5). |
 | `williams-arcade-classics/sinistar-high-refresh` | Sinistar | Same engine, in its `Period` mode. Motion happens only on every second update (`$035D` bit 6), so one motion spans two updates. The game's own render still runs (the collision checks are in it), but its flip is skipped and an extra render straight after it is shown instead, so every frame on screen is drawn at its place in the two-update motion. Stars and planetoids (background) carry on along their last motion. Objects, crystals and Sinistar's position (actors, whose AI picks a new 4–7 px step each move) get the scroll (the commonest background step) carried on and their own part of the motion drawn one motion late, so a change of course never overshoots. Crystal pickup calls are skipped in extras. The back-page clear at `61A0` runs as an overlay. CPU 5x. | 59.9 flips/s (stock 20); the playfield changes on 116 of 119 vblanks (stock 1 in 6), and a planetoid moves exactly 1 px per frame while flying. Sprite direction reversals over 120 busy frames: 25 in 644 moves, mostly 1 px seams where the scroll speed changes (the first version, which carried the AI step on, had 94 in 422 and visibly wobbled). The game makes the same number of updates as stock (204 against 199 in 600 vblanks; stock loses a few to overruns). |
 | `williams-arcade-classics/robotron-timed-walk` | Robotron | ROM patch P1: `85:654E` jumps to a 17-byte stub at `85:7AA0` that lets the player step only on passes carrying a shot tick (and drops the move request otherwise, so no redraw). CPU 3x. | About 14 cells/s while walking (stock: 24 at 1x with instant DMA, 157 at 3x), inside the 12–17 estimated for hardware. Robots keep their ~10 Hz while the player walks; at 3x stock they stopped completely. |
+| `williams-arcade-classics/robotron-hud-skip` | Robotron | P2, no ROM edits (part of `robotron.rs`; also built into `robotron-high-refresh`). The cache lives in the enhancement, so no free game RAM is needed. At `85:71F5` in the game's own render, when the HUD's text inputs (lives `$C6`/`$037B`, both scores `0208`–`0215`) match its last full draw and every pass since was gameplay (state `$C4` = 7, checked at the dispatch `6033`), it jumps to the two lives icons at `725D` (they animate with `$D4` bit 0 and are cheap), first putting back what the full HUD leaves for them: its digit strings `0216`–`021C` (other code also uses them as scratch), `r0`–`r7`, the BIOS colours `$9A`/`$9B` and the flags. Leaving gameplay (death, wave change) forgets the cache, and the HUD is drawn in full at least every 30 vblanks anyway: a state load clears a colour pack's pixel tags, and a full draw is what brings the HUD's back. Shorter passes make the CPU-bound player faster (alone at 1x it walked a cell every vblank), so the standalone patch also applies the timed walk's rule at `654E` (harmless with the ROM patch on too). | Render cost falls by about 63% in wave 1 (the renderer's share of all cycles drops from 13.7% to 5.2% at 3x with the timed walk, for 139 renders against 135). A ROM test compares 220 consecutive renders against stock from the same state, through score changes and a lost life: LCD, registers, flags and RAM match exactly (bar the interrupt requests and timer counters, which follow time). In `robotron-high-refresh` it removes a five-vblank stall in the walk measured before; 3x is still not enough there (15 of 26 vblanks change against 21 at 4x), so it stays at 4x. |
 | `williams-arcade-classics/robotron-high-refresh` | Robotron | P4, no ROM edits (`crates/gc-enhance/src/robotron.rs`). The game keeps its 8 px grid and logic; every sprite draw goes through `85:717F` with its pixel position in `r8`/`r9`, and each draw is told apart by its caller (return address) and its order among that caller's draws in the render. A sprite that moves one cell is shown chasing it at 9/8 of a cell per its averaged step interval (2–6 vblanks), never more than a cell behind; a bigger jump (spawn, death) is shown at once. When a sprite leaves a caller's list, the later draws of that caller shift down one key: a neighbour within a cell of the one that left then glides over from its place for one step interval (display only). The offset goes into `r8`/`r9` at `717F` and is put back when it returns. While anything is sliding, an extra render runs once a vblank at the end of a gameplay pass (`65FA`): `7189` up to the playfield copy (`71B6`), without the borders and HUD; its RAM writes are undone and the registers put back. The player steps only on passes with a shot tick, as `robotron-timed-walk` does (checked at `85:654E` at run time, so the two patches can be on together). CPU 4x. | Walking up, the playfield changes on 24 of 26 vblanks (timed walk: 10); the player moves about 2 px every vblank instead of 8 px every 3–5, arriving about 4 vblanks (70 ms) later. About one vblank in nine repeats, when the game's step comes a vblank late; with the chase at exactly a cell per interval those became 4 px catch-ups instead. Shots glide the same way; robots glide over about 4 vblanks after each step. |
 
 The engine for Defender, Joust and Sinistar is `crates/gc-enhance/src/williams.rs` (Robotron's is `robotron.rs`): one `Spec` per game (hook,
 render block, overlays, flip call, skipped calls, timer slot, positions), sharing the gate-timer
-phase (`GateTimer`) with Batman. Scenarios: `williams-{defender,defender2,joust,sinistar,robotron}-high-refresh`
-and `williams-robotron-timed-walk` (fixtures `williams-*-hr-play`, `williams-robotron-walk-play`;
+phase (`GateTimer`) with Batman. Scenarios: `williams-{defender,defender2,joust,sinistar,robotron}-high-refresh`,
+`williams-robotron-hud-skip` and `williams-robotron-timed-walk` (fixtures `williams-*-hr-play`,
+`williams-robotron-hud-play`, `williams-robotron-walk-play`;
 all `slow`, so they run in fullcheck only). The compat entry now names five games and points at
 these patches.
 
 Not done (see [Recommended order](#recommended-order)):
 
-- Robotron P2 (HUD skip): it needs an 18-byte cache in RAM that could not be shown to be free,
-  and 3x already covers the render cost it would save (P4 runs at 4x without it).
 - The "arcade tempo" patches (faster native logic, e.g. Joust's 1-unit timer) are not started:
   every step is whole pixels per update, so any tempo change needs per-game speed tables and
   play-testing.
@@ -210,14 +210,15 @@ Route:
    fixes the freeze and the player's arcade-breaking speed. About a day of work; required before
    any of the steps below.
 2. **P2: skip the HUD redraw** when score and lives haven't changed (`85:7201` onwards). Saves
-   30–60% of each redraw.
+   30–60% of each redraw. (Done as `robotron-hud-skip`, an enhancement rather than a ROM patch;
+   see Implementation status.)
 3. **P3: overclock 2.5–3x** with P1. Crowded waves then hold full speed, as the arcade's player
    did.
 4. **P4: 60 fps presentation** (done as `robotron-high-refresh`; it chases each new cell rather
    than extrapolating, see Implementation status). The redraw writes no game state, so extra redraws are safe. Draw
    objects offset within their cell along each object's facing (extrapolate rather than blend:
    blending two cells adds up to 0.5 s of lag); a robot that turns snaps by up to 8 px. Needs
-   about 4x (3x with P2). Medium-high effort.
+   about 4x (3x with P2, estimated; measured, 3x with P2 is still not enough). Medium-high effort.
 
 ### Sinistar
 
@@ -261,7 +262,7 @@ These need no new patch code, only compat-table and settings changes:
 |---|---|---|---|---|
 | 1 | Compat entry fixes, 2x recommendation | all | data | hours |
 | 2 | Defender effect-sequence gate | Defender, Defender II | ROM patch | ~1 day |
-| 3 | Robotron P1 (player on a real-time clock) + P2 (HUD skip) | Robotron | ROM patch | ~1–2 days |
+| 3 | Robotron P1 (player on a real-time clock) + P2 (HUD skip): done as `robotron-timed-walk` and `robotron-hud-skip` | Robotron | ROM patch, enhancement | ~1–2 days |
 | 4 | Generic **kernel-timer high-refresh** framework: phase from `$B4` and the timer slot, extra render on waiting passes, RAM undo, a per-game list of what to interpolate and which calls to skip. Generalised from `batman-and-robin/high-refresh` | shared | enhancement | several days |
 | 5 | Plug in Defender/Defender II (two games for one mapping) | Defender, Defender II | enhancement | ~2–3 days |
 | 6 | Plug in Joust, then try the "arcade tempo" 1-unit timer | Joust | enhancement + patch | ~2–3 days |

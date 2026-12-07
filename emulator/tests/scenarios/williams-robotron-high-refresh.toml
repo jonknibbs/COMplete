@@ -6,19 +6,19 @@ press = ["5:up:90", "10:a:3:9:20"]
 [[check]]
 frame = 5
 not_blank = true
-hash = "7582553B"
+hash = "2CD0DDDB"
 
 [[check]]
 frame = 24  # walking up: a new picture (almost) every vblank
 moving = 1
-hash = "BB0A4366"
+hash = "C207671A"
 
 [[check]]
 frame = 27
 moving = 1
-hash = "AA786CC3"
+hash = "BC707DB0"
 
 [[check]]
 frame = 60
 not_blank = true
-hash = "751C08E9"
+hash = "BE440CCE"

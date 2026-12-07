@@ -315,8 +315,9 @@ pub static PATCHES: &[Patch] = &[
             playfield (85:7189, without the borders and HUD) runs once per \
             vblank while something is sliding; its RAM writes are undone. \
             The player walks only on shot ticks, as the timed-walk patch \
-            does, so the speed holds at any CPU speed. Sprites are shown up \
-            to one step behind the game. Automatically runs the CPU at 4x; \
+            does, so the speed holds at any CPU speed, and the HUD is \
+            redrawn only when it changes (as robotron-hud-skip). Sprites are \
+            shown up to one step behind the game. Automatically runs the CPU at 4x; \
             vblank, timers and sound remain at real time. See \
             docs/williams-arcade-classics-design.md.",
         cart_crc: 0xF894_065D,
@@ -326,6 +327,30 @@ pub static PATCHES: &[Patch] = &[
         rom_edits: &[],
         display_holds: &[],
         enhancement: Some("williams-arcade-classics/robotron-high-refresh"),
+        runtime: true,
+        overclock: None,
+    },
+    Patch {
+        id: "williams-arcade-classics/robotron-hud-skip",
+        game: "Williams Arcade Classics",
+        name: "Robotron: 2084: skip unchanged HUD redraws",
+        description: "Experimental emulator-only patch: Robotron redraws \
+            its HUD (lives and scores) on every render, about 60% of the \
+            render's cost early on. This skips it (85:71F5) when nothing it \
+            shows has changed since it was last drawn, so the game needs less \
+            CPU; the HUD stays on the screen. Any change, anything outside \
+            gameplay, and every half second draw it again in full. Shorter \
+            passes would make the player walk faster, so the player steps \
+            only on shot ticks, as with the timed-walk patch. \
+            robotron-high-refresh already includes it. Does not change the \
+            CPU speed. See docs/williams-arcade-classics-design.md.",
+        cart_crc: 0xF894_065D,
+        cart_size: 0x10_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[],
+        display_holds: &[],
+        enhancement: Some("williams-arcade-classics/robotron-hud-skip"),
         runtime: true,
         overclock: None,
     },

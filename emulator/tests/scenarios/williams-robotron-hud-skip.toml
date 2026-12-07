@@ -1,0 +1,18 @@
+description = "Williams Arcade Classics, Robotron HUD skip (with the timed walk, 3x CPU): the HUD is drawn only when lives or score change, and still shows each new score while firing in all four directions."
+slow = true  # cold fixture from power-on at 3x: fullcheck only, not quickcheck
+fixture = "williams-robotron-hud-play"
+press = ["10:a:3:16:30", "14:b:3:16:30", "18:c:3:16:30", "22:d:3:16:30"]
+
+[[check]]
+frame = 5
+not_blank = true
+hash = "9E8C799F"
+
+[[check]]
+frame = 240
+hash = "94B2F5B3"
+
+[[check]]
+frame = 480
+not_blank = true
+hash = "8509CF36"

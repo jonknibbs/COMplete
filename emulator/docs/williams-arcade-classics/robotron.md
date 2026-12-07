@@ -218,6 +218,13 @@ ROM patch in bank 85. **Low-medium risk, required for any overclock.**
 
 ### P2. Skip the HUD redraw when unchanged
 
+Status: done as the `robotron-hud-skip` enhancement (no ROM edits, cache outside game RAM); see
+[the design doc](../williams-arcade-classics-design.md#implementation-status). The score is at
+`0208-0215` (P1, then P2), not `0209-021F`; the HUD rows are drawn over by nothing during
+gameplay as far as the ROM test reaches, and the cache is dropped whenever the game leaves
+gameplay. Skipping the HUD shortens passes like an overclock does, so the patch also puts the
+player's step on the shot tick (P1).
+
 ROM patch in `85:7189`. **Low-medium risk.**
 
 - Cache the bytes the HUD block shows: lives, score digits `0209-021F`, and `$C6`/`$037B`. Jump

@@ -27,13 +27,15 @@ pub const IDS: &[&str] = &[
     williams::JOUST_ID,
     williams::SINISTAR_ID,
     robotron::ID,
+    robotron::HUD_ID,
 ];
 
 /// Ids built for every system.
 pub const ALWAYS_ON: &[&str] = &[bios_colour::ID];
 
 /// Builds the requested enhancement, or `None` if its id is unknown or
-/// superseded (Sonic Jam physics, when high refresh is also requested).
+/// superseded (Sonic Jam physics, when high refresh is also requested; the
+/// Robotron HUD skip, when Robotron high refresh, which includes it, is).
 pub fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
     let slot = request.slot.unwrap_or(0);
     match request.id {
@@ -55,6 +57,8 @@ pub fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
             slot,
         ))),
         robotron::ID => Some(Box::new(robotron::RobotronHighRefresh::new(slot))),
+        robotron::HUD_ID if request.requested.contains(&robotron::ID) => None,
+        robotron::HUD_ID => Some(Box::new(robotron::RobotronHighRefresh::hud_only(slot))),
         _ => None,
     }
 }
@@ -83,14 +87,19 @@ mod tests {
             assert_eq!(build(id).map(|e| e.id()), Some(id));
         }
         assert!(build("no-such/enhancement").is_none());
-        let both = [sonic_jam::PHYSICS_ID, sonic_jam::HIGH_REFRESH_ID];
-        for id in both {
-            let built = create(&Request {
-                id,
-                slot: Some(0),
-                requested: &both,
-            });
-            assert_eq!(built.is_some(), id == sonic_jam::HIGH_REFRESH_ID);
+        let pairs = [
+            [sonic_jam::PHYSICS_ID, sonic_jam::HIGH_REFRESH_ID],
+            [robotron::HUD_ID, robotron::ID],
+        ];
+        for both in pairs {
+            for id in both {
+                let built = create(&Request {
+                    id,
+                    slot: Some(0),
+                    requested: &both,
+                });
+                assert_eq!(built.is_some(), id == both[1], "{id}");
+            }
         }
     }
 
