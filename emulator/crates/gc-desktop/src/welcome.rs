@@ -1,0 +1,299 @@
+//! The first-run welcome (PLAN item 33): three short steps that get a new
+//! player from nothing to playing: the BIOS, the folder with their games,
+//! and the controls. It opens once, for a new settings file; Help >
+//! Welcome guide opens it again.
+
+use eframe::egui;
+
+use crate::DesktopApp;
+use crate::controls::Control;
+use crate::library::LibraryAction;
+use crate::theme::{self, space};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum Step {
+    #[default]
+    Bios,
+    Games,
+    Controls,
+}
+
+impl Step {
+    const ALL: [Step; 3] = [Step::Bios, Step::Games, Step::Controls];
+
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|&step| step == self).unwrap_or(0)
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Step::Bios => "The BIOS",
+            Step::Games => "Your games",
+            Step::Controls => "Controls",
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Welcome {
+    pub(crate) open: bool,
+    pub(crate) step: Step,
+}
+
+/// What the player asked for on a step.
+enum Request {
+    Back,
+    Next,
+    Finish,
+    ChooseBiosFiles,
+    ChooseBiosFolder,
+    ChooseGamesFolder,
+    OpenControls,
+    OpenShortcuts,
+}
+
+/// The console controls the Controls step lists, in the order a player
+/// meets them.
+const MAIN_CONTROLS: [(&str, &[Control]); 6] = [
+    (
+        "Direction pad",
+        &[Control::Up, Control::Down, Control::Left, Control::Right],
+    ),
+    ("A and B", &[Control::A, Control::B]),
+    ("C and D", &[Control::C, Control::D]),
+    ("Menu", &[Control::Menu]),
+    ("Pause", &[Control::Pause]),
+    ("Sound", &[Control::Sound]),
+];
+
+impl DesktopApp {
+    /// Opens the welcome at its first step.
+    pub(crate) fn open_welcome(&mut self) {
+        self.welcome.open = true;
+        self.welcome.step = Step::Bios;
+    }
+
+    /// Closes the welcome for good: it does not open by itself again.
+    fn finish_welcome(&mut self) {
+        self.welcome.open = false;
+        // A games folder chosen in the guide may fill the home screen, which
+        // then replaces the "no cartridge yet" prompt queued at startup.
+        if self.carts.prompt.as_ref().is_some_and(|prompt| prompt.message.is_none()) {
+            self.carts.prompt = None;
+            self.open_home_or_prompt();
+        }
+        if !self.settings.welcome_done {
+            self.settings.welcome_done = true;
+            self.save_settings();
+        }
+    }
+
+    /// The welcome dialog, while open.
+    pub(crate) fn show_welcome(&mut self, ctx: &egui::Context) {
+        if !self.welcome.open {
+            return;
+        }
+        let step = self.welcome.step;
+        if step == Step::Games && self.library.folder != self.library_folder() {
+            self.rescan_library();
+        }
+        let mut request = None;
+        egui::Modal::new(egui::Id::new("welcome")).show(ctx, |ui| {
+            let tokens = theme::tokens(ui);
+            ui.set_width(460.0);
+            ui.label(
+                egui::RichText::new(format!(
+                    "Welcome to {}  ·  Step {} of {}",
+                    crate::about::APP_NAME,
+                    step.index() + 1,
+                    Step::ALL.len()
+                ))
+                .color(tokens.text_weak),
+            );
+            ui.heading(step.title());
+            ui.add_space(space::M);
+            match step {
+                Step::Bios => self.welcome_bios(ui, tokens, &mut request),
+                Step::Games => self.welcome_games(ui, tokens, &mut request),
+                Step::Controls => self.welcome_controls(ui, tokens, &mut request),
+            }
+            ui.add_space(space::L);
+            ui.separator();
+            ui.horizontal(|ui| {
+                if step != Step::Controls
+                    && ui
+                        .button("Skip")
+                        .on_hover_text("Close this guide; Help > Welcome guide opens it again")
+                        .clicked()
+                {
+                    request = Some(Request::Finish);
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let last = step == Step::Controls;
+                    let label = if last { "Start playing" } else { "Next" };
+                    let primary =
+                        egui::Button::new(egui::RichText::new(label).color(tokens.on_accent))
+                            .fill(tokens.accent);
+                    if ui.add(primary).clicked() {
+                        request = Some(if last { Request::Finish } else { Request::Next });
+                    }
+                    if step != Step::Bios && ui.button("Back").clicked() {
+                        request = Some(Request::Back);
+                    }
+                });
+            });
+        });
+        let index = step.index();
+        match request {
+            Some(Request::Back) => self.welcome.step = Step::ALL[index.saturating_sub(1)],
+            Some(Request::Next) => {
+                self.welcome.step = Step::ALL[(index + 1).min(Step::ALL.len() - 1)];
+            }
+            Some(Request::Finish) => self.finish_welcome(),
+            Some(Request::ChooseBiosFiles) => self.load_bios_dialog(),
+            Some(Request::ChooseBiosFolder) => self.load_bios_folder_dialog(),
+            Some(Request::ChooseGamesFolder) => {
+                self.apply_library_action(LibraryAction::ChooseFolder);
+            }
+            Some(Request::OpenControls) => {
+                self.finish_welcome();
+                self.set_controls_open(true, ctx);
+            }
+            Some(Request::OpenShortcuts) => {
+                self.finish_welcome();
+                self.hotkeys.open = true;
+            }
+            None => {}
+        }
+        if request.is_some() {
+            ctx.request_repaint();
+        }
+    }
+
+    fn welcome_bios(
+        &self,
+        ui: &mut egui::Ui,
+        tokens: &theme::Tokens,
+        request: &mut Option<Request>,
+    ) {
+        if self.system.is_some() {
+            ui.label(
+                egui::RichText::new(format!(
+                    "{}  The BIOS is loaded and ready.",
+                    egui_phosphor::regular::CHECK_CIRCLE
+                ))
+                .color(tokens.ok),
+            );
+            if let Some((internal, _)) = &self.settings.bios
+                && let Some(folder) = internal.parent()
+            {
+                ui.label(
+                    egui::RichText::new(format!("From {}", folder.display()))
+                        .color(tokens.text_weak),
+                );
+            }
+            ui.add_space(space::S);
+            ui.label("To use other BIOS files later, choose File > BIOS.");
+            return;
+        }
+        ui.label(
+            "The Game.com's built-in software, its BIOS, does not come with the emulator. \
+             Choose the two BIOS files from your console (the 4 KiB internal ROM and the \
+             256 KiB external ROM), or a folder that holds both.",
+        );
+        if let Some(problem) = &self.bios_problem
+            && problem != crate::session::NO_BIOS
+        {
+            ui.add_space(space::S);
+            ui.label(egui::RichText::new(problem).color(tokens.text_weak));
+        }
+        ui.add_space(space::M);
+        ui.horizontal(|ui| {
+            if ui.button("Choose BIOS files…").clicked() {
+                *request = Some(Request::ChooseBiosFiles);
+            }
+            if ui.button("Choose a folder…").clicked() {
+                *request = Some(Request::ChooseBiosFolder);
+            }
+        });
+    }
+
+    fn welcome_games(
+        &self,
+        ui: &mut egui::Ui,
+        tokens: &theme::Tokens,
+        request: &mut Option<Request>,
+    ) {
+        ui.label(
+            "Choose the folder your cartridge files (.tgc) are in. They show up in the game \
+             library (File > Game library, Ctrl+L), ready to play.",
+        );
+        ui.add_space(space::M);
+        match &self.library.folder {
+            Some(folder) => {
+                ui.label(egui::RichText::new(folder.display().to_string()).strong());
+                let count = self.library.entries.len();
+                let found = match count {
+                    0 => "No cartridges found here yet".to_owned(),
+                    1 => "1 cartridge found".to_owned(),
+                    n => format!("{n} cartridges found"),
+                };
+                let colour = if count == 0 { tokens.warn } else { tokens.ok };
+                ui.label(egui::RichText::new(found).color(colour));
+            }
+            None => {
+                ui.label(egui::RichText::new("No folder chosen yet").color(tokens.text_weak));
+            }
+        }
+        ui.add_space(space::S);
+        if ui.button("Choose folder…").clicked() {
+            *request = Some(Request::ChooseGamesFolder);
+        }
+    }
+
+    fn welcome_controls(
+        &self,
+        ui: &mut egui::Ui,
+        tokens: &theme::Tokens,
+        request: &mut Option<Request>,
+    ) {
+        ui.label("The console's buttons are on your keyboard:");
+        ui.add_space(space::S);
+        egui::Grid::new("welcome_keys")
+            .num_columns(2)
+            .spacing([space::XL, space::XS])
+            .show(ui, |ui| {
+                for (name, controls) in MAIN_CONTROLS {
+                    ui.label(name);
+                    let keys: Vec<&str> = controls
+                        .iter()
+                        .map(|&control| self.controls.bindings.key(control).name())
+                        .collect();
+                    ui.monospace(keys.join("  "));
+                    ui.end_row();
+                }
+            });
+        ui.add_space(space::M);
+        ui.label("Click or drag on the game screen to use its touch screen.");
+        let pads = self.gamepads.connected();
+        ui.label(
+            egui::RichText::new(match pads.first() {
+                Some(name) => format!(
+                    "{}  {name} is connected and ready.",
+                    egui_phosphor::regular::GAME_CONTROLLER
+                ),
+                None => "A game controller works too; plug one in at any time.".to_owned(),
+            })
+            .color(tokens.text_weak),
+        );
+        ui.add_space(space::M);
+        ui.horizontal(|ui| {
+            if ui.button("Change controls…").clicked() {
+                *request = Some(Request::OpenControls);
+            }
+            if ui.button("All keyboard shortcuts…").clicked() {
+                *request = Some(Request::OpenShortcuts);
+            }
+        });
+    }
+}

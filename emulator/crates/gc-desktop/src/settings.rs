@@ -140,6 +140,9 @@ pub(crate) struct DesktopSettings {
     /// The folder File -> Game library shows; when unset, the startup or
     /// most recent cartridge's folder.
     pub library_folder: Option<PathBuf>,
+    /// The first-run welcome has been seen. A settings file from before it
+    /// existed counts as seen, so only new users get it.
+    pub welcome_done: bool,
 }
 
 /// How a cartridge's colour pack differs from the default: turned off,
@@ -185,6 +188,7 @@ impl Default for DesktopSettings {
             transitions: true,
             pause_in_background: false,
             library_folder: None,
+            welcome_done: false,
         }
     }
 }
@@ -287,7 +291,10 @@ impl DesktopSettings {
     }
 
     fn parse(contents: &str) -> Result<Self, String> {
-        let mut settings = Self::default();
+        let mut settings = Self {
+            welcome_done: true,
+            ..Self::default()
+        };
         let mut seen_version = false;
         let mut internal = None;
         let mut external = None;
@@ -348,6 +355,7 @@ impl DesktopSettings {
                 "lcd_grid" => settings.lcd_grid = flag(value)?,
                 "device_frame" => settings.device_frame = flag(value)?,
                 "transitions" => settings.transitions = flag(value)?,
+                "welcome_done" => settings.welcome_done = flag(value)?,
                 "lcd_ghosting" => {
                     settings.lcd_ghosting = Ghosting::from_id(value.trim()).ok_or_else(|| {
                         format!("line {line_no} lcd_ghosting must be off, subtle or hardware")
@@ -533,6 +541,9 @@ impl DesktopSettings {
         }
         if self.pause_in_background {
             out.push_str("pause_in_background=true\n");
+        }
+        if !self.welcome_done {
+            out.push_str("welcome_done=false\n");
         }
         if self.developer_mode {
             out.push_str("developer_mode=true\n");
@@ -1016,5 +1027,21 @@ mod tests {
         let error = remembered.load_verified().err().unwrap();
         assert!(error.contains("was not found"), "{error}");
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn the_welcome_guide_counts_as_seen_only_for_old_settings_files() {
+        // A file from before the guide existed belongs to an existing user.
+        assert!(DesktopSettings::parse("version=1\n").unwrap().welcome_done);
+        // A new user's settings, even saved before the guide was finished,
+        // still get it.
+        let new = DesktopSettings::default();
+        assert!(!new.welcome_done);
+        assert!(!DesktopSettings::parse(&new.serialize()).unwrap().welcome_done);
+        let done = DesktopSettings {
+            welcome_done: true,
+            ..DesktopSettings::default()
+        };
+        assert!(DesktopSettings::parse(&done.serialize()).unwrap().welcome_done);
     }
 }

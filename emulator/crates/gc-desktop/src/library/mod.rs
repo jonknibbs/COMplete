@@ -6,7 +6,6 @@
 pub(crate) mod thumbs;
 mod view;
 
-#[cfg(test)]
 pub(crate) use view::LibraryAction;
 
 use std::collections::{BTreeMap, HashMap};

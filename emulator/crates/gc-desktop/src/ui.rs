@@ -237,6 +237,7 @@ impl DesktopApp {
 
         let keyboard_enabled = !controls_were_open
             && !self.controls.open
+            && !self.welcome.open
             && self.carts.prompt.is_none()
             && !self.library.open
             && !keyboard_was_focused
@@ -252,8 +253,8 @@ impl DesktopApp {
         }
         let keys = self.read_keyboard(ctx, keyboard_enabled);
         // Ctrl+L works on the home screen too, unless typing in a field.
-        let library_enabled =
-            keyboard_enabled || (self.library.open && !ctx.wants_keyboard_input());
+        let library_enabled = keyboard_enabled
+            || (self.library.open && !self.welcome.open && !ctx.wants_keyboard_input());
         let library_key = ctx.input(|input| {
             Shortcuts::read(input, 0, library_enabled && input.focused, false).library
         });
@@ -305,7 +306,13 @@ impl DesktopApp {
         let free = ctx.available_rect();
         self.show_screen(ctx);
         self.toasts.show(ctx, free);
-        if let Some(choice) = self.show_cart_prompt(ctx) {
+        // Only one modal at a time: a cartridge prompt waits until the welcome
+        // guide closes, and until the windows the guide hands over to close.
+        if self.welcome.open {
+            self.show_welcome(ctx);
+        } else if self.controls.open || self.hotkeys.open {
+            // The prompt waits.
+        } else if let Some(choice) = self.show_cart_prompt(ctx) {
             self.resolve_cart_prompt(choice);
             ctx.request_repaint();
         }
@@ -483,6 +490,7 @@ impl DesktopApp {
             || self.palette_editor.blocks_pointer(ctx)
             || self.debugger.cpu.blocks_pointer(ctx)
             || self.library.open
+            || self.welcome.open
         {
             self.pad_touching = false;
             if let Some(system) = &mut self.system {

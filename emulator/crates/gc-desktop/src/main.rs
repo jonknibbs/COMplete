@@ -33,6 +33,7 @@ mod toast;
 mod typing;
 mod ui;
 mod web_link_window;
+mod welcome;
 
 use cart_panel::*;
 use options::*;
@@ -111,6 +112,7 @@ struct DesktopApp {
     hotkeys: hotkeys::HotkeyWindow,
     toasts: toast::Toasts,
     state_picker: state_picker::StatePicker,
+    welcome: welcome::Welcome,
     /// Why there is no BIOS yet, for the BIOS panel.
     bios_problem: Option<String>,
     /// The current mouse press must not touch the screen: it began off the
@@ -162,6 +164,10 @@ impl DesktopApp {
             }
         }
         app.carts.command_line = command_line_cart;
+        // A new settings file: the welcome guide walks through setting up.
+        if !app.settings.welcome_done {
+            app.open_welcome();
+        }
         app.load_startup_bios();
         app
     }
@@ -281,6 +287,7 @@ impl DesktopApp {
             hotkeys: hotkeys::HotkeyWindow::default(),
             toasts: toast::Toasts::default(),
             state_picker: state_picker::StatePicker::default(),
+            welcome: welcome::Welcome::default(),
             bios_problem: None,
             stylus_press_blocked: false,
             battery: battery::BatteryRam::new(battery_path),

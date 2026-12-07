@@ -826,7 +826,9 @@ impl DesktopApp {
             {
                 Cart::load(path)
                     .map(|cart| Some((cart, path.clone())))
-                    .map_err(|error| format!("Could not load {}: {error}", path.display()))
+                    .map_err(|error| {
+                        format!("Could not load the cartridge: {}", explain::cart(path, &error))
+                    })
             } else if self.settings.auto_load
                 && let Some(remembered) = remembered
             {
@@ -845,13 +847,7 @@ impl DesktopApp {
             }
         }
         if carts.iter().all(Option::is_none) {
-            // The home screen stands in for the prompt when it has carts.
-            self.open_library(true);
-            if self.library.entries.is_empty() {
-                self.library.open = false;
-                self.library.startup = false;
-                self.open_cart_prompt(None);
-            }
+            self.open_home_or_prompt();
             return;
         }
         let mut descriptions = Vec::new();
@@ -876,6 +872,17 @@ impl DesktopApp {
         };
         for note in notes {
             self.status = format!("{}; {note}", self.status);
+        }
+    }
+
+    /// With no cartridge to start: the home screen when the library has carts,
+    /// otherwise the cartridge prompt.
+    pub(crate) fn open_home_or_prompt(&mut self) {
+        self.open_library(true);
+        if self.library.entries.is_empty() {
+            self.library.open = false;
+            self.library.startup = false;
+            self.open_cart_prompt(None);
         }
     }
 

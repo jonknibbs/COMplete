@@ -990,3 +990,108 @@ fn the_save_states_window_saves_and_loads_any_slot() {
     assert!(app.state_picker.cards.is_empty());
     let _ = fs::remove_dir_all(directory);
 }
+
+#[test]
+fn the_welcome_guide_walks_through_bios_games_and_controls() {
+    let directory = test_directory("welcome");
+    let mut app = test_app(directory.join("controls.txt"));
+    app.settings.developer_mode = false;
+    app.open_welcome();
+    let ctx = egui::Context::default();
+    ui_frame(&ctx, &mut app, vec![]);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "The BIOS").is_some());
+    let ready = format!(
+        "{}  The BIOS is loaded and ready.",
+        egui_phosphor::regular::CHECK_CIRCLE
+    );
+    assert!(visible_text_position(&output, &ready).is_some());
+
+    // Game keys wait while the guide is open.
+    ui_frame(&ctx, &mut app, vec![key_event(egui::Key::ArrowUp, true)]);
+    assert_eq!(app.system.as_ref().unwrap().bus().input().buttons, 0);
+    ui_frame(&ctx, &mut app, vec![key_event(egui::Key::ArrowUp, false)]);
+
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    click_text(&ctx, &mut app, &output, "Next");
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "Your games").is_some());
+    assert!(visible_text_position(&output, "No folder chosen yet").is_some());
+    click_text(&ctx, &mut app, &output, "Next");
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "Controls").is_some());
+    assert!(
+        visible_text_position(&output, "Z  X").is_some(),
+        "A and B keys"
+    );
+    click_text(&ctx, &mut app, &output, "Start playing");
+    assert!(!app.welcome.open);
+    assert!(app.settings.welcome_done);
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn a_cartridge_prompt_waits_until_the_welcome_guide_closes() {
+    let directory = test_directory("welcome-prompt");
+    let mut app = test_app(directory.join("controls.txt"));
+    app.settings.developer_mode = false;
+    app.carts.prompt = Some(crate::session::CartPrompt {
+        message: Some("Could not load the cartridge".to_owned()),
+    });
+    app.open_welcome();
+    let ctx = egui::Context::default();
+    ui_frame(&ctx, &mut app, vec![]);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "Choose a cartridge").is_none());
+    click_text(&ctx, &mut app, &output, "Next");
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "Your games").is_some());
+    click_text(&ctx, &mut app, &output, "Skip");
+    ui_frame(&ctx, &mut app, vec![]);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "Choose a cartridge").is_some());
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn a_games_folder_chosen_in_the_welcome_guide_opens_the_home_screen() {
+    let directory = test_directory("welcome-library");
+    let mut app = launch(&directory, None);
+    app.settings.developer_mode = false;
+    assert!(app.carts.prompt.as_ref().is_some_and(|p| p.message.is_none()));
+    app.open_welcome();
+    let roms = directory.join("roms");
+    write_cart(&roms, "Alpha Quest.tgc", b"ALPHAQST ", 1);
+    app.settings.library_folder = Some(roms);
+    let ctx = egui::Context::default();
+    ui_frame(&ctx, &mut app, vec![]);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    click_text(&ctx, &mut app, &output, "Skip");
+    assert!(app.carts.prompt.is_none());
+    assert!(app.library.open && app.library.startup);
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn the_cartridge_prompt_waits_for_the_controls_window_the_guide_opens() {
+    let directory = test_directory("welcome-controls");
+    let mut app = launch(&directory, None);
+    app.settings.developer_mode = false;
+    app.open_welcome();
+    app.welcome.step = crate::welcome::Step::Controls;
+    let ctx = egui::Context::default();
+    ui_frame(&ctx, &mut app, vec![]);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    let label = "Change controls\u{2026}";
+    click_text(&ctx, &mut app, &output, label);
+    assert!(app.controls.open);
+    assert!(app.carts.prompt.is_some(), "no games folder: the prompt stays");
+    ui_frame(&ctx, &mut app, vec![]);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "Choose a cartridge").is_none());
+    app.set_controls_open(false, &ctx);
+    ui_frame(&ctx, &mut app, vec![]);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "Choose a cartridge").is_some());
+    let _ = fs::remove_dir_all(directory);
+}

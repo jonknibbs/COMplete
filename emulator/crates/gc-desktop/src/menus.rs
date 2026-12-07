@@ -1003,6 +1003,17 @@ impl DesktopApp {
     fn help_menu(&mut self, ui: &mut egui::Ui) {
         if ui
             .button(format!(
+                "{}  Welcome guide",
+                egui_phosphor::regular::HAND_WAVING
+            ))
+            .on_hover_text("Set up the BIOS, your games folder and the controls")
+            .clicked()
+        {
+            self.open_welcome();
+            ui.close_menu();
+        }
+        if ui
+            .button(format!(
                 "{}  Keyboard shortcuts",
                 egui_phosphor::regular::KEYBOARD
             ))
