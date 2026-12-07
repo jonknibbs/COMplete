@@ -300,6 +300,10 @@ under **Cartridge**. **States** remains available alongside the
 run/pause, step, reset, and launch buttons. The **System** label shows `!` for
 an audio error and displays the CPU multiplier when it is not at stock speed.
 
+**View → Theme** chooses follow system (the default), dark, or light; the
+choice is saved as `theme=` in `desktop.txt`. **Help → About** shows the
+version, the build commit, and the licences of the bundled fonts and icons.
+
 Select **Tools → Memory...** to open the memory visualizer in a separate
 window. Its **Hex** tab shows live hex/ASCII data for CPU-visible memory, RAM,
 VRAM, extended RAM, BIOS, or either inserted cartridge. Use the address field
@@ -706,7 +710,7 @@ Profiles live in
 `crates/gc-core/src/typing/profiles.rs`; `gc-cli run --probe X,Y,W,H` prints the
 screen-region CRCs they use to recognise each keyboard.
 
-The toolbar includes an FPS monitor. **Emu** is the number of
+The status bar, at its right-hand end, includes an FPS monitor. **Emu** is the number of
 emulated Game.com frames per second (target 59.73, also shown as a percentage)
 and **UI** is the number of window repaints per second. Both values are
 averaged over half a second.
@@ -794,4 +798,6 @@ it or press Escape to return to the game.
 - Real-hardware reference videos, the `refvideo` comparison tool, and the
   measured boot, menu and game timing and animation-speed comparison are in
   [docs/hardware-reference-videos.md](docs/hardware-reference-videos.md).
+- The desktop app's visual style guide (theme colours, type, spacing, icons)
+  is in [docs/ux-design.md](docs/ux-design.md).
 - The implementation milestones are tracked in [PLAN.md](PLAN.md).

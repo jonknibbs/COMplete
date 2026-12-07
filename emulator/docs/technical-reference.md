@@ -695,6 +695,8 @@ crates/
       session.rs      BIOS, cartridge slots, auto-launch, state slots
       cart_panel.rs   Cartridge panel, patches, cheats
       input.rs, controls.rs  Input bindings, controls window, stylus
+      theme.rs        Handheld LCD theme (dark/light), fonts, icons
+      about.rs        Help > About dialog
       memory_viewer/  Memory viewer window and heat map
       tests/          App tests per feature
 docs/
