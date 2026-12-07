@@ -1,0 +1,247 @@
+//! The game library home screen (PLAN item 30).
+
+use super::*;
+
+/// A session whose library folder holds three cartridges, at startup.
+fn library_session(name: &str) -> (PathBuf, PathBuf) {
+    let directory = test_directory(name);
+    let roms = directory.join("roms");
+    write_cart(&roms, "Alpha Quest.tgc", b"ALPHAQST ", 1);
+    write_cart(&roms, "Beta Racer.tgc", b"BETARACE ", 2);
+    write_cart(&roms, "Gamma Golf.tgc", b"GAMMAGLF ", 3);
+    fs::write(roms.join("notes.txt"), "not a cart").unwrap();
+    let settings = DesktopSettings {
+        library_folder: Some(roms.clone()),
+        auto_load: false,
+        ..Default::default()
+    };
+    settings.save(&directory.join(settings::FILE_NAME)).unwrap();
+    (directory, roms)
+}
+
+fn player_launch(directory: &Path) -> DesktopApp {
+    let mut app = launch(directory, None);
+    app.settings.developer_mode = false;
+    app
+}
+
+/// Clicks `pos` twice in one frame: a double-click.
+fn double_click(ctx: &egui::Context, app: &mut DesktopApp, pos: egui::Pos2) {
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    ui_frame(
+        ctx,
+        app,
+        vec![
+            egui::Event::PointerMoved(pos),
+            button(true),
+            button(false),
+            button(true),
+            button(false),
+        ],
+    );
+}
+
+fn ctrl_l(pressed: bool) -> egui::Event {
+    egui::Event::Key {
+        key: egui::Key::L,
+        physical_key: Some(egui::Key::L),
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    }
+}
+
+#[test]
+fn startup_without_a_cartridge_shows_the_library_instead_of_the_prompt() {
+    let (directory, _) = library_session("library-startup");
+    let mut app = player_launch(&directory);
+    assert!(app.library.open, "the home screen is the start");
+    assert!(app.carts.prompt.is_none());
+    assert!(!app.running);
+    assert_eq!(app.library.entries.len(), 3, "only the .tgc files");
+
+    let ctx = egui::Context::default();
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    for title in ["Alpha Quest", "Beta Racer", "Gamma Golf"] {
+        assert!(visible_text_position(&output, title).is_some(), "{title}");
+    }
+    assert!(app.screen_rect.is_none(), "no game screen, so no stylus");
+
+    click_text(&ctx, &mut app, &output, "Start without a cartridge");
+    assert!(!app.library.open);
+    assert!(app.running, "the BIOS starts without a cartridge");
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn an_empty_library_folder_keeps_the_cartridge_prompt() {
+    let directory = test_directory("library-empty");
+    let app = launch(&directory, None);
+    assert!(!app.library.open);
+    assert!(app.carts.prompt.is_some());
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn double_click_boots_into_the_game_and_records_when_it_was_played() {
+    let (directory, roms) = library_session("library-launch");
+    let mut app = player_launch(&directory);
+    let ctx = egui::Context::default();
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    let title = visible_text_position(&output, "Beta Racer").unwrap();
+    double_click(&ctx, &mut app, title);
+    assert!(!app.library.open, "the home screen gives way to the game");
+    let path = app.carts.files[0].as_ref().map(|(_, path)| path.clone());
+    assert_eq!(path, Some(absolute(&roms.join("Beta Racer.tgc"))));
+    assert!(
+        app.carts.fast_launch || app.carts.auto_launch.is_some(),
+        "boots into it"
+    );
+    assert!(app.running);
+
+    let crc = app.carts.files[0].as_ref().unwrap().0;
+    let log = crate::library::PlayLog::load(&directory.join(crate::library::FILE_NAME)).unwrap();
+    assert!(log.stats(crc).last_played.is_some(), "saved as just played");
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn ctrl_l_pauses_for_the_library_and_resumes_on_return() {
+    let (directory, roms) = library_session("library-toggle");
+    let mut app = player_launch(&directory);
+    app.launch_from_library(&roms.join("Alpha Quest.tgc"));
+    app.carts.fast_launch = false;
+    assert!(app.running && !app.library.open);
+    let ctx = egui::Context::default();
+    ui_frame(&ctx, &mut app, vec![ctrl_l(true)]);
+    ui_frame(&ctx, &mut app, vec![ctrl_l(false)]);
+    assert!(app.library.open);
+    assert!(!app.running, "the game waits behind the home screen");
+    let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
+    ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, false)]);
+    assert!(!app.running, "F5 does not run it behind the home screen");
+    assert!(visible_text_position(&output, "Back to game").is_some());
+
+    ui_frame(&ctx, &mut app, vec![ctrl_l(true)]);
+    assert!(!app.library.open);
+    assert!(app.running, "resumes");
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn favourites_filter_and_are_saved() {
+    let (directory, _) = library_session("library-favourites");
+    let mut app = player_launch(&directory);
+    let ctx = egui::Context::default();
+    // List view: each row starts with its star.
+    app.library.grid = false;
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    let gamma = visible_text_position(&output, "Gamma Golf").unwrap();
+    let stars = visible_text_positions(&output, egui_phosphor::regular::STAR);
+    let star = stars
+        .into_iter()
+        .min_by(|a, b| (a.y - gamma.y).abs().total_cmp(&(b.y - gamma.y).abs()))
+        .unwrap();
+    click_at(&ctx, &mut app, star);
+    let crc = app
+        .library
+        .entries
+        .iter()
+        .find(|entry| entry.name == "Gamma Golf")
+        .unwrap()
+        .crc;
+    assert!(app.library.log.stats(crc).favourite);
+    let log = crate::library::PlayLog::load(&directory.join(crate::library::FILE_NAME)).unwrap();
+    assert!(log.stats(crc).favourite, "saved");
+
+    app.library.filter.favourites = true;
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "Gamma Golf").is_some());
+    assert!(visible_text_position(&output, "Alpha Quest").is_none());
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn play_time_counts_emulated_frames_with_the_cartridge_in() {
+    let (directory, roms) = library_session("library-play-time");
+    let mut app = player_launch(&directory);
+    app.launch_from_library(&roms.join("Gamma Golf.tgc"));
+    app.carts.fast_launch = false;
+    let crc = app.carts.files[0].as_ref().unwrap().0;
+    let ctx = egui::Context::default();
+    app.next_frame_at = Instant::now() - Duration::from_secs(1);
+    ui_frame(&ctx, &mut app, vec![]);
+    let frames = app.library.log.stats(crc).frames;
+    assert!(frames > 0, "frames run are counted");
+
+    // Paused frames are not.
+    app.running = false;
+    app.next_frame_at = Instant::now() - Duration::from_secs(1);
+    ui_frame(&ctx, &mut app, vec![]);
+    assert_eq!(app.library.log.stats(crc).frames, frames);
+
+    // Saved about once a minute of play.
+    app.record_play(3600);
+    let log = crate::library::PlayLog::load(&directory.join(crate::library::FILE_NAME)).unwrap();
+    assert_eq!(log.stats(crc).frames, frames + 3600);
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn a_cartridge_opened_some_other_way_closes_the_home_screen() {
+    let (directory, _) = library_session("library-other-insert");
+    let mut app = player_launch(&directory);
+    assert!(app.library.open && app.library.startup);
+    let elsewhere = directory.join("elsewhere");
+    let (cart, _) = write_cart(&elsewhere, "Delta.tgc", b"DELTA    ", 4);
+    let ctx = egui::Context::default();
+    let _ = drop_file(&ctx, &mut app, cart);
+    assert!(!app.library.open, "the game is not left running behind it");
+    assert!(!app.library.startup);
+    assert!(app.running);
+
+    // Nor does anything run behind the home screen once open.
+    ui_frame(&ctx, &mut app, vec![ctrl_l(true)]);
+    ui_frame(&ctx, &mut app, vec![ctrl_l(false)]);
+    assert!(app.library.open);
+    app.running = true; // e.g. Emulation > Launch cartridge
+    ui_frame(&ctx, &mut app, vec![]);
+    assert!(!app.running);
+    // Keys for the console and shortcuts do not reach it.
+    ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F2, true)]);
+    assert!(app.library.open);
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn a_patched_cartridge_keeps_its_play_time_under_its_file() {
+    let (directory, roms) = library_session("library-patched");
+    // An IPS patch beside the cartridge changes one byte when it loads.
+    let mut ips = b"PATCH".to_vec();
+    ips.extend_from_slice(&[0x00, 0x40, 0x00, 0x00, 0x01, 0x99]);
+    ips.extend_from_slice(b"EOF");
+    fs::write(roms.join("Alpha Quest.ips"), ips).unwrap();
+    let mut app = player_launch(&directory);
+    let file_crc = app
+        .library
+        .entries
+        .iter()
+        .find(|entry| entry.name == "Alpha Quest")
+        .unwrap()
+        .crc;
+    app.launch_from_library(&roms.join("Alpha Quest.tgc"));
+    assert_ne!(
+        app.carts.files[0].as_ref().unwrap().0,
+        file_crc,
+        "the patch applied"
+    );
+    assert!(app.library.log.stats(file_crc).last_played.is_some());
+    app.record_play(10);
+    assert_eq!(app.library.log.stats(file_crc).frames, 10);
+    let _ = fs::remove_dir_all(directory);
+}

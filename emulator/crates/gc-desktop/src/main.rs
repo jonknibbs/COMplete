@@ -10,6 +10,7 @@ mod fullscreen;
 mod graphics_viewer;
 mod input;
 mod input_indicator;
+mod library;
 mod memory_viewer;
 mod menus;
 mod modem_window;
@@ -96,6 +97,8 @@ struct DesktopApp {
     auto_paused: bool,
     /// Since when (egui input time) none of the app's windows has had focus.
     unfocused_since: Option<f64>,
+    /// The game library and its home screen.
+    library: library::Library,
 }
 
 impl DesktopApp {
@@ -169,6 +172,13 @@ impl DesktopApp {
                 "No configuration directory was found; high scores last only for this session."
                     .to_owned()
             });
+        let library_path = bindings_path
+            .as_ref()
+            .map(|path| path.with_file_name(library::FILE_NAME))
+            .map_err(|_| {
+                "No configuration directory was found; play times last only for this session."
+                    .to_owned()
+            });
         let cheats_path = bindings_path
             .as_ref()
             .map(|path| path.with_file_name("cheats.txt"))
@@ -231,6 +241,7 @@ impl DesktopApp {
             chrome: fullscreen::Chrome::Docked,
             auto_paused: false,
             unfocused_since: None,
+            library: library::Library::new(library_path),
         }
     }
 
@@ -281,6 +292,9 @@ impl eframe::App for DesktopApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if let Some(system) = &self.system {
             self.battery.save(system);
+        }
+        if self.library.unsaved_frames > 0 {
+            self.library.save_log();
         }
     }
 }

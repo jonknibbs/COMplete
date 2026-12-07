@@ -123,6 +123,9 @@ pub(crate) struct DesktopSettings {
     pub scaling: ScreenScaling,
     /// Emulation -> Pause in background.
     pub pause_in_background: bool,
+    /// The folder File -> Game library shows; when unset, the startup or
+    /// most recent cartridge's folder.
+    pub library_folder: Option<PathBuf>,
 }
 
 /// How a cartridge's colour pack differs from the default: turned off,
@@ -161,6 +164,7 @@ impl Default for DesktopSettings {
             developer_mode: false,
             scaling: ScreenScaling::Fit,
             pause_in_background: false,
+            library_folder: None,
         }
     }
 }
@@ -306,6 +310,7 @@ impl DesktopSettings {
                 "muted" => settings.muted = flag(value)?,
                 "developer_mode" => settings.developer_mode = flag(value)?,
                 "pause_in_background" => settings.pause_in_background = flag(value)?,
+                "library_folder" => settings.library_folder = Some(path(value)?),
                 "scaling" => {
                     settings.scaling = ScreenScaling::from_id(value.trim()).ok_or_else(|| {
                         format!("line {line_no} scaling must be fit, integer or stretch")
@@ -459,6 +464,11 @@ impl DesktopSettings {
         }
         if !self.colour_packs {
             out.push_str("colour_packs=false\n");
+        }
+        if let Some(folder) = self.library_folder.as_deref().and_then(storable) {
+            out.push_str("library_folder=");
+            out.push_str(folder);
+            out.push('\n');
         }
         if self.pause_in_background {
             out.push_str("pause_in_background=true\n");
@@ -649,6 +659,7 @@ mod tests {
             developer_mode: true,
             scaling: ScreenScaling::Integer,
             pause_in_background: true,
+            library_folder: Some(directory.join("my = games")),
             palette: "My palette".to_owned(),
             custom_palettes: vec![Palette {
                 name: "My palette".to_owned(),

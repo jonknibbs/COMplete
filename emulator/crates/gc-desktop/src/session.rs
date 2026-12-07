@@ -634,6 +634,10 @@ impl DesktopApp {
             .then(|| AutoLaunch::for_boot(system));
         self.carts.fast_launch = false;
         self.next_frame_at = Instant::now();
+        // A new start belongs on the game screen, not behind the home screen.
+        self.library.open = false;
+        self.library.startup = false;
+        self.library.resume_on_close = false;
     }
 
     /// Power-cycles and fast-forwards silently through the BIOS boot and the
@@ -796,7 +800,13 @@ impl DesktopApp {
             }
         }
         if carts.iter().all(Option::is_none) {
-            self.open_cart_prompt(None);
+            // The home screen stands in for the prompt when it has carts.
+            self.open_library(true);
+            if self.library.entries.is_empty() {
+                self.library.open = false;
+                self.library.startup = false;
+                self.open_cart_prompt(None);
+            }
             return;
         }
         let mut descriptions = Vec::new();
@@ -837,6 +847,8 @@ impl DesktopApp {
     /// next to it (see [`soft_patch`]) and the enabled patches. Returns a
     /// note about the patch file, or about enabled patches left out.
     pub(crate) fn put_cart(&mut self, slot: usize, cart: Cart, path: &Path) -> Option<String> {
+        // The library keys play time by the file as it is on disk.
+        let file_crc = cart.file_crc;
         let (cart, note) = soft_patch(cart, path);
         let (cart, patch_note) = self.with_enabled_patches(cart);
         let note = match (note, patch_note) {
@@ -847,6 +859,9 @@ impl DesktopApp {
             self.carts.files[slot] = Some((cart.file_crc, absolute(path)));
             system.insert_cart(slot, cart);
             self.carts.warning = None;
+            if slot == 0 {
+                self.mark_played(file_crc);
+            }
         }
         note
     }
@@ -910,6 +925,9 @@ impl DesktopApp {
         }
         self.carts.files[slot] = None;
         self.carts.warning = None;
+        if slot == 0 {
+            self.library.playing = None;
+        }
         // Slot 1 stays remembered as the startup cartridge; an ejected
         // slot 2 cartridge stays out on the next launch.
         if slot == 1 && self.settings.cart2.take().is_some() {

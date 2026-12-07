@@ -104,14 +104,16 @@ fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
     assert_eq!(saved.cart, None);
     assert_eq!(saved.recent.len(), 1, "the recent list is kept");
 
-    // Nothing is remembered now, so the next launch asks again; Cancel boots
-    // the BIOS without changing the settings.
+    // Nothing is remembered now, so the next launch asks again, on the game
+    // library's home screen (the recent cartridge's folder); starting
+    // without a cartridge boots the BIOS without changing the settings.
     let mut app = launch(&directory, None);
-    assert_eq!(prompt_message(&app), None);
+    assert!(app.library.open, "the home screen asks");
+    assert!(app.carts.prompt.is_none());
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
-    let _ = click_text(&ctx, &mut app, &output, "Cancel");
-    assert!(app.carts.prompt.is_none());
+    let _ = click_text(&ctx, &mut app, &output, "Start without a cartridge");
+    assert!(!app.library.open);
     assert!(app.running);
     assert_eq!(DesktopSettings::load(&settings_file).unwrap(), saved);
 
@@ -120,7 +122,7 @@ fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
     app.settings.auto_load = false;
     app.save_settings();
     let app = launch(&directory, None);
-    assert_eq!(prompt_message(&app), None);
+    assert!(app.library.open);
     assert_eq!(slot_crc(&app, 0), None);
     assert_eq!(app.settings.recent[0].crc, other_crc);
 
@@ -185,10 +187,10 @@ fn startup_remembers_both_cartridge_slots() {
     disabled.auto_load = false;
     disabled.save(&settings_file).unwrap();
     let mut app = launch(&directory, None);
-    assert_eq!(prompt_message(&app), None);
+    assert!(app.library.open, "offered on the home screen");
     assert_eq!(slot_crc(&app, 0), None);
     assert_eq!(slot_crc(&app, 1), None);
-    app.resolve_cart_prompt(PromptChoice::Cancel);
+    app.close_library();
     assert_eq!(DesktopSettings::load(&settings_file).unwrap(), disabled);
     let app = launch(&directory, Some(other));
     assert_eq!(slot_crc(&app, 0), Some(other_crc));

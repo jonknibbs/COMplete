@@ -34,6 +34,8 @@ pub(crate) struct Shortcuts {
     pub(crate) typing: bool,
     /// Ctrl+O: File > Open cartridge.
     pub(crate) open_cart: bool,
+    /// Ctrl+L: File > Game library.
+    pub(crate) library: bool,
 }
 
 impl Shortcuts {
@@ -46,6 +48,15 @@ impl Shortcuts {
         typing: bool,
     ) -> Self {
         let shortcut = |key| enabled && controls::shortcut_pressed(&input.events, key);
+        let command = |key| {
+            enabled && input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key { key: pressed, pressed: true, repeat: false, modifiers, .. }
+                        if *pressed == key && modifiers.command_only()
+                )
+            })
+        };
         Shortcuts {
             buttons,
             toggle: shortcut(egui::Key::F5),
@@ -60,14 +71,8 @@ impl Shortcuts {
                 && input.modifiers.is_none()
                 && input.key_down(egui::Key::Backspace),
             typing: shortcut(egui::Key::F8),
-            open_cart: enabled
-                && input.events.iter().any(|event| {
-                    matches!(
-                        event,
-                        egui::Event::Key { key: egui::Key::O, pressed: true, repeat: false, modifiers, .. }
-                            if modifiers.command_only()
-                    )
-                }),
+            open_cart: command(egui::Key::O),
+            library: command(egui::Key::L),
         }
     }
 }
@@ -231,6 +236,7 @@ impl DesktopApp {
         let keyboard_enabled = !controls_were_open
             && !self.controls.open
             && self.carts.prompt.is_none()
+            && !self.library.open
             && !keyboard_was_focused
             && !ctx.wants_keyboard_input();
         if keyboard_enabled {
@@ -243,6 +249,15 @@ impl DesktopApp {
             }
         }
         let keys = self.read_keyboard(ctx, keyboard_enabled);
+        // Ctrl+L works on the home screen too, unless typing in a field.
+        let library_enabled =
+            keyboard_enabled || (self.library.open && !ctx.wants_keyboard_input());
+        let library_key = ctx.input(|input| {
+            Shortcuts::read(input, 0, library_enabled && input.focused, false).library
+        });
+        if library_key && self.system.is_some() {
+            self.toggle_library();
+        }
         run.toggle |= keys.toggle;
         run.step |= keys.step && self.settings.developer_mode;
         run.reset |= keys.reset;
@@ -250,10 +265,27 @@ impl DesktopApp {
         if keys.open_cart && self.system.is_some() {
             self.apply_cart_action(CartAction::Insert(0));
         }
+
+        if self.library.open {
+            // The game waits behind the home screen.
+            run.toggle = false;
+            run.step = false;
+        }
         self.route_stylus(ctx, controls_were_open);
         run.toggle |= self.background_pause(ctx, run.toggle || run.step);
         self.apply_run_requests(ctx, &run);
+        if self.library.open {
+            // Nothing runs behind the home screen.
+            self.running = false;
+        }
+        let frame_before = self.system.as_ref().map(System::frame);
+        let counting = !self.carts.fast_launch;
         self.advance_emulation(ctx, run.step);
+        if let (Some(before), Some(system)) = (frame_before, &self.system)
+            && counting
+        {
+            self.record_play(system.frame().saturating_sub(before));
+        }
 
         let now = Instant::now();
         self.ui_fps.record(1);
@@ -428,6 +460,7 @@ impl DesktopApp {
             || self.modem.blocks_pointer(ctx)
             || self.palette_editor.blocks_pointer(ctx)
             || self.debugger.cpu.blocks_pointer(ctx)
+            || self.library.open
         {
             if let Some(system) = &mut self.system {
                 system.input_mut().stylus = None;
@@ -603,6 +636,17 @@ impl DesktopApp {
     /// The game screen, with the touch grid and rewind overlays. Fullscreen
     /// uses the whole display, with black around the picture.
     fn show_screen(&mut self, ctx: &egui::Context) {
+        if self.library.open {
+            self.screen_rect = None;
+            let actions = egui::CentralPanel::default()
+                .show(ctx, |ui| self.show_library(ui))
+                .inner;
+            for action in actions {
+                self.apply_library_action(action);
+                ctx.request_repaint();
+            }
+            return;
+        }
         let mut panel = egui::CentralPanel::default();
         if self.fullscreen.on {
             panel = panel.frame(egui::Frame::NONE.fill(egui::Color32::BLACK));

@@ -39,6 +39,8 @@ pub(crate) enum ToolbarRequest {
     SetDeveloperMode(bool),
     /// Video > Fullscreen was switched.
     SetFullscreen(bool),
+    /// File > Game library.
+    ToggleLibrary,
 }
 
 pub(crate) type Requests = Vec<ToolbarRequest>;
@@ -98,6 +100,23 @@ impl DesktopApp {
 
     /// File: cartridges, save states and the BIOS.
     fn file_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
+        if ui
+            .add_enabled(
+                self.system.is_some(),
+                egui::Button::new(if self.library.open {
+                    "Back to game"
+                } else {
+                    "Game library"
+                })
+                .shortcut_text("Ctrl+L"),
+            )
+            .on_hover_text("Your cartridges: search, favourites and play times")
+            .on_disabled_hover_text("Load a BIOS first")
+            .clicked()
+        {
+            requests.push(ToolbarRequest::ToggleLibrary);
+            ui.close_menu();
+        }
         if ui
             .add_enabled(
                 self.system.is_some(),
@@ -886,6 +905,7 @@ impl DesktopApp {
             }
             ToolbarRequest::SetDeveloperMode(enabled) => self.set_developer_mode(enabled),
             ToolbarRequest::SetFullscreen(on) => self.fullscreen.set(ctx, on),
+            ToolbarRequest::ToggleLibrary => self.toggle_library(),
         }
     }
 
