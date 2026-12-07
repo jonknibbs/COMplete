@@ -390,3 +390,61 @@ fn present_clock_unlocks_on_irregular_updates() {
     assert_eq!(clock.tick(late), late, "a long gap returns the raw time");
     assert!(clock.interval().is_none());
 }
+
+/// Shapes filled with `colour`, counted through nested shape lists.
+fn filled_with(output: &egui::FullOutput, colour: egui::Color32) -> usize {
+    fn count(shape: &egui::Shape, colour: egui::Color32) -> usize {
+        match shape {
+            egui::Shape::Rect(rect) => usize::from(rect.fill == colour),
+            egui::Shape::Circle(circle) => usize::from(circle.fill == colour),
+            egui::Shape::Vec(shapes) => shapes.iter().map(|shape| count(shape, colour)).sum(),
+            _ => 0,
+        }
+    }
+    output
+        .shapes
+        .iter()
+        .map(|shape| count(&shape.shape, colour))
+        .sum()
+}
+
+#[test]
+fn input_indicator_lights_what_the_console_sees() {
+    use crate::input_indicator::{Part, lit_parts};
+    let input = InputState {
+        buttons: button::UP | button::A | button::SOUND,
+        stylus: Some((3, 4)),
+    };
+    assert_eq!(
+        lit_parts(input),
+        vec![
+            Part::Button(button::UP),
+            Part::Button(button::A),
+            Part::Button(button::SOUND),
+            Part::Stylus
+        ]
+    );
+    assert!(lit_parts(InputState::default()).is_empty());
+
+    let directory = test_directory("input-indicator");
+    let mut app = test_app(directory.join("controls.txt"));
+    let ctx = egui::Context::default();
+    let accent = crate::theme::DARK.accent;
+    let idle = filled_with(&ui_frame(&ctx, &mut app, vec![]), accent);
+    // The default keys for Up, A and Sound.
+    let keys = [egui::Key::ArrowUp, egui::Key::Z, egui::Key::M];
+    let pressed = ui_frame(
+        &ctx,
+        &mut app,
+        keys.iter().map(|&key| key_event(key, true)).collect(),
+    );
+    assert_eq!(
+        app.system.as_ref().unwrap().bus().input().buttons,
+        button::UP | button::A | button::SOUND
+    );
+    assert_eq!(
+        filled_with(&pressed, accent) - idle,
+        3,
+        "each held button is lit in the accent colour"
+    );
+}

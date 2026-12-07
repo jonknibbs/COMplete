@@ -523,6 +523,14 @@ impl DesktopApp {
                 // FPS first, from the right; the status takes what is left.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     self.fps_readout(ui);
+                    ui.separator();
+                    let input = self
+                        .system
+                        .as_ref()
+                        .map(|system| *system.bus().input())
+                        .unwrap_or_default();
+                    input_indicator::show(ui, input);
+                    ui.separator();
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add(egui::Label::new(&self.status).truncate());
                         self.show_typing_badge(ui);

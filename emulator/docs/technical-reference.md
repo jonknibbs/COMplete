@@ -697,6 +697,7 @@ crates/
       input.rs, controls.rs  Input bindings, controls window, stylus
       theme.rs        Handheld LCD theme (dark/light), fonts, icons
       about.rs        Help > About dialog
+      input_indicator.rs  Status bar input indicator
       memory_viewer/  Memory viewer window and heat map
       tests/          App tests per feature
 docs/

@@ -8,6 +8,7 @@ mod controls;
 mod cpu_window;
 mod graphics_viewer;
 mod input;
+mod input_indicator;
 mod memory_viewer;
 mod menus;
 mod modem_window;

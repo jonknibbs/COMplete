@@ -715,6 +715,10 @@ emulated Game.com frames per second (target 59.73, also shown as a percentage)
 and **UI** is the number of window repaints per second. Both values are
 averaged over half a second.
 
+Next to it, an input indicator shows what the console sees this frame: a
+D-pad, the A-D buttons, Menu/Pause/Sound and a miniature touch grid. Held
+buttons and the touched stylus cell light up; hover over it to list them.
+
 Default controls:
 
 | Game.com input | Desktop input |

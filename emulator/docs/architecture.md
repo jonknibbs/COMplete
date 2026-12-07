@@ -504,6 +504,7 @@ colourizer/        frames.rs (sprite-frame brush), sheet.rs (artwork sheets)
 palettes.rs        View > Palette: LCD shade colours, built-in and user palettes
 theme.rs           Handheld LCD theme: dark/light Tokens, egui styles, fonts, View > Theme
 about.rs           Help > About: version, build commit, licences
+input_indicator.rs Status bar indicator of held buttons and the stylus cell
 typing.rs          PC keyboard typed through the cart's on-screen keyboard
 cpu_window.rs      Tools > CPU Profiler (live gc_core::profiler view)
 modem_window.rs    Tools > Modem (Hayes modem and mock online service)

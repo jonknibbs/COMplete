@@ -60,10 +60,6 @@ impl ThemeChoice {
 
 /// The colour tokens of one theme (`docs/ux-design.md`, "Colour").
 #[derive(Clone, Copy, Debug)]
-#[allow(
-    dead_code,
-    reason = "on_accent and lcd are for the UX items 29-33 (PLAN.md)"
-)]
 pub(crate) struct Tokens {
     /// Deepest background: text fields, the screen surround, scroll wells.
     pub bg: Color32,

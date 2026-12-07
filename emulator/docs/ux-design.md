@@ -128,6 +128,17 @@ menus have the same fill, so at rest they read as plain labels on the band;
 hover and press show `hover` and `pressed` with the accent outline, as
 elsewhere. Popup menus opened from it use the normal `surface` colours.
 
+## Status bar
+
+Left to right: the status message (truncated with "…" when space runs
+out), then, from the right edge, the FPS monitor and the **input
+indicator** (`input_indicator.rs`). The indicator shows what the console
+sees this frame, after keyboard, typing and stylus input are combined: a
+D-pad cross, A–D as round buttons, Menu/Pause/Sound as icon pills, and a
+miniature 13 × 10 touch grid in the `lcd` colour. Held parts fill with
+`accent` and draw their label in `on_accent`. Idle parts are `raised` with
+`text_weak` labels. Hovering shows the held inputs by name.
+
 ## Icons
 
 **Phosphor Icons**, Regular weight (MIT), through `egui-phosphor`. Put an
