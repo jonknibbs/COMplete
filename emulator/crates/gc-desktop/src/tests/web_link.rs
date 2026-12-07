@@ -10,7 +10,7 @@ fn web_link_window_opens_from_tools_and_sends_a_message() {
     let directory = test_directory("web-link");
     let mut app = test_app(directory.join("settings"));
     let output = ui_frame(&ctx, &mut app, vec![]);
-    click_menu_item(&ctx, &mut app, &output, "Tools", "Web Link PC...");
+    click_menu_item(&ctx, &mut app, &output, "Tools", "Web Link PC…");
     assert!(app.web_link.open);
     let output = ui_frame(&ctx, &mut app, vec![]);
     for text in ["Not connected", "Connect", "Send message", "Get list"] {

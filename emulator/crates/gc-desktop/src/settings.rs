@@ -115,6 +115,9 @@ pub(crate) struct DesktopSettings {
     pub custom_palettes: Vec<Palette>,
     /// View -> Theme.
     pub theme: ThemeChoice,
+    /// Tools -> Developer mode: the debugger panel, cartridge slots, run
+    /// controls and inspection tools.
+    pub developer_mode: bool,
 }
 
 /// How a cartridge's colour pack differs from the default: turned off,
@@ -150,6 +153,7 @@ impl Default for DesktopSettings {
             palette: palettes::DEFAULT_NAME.to_owned(),
             custom_palettes: Vec::new(),
             theme: ThemeChoice::System,
+            developer_mode: false,
         }
     }
 }
@@ -293,6 +297,7 @@ impl DesktopSettings {
                 "dma_timing" => settings.dma_timing = flag(value)?,
                 "smooth_sample_starts" => settings.smooth_sample_starts = flag(value)?,
                 "muted" => settings.muted = flag(value)?,
+                "developer_mode" => settings.developer_mode = flag(value)?,
                 "theme" => {
                     settings.theme = ThemeChoice::from_id(value.trim()).ok_or_else(|| {
                         format!("line {line_no} theme must be system, dark or light")
@@ -441,6 +446,9 @@ impl DesktopSettings {
         }
         if !self.colour_packs {
             out.push_str("colour_packs=false\n");
+        }
+        if self.developer_mode {
+            out.push_str("developer_mode=true\n");
         }
         if self.theme != ThemeChoice::System {
             out.push_str(&format!("theme={}\n", self.theme.id()));
@@ -619,6 +627,7 @@ mod tests {
             muted: true,
             volume: 25,
             theme: ThemeChoice::Light,
+            developer_mode: true,
             palette: "My palette".to_owned(),
             custom_palettes: vec![Palette {
                 name: "My palette".to_owned(),

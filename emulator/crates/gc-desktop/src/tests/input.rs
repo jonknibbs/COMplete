@@ -112,7 +112,7 @@ fn touch_grid_can_be_toggled_from_view_menu() {
     let ctx = egui::Context::default();
 
     let output = ui_frame(&ctx, &mut app, vec![]);
-    let _ = click_text(&ctx, &mut app, &output, "View");
+    let _ = click_text(&ctx, &mut app, &output, "Video");
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Show touch grid (F3)").is_some());
     click_text(&ctx, &mut app, &output, "Show touch grid (F3)");
@@ -176,7 +176,7 @@ fn controls_window_remaps_swaps_saves_and_restores_defaults() {
     );
     assert_eq!(buttons(&app), button::A | button::UP);
 
-    let _ = click_menu_item(&ctx, &mut app, &output, "System", "Controls...");
+    let _ = click_menu_item(&ctx, &mut app, &output, "Input", "Controls…");
     assert!(app.controls.open);
     assert_eq!(buttons(&app), 0);
     let output = ui_frame(
@@ -225,7 +225,7 @@ fn controls_window_remaps_swaps_saves_and_restores_defaults() {
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, false)]);
     let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, true)]);
     assert_eq!(buttons(&app), button::A);
-    let output = click_menu_item(&ctx, &mut app, &output, "System", "Controls...");
+    let output = click_menu_item(&ctx, &mut app, &output, "Input", "Controls…");
     let output = click_text(&ctx, &mut app, &output, "Restore defaults");
     assert_eq!(*app.controls.bindings, KeyBindings::default());
     assert_eq!(KeyBindings::load(&path).unwrap(), KeyBindings::default());
@@ -351,7 +351,7 @@ fn choosing_a_menu_item_over_the_screen_does_not_touch_it() {
     );
 
     // Open View and press an item that lies over the screen.
-    click_text(&ctx, &mut app, &output, "View");
+    click_text(&ctx, &mut app, &output, "Video");
     // The menu is drawn from the frame after the click.
     let output = ui_frame(&ctx, &mut app, vec![]);
     let item = visible_text_position(&output, "Colour packs").expect("View menu is open");
@@ -376,7 +376,7 @@ fn a_click_that_closes_a_menu_does_not_touch_the_screen() {
     // Somewhere on the screen away from the View menu.
     let spot = egui::pos2(screen.right() - 20.0, screen.bottom() - 20.0);
 
-    click_text(&ctx, &mut app, &output, "View");
+    click_text(&ctx, &mut app, &output, "Video");
     ui_frame(&ctx, &mut app, vec![]);
     assert!(
         !tap_touches(&ctx, &mut app, spot),

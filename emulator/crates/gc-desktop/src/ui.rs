@@ -31,12 +31,19 @@ pub(crate) struct Shortcuts {
     pub(crate) colourize: bool,
     pub(crate) rewind: bool,
     pub(crate) typing: bool,
+    /// Ctrl+O: File > Open cartridge.
+    pub(crate) open_cart: bool,
 }
 
 impl Shortcuts {
     /// The shortcuts pressed this frame; none when `enabled` is false.
     /// Backspace rewinds only while typing is off.
-    fn read(input: &egui::InputState, buttons: u16, enabled: bool, typing: bool) -> Self {
+    pub(crate) fn read(
+        input: &egui::InputState,
+        buttons: u16,
+        enabled: bool,
+        typing: bool,
+    ) -> Self {
         let shortcut = |key| enabled && controls::shortcut_pressed(&input.events, key);
         Shortcuts {
             buttons,
@@ -52,6 +59,14 @@ impl Shortcuts {
                 && input.modifiers.is_none()
                 && input.key_down(egui::Key::Backspace),
             typing: shortcut(egui::Key::F8),
+            open_cart: enabled
+                && input.events.iter().any(|event| {
+                    matches!(
+                        event,
+                        egui::Event::Key { key: egui::Key::O, pressed: true, repeat: false, modifiers, .. }
+                            if modifiers.command_only()
+                    )
+                }),
         }
     }
 }
@@ -216,9 +231,12 @@ impl DesktopApp {
             && !ctx.wants_keyboard_input();
         let keys = self.read_keyboard(ctx, keyboard_enabled);
         run.toggle |= keys.toggle;
-        run.step |= keys.step;
+        run.step |= keys.step && self.settings.developer_mode;
         run.reset |= keys.reset;
         self.apply_shortcuts(ctx, &keys);
+        if keys.open_cart && self.system.is_some() {
+            self.apply_cart_action(CartAction::Insert(0));
+        }
         self.route_stylus(ctx, controls_were_open);
         self.apply_run_requests(ctx, &run);
         self.advance_emulation(ctx, run.step);
@@ -229,7 +247,9 @@ impl DesktopApp {
         self.emu_fps.update(now);
 
         self.show_status_bar(ctx);
-        if let Some(action) = self.show_cartridge_panel(ctx) {
+        if self.settings.developer_mode
+            && let Some(action) = self.show_cartridge_panel(ctx)
+        {
             self.apply_cart_action(action);
             ctx.request_repaint();
         }
@@ -244,7 +264,11 @@ impl DesktopApp {
     /// The debugger panel and the tool windows. Returns whether the
     /// Colourizer asked to toggle pause.
     fn show_tool_windows(&mut self, ctx: &egui::Context) -> bool {
-        let (add_breakpoint, remove_breakpoint) = self.show_debugger_panel(ctx);
+        let (add_breakpoint, remove_breakpoint) = if self.settings.developer_mode {
+            self.show_debugger_panel(ctx)
+        } else {
+            (false, None)
+        };
         if add_breakpoint {
             self.add_breakpoint();
         }
@@ -550,7 +574,6 @@ impl DesktopApp {
     fn show_screen(&mut self, ctx: &egui::Context) {
         egui::CentralPanel::default().show(ctx, |ui| {
             ui.vertical_centered(|ui| {
-                ui.heading("Tiger Game.com");
                 if let Some(texture) = self.update_screen_texture(ui.ctx()) {
                     let response = ui.image((texture, screen_size(ui.available_size())));
                     self.screen_rect = Some(response.rect);
@@ -626,9 +649,9 @@ impl DesktopApp {
                     ui.label("Load a BIOS to start emulation.");
                 }
                 ui.separator();
-                ui.label("Choose System > Controls... to view or change keyboard bindings.");
+                ui.label("Choose Input > Controls… to view or change keyboard bindings.");
                 ui.label("Hold the left mouse button on the screen to use the stylus.");
-                ui.label("At the BIOS menu, use Launch cart or hold the Cartridge icon.");
+                ui.label("At the BIOS menu, use Emulation > Launch cartridge or hold the Cartridge icon.");
             });
         breakpoint_requests
     }

@@ -23,8 +23,8 @@ fn high_refresh_patch_overrides_speed_without_persisting_it() {
     let ctx = egui::Context::default();
     let size = Vec2::new(800.0, 400.0);
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
-    assert!(visible_text_position(&output, "System (6×)").is_some());
-    click_text_at_size(&ctx, &mut app, &output, "System (6×)", size);
+    assert!(visible_text_position(&output, "Emulation (6×)").is_some());
+    click_text_at_size(&ctx, &mut app, &output, "Emulation (6×)", size);
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Speed (6×)", size);
     assert!(
@@ -218,7 +218,7 @@ fn auto_power_off_option_is_available_in_the_system_menu() {
     let ctx = egui::Context::default();
 
     let output = ui_frame(&ctx, &mut app, vec![]);
-    click_text(&ctx, &mut app, &output, "System");
+    click_text(&ctx, &mut app, &output, "Emulation");
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Disable BIOS auto power-off").is_some());
     click_text(&ctx, &mut app, &output, "Disable BIOS auto power-off");

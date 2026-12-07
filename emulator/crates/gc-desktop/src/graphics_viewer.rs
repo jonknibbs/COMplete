@@ -294,6 +294,18 @@ impl GraphicsViewer {
         self.open = true;
     }
 
+    /// Closes the window and drops its capture and textures; tracing is
+    /// switched off on the next `show`.
+    pub(crate) fn close(&mut self) {
+        self.open = false;
+        self.frozen = None;
+        self.frame_key = None;
+        self.selected_blit = None;
+        self.page_textures = [None, None];
+        self.browser_texture = None;
+        self.blit_textures.clear();
+    }
+
     #[cfg(test)]
     pub(crate) fn browser_texture_id(&self) -> Option<egui::TextureId> {
         self.browser_texture.as_ref().map(TextureHandle::id)
@@ -357,12 +369,7 @@ impl GraphicsViewer {
         self.embedded_rect = embedded_rect;
         if !open {
             system.set_graphics_tracing(false);
-            self.frozen = None;
-            self.frame_key = None;
-            self.selected_blit = None;
-            self.page_textures = [None, None];
-            self.browser_texture = None;
-            self.blit_textures.clear();
+            self.close();
             ctx.request_repaint();
         }
         jump

@@ -357,6 +357,14 @@ impl Default for MemoryViewer {
 }
 
 impl MemoryViewer {
+    /// Closes the window and resets its heatmap. The game's write-watches
+    /// are reloaded when it opens again.
+    pub(crate) fn close(&mut self) {
+        self.open = false;
+        self.heatmap.reset();
+        self.watch_game = None;
+    }
+
     fn watches_path(&self, host: &MemoryHost) -> Result<PathBuf, String> {
         let system = host.system.as_ref().ok_or("Load a BIOS first")?;
         let dir = host.states_dir.as_ref().map_err(Clone::clone)?;
@@ -522,7 +530,7 @@ impl MemoryViewer {
             },
         );
         if !open {
-            self.heatmap.reset();
+            self.close();
             ctx.request_repaint();
         }
         self.open = open;

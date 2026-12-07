@@ -739,7 +739,7 @@ impl DesktopApp {
                     self.carts.auto_launch = None;
                     self.carts.fast_launch = false;
                     self.status =
-                        "Auto-launch did not start the cartridge; select Launch cart on the BIOS menu"
+                        "Auto-launch did not start the cartridge; choose Emulation > Launch cartridge on the BIOS menu"
                             .to_owned();
                 }
                 None => {}
@@ -876,7 +876,7 @@ impl DesktopApp {
                 format!("Loaded {title} into slot 1; it will be launched from the BIOS menu")
             }
             (0, false) => format!(
-                "Loaded {title} into slot 1; wait for the BIOS menu, then select Launch cart"
+                "Loaded {title} into slot 1; wait for the BIOS menu, then choose Emulation > Launch cartridge"
             ),
             _ => format!("Loaded {title} into slot {}", slot + 1),
         };

@@ -37,7 +37,7 @@ fn cheats_menu_only_shows_matching_definitions_and_toggles_them() {
     let ctx = egui::Context::default();
     let size = Vec2::new(800.0, 400.0);
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
-    click_text_at_size(&ctx, &mut app, &output, "Cartridge", size);
+    click_text_at_size(&ctx, &mut app, &output, "Emulation", size);
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Cheats", size);
     assert!(visible_text_position(&output, "Other game").is_none());
@@ -190,7 +190,7 @@ fn cartridge_patch_submenu_still_applies_and_saves_choices() {
     let size = Vec2::new(800.0, 400.0);
 
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
-    click_text_at_size(&ctx, &mut app, &output, "Cartridge", size);
+    click_text_at_size(&ctx, &mut app, &output, "Emulation", size);
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Patches", size);
     click_text_at_size(&ctx, &mut app, &output, patch.name, size);
@@ -247,7 +247,10 @@ fn patch_files_load_or_report_why_not() {
     let dir = test_directory("patch-files");
     let patches = dir.join("patches");
     fs::create_dir_all(&patches).unwrap();
-    assert_eq!(crate::cart_panel::load_patch_files(&dir.join("missing")).1, None);
+    assert_eq!(
+        crate::cart_panel::load_patch_files(&dir.join("missing")).1,
+        None
+    );
     let head = "[[patch]]\ngame = \"Lights Out\"\nname = \"T\"\ncart_crc = 0x496EFA62\n\
                 cart_size = 0x8000\n";
     fs::write(
@@ -261,14 +264,27 @@ fn patch_files_load_or_report_why_not() {
     let (set, error) = crate::cart_panel::load_patch_files(&patches);
     assert_eq!(error, None);
     let patch = set.find("desktop-test/hold").unwrap();
-    assert!(gc_enhance::patches::find("desktop-test/hold").is_none(), "the set is not global");
+    assert!(
+        gc_enhance::patches::find("desktop-test/hold").is_none(),
+        "the set is not global"
+    );
     assert!(!gc_enhance::patches::is_builtin(patch));
 
-    fs::write(patches.join("b.toml"), format!("{head}id = \"desktop-test/empty\"\n")).unwrap();
+    fs::write(
+        patches.join("b.toml"),
+        format!("{head}id = \"desktop-test/empty\"\n"),
+    )
+    .unwrap();
     let (set, error) = crate::cart_panel::load_patch_files(&patches);
     let error = error.unwrap();
-    assert!(set.find("desktop-test/hold").is_none(), "a refused load adds nothing");
-    assert!(error.contains("b.toml") && error.contains("changes nothing"), "{error}");
+    assert!(
+        set.find("desktop-test/hold").is_none(),
+        "a refused load adds nothing"
+    );
+    assert!(
+        error.contains("b.toml") && error.contains("changes nothing"),
+        "{error}"
+    );
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -277,26 +293,28 @@ fn a_patch_that_cannot_apply_is_left_out_and_not_kept_enabled() {
     let directory = test_directory("patch-refused");
     let mut app = test_app(directory.join("controls.txt"));
     let hold = gc_enhance::patches::find("lights-out/no-flicker").unwrap();
-    let file = app.patch_set.register(vec![Patch {
-        id: "desktop-test/wrong-bytes",
-        game: "Lights Out",
-        name: "Wrong bytes",
-        description: "",
-        cart_crc: hold.cart_crc,
-        cart_size: 0x8000,
-        default_enabled: false,
-        experimental: false,
-        rom_edits: &[gc_core::patches::RomEdit {
-            offset: 0,
-            original: &[0x11, 0x22],
-            patched: &[0x33, 0x44],
-        }],
-        display_holds: &[],
-        enhancement: None,
-        runtime: false,
-        overclock: None,
-    }])
-    .unwrap()[0];
+    let file = app
+        .patch_set
+        .register(vec![Patch {
+            id: "desktop-test/wrong-bytes",
+            game: "Lights Out",
+            name: "Wrong bytes",
+            description: "",
+            cart_crc: hold.cart_crc,
+            cart_size: 0x8000,
+            default_enabled: false,
+            experimental: false,
+            rom_edits: &[gc_core::patches::RomEdit {
+                offset: 0,
+                original: &[0x11, 0x22],
+                patched: &[0x33, 0x44],
+            }],
+            display_holds: &[],
+            enhancement: None,
+            runtime: false,
+            overclock: None,
+        }])
+        .unwrap()[0];
     let blank = || {
         let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
         cart.original_crc = hold.cart_crc;

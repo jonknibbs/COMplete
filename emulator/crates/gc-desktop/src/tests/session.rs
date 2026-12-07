@@ -386,7 +386,7 @@ fn bios_submenu_loads_from_environment_or_reports_the_error() {
     let ctx = egui::Context::default();
     let size = Vec2::new(1100.0, 720.0);
     let output = ui_frame(&ctx, &mut app, vec![]);
-    click_text(&ctx, &mut app, &output, "System");
+    click_text(&ctx, &mut app, &output, "File");
     let output = ui_frame(&ctx, &mut app, vec![]);
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "BIOS", size);
     click_text(&ctx, &mut app, &output, "GC_ROM_DIR");
@@ -476,9 +476,15 @@ fn state_preview_saves_exact_screen_and_timestamp_and_refreshes_slots() {
     assert!(date.timestamp() <= chrono::Local::now().timestamp());
 
     let ctx = egui::Context::default();
-    let output = ui_frame(&ctx, &mut app, vec![]);
-    let _ = click_text(&ctx, &mut app, &output, "States (slot 1)");
-    let output = ui_frame(&ctx, &mut app, vec![]);
+    let size = Vec2::new(1100.0, 720.0);
+    let open_slots = |ctx: &egui::Context, app: &mut DesktopApp| {
+        let output = ui_frame(ctx, app, vec![]);
+        click_text(ctx, app, &output, "File");
+        let output = ui_frame(ctx, app, vec![]);
+        hover_submenu_at_size(ctx, app, &output, "State slot", size);
+        ui_frame(ctx, app, vec![])
+    };
+    let output = open_slots(&ctx, &mut app);
     assert!(visible_text_position(&output, &format!("Saved: {}", preview.saved_at)).is_some());
     let texture = app.states.preview_texture.as_ref().unwrap().id();
     assert!(
@@ -499,8 +505,7 @@ fn state_preview_saves_exact_screen_and_timestamp_and_refreshes_slots() {
     let mut output = ui_frame(&ctx, &mut app, vec![]);
     assert_eq!(app.states.slot, 2);
     if app.states.preview.is_none() {
-        let _ = click_text(&ctx, &mut app, &output, "States (slot 2)");
-        output = ui_frame(&ctx, &mut app, vec![]);
+        output = open_slots(&ctx, &mut app);
     }
     assert!(visible_text_position(&output, "Empty slot for this game").is_some());
     assert!(app.states.preview_texture.is_none());

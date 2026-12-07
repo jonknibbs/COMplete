@@ -116,7 +116,7 @@ fn memory_native_viewport_opens_refreshes_closes_and_reopens() {
     });
 
     let output = ui_frame(&ctx, &mut app, vec![]);
-    let output = click_menu_item(&ctx, &mut app, &output, "Tools", "Memory...");
+    let output = click_menu_item(&ctx, &mut app, &output, "Tools", "Memory…");
     assert!(app.debugger.memory.open);
     assert!(visible_text_position(&output, "ADDRESS").is_none());
     assert!(visible_text_position(child_outputs.borrow().last().unwrap(), "ADDRESS").is_some());
@@ -141,7 +141,7 @@ fn memory_native_viewport_opens_refreshes_closes_and_reopens() {
     ui_frame(&ctx, &mut app, vec![]);
     assert_eq!(child_outputs.borrow().len(), calls_after_close);
 
-    click_menu_item(&ctx, &mut app, &output, "Tools", "Memory...");
+    click_menu_item(&ctx, &mut app, &output, "Tools", "Memory…");
     assert!(app.debugger.memory.open);
     assert!(child_outputs.borrow().len() > calls_after_close);
     assert_eq!(app.debugger.memory.start, 0x30);
@@ -207,7 +207,7 @@ fn graphics_native_viewport_controls_trace_lifecycle_without_changing_machine_st
     });
 
     let output = ui_frame(&ctx, &mut app, vec![]);
-    click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics...");
+    click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics…");
     assert!(
         app.system
             .as_ref()
@@ -237,7 +237,7 @@ fn graphics_native_viewport_controls_trace_lifecycle_without_changing_machine_st
     let calls_after_close = child_outputs.borrow().len();
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert_eq!(child_outputs.borrow().len(), calls_after_close);
-    click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics...");
+    click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics…");
     assert!(
         app.system
             .as_ref()
@@ -257,7 +257,7 @@ fn colourize_window_opens_for_a_cartridge_and_view_menu_toggles_packs() {
     // Without a cartridge or open window nothing is tracked.
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(!app.system.as_ref().unwrap().colour_tracking());
-    click_menu_item(&ctx, &mut app, &output, "View", "Colour packs");
+    click_menu_item(&ctx, &mut app, &output, "Video", "Colour packs");
     assert!(!app.settings.colour_packs);
     let saved = std::fs::read_to_string(app.settings.path.as_ref().unwrap()).unwrap();
     assert!(saved.contains("colour_packs=false"), "{saved}");
@@ -273,7 +273,7 @@ fn colourize_window_opens_for_a_cartridge_and_view_menu_toggles_packs() {
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F7, false)]);
     app.colourizer.close();
     let output = ui_frame(&ctx, &mut app, vec![]);
-    click_menu_item(&ctx, &mut app, &output, "Tools", "Colourize...");
+    click_menu_item(&ctx, &mut app, &output, "Tools", "Colourize…");
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Colourize this cartridge").is_some());
     assert!(app.system.as_ref().unwrap().colour_tracking());
@@ -289,7 +289,7 @@ fn graphics_browser_click_opens_memory_and_arrow_keys_do_not_press_game_controls
     let before = app.system.as_ref().unwrap().save_state();
 
     let output = ui_frame(&ctx, &mut app, vec![]);
-    click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics...");
+    click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics…");
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_text(&ctx, &mut app, &output, "Graphics browser");
     let output = ui_frame(&ctx, &mut app, vec![]);
@@ -358,7 +358,7 @@ fn graphics_blit_log_freezes_outlines_and_opens_the_source() {
     let ctx = egui::Context::default();
     let mut app = test_app(test_directory("graphics-blits").join("settings"));
     let output = ui_frame(&ctx, &mut app, vec![]);
-    click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics...");
+    click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics…");
     let system = app.system.as_mut().unwrap();
     system.bus_mut().vram_mut()[0] = 0x1B;
     for (reg, value) in [

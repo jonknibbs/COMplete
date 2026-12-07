@@ -495,7 +495,7 @@ impl Colourizer {
                 outcome.settings_changed = true;
             }
             if !settings.colour_packs {
-                ui.colored_label(ui.visuals().warn_fg_color, "View > Colour packs is off");
+                ui.colored_label(ui.visuals().warn_fg_color, "Video > Colour packs is off");
             }
             ui.separator();
             if ui

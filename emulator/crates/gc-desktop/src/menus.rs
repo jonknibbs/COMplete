@@ -1,5 +1,5 @@
-//! The toolbar: View, Cartridge, System and Tools menus plus the run
-//! controls. The FPS monitor is in the status bar.
+//! The menu bar (File, Emulation, Video, Audio, Input, Tools, Help) and,
+//! in Developer mode, the run controls. The FPS monitor is in the status bar.
 
 use super::*;
 
@@ -32,8 +32,10 @@ pub(crate) enum ToolbarRequest {
     BootIntoGame,
     /// View > Palette chose another palette.
     PaletteChanged,
-    /// View > Theme chose another theme.
+    /// Video > Theme chose another theme.
     SetTheme(theme::ThemeChoice),
+    /// Tools > Developer mode was switched.
+    SetDeveloperMode(bool),
 }
 
 pub(crate) type Requests = Vec<ToolbarRequest>;
@@ -44,6 +46,17 @@ impl DesktopApp {
         // One band in the button colour: buttons blend in at rest and show
         // only on hover (docs/ux-design.md, "Toolbar").
         let band = ctx.style().visuals.widgets.inactive.weak_bg_fill;
+        let overclock = self.effective_overclock();
+        let emulation_label = if overclock == OVERCLOCK_STOCK {
+            "Emulation".to_owned()
+        } else {
+            format!("Emulation ({})", overclock_label(overclock))
+        };
+        let audio_label = if self.audio.error.is_some() {
+            "Audio (!)"
+        } else {
+            "Audio"
+        };
         egui::TopBottomPanel::top("toolbar")
             .frame(egui::Frame::side_top_panel(&ctx.style()).fill(band))
             .show(ctx, |ui| {
@@ -51,19 +64,392 @@ impl DesktopApp {
                 widgets.inactive.bg_fill = band;
                 widgets.inactive.weak_bg_fill = band;
                 ui.horizontal_wrapped(|ui| {
-                    ui.menu_button("View", |ui| self.view_menu(ui, &mut requests));
-                    self.system_menu(ui, &mut requests);
+                    ui.menu_button("File", |ui| self.file_menu(ui, &mut requests));
+                    ui.menu_button(emulation_label, |ui| self.emulation_menu(ui, &mut requests));
+                    ui.menu_button("Video", |ui| self.video_menu(ui, &mut requests));
+                    ui.menu_button(audio_label, |ui| self.audio_menu(ui, &mut requests))
+                        .response
+                        .on_hover_text("Sound settings; ! indicates an audio error");
+                    ui.menu_button("Input", |ui| self.input_menu(ui, &mut requests));
                     ui.menu_button("Tools", |ui| self.tools_menu(ui, ctx, &mut requests));
-                    ui.menu_button("Cartridge", |ui| self.cartridge_menu(ui, &mut requests));
-                    self.states_menu(ui, &mut requests);
                     ui.menu_button("Help", |ui| self.help_menu(ui));
-                    self.run_controls(ui, &mut requests);
+                    if self.settings.developer_mode {
+                        ui.separator();
+                        self.run_controls(ui, &mut requests);
+                    }
                 });
             });
         requests
     }
 
-    fn view_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
+    /// File: cartridges, save states and the BIOS.
+    fn file_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
+        if ui
+            .add_enabled(
+                self.system.is_some(),
+                egui::Button::new("Open cartridge…").shortcut_text("Ctrl+O"),
+            )
+            .on_hover_text("Insert a cartridge into slot 1")
+            .on_disabled_hover_text("Load a BIOS first")
+            .clicked()
+        {
+            requests.push(ToolbarRequest::Cart(CartAction::Insert(0)));
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                self.system.is_some(),
+                egui::Button::new("Insert into slot 2…"),
+            )
+            .clicked()
+        {
+            requests.push(ToolbarRequest::Cart(CartAction::Insert(1)));
+            ui.close_menu();
+        }
+        ui.menu_button("Recent cartridges", |ui| {
+            if self.settings.recent.is_empty() {
+                ui.label("No recent cartridges");
+            }
+            for (index, cart) in self.settings.recent.iter().enumerate() {
+                if ui
+                    .add_enabled(self.system.is_some(), egui::Button::new(cart.file_name()))
+                    .on_hover_text(format!(
+                        "Insert into slot 1\n{}\nCRC32 {:08X}",
+                        cart.path.display(),
+                        cart.crc
+                    ))
+                    .clicked()
+                {
+                    requests.push(ToolbarRequest::Cart(CartAction::InsertRecent(index)));
+                    ui.close_menu();
+                }
+            }
+        });
+        for slot in 0..2 {
+            let inserted = self
+                .system
+                .as_ref()
+                .is_some_and(|system| system.bus().carts()[slot].is_some());
+            if ui
+                .add_enabled(
+                    inserted,
+                    egui::Button::new(format!("Eject slot {}", slot + 1)),
+                )
+                .clicked()
+            {
+                requests.push(ToolbarRequest::Cart(CartAction::Eject(slot)));
+                ui.close_menu();
+            }
+        }
+        ui.separator();
+        self.state_items(ui, requests);
+        ui.separator();
+        ui.menu_button("BIOS", |ui| {
+            if ui.button("Load BIOS…").clicked() {
+                ui.close_menu();
+                requests.push(ToolbarRequest::LoadBiosDialog);
+            }
+            if ui
+                .button("GC_ROM_DIR")
+                .on_hover_text(
+                    "Load BIOS images from the GC_ROM_DIR directory, or the repository's Roms folder",
+                )
+                .clicked()
+            {
+                ui.close_menu();
+                requests.push(ToolbarRequest::LoadBiosFromEnv);
+            }
+        });
+        ui.separator();
+        if ui
+            .add(egui::Button::new("Quit").shortcut_text("Alt+F4"))
+            .clicked()
+        {
+            ui.close_menu();
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// File's save-state items; the slot preview is dropped while the
+    /// State slot submenu is closed.
+    fn state_items(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
+        let slot = self.states.slot;
+        if ui
+            .add(egui::Button::new(format!("Save state (slot {slot})")).shortcut_text("F6"))
+            .clicked()
+        {
+            requests.push(ToolbarRequest::QuickSave);
+            ui.close_menu();
+        }
+        if ui
+            .add(egui::Button::new(format!("Load state (slot {slot})")).shortcut_text("F9"))
+            .clicked()
+        {
+            requests.push(ToolbarRequest::QuickLoad);
+            ui.close_menu();
+        }
+        let mut slots_open = false;
+        ui.menu_button("State slot", |ui| {
+            slots_open = true;
+            for slot in 1..=STATE_SLOTS {
+                ui.radio_value(&mut self.states.slot, slot, format!("Slot {slot}"));
+            }
+            ui.separator();
+            self.show_state_preview(ui);
+        });
+        if !slots_open {
+            self.states.preview = None;
+            self.states.preview_texture = None;
+        }
+        if ui.button("Save state as…").clicked() {
+            ui.close_menu();
+            requests.push(ToolbarRequest::SaveStateDialog);
+        }
+        if ui.button("Load state…").clicked() {
+            ui.close_menu();
+            requests.push(ToolbarRequest::LoadStateDialog);
+        }
+    }
+
+    /// Emulation: run control, speed, patches, cheats and startup options.
+    fn emulation_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
+        if ui
+            .add(
+                egui::Button::new(if self.running { "Pause" } else { "Resume" })
+                    .shortcut_text("F5"),
+            )
+            .clicked()
+        {
+            requests.push(ToolbarRequest::Toggle);
+            ui.close_menu();
+        }
+        if ui
+            .add(egui::Button::new("Reset").shortcut_text("F2"))
+            .clicked()
+        {
+            requests.push(ToolbarRequest::Reset);
+            ui.close_menu();
+        }
+        if self.settings.developer_mode
+            && ui
+                .add(egui::Button::new("Step instruction").shortcut_text("F10"))
+                .clicked()
+        {
+            requests.push(ToolbarRequest::Step);
+            ui.close_menu();
+        }
+        let history = self.system.as_ref().map_or(0.0, |system| {
+            self.states
+                .rewind
+                .seconds_available(system.frame(), TARGET_FPS)
+        });
+        if ui
+            .add_enabled(
+                self.states.rewind.len() > 0,
+                egui::Button::new(format!("Rewind ({history:.0} s kept)"))
+                    .shortcut_text("Hold Backspace"),
+            )
+            .clicked()
+        {
+            requests.push(ToolbarRequest::Rewind);
+            ui.close_menu();
+        }
+        ui.separator();
+        let cart_loaded = self
+            .system
+            .as_ref()
+            .is_some_and(|system| system.bus().carts()[0].is_some());
+        if ui
+            .add_enabled(cart_loaded, egui::Button::new("Launch cartridge"))
+            .on_hover_text("On the BIOS main menu, hold the Cartridge icon for one second")
+            .on_disabled_hover_text("Insert a cartridge into slot 1 to launch it")
+            .clicked()
+        {
+            requests.push(ToolbarRequest::LaunchCart);
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(cart_loaded, egui::Button::new("Boot into game"))
+            .on_hover_text(
+                "Restart the console and skip straight past the BIOS boot and menu into the slot 1 cartridge",
+            )
+            .on_disabled_hover_text("Insert a cartridge into slot 1 to boot into it")
+            .clicked()
+        {
+            requests.push(ToolbarRequest::BootIntoGame);
+            ui.close_menu();
+        }
+        ui.separator();
+        let overclock = self.effective_overclock();
+        let patch_overclock = self.system.as_ref().and_then(System::patch_overclock);
+        ui.menu_button(
+            if overclock == OVERCLOCK_STOCK {
+                "Speed".to_owned()
+            } else {
+                format!("Speed ({})", overclock_label(overclock))
+            },
+            |ui| self.speed_menu(ui, overclock, patch_overclock, requests),
+        );
+        ui.menu_button("Patches", |ui| self.patches_menu(ui, requests));
+        ui.menu_button("Cheats", |ui| self.cheats_menu(ui, requests));
+        ui.separator();
+        let mut changed = ui
+            .checkbox(
+                &mut self.settings.auto_load,
+                "Auto-load last cartridge at startup",
+            )
+            .on_hover_text("When off, a cartridge prompt is shown at startup")
+            .changed();
+        if ui
+            .checkbox(&mut self.settings.auto_launch, "Auto-launch cartridge")
+            .on_hover_text(
+                "After inserting a slot 1 cartridge, select it on the BIOS menu automatically",
+            )
+            .changed()
+        {
+            changed = true;
+            if !self.settings.auto_launch {
+                self.carts.auto_launch = None;
+                self.carts.fast_launch = false;
+            }
+        }
+        if changed {
+            requests.push(ToolbarRequest::SaveSettings);
+        }
+        let mut disable_auto_power_off = self.settings.disable_auto_power_off;
+        if ui
+            .checkbox(&mut disable_auto_power_off, "Disable BIOS auto power-off")
+            .on_hover_text(
+                "Prevents the verified BIOS from powering off after inactivity. \
+                 If the console is already off, press Power to wake it.",
+            )
+            .changed()
+        {
+            requests.push(ToolbarRequest::SetAutoPowerOffDisabled(
+                disable_auto_power_off,
+            ));
+        }
+        if self.settings.disable_auto_power_off
+            && self
+                .system
+                .as_ref()
+                .is_some_and(|system| !system.auto_power_off_disable_supported())
+        {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "This setting requires the known internal and external BIOS ROMs.",
+            );
+        }
+    }
+
+    /// Input: key bindings and keyboard typing.
+    fn input_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
+        if ui.button("Controls…").clicked() {
+            ui.close_menu();
+            requests.push(ToolbarRequest::ToggleControls);
+        }
+        let mut typing = self.settings.keyboard_typing;
+        if ui
+            .checkbox(&mut typing, "Keyboard typing (F8)")
+            .on_hover_text(
+                "Type on the cartridge's on-screen keyboard with the PC keyboard; \
+                 the keyboard opens itself when needed. Arrow keys still move.",
+            )
+            .changed()
+        {
+            requests.push(ToolbarRequest::ToggleKeyboardTyping);
+        }
+    }
+
+    /// Tools: the Colourizer, the link-port devices and Developer mode with
+    /// its inspection tools.
+    fn tools_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, requests: &mut Requests) {
+        let has_cart = self
+            .system
+            .as_ref()
+            .is_some_and(|system| system.bus().carts().iter().any(Option::is_some));
+        if ui
+            .add_enabled(
+                has_cart,
+                egui::Button::new("Colourize…").shortcut_text("F7"),
+            )
+            .on_hover_text("Paint colours onto the game and save them for this cartridge")
+            .on_disabled_hover_text("Insert a cartridge to colourize it")
+            .clicked()
+        {
+            ui.close_menu();
+            self.colourizer.open(ctx);
+        }
+        if ui
+            .add_enabled(self.system.is_some(), egui::Button::new("Web Link PC…"))
+            .on_hover_text("Play the PC at the other end of the link cable for Tiger Web Link")
+            .on_disabled_hover_text("Load a BIOS to use the link cable")
+            .clicked()
+        {
+            ui.close_menu();
+            // One device on the link cable at a time.
+            self.modem.close();
+            self.web_link.open = true;
+        }
+        if ui
+            .add_enabled(self.system.is_some(), egui::Button::new("Modem…"))
+            .on_hover_text(
+                "Plug a modem into the link port for Game.com Internet; a mock online service answers every number",
+            )
+            .on_disabled_hover_text("Load a BIOS to use the link cable")
+            .clicked()
+        {
+            ui.close_menu();
+            self.web_link.close();
+            self.modem.open = true;
+        }
+        ui.separator();
+        let mut developer = self.settings.developer_mode;
+        if ui
+            .checkbox(&mut developer, "Developer mode")
+            .on_hover_text(
+                "Show the debugger panel, the cartridge slots, the run controls and the \
+                 inspection tools (Memory, Graphics, CPU Profiler)",
+            )
+            .changed()
+        {
+            requests.push(ToolbarRequest::SetDeveloperMode(developer));
+        }
+        if !self.settings.developer_mode {
+            return;
+        }
+        if ui
+            .add_enabled(self.system.is_some(), egui::Button::new("Memory…"))
+            .on_disabled_hover_text("Load a BIOS to inspect memory")
+            .clicked()
+        {
+            ui.close_menu();
+            if self.debugger.memory.open {
+                ctx.send_viewport_cmd_to(memory_viewport_id(), egui::ViewportCommand::Focus);
+            }
+            self.debugger.memory.open = true;
+        }
+        if ui
+            .add_enabled(self.system.is_some(), egui::Button::new("Graphics…"))
+            .on_disabled_hover_text("Load a BIOS to inspect graphics")
+            .clicked()
+        {
+            ui.close_menu();
+            self.debugger.graphics.open(ctx);
+        }
+        if ui
+            .add_enabled(self.system.is_some(), egui::Button::new("CPU Profiler…"))
+            .on_hover_text("Live view of where the emulated CPU spends its time")
+            .on_disabled_hover_text("Load a BIOS to profile the CPU")
+            .clicked()
+        {
+            ui.close_menu();
+            self.debugger.cpu.open = true;
+        }
+    }
+
+    /// Video: palette, colour, the touch grid and the app theme.
+    fn video_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         if ui
             .checkbox(&mut self.settings.show_touch_grid, "Show touch grid (F3)")
             .on_hover_text("Overlay the 13×10 stylus grid on the game screen")
@@ -130,88 +516,6 @@ impl DesktopApp {
                 ui.label("Only positively identified BIOS logo/menu images are coloured.");
             }
         }
-    }
-
-    /// The System menu, labelled with the CPU speed and any audio error.
-    fn system_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        let overclock = self.effective_overclock();
-        let patch_overclock = self.system.as_ref().and_then(System::patch_overclock);
-        let system_label = match (self.audio.error.is_some(), overclock != OVERCLOCK_STOCK) {
-            (false, false) => "System".to_owned(),
-            (true, false) => "System (!)".to_owned(),
-            (false, true) => {
-                format!("System ({})", overclock_label(overclock))
-            }
-            (true, true) => {
-                format!("System (!, {})", overclock_label(overclock))
-            }
-        };
-        ui.menu_button(system_label, |ui| {
-            ui.menu_button("BIOS", |ui| {
-                if ui.button("Load BIOS…").clicked() {
-                    ui.close_menu();
-                    requests.push(ToolbarRequest::LoadBiosDialog);
-                }
-                if ui
-                    .button("GC_ROM_DIR")
-                    .on_hover_text(
-                        "Load BIOS images from the GC_ROM_DIR directory, or the repository's Roms folder",
-                    )
-                    .clicked()
-                {
-                    ui.close_menu();
-                    requests.push(ToolbarRequest::LoadBiosFromEnv);
-                }
-            });
-            if ui.button("Controls...").clicked() {
-                ui.close_menu();
-                requests.push(ToolbarRequest::ToggleControls);
-            }
-            let mut disable_auto_power_off = self.settings.disable_auto_power_off;
-            if ui
-                .checkbox(
-                    &mut disable_auto_power_off,
-                    "Disable BIOS auto power-off",
-                )
-                .on_hover_text(
-                    "Prevents the verified BIOS from powering off after inactivity. \
-                     If the console is already off, press Power to wake it.",
-                )
-                .changed()
-            {
-                requests.push(ToolbarRequest::SetAutoPowerOffDisabled(disable_auto_power_off));
-            }
-            if self.settings.disable_auto_power_off
-                && self
-                    .system
-                    .as_ref()
-                    .is_some_and(|system| !system.auto_power_off_disable_supported())
-            {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    "This setting requires the known internal and external BIOS ROMs.",
-                );
-            }
-            ui.separator();
-            ui.menu_button(
-                if self.audio.error.is_some() {
-                    "Audio (!)"
-                } else {
-                    "Audio"
-                },
-                |ui| self.audio_menu(ui, requests),
-            );
-            ui.menu_button(
-                if overclock == OVERCLOCK_STOCK {
-                    "Speed".to_owned()
-                } else {
-                    format!("Speed ({})", overclock_label(overclock))
-                },
-                |ui| self.speed_menu(ui, overclock, patch_overclock, requests),
-            );
-        })
-        .response
-        .on_hover_text("System settings; ! indicates an audio error");
     }
 
     fn audio_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
@@ -326,166 +630,6 @@ impl DesktopApp {
         }
     }
 
-    fn tools_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, requests: &mut Requests) {
-        let mut typing = self.settings.keyboard_typing;
-        if ui
-            .checkbox(&mut typing, "Keyboard typing (F8)")
-            .on_hover_text(
-                "Type on the cartridge's on-screen keyboard with the PC keyboard; \
-                 the keyboard opens itself when needed. Arrow keys still move.",
-            )
-            .changed()
-        {
-            requests.push(ToolbarRequest::ToggleKeyboardTyping);
-        }
-        ui.separator();
-        if ui
-            .add_enabled(self.system.is_some(), egui::Button::new("Memory..."))
-            .on_disabled_hover_text("Load a BIOS to inspect memory")
-            .clicked()
-        {
-            ui.close_menu();
-            if self.debugger.memory.open {
-                ctx.send_viewport_cmd_to(memory_viewport_id(), egui::ViewportCommand::Focus);
-            }
-            self.debugger.memory.open = true;
-        }
-        if ui
-            .add_enabled(self.system.is_some(), egui::Button::new("Graphics..."))
-            .on_disabled_hover_text("Load a BIOS to inspect graphics")
-            .clicked()
-        {
-            ui.close_menu();
-            self.debugger.graphics.open(ctx);
-        }
-        let has_cart = self
-            .system
-            .as_ref()
-            .is_some_and(|system| system.bus().carts().iter().any(Option::is_some));
-        if ui
-            .add_enabled(
-                has_cart,
-                egui::Button::new("Colourize...").shortcut_text("F7"),
-            )
-            .on_hover_text("Paint colours onto the game and save them for this cartridge")
-            .on_disabled_hover_text("Insert a cartridge to colourize it")
-            .clicked()
-        {
-            ui.close_menu();
-            self.colourizer.open(ctx);
-        }
-        if ui
-            .add_enabled(self.system.is_some(), egui::Button::new("CPU Profiler..."))
-            .on_hover_text("Live view of where the emulated CPU spends its time")
-            .on_disabled_hover_text("Load a BIOS to profile the CPU")
-            .clicked()
-        {
-            ui.close_menu();
-            self.debugger.cpu.open = true;
-        }
-        if ui
-            .add_enabled(self.system.is_some(), egui::Button::new("Web Link PC..."))
-            .on_hover_text("Play the PC at the other end of the link cable for Tiger Web Link")
-            .on_disabled_hover_text("Load a BIOS to use the link cable")
-            .clicked()
-        {
-            ui.close_menu();
-            // One device on the link cable at a time.
-            self.modem.close();
-            self.web_link.open = true;
-        }
-        if ui
-            .add_enabled(self.system.is_some(), egui::Button::new("Modem..."))
-            .on_hover_text(
-                "Plug a modem into the link port for Game.com Internet; a mock online service answers every number",
-            )
-            .on_disabled_hover_text("Load a BIOS to use the link cable")
-            .clicked()
-        {
-            ui.close_menu();
-            self.web_link.close();
-            self.modem.open = true;
-        }
-    }
-
-    fn cartridge_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        for slot in 0..2 {
-            if ui
-                .add_enabled(
-                    self.system.is_some(),
-                    egui::Button::new(format!("Insert into slot {}…", slot + 1)),
-                )
-                .clicked()
-            {
-                requests.push(ToolbarRequest::Cart(CartAction::Insert(slot)));
-                ui.close_menu();
-            }
-        }
-        ui.menu_button("Recent cartridges", |ui| {
-            if self.settings.recent.is_empty() {
-                ui.label("No recent cartridges");
-            }
-            for (index, cart) in self.settings.recent.iter().enumerate() {
-                if ui
-                    .add_enabled(self.system.is_some(), egui::Button::new(cart.file_name()))
-                    .on_hover_text(format!(
-                        "Insert into slot 1\n{}\nCRC32 {:08X}",
-                        cart.path.display(),
-                        cart.crc
-                    ))
-                    .clicked()
-                {
-                    requests.push(ToolbarRequest::Cart(CartAction::InsertRecent(index)));
-                    ui.close_menu();
-                }
-            }
-        });
-        ui.separator();
-        for slot in 0..2 {
-            let inserted = self
-                .system
-                .as_ref()
-                .is_some_and(|system| system.bus().carts()[slot].is_some());
-            if ui
-                .add_enabled(
-                    inserted,
-                    egui::Button::new(format!("Eject slot {}", slot + 1)),
-                )
-                .clicked()
-            {
-                requests.push(ToolbarRequest::Cart(CartAction::Eject(slot)));
-                ui.close_menu();
-            }
-        }
-        ui.separator();
-        let mut changed = ui
-            .checkbox(
-                &mut self.settings.auto_load,
-                "Auto-load last cartridge at startup",
-            )
-            .on_hover_text("When off, a cartridge prompt is shown at startup")
-            .changed();
-        if ui
-            .checkbox(&mut self.settings.auto_launch, "Auto-launch cartridge")
-            .on_hover_text(
-                "After inserting a slot 1 cartridge, select it on the BIOS menu automatically",
-            )
-            .changed()
-        {
-            changed = true;
-            if !self.settings.auto_launch {
-                self.carts.auto_launch = None;
-                self.carts.fast_launch = false;
-            }
-        }
-        if changed {
-            requests.push(ToolbarRequest::SaveSettings);
-        }
-        ui.separator();
-        ui.menu_button("Patches", |ui| self.patches_menu(ui, requests));
-        ui.menu_button("Cheats", |ui| self.cheats_menu(ui, requests));
-    }
-
     /// The patches for the inserted cartridges, as checkboxes.
     fn patches_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         let mut available: Vec<&'static Patch> = Vec::new();
@@ -583,56 +727,6 @@ impl DesktopApp {
         }
         if !available {
             ui.label("No cheats defined for the inserted cartridges");
-        }
-    }
-
-    /// The save-state menu; the slot preview is dropped while it is closed.
-    fn states_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        let mut states_open = false;
-        ui.menu_button(format!("States (slot {})", self.states.slot), |ui| {
-            states_open = true;
-            for slot in 1..=STATE_SLOTS {
-                ui.radio_value(&mut self.states.slot, slot, format!("Slot {slot}"));
-            }
-            ui.separator();
-            self.show_state_preview(ui);
-            ui.separator();
-            if ui.button("Save to slot (F6)").clicked() {
-                requests.push(ToolbarRequest::QuickSave);
-                ui.close_menu();
-            }
-            if ui.button("Load from slot (F9)").clicked() {
-                requests.push(ToolbarRequest::QuickLoad);
-                ui.close_menu();
-            }
-            let history = self.system.as_ref().map_or(0.0, |system| {
-                self.states
-                    .rewind
-                    .seconds_available(system.frame(), TARGET_FPS)
-            });
-            if ui
-                .add_enabled(
-                    self.states.rewind.len() > 0,
-                    egui::Button::new(format!("Rewind (hold Backspace) — {history:.0} s kept")),
-                )
-                .clicked()
-            {
-                requests.push(ToolbarRequest::Rewind);
-                ui.close_menu();
-            }
-            ui.separator();
-            if ui.button("Save state as…").clicked() {
-                ui.close_menu();
-                requests.push(ToolbarRequest::SaveStateDialog);
-            }
-            if ui.button("Load state…").clicked() {
-                ui.close_menu();
-                requests.push(ToolbarRequest::LoadStateDialog);
-            }
-        });
-        if !states_open {
-            self.states.preview = None;
-            self.states.preview_texture = None;
         }
     }
 
@@ -740,7 +834,27 @@ impl DesktopApp {
                 theme::set_choice(ctx, choice);
                 self.save_settings();
             }
+            ToolbarRequest::SetDeveloperMode(enabled) => self.set_developer_mode(enabled),
         }
+    }
+
+    /// Shows or hides the debugger panel, cartridge slots, run controls and
+    /// inspection tools. Turning it off closes the inspection windows.
+    pub(crate) fn set_developer_mode(&mut self, enabled: bool) {
+        self.settings.developer_mode = enabled;
+        if !enabled {
+            self.debugger.memory.close();
+            self.debugger.graphics.close();
+            self.debugger.cpu.open = false;
+            // Breakpoints and write-watches would otherwise keep stopping the
+            // game with no way to see or clear them.
+            if let Some(system) = &mut self.system {
+                system.breakpoints_mut().clear();
+                system.set_write_watches(Vec::new());
+                system.set_profiling(false);
+            }
+        }
+        self.save_settings();
     }
 
     fn help_menu(&mut self, ui: &mut egui::Ui) {

@@ -225,7 +225,7 @@ impl DesktopApp {
                         let name = format!("Slot {}", slot + 1);
                         if slot == 0 {
                             ui.strong(name).on_hover_text(
-                                "The BIOS Cartridge icon and Launch cart start this slot",
+                                "The BIOS Cartridge icon and Emulation > Launch cartridge start this slot",
                             );
                         } else {
                             ui.label(name);

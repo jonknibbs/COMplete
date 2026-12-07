@@ -37,7 +37,7 @@ fn fps_monitor_sits_at_the_right_of_the_status_bar() {
         .expect("FPS monitor is drawn");
     let toolbar = shapes
         .iter()
-        .find(|(text, _)| text == "View")
+        .find(|(text, _)| text == "Video")
         .map(|(_, rect)| *rect)
         .unwrap();
     assert!(
@@ -101,11 +101,12 @@ fn toolbar_fits_a_small_display(theme_choice: Option<crate::theme::ThemeChoice>)
         .unwrap();
     assert!(fps_rect.right() <= 800.0);
     for text in [
-        "View",
-        "System (!, 8×)",
+        "File",
+        "Emulation (8×)",
+        "Video",
+        "Audio (!)",
+        "Input",
         "Tools",
-        "Cartridge",
-        "States (slot 1)",
         "Help",
         "Run (F5)",
         "Step (F10)",
@@ -134,51 +135,62 @@ fn toolbar_fits_a_small_display(theme_choice: Option<crate::theme::ThemeChoice>)
 }
 
 #[test]
-fn system_menu_groups_settings_and_keeps_status_indicators_visible() {
-    let directory = test_directory("system-menu");
+fn menus_group_settings_and_keep_status_indicators_visible() {
+    let directory = test_directory("menu-groups");
     let path = directory.join("controls.txt");
     let mut app = test_app(path.clone());
     app.set_overclock(150);
     let ctx = egui::Context::default();
     let size = Vec2::new(1100.0, 720.0);
     let output = ui_frame(&ctx, &mut app, vec![]);
-    assert!(visible_text_position(&output, "System (1.5×)").is_some());
+    assert!(visible_text_position(&output, "Emulation (1.5×)").is_some());
+    assert!(visible_text_position(&output, "Audio").is_some());
     app.audio.error = Some("Test audio failure".to_owned());
     let output = ui_frame(&ctx, &mut app, vec![]);
-    assert!(visible_text_position(&output, "System (!, 1.5×)").is_some());
+    assert!(visible_text_position(&output, "Audio (!)").is_some());
     for text in [
         "BIOS",
-        "Controls...",
-        "Audio (!)",
+        "Controls…",
         "Speed (1.5×)",
         "Load BIOS…",
         "GC_ROM_DIR",
     ] {
         assert!(
             visible_text_position(&output, text).is_none(),
-            "{text:?} should be grouped in the System menu"
+            "{text:?} should be grouped in a menu"
         );
     }
 
-    click_text(&ctx, &mut app, &output, "System (!, 1.5×)");
+    // File holds the BIOS.
+    click_text(&ctx, &mut app, &output, "File");
     let output = ui_frame(&ctx, &mut app, vec![]);
-    for text in ["BIOS", "Controls...", "Audio (!)", "Speed (1.5×)"] {
-        assert!(
-            visible_text_position(&output, text).is_some(),
-            "{text:?} should be visible in the System menu"
-        );
-    }
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "BIOS", size);
     assert!(visible_text_position(&output, "Load BIOS…").is_some());
     assert!(visible_text_position(&output, "GC_ROM_DIR").is_some());
 
-    let output = hover_submenu_at_size(&ctx, &mut app, &output, "Audio (!)", size);
+    // Input holds the controls.
+    click_menu_item(&ctx, &mut app, &output, "Input", "Controls…");
+    assert!(app.controls.open);
+    app.controls.open = false;
+
+    // Audio is its own menu and shows the device error.
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    click_text(&ctx, &mut app, &output, "Audio (!)");
+    let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Test audio failure").is_some());
     assert!(visible_text_position(&output, "Restart audio device").is_some());
     click_text(&ctx, &mut app, &output, "Mute");
     assert!(app.audio.muted);
 
-    let output = ui_frame(&ctx, &mut app, vec![]);
+    // Emulation holds Speed, labelled with the CPU speed. The first click
+    // closes the open Audio menu.
+    let mut output = ui_frame(&ctx, &mut app, vec![]);
+    for _ in 0..2 {
+        if visible_text_position(&output, "Speed (1.5×)").is_none() {
+            click_text(&ctx, &mut app, &output, "Emulation (1.5×)");
+            output = ui_frame(&ctx, &mut app, vec![]);
+        }
+    }
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Speed (1.5×)", size);
     assert!(visible_text_position(&output, "CPU speed").is_some());
     click_text(&ctx, &mut app, &output, "Real-hardware DMA timing");
@@ -227,7 +239,7 @@ fn system_menu_groups_settings_and_keeps_status_indicators_visible() {
     assert!(
         visible_text_position(
             &output,
-            &format!("System (!, {})", overclock_label(app.settings.overclock))
+            &format!("Emulation ({})", overclock_label(app.settings.overclock))
         )
         .is_some()
     );
@@ -238,10 +250,11 @@ fn system_menu_groups_settings_and_keeps_status_indicators_visible() {
     click_text(&ctx, &mut app, &output, "Reset to stock speed (1×)");
     assert_eq!(app.system.as_ref().unwrap().overclock(), OVERCLOCK_STOCK);
     let output = ui_frame(&ctx, &mut app, vec![]);
-    assert!(visible_text_position(&output, "System (!)").is_some());
+    assert!(visible_text_position(&output, "Emulation").is_some());
     app.audio.error = None;
     let output = ui_frame(&ctx, &mut app, vec![]);
-    assert!(visible_text_position(&output, "System").is_some());
+    assert!(visible_text_position(&output, "Audio").is_some());
+    assert!(visible_text_position(&output, "Audio (!)").is_none());
 
     fs::remove_dir_all(directory).unwrap();
 }
@@ -278,21 +291,23 @@ fn nested_menus_remain_usable_on_a_small_display() {
     let ctx = egui::Context::default();
     let size = Vec2::new(800.0, 400.0);
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
-    click_text_at_size(&ctx, &mut app, &output, "System", size);
+    click_text_at_size(&ctx, &mut app, &output, "File", size);
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+    let output = hover_submenu_at_size(&ctx, &mut app, &output, "Recent cartridges", size);
+    assert!(visible_text_position(&output, "No recent cartridges").is_some());
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "BIOS", size);
     assert!(visible_text_position(&output, "Load BIOS…").is_some());
     assert!(visible_text_position(&output, "GC_ROM_DIR").is_some());
+
+    let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+    click_text_at_size(&ctx, &mut app, &output, "Emulation", size);
+    let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Speed", size);
     assert!(visible_text_position(&output, "Real-hardware DMA timing").is_some());
     click_text_at_size(&ctx, &mut app, &output, "Real-hardware DMA timing", size);
     assert!(!app.system.as_ref().unwrap().dma_timing());
 
-    let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
-    click_text_at_size(&ctx, &mut app, &output, "Cartridge", size);
-    let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
-    let output = hover_submenu_at_size(&ctx, &mut app, &output, "Recent cartridges", size);
-    assert!(visible_text_position(&output, "No recent cartridges").is_some());
+    let output = open_menu_at_size(&ctx, &mut app, "Emulation", "Patches", size);
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Patches", size);
     assert!(visible_text_position(&output, "No patches for the inserted cartridges").is_some());
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Cheats", size);
@@ -303,9 +318,7 @@ fn nested_menus_remain_usable_on_a_small_display() {
     let (cart, crc) = write_cart(&directory, "recent.tgc", b"RECENT   ", 0x11);
     app.insert_cart_file(0, &cart).unwrap();
     app.eject_cart(0);
-    let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
-    click_text_at_size(&ctx, &mut app, &output, "Cartridge", size);
-    let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
+    let output = open_menu_at_size(&ctx, &mut app, "File", "Recent cartridges", size);
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Recent cartridges", size);
     click_text_at_size(&ctx, &mut app, &output, "recent.tgc", size);
     assert_eq!(slot_crc(&app, 0), Some(crc));
@@ -319,9 +332,9 @@ fn tools_menu_requires_a_loaded_bios() {
     app.system = None;
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
-    let output = click_menu_item(&ctx, &mut app, &output, "Tools", "Memory...");
+    let output = click_menu_item(&ctx, &mut app, &output, "Tools", "Memory…");
     assert!(!app.debugger.memory.open);
-    click_text(&ctx, &mut app, &output, "Graphics...");
+    click_text(&ctx, &mut app, &output, "Graphics…");
     app.system = Some(System::with_registry(zero_bios(), gc_enhance::REGISTRY));
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(

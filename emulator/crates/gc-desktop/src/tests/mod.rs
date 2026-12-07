@@ -6,6 +6,7 @@ mod cpu;
 mod input;
 mod modem;
 mod options;
+mod player;
 mod session;
 mod theme;
 mod ui;
@@ -45,6 +46,8 @@ pub(crate) fn test_app(path: PathBuf) -> DesktopApp {
         Ok(path),
     );
     app.running = false;
+    // Most tests exercise the developer layout (debugger, slots, run controls).
+    app.settings.developer_mode = true;
     app
 }
 
@@ -143,6 +146,30 @@ pub(crate) fn hover_submenu_at_size(
     ui_frame_at_size(ctx, app, vec![], size)
 }
 
+/// Opens the top-level `menu` so that `item` shows, clicking it a second
+/// time if the first click only closed another open menu.
+pub(crate) fn open_menu_at_size(
+    ctx: &egui::Context,
+    app: &mut DesktopApp,
+    menu: &str,
+    item: &str,
+    size: Vec2,
+) -> egui::FullOutput {
+    let mut output = ui_frame_at_size(ctx, app, vec![], size);
+    for _ in 0..2 {
+        if visible_text_position(&output, item).is_some() {
+            return output;
+        }
+        click_text_at_size(ctx, app, &output, menu, size);
+        output = ui_frame_at_size(ctx, app, vec![], size);
+    }
+    assert!(
+        visible_text_position(&output, item).is_some(),
+        "{item:?} should show in the {menu} menu"
+    );
+    output
+}
+
 pub(crate) fn click_menu_item(
     ctx: &egui::Context,
     app: &mut DesktopApp,
@@ -179,6 +206,7 @@ pub(crate) fn launch(dir: &Path, command_line_cart: Option<PathBuf>) -> DesktopA
     let mut app = DesktopApp::with_settings(None, String::new(), Ok(dir.join("controls.txt")));
     assert!(app.carts.startup_pending);
     app.carts.command_line = command_line_cart;
+    app.settings.developer_mode = true;
     app.install_bios(zero_bios(), None, "Test BIOS");
     assert!(!app.carts.startup_pending);
     app

@@ -11,7 +11,7 @@ fn modem_window_opens_from_tools_and_takes_over_the_link_cable() {
     let mut app = test_app(directory.join("settings"));
     app.web_link.open = true;
     let output = ui_frame(&ctx, &mut app, vec![]);
-    click_menu_item(&ctx, &mut app, &output, "Tools", "Modem...");
+    click_menu_item(&ctx, &mut app, &output, "Tools", "Modem…");
     assert!(app.modem.open);
     assert!(!app.web_link.open, "one device on the cable at a time");
     let output = ui_frame(&ctx, &mut app, vec![]);
@@ -24,7 +24,7 @@ fn modem_window_opens_from_tools_and_takes_over_the_link_cable() {
         assert!(visible_text_position(&output, text).is_some(), "{text:?}");
     }
     let output = ui_frame(&ctx, &mut app, vec![]);
-    click_menu_item(&ctx, &mut app, &output, "Tools", "Web Link PC...");
+    click_menu_item(&ctx, &mut app, &output, "Tools", "Web Link PC…");
     assert!(app.web_link.open && !app.modem.open);
     let _ = std::fs::remove_dir_all(directory);
 }
