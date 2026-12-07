@@ -27,6 +27,7 @@ mod session;
 mod settings;
 mod state_preview;
 mod theme;
+mod toast;
 mod typing;
 mod ui;
 mod web_link_window;
@@ -38,6 +39,7 @@ use ui::*;
 
 use app_state::{AudioState, CartSlots, ConfigFile, ControlsState, Debugger, SaveStates};
 use menus::ToolbarRequest;
+use toast::ToastKind;
 
 use memory_viewer::{MemoryHost, MemoryRegion, MemoryViewer, memory_viewport_id};
 
@@ -105,6 +107,7 @@ struct DesktopApp {
     palette_editor: palettes::PaletteEditor,
     about: about::AboutWindow,
     hotkeys: hotkeys::HotkeyWindow,
+    toasts: toast::Toasts,
     /// The current mouse press must not touch the screen: it began off the
     /// screen, on something drawn over it, or while a menu was open.
     stylus_press_blocked: bool,
@@ -271,6 +274,7 @@ impl DesktopApp {
             palette_editor: palettes::PaletteEditor::default(),
             about: about::AboutWindow::default(),
             hotkeys: hotkeys::HotkeyWindow::default(),
+            toasts: toast::Toasts::default(),
             stylus_press_blocked: false,
             battery: battery::BatteryRam::new(battery_path),
             fullscreen: fullscreen::Fullscreen::default(),

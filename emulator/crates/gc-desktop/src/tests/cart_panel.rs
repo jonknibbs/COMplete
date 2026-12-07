@@ -135,7 +135,7 @@ fn cartridge_panel_tracks_both_slots_and_state_loads() {
 
     // The state's layout no longer matches: it is rejected with a warning.
     app.load_state_from(&state, "test state");
-    assert!(app.status.contains("Could not load"), "{}", app.status);
+    assert!(toast(&app).contains("Could not load"), "{}", toast(&app));
     let warning = app.carts.warning.clone().expect("a layout warning");
     assert!(
         warning.contains(&format!("slot 2 needs CRC32 {beta_crc:08X} but has Empty")),
@@ -334,6 +334,6 @@ fn a_patch_that_cannot_apply_is_left_out_and_not_kept_enabled() {
     app.system.as_mut().unwrap().insert_cart(0, blank());
     app.set_patch(file, true);
     assert!(!app.settings.patch_enabled(file));
-    assert!(app.status.contains("Could not apply"), "{}", app.status);
+    assert!(toast(&app).contains("Could not apply"), "{}", toast(&app));
     fs::remove_dir_all(directory).unwrap();
 }

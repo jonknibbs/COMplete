@@ -408,7 +408,7 @@ fn quick_save_and_load_use_per_game_slots() {
     let _ = ui_frame(&ctx, &mut app, vec![]);
 
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, true)]);
-    assert!(app.status.contains("empty"), "{}", app.status);
+    assert!(toast(&app).contains("empty"), "{}", toast(&app));
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, false)]);
 
     for _ in 0..3 {
@@ -423,7 +423,7 @@ fn quick_save_and_load_use_per_game_slots() {
 
     app.states.slot = 2;
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, true)]);
-    assert!(app.status.contains("slot 2 is empty"), "{}", app.status);
+    assert!(toast(&app).contains("slot 2 is empty"), "{}", toast(&app));
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, false)]);
 
     app.states.slot = 1;
@@ -436,7 +436,7 @@ fn quick_save_and_load_use_per_game_slots() {
     assert_eq!(system.frame(), 3, "{}", app.status);
     assert_eq!(system.save_state(), saved);
     assert_eq!(system.breakpoints(), [0x1234]);
-    assert!(app.status.contains("Loaded slot 1"), "{}", app.status);
+    assert!(toast(&app).contains("Loaded slot 1"), "{}", toast(&app));
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, false)]);
 
     // A state for another cartridge lives in its own folder and is
@@ -447,9 +447,9 @@ fn quick_save_and_load_use_per_game_slots() {
     app.system.as_mut().unwrap().insert_cart(0, cart);
     assert!(game_state_key(app.system.as_ref().unwrap()).ends_with(&format!("-{cart_crc:08X}")));
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, true)]);
-    assert!(app.status.contains("empty"), "{}", app.status);
+    assert!(toast(&app).contains("empty"), "{}", toast(&app));
     app.load_state_from(&slot1, "slot 1");
-    assert!(app.status.contains("Could not load"), "{}", app.status);
+    assert!(toast(&app).contains("Could not load"), "{}", toast(&app));
     assert_eq!(app.system.as_ref().unwrap().frame(), 3);
 
     fs::remove_dir_all(&directory).unwrap();
@@ -542,7 +542,7 @@ fn state_preview_handles_legacy_replaced_and_corrupt_sidecars() {
     assert!(legacy.image.is_none());
     assert!(!legacy.saved_at.is_empty());
     app.quick_load();
-    assert!(app.status.contains("Loaded slot 1"), "{}", app.status);
+    assert!(toast(&app).contains("Loaded slot 1"), "{}", toast(&app));
 
     fs::write(&screenshot, b"not a PNG").unwrap();
     assert!(
@@ -550,17 +550,17 @@ fn state_preview_handles_legacy_replaced_and_corrupt_sidecars() {
             .unwrap_err()
             .contains("Could not read")
     );
+    app.toasts.clear();
     app.quick_load();
-    assert!(app.status.contains("Loaded slot 1"), "{}", app.status);
+    assert!(toast(&app).contains("Loaded slot 1"), "{}", toast(&app));
 
     fs::remove_file(&screenshot).unwrap();
     fs::create_dir(&screenshot).unwrap();
     app.quick_save();
     assert!(
-        app.status
-            .contains("Saved slot 1, but could not save screenshot"),
+        toast(&app).contains("Saved slot 1, but could not save screenshot"),
         "{}",
-        app.status
+        toast(&app)
     );
     assert_eq!(
         savestate::read_file(&path).unwrap(),
@@ -578,7 +578,7 @@ fn state_slots_report_unavailable_config_directory() {
         Err("no config".to_owned()),
     );
     app.quick_save();
-    assert!(app.status.contains("Save state as"), "{}", app.status);
+    assert!(toast(&app).contains("Save state as"), "{}", toast(&app));
 }
 
 #[test]
@@ -809,5 +809,56 @@ fn holding_backspace_rewinds_continuously_with_an_overlay() {
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F2, true)]);
     assert_eq!(app.states.rewind.len(), 0);
     app.rewind();
-    assert_eq!(app.status, "Nothing to rewind to yet");
+    assert_eq!(toast(&app), "Nothing to rewind to yet");
+}
+
+#[test]
+fn a_saved_state_shows_a_toast_that_lets_taps_through() {
+    let directory = test_directory("state-toast");
+    let mut app = test_app(directory.join("controls.txt"));
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        ui_frame(&ctx, &mut app, vec![]);
+    }
+    app.quick_save();
+    let message = toast(&app);
+    assert!(message.starts_with("Saved slot 1"), "{message}");
+    // A new area is measured on its first frame and drawn from the next.
+    ui_frame(&ctx, &mut app, vec![]);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    let pos = visible_text_position(&output, &message).expect("the toast is drawn");
+    assert!(
+        !app.status.contains("Saved slot"),
+        "toasts replace the status line"
+    );
+    // The toast takes no pointer input...
+    assert!(
+        ctx.layer_id_at(pos)
+            .is_none_or(|layer| layer.order == egui::Order::Background),
+        "{:?}",
+        ctx.layer_id_at(pos)
+    );
+    // ...so a tap on the screen's bottom-right corner, under it, still
+    // reaches the console.
+    let corner = app.screen_rect.unwrap().right_bottom() - Vec2::splat(2.0);
+    let press = |pressed| {
+        vec![
+            egui::Event::PointerMoved(corner),
+            egui::Event::PointerButton {
+                pos: corner,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+    ui_frame(&ctx, &mut app, press(true));
+    let mut cell = gc_core::bus::InputState::default();
+    cell.set_stylus_pixel(199, 159);
+    assert_eq!(
+        app.system.as_ref().unwrap().bus().input().stylus,
+        cell.stylus
+    );
+    ui_frame(&ctx, &mut app, press(false));
+    let _ = fs::remove_dir_all(directory);
 }

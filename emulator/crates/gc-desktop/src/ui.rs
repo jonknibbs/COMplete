@@ -301,7 +301,10 @@ impl DesktopApp {
             self.apply_cart_action(action);
             ctx.request_repaint();
         }
+        // The space the panels leave, before the screen takes it.
+        let free = ctx.available_rect();
         self.show_screen(ctx);
+        self.toasts.show(ctx, free);
         if let Some(choice) = self.show_cart_prompt(ctx) {
             self.resolve_cart_prompt(choice);
             ctx.request_repaint();

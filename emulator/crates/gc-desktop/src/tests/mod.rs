@@ -88,6 +88,14 @@ pub(crate) fn ui_frame_at_size(
     ctx.run(input, |ctx| app.update_ui(ctx))
 }
 
+/// The newest toast's text, or "" when none is showing.
+pub(crate) fn toast(app: &DesktopApp) -> String {
+    app.toasts
+        .latest()
+        .map(|(_, text)| text.to_owned())
+        .unwrap_or_default()
+}
+
 pub(crate) fn text_rect(shape: &egui::Shape, text: &str) -> Option<egui::Rect> {
     match shape {
         egui::Shape::Text(shape) if shape.galley.text() == text => {

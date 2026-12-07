@@ -61,7 +61,7 @@ impl DesktopApp {
                 if let Some(cart) = self.settings.recent.get(index) {
                     let path = cart.path.clone();
                     if let Err(error) = self.insert_cart_file(0, &path) {
-                        self.status = error;
+                        self.notify(ToastKind::Error, error);
                     }
                 }
             }
@@ -74,7 +74,10 @@ impl DesktopApp {
 
     pub(crate) fn set_cheat(&mut self, index: usize, enabled: bool) {
         let Some(cheat) = self.cheats.get(index) else {
-            self.status = "Could not change cheat: definition no longer exists".to_owned();
+            self.notify(
+                ToastKind::Error,
+                "Could not change cheat: definition no longer exists",
+            );
             return;
         };
         let name = cheat.definition.name.clone();
@@ -86,18 +89,21 @@ impl DesktopApp {
             .map(|(_, cheat)| cheat.definition.clone())
             .collect();
         let Some(system) = &mut self.system else {
-            self.status = "Load a BIOS before enabling cheats".to_owned();
+            self.notify(ToastKind::Warn, "Load a BIOS before enabling cheats");
             return;
         };
         match system.set_cheats(selected) {
             Ok(()) => {
                 self.cheats[index].enabled = enabled;
-                self.status = format!(
-                    "Cheat {name} {}",
-                    if enabled { "enabled" } else { "disabled" }
+                self.notify(
+                    ToastKind::Ok,
+                    format!(
+                        "Cheat {name} {}",
+                        if enabled { "enabled" } else { "disabled" }
+                    ),
                 );
             }
-            Err(error) => self.status = format!("Could not enable cheat: {error}"),
+            Err(error) => self.notify(ToastKind::Error, format!("Could not enable cheat: {error}")),
         }
     }
 
@@ -117,11 +123,13 @@ impl DesktopApp {
                 }
                 *self.cheats = cheats;
                 self.cheats.error = None;
-                self.status = "Cheats reloaded; all cheats are disabled".to_owned();
+                self.notify(ToastKind::Ok, "Cheats reloaded; all cheats are disabled");
             }
             Err(error) => {
-                self.status =
-                    format!("Could not reload cheats; previous cheats remain active: {error}");
+                self.notify(
+                    ToastKind::Error,
+                    format!("Could not reload cheats; previous cheats remain active: {error}"),
+                );
                 self.cheats.error = Some(error);
             }
         }
@@ -161,12 +169,12 @@ impl DesktopApp {
                     // Keep the setting as it was, so the next load is not refused too.
                     self.settings.set_patch(patch, !enabled);
                     self.save_settings();
-                    self.status = format!("Could not apply {}: {error}", patch.id);
+                    self.notify(ToastKind::Error, format!("Could not apply {}: {error}", patch.id));
                     return;
                 }
             }
         }
-        self.status = if !swapped {
+        let message = if !swapped {
             format!(
                 "Patch {} {state}; it applies when {} is inserted",
                 patch.id, patch.game
@@ -178,6 +186,7 @@ impl DesktopApp {
         } else {
             format!("Patch {} {state}", patch.id)
         };
+        self.notify(ToastKind::Ok, message);
     }
 
     /// Applies the patches enabled in the settings to a freshly loaded

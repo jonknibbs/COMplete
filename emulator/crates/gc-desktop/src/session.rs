@@ -302,12 +302,15 @@ impl DesktopApp {
                 if let Some(dir) = path.parent()
                     && let Err(error) = std::fs::create_dir_all(dir)
                 {
-                    self.status = format!("Could not save {label}: {}: {error}", dir.display());
+                    self.notify(
+                        ToastKind::Error,
+                        format!("Could not save {label}: {}: {error}", dir.display()),
+                    );
                     return;
                 }
                 self.save_state_to(&path, &label);
             }
-            Err(error) => self.status = error,
+            Err(error) => self.notify(ToastKind::Error, error),
         }
     }
 
@@ -315,16 +318,16 @@ impl DesktopApp {
         let label = format!("slot {}", self.states.slot);
         match self.slot_path() {
             Ok(path) if !path.exists() => {
-                self.status = format!("{label} is empty for this game");
+                self.notify(ToastKind::Warn, format!("{label} is empty for this game"));
             }
             Ok(path) => self.load_state_from(&path, &label),
-            Err(error) => self.status = error,
+            Err(error) => self.notify(ToastKind::Error, error),
         }
     }
 
     pub(crate) fn save_state_to(&mut self, path: &std::path::Path, label: &str) {
         let Some(system) = &self.system else {
-            self.status = "Load a BIOS before using save states".to_owned();
+            self.notify(ToastKind::Warn, "Load a BIOS before using save states");
             return;
         };
         let state = system.save_state();
@@ -333,14 +336,14 @@ impl DesktopApp {
             &state,
         );
         self.states.preview = None;
-        self.status = match savestate::write_file(path, &state) {
+        let (kind, message) = match savestate::write_file(path, &state) {
             Ok(()) => {
                 let image_path = path.with_extension("gcs.png");
                 let result = screenshot
                     .map_err(std::io::Error::other)
                     .and_then(|data| savestate::write_file(&image_path, &data));
                 match result {
-                    Ok(()) => format!("Saved {label} at frame {}", system.frame()),
+                    Ok(()) => (ToastKind::Ok, format!("Saved {label} at frame {}", system.frame())),
                     Err(error) => {
                         let cleanup = match std::fs::remove_file(&image_path) {
                             Ok(()) => String::new(),
@@ -349,15 +352,22 @@ impl DesktopApp {
                             }
                             Err(error) => format!("; could not remove old screenshot: {error}"),
                         };
-                        format!(
-                            "Saved {label}, but could not save screenshot to {}: {error}{cleanup}",
-                            image_path.display()
+                        (
+                            ToastKind::Warn,
+                            format!(
+                                "Saved {label}, but could not save screenshot to {}: {error}{cleanup}",
+                                image_path.display()
+                            ),
                         )
                     }
                 }
             }
-            Err(error) => format!("Could not save {label} to {}: {error}", path.display()),
+            Err(error) => (
+                ToastKind::Error,
+                format!("Could not save {label} to {}: {error}", path.display()),
+            ),
         };
+        self.notify(kind, message);
     }
 
     pub(crate) fn show_state_preview(&mut self, ui: &mut egui::Ui) {
@@ -409,7 +419,7 @@ impl DesktopApp {
 
     pub(crate) fn load_state_from(&mut self, path: &std::path::Path, label: &str) {
         let Some(system) = &mut self.system else {
-            self.status = "Load a BIOS before using save states".to_owned();
+            self.notify(ToastKind::Warn, "Load a BIOS before using save states");
             return;
         };
         let data = savestate::read_file(path);
@@ -420,18 +430,22 @@ impl DesktopApp {
                 slot_layout_warning(&info.machine.carts, &system.machine_id().carts);
         }
         let result = data.and_then(|data| system.load_state(&data));
-        self.status = match result {
+        let (kind, message) = match result {
             Ok(()) => {
                 self.presenter.invalidate();
                 self.states.rewind.clear();
                 self.state_restored();
-                format!(
-                    "Loaded {label} at frame {}",
-                    self.system.as_ref().unwrap().frame()
+                (
+                    ToastKind::Ok,
+                    format!(
+                        "Loaded {label} at frame {}",
+                        self.system.as_ref().unwrap().frame()
+                    ),
                 )
             }
-            Err(error) => format!("Could not load {label}: {error}"),
+            Err(error) => (ToastKind::Error, format!("Could not load {label}: {error}")),
         };
+        self.notify(kind, message);
     }
 
     /// Resets what depends on the running machine after a state is loaded.
@@ -457,7 +471,7 @@ impl DesktopApp {
         };
         let now = system.frame();
         let Some(snapshot) = self.states.rewind.rewind(now) else {
-            self.status = "Nothing to rewind to yet".to_owned();
+            self.notify(ToastKind::Warn, "Nothing to rewind to yet");
             return;
         };
         let target = snapshot.frame;
@@ -475,7 +489,7 @@ impl DesktopApp {
             }
             Err(error) => {
                 self.states.rewind.clear();
-                self.status = format!("Could not rewind: {error}");
+                self.notify(ToastKind::Error, format!("Could not rewind: {error}"));
             }
         }
     }
@@ -915,7 +929,7 @@ impl DesktopApp {
         if let Some(path) = Self::pick_cart_file(slot)
             && let Err(error) = self.insert_cart_file(slot, &path)
         {
-            self.status = error;
+            self.notify(ToastKind::Error, error);
         }
     }
 
@@ -949,7 +963,7 @@ impl DesktopApp {
                 if let Some(prompt) = &mut self.carts.prompt {
                     prompt.message = Some(error.clone());
                 }
-                self.status = error;
+                self.notify(ToastKind::Error, error);
             }
         }
     }
@@ -1007,14 +1021,14 @@ impl DesktopApp {
             Ok(bios) => {
                 self.install_bios(bios, Some((internal, kernel)), "BIOS loaded; machine reset")
             }
-            Err(error) => self.status = format!("Could not load BIOS: {error}"),
+            Err(error) => self.notify(ToastKind::Error, format!("Could not load BIOS: {error}")),
         }
     }
 
     pub(crate) fn load_bios_from_env(&mut self) {
         match load_bios_from_env() {
             Ok((bios, paths)) => self.install_bios(bios, Some(paths), "BIOS loaded; machine reset"),
-            Err(error) => self.status = error,
+            Err(error) => self.notify(ToastKind::Error, error),
         }
     }
 }

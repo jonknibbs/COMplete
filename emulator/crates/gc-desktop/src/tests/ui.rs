@@ -313,7 +313,7 @@ fn nested_menus_remain_usable_on_a_small_display() {
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Cheats", size);
     assert!(visible_text_position(&output, "Reload cheats").is_some());
     click_text_at_size(&ctx, &mut app, &output, "Reload cheats", size);
-    assert_eq!(app.status, "Cheats reloaded; all cheats are disabled");
+    assert_eq!(toast(&app), "Cheats reloaded; all cheats are disabled");
 
     let (cart, crc) = write_cart(&directory, "recent.tgc", b"RECENT   ", 0x11);
     app.insert_cart_file(0, &cart).unwrap();
