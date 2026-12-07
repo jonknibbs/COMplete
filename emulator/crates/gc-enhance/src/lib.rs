@@ -11,6 +11,7 @@ pub mod compat;
 pub mod detect;
 pub mod high_refresh;
 pub mod patches;
+pub mod robotron;
 pub mod sonic_jam;
 pub mod williams;
 
@@ -25,6 +26,7 @@ pub const IDS: &[&str] = &[
     williams::DEFENDER_ID,
     williams::JOUST_ID,
     williams::SINISTAR_ID,
+    robotron::ID,
 ];
 
 /// Ids built for every system.
@@ -52,6 +54,7 @@ pub fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
             &williams::SINISTAR,
             slot,
         ))),
+        robotron::ID => Some(Box::new(robotron::RobotronHighRefresh::new(slot))),
         _ => None,
     }
 }

@@ -304,6 +304,31 @@ pub static PATCHES: &[Patch] = &[
         runtime: true,
         overclock: None,
     },
+    Patch {
+        id: "williams-arcade-classics/robotron-high-refresh",
+        game: "Williams Arcade Classics",
+        name: "Robotron: 2084: 60 fps presentation (prototype)",
+        description: "Experimental emulator-only prototype: the game keeps \
+            its 8 px grid and its logic, and each sprite slides to its new \
+            cell over its own step interval instead of jumping there, so the \
+            player, shots and robots move smoothly. An extra draw of the \
+            playfield (85:7189, without the borders and HUD) runs once per \
+            vblank while something is sliding; its RAM writes are undone. \
+            The player walks only on shot ticks, as the timed-walk patch \
+            does, so the speed holds at any CPU speed. Sprites are shown up \
+            to one step behind the game. Automatically runs the CPU at 4x; \
+            vblank, timers and sound remain at real time. See \
+            docs/williams-arcade-classics-design.md.",
+        cart_crc: 0xF894_065D,
+        cart_size: 0x10_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[],
+        display_holds: &[],
+        enhancement: Some("williams-arcade-classics/robotron-high-refresh"),
+        runtime: true,
+        overclock: None,
+    },
 ];
 
 /// The patches a frontend offers: the built-in table, then patches loaded

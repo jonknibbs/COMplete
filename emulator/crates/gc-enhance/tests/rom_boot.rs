@@ -1165,3 +1165,121 @@ fn williams_sinistar_hidden_native_flip_state_replays() {
     // Stock flips about 20 times a second.
     assert!(flips >= 30, "only {flips} flips in 120 vblanks with the patch off");
 }
+
+fn robotron_route() -> Option<(System, Cart)> {
+    // williams-select + williams-robotron-play.
+    williams_route(
+        3590,
+        &[],
+        &[(2350, button::RIGHT), (2600, button::RIGHT), (2900, button::A), (3250, button::A)],
+    )
+}
+
+const ROBOTRON_PATCH: &str = "williams-arcade-classics/robotron-high-refresh";
+
+/// Robotron walking up: a state saved mid extra render replays, and switching
+/// the patch off there finishes the render as the patch does.
+#[test]
+fn williams_robotron_high_refresh_state_saved_mid_render_replays() {
+    let Some((stock, cart)) = robotron_route() else {
+        return;
+    };
+    let (mut system, patched, fresh) = williams_patched(&stock, &cart, ROBOTRON_PATCH, button::UP);
+    let walking = system.save_state();
+    assert_mid_draw_only_state_replays(&mut system, &fresh);
+    let mut system = fresh();
+    system.load_state(&walking).unwrap();
+    assert_patch_off_mid_render_finishes_it(&mut system, &fresh, &patched, &cart);
+}
+
+/// Steps into a sprite draw (85:47FA, called from 717F) with its position
+/// moved off the 8 px grid, in an extra render (`extra`) or in the game's own.
+fn step_into_moved_draw(system: &mut System, extra: bool) {
+    for _ in 0..4_000_000 {
+        system.step();
+        let cpu = system.cpu();
+        if cpu.pc != 0x47FA || system.bus().undo_recording() != extra {
+            continue;
+        }
+        let ram = system.bus().ram();
+        let sp = usize::from(cpu.sp);
+        let sprite = ram[sp..sp + 2] == [0x71, 0x88];
+        let base = usize::from(cpu.ps0 & 0xF8);
+        let (x, y) = (cpu.reg_ram[base + 8], cpu.reg_ram[base + 9]);
+        if sprite && (x % 8 != 0 || y % 8 != 0) {
+            return;
+        }
+    }
+    panic!("no sprite was drawn off the grid (extra render: {extra})");
+}
+
+/// A state saved while a sprite draw is moved off the grid (its `r8`/`r9`
+/// still to be put back) replays, in the game's render and in an extra one.
+#[test]
+fn williams_robotron_high_refresh_state_saved_mid_draw_replays() {
+    let Some((stock, cart)) = robotron_route() else {
+        return;
+    };
+    let (system, _, fresh) = williams_patched(&stock, &cart, ROBOTRON_PATCH, button::UP);
+    let walking = system.save_state();
+    for (extra, label) in [(false, "the game's render"), (true, "an extra render")] {
+        let mut system = fresh();
+        system.load_state(&walking).unwrap();
+        system.bus_mut().input_mut().buttons = button::UP;
+        step_into_moved_draw(&mut system, extra);
+        assert_state_replays(&mut system, &fresh, label);
+    }
+}
+
+/// Switching the patch off (or loading the state without it) while a draw in
+/// the game's own render is moved off the grid puts `r8`/`r9` back as the draw
+/// returns, as the patched machine does.
+#[test]
+fn williams_robotron_patch_off_mid_draw_restores_the_position() {
+    let Some((stock, cart)) = robotron_route() else {
+        return;
+    };
+    let (mut system, _, fresh) = williams_patched(&stock, &cart, ROBOTRON_PATCH, button::UP);
+    system.bus_mut().input_mut().buttons = button::UP;
+    step_into_moved_draw(&mut system, false);
+    let state = system.save_state();
+    let overclock = system.overclock();
+    let mut toggled = fresh();
+    toggled.load_state(&state).unwrap();
+    toggled.set_overclock(overclock);
+    toggled.insert_cart(0, cart.clone());
+    assert!(toggled.patch_overclock().is_none(), "the patch is still on");
+    let mut loaded = System::with_registry(known_bios().unwrap(), gc_enhance::REGISTRY);
+    loaded.insert_cart(0, cart.clone());
+    loaded.set_overclock(overclock);
+    loaded.load_state(&state).unwrap();
+    let mut others = [("toggled", toggled), ("loaded", loaded)];
+    // Until the draw (717F) has returned to its caller.
+    let draw_sp = system.cpu().sp + 2;
+    for _ in 0..100_000 {
+        system.step();
+        for (_, other) in &mut others {
+            other.step();
+        }
+        if system.cpu().sp > draw_sp {
+            break;
+        }
+    }
+    assert!(system.cpu().sp > draw_sp, "the draw never returned");
+    // One more step: the position goes back before the caller's next instruction runs.
+    system.step();
+    for (_, other) in &mut others {
+        other.step();
+    }
+    let registers = |s: &System| {
+        let base = usize::from(s.cpu().ps0 & 0xF8);
+        (s.cpu().reg_ram[base + 8], s.cpu().reg_ram[base + 9])
+    };
+    let (x, y) = registers(&system);
+    assert!(x % 8 == 0 && y % 8 == 0, "the patched machine left ({x}, {y}) off the grid");
+    for (label, other) in &others {
+        assert_eq!(registers(other), (x, y), "{label}: r8/r9 not put back");
+        assert_eq!(other.cycles(), system.cycles(), "{label}: timing differs");
+        assert!(other.bus().ram()[..] == system.bus().ram()[..], "{label}: RAM differs");
+    }
+}

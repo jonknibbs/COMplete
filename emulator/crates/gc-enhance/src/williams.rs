@@ -505,14 +505,14 @@ impl Pace {
 
 /// Registers of the game's bank, saved around an extra render.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Registers {
-    base: u8,
-    file: [u8; 16],
-    ps1: u8,
+pub(crate) struct Registers {
+    pub(crate) base: u8,
+    pub(crate) file: [u8; 16],
+    pub(crate) ps1: u8,
 }
 
 impl Registers {
-    fn save(ctx: &StepCtx) -> Self {
+    pub(crate) fn save(ctx: &StepCtx) -> Self {
         let base = ctx.cpu.ps0 & 0xF8;
         let mut file = [0; 16];
         file.copy_from_slice(&ctx.cpu.reg_ram[usize::from(base)..usize::from(base) + 16]);
@@ -523,7 +523,7 @@ impl Registers {
         }
     }
 
-    fn restore(&self, ctx: &mut StepCtx) {
+    pub(crate) fn restore(&self, ctx: &mut StepCtx) {
         let base = usize::from(self.base);
         ctx.cpu.reg_ram[base..base + 16].copy_from_slice(&self.file);
         if ctx.cpu.ps0 & 0xF8 == self.base {

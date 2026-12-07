@@ -1,0 +1,24 @@
+description = "Williams Arcade Classics, Robotron high refresh: the player, shots and robots glide between grid cells (a new picture on almost every vblank while walking) and the player walks a cell per shot tick (4x CPU)."
+slow = true  # cold fixture from power-on at 4x: fullcheck only, not quickcheck
+fixture = "williams-robotron-hr-play"
+press = ["5:up:90", "10:a:3:9:20"]
+
+[[check]]
+frame = 5
+not_blank = true
+hash = "7582553B"
+
+[[check]]
+frame = 24  # walking up: a new picture (almost) every vblank
+moving = 1
+hash = "BB0A4366"
+
+[[check]]
+frame = 27
+moving = 1
+hash = "AA786CC3"
+
+[[check]]
+frame = 60
+not_blank = true
+hash = "751C08E9"

@@ -114,13 +114,15 @@ positions interpolated, so motion is drawn at about 60 fps at the original
 game speed. The picture lags the game by one update. See
 [docs/batman-and-robin-design.md](docs/batman-and-robin-design.md).
 
-Williams Arcade Classics has four experimental patches, all off by default.
+Williams Arcade Classics has five experimental patches, all off by default.
 `williams-arcade-classics/defender-high-refresh` (Defender and Defender II, 4×
 CPU), `joust-high-refresh` (3×) and `sinistar-high-refresh` (5×) keep each
 game's own logic rate and draw extra frames between its updates.
 `williams-arcade-classics/robotron-timed-walk` (3× CPU) is a ROM patch that
 lets Robotron's player step only on shot ticks, so walking speed no longer
-follows the CPU speed. See
+follows the CPU speed. `robotron-high-refresh` (4×, no ROM edits) walks the
+same way and shows the player, shots and robots gliding between the game's
+8 px grid cells, with an extra playfield draw each vblank. See
 [docs/williams-arcade-classics-design.md](docs/williams-arcade-classics-design.md).
 
 `run` and `trace` accept `--overclock MULT` (`2`, `1.5x`, or `250%`, from 1×
