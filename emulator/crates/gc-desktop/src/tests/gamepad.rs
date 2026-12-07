@@ -289,3 +289,118 @@ fn the_mouse_wins_over_a_pad_tap_and_focus_loss_lifts_it() {
     assert!(!app.pad_touching);
     let _ = fs::remove_dir_all(directory);
 }
+
+#[test]
+fn a_game_can_keep_its_own_controls() {
+    use gilrs::Button;
+    let directory = test_directory("input-profile");
+    let mut app = test_app(directory.join("controls.txt"));
+    let ctx = egui::Context::default();
+    let (alpha, alpha_crc) = write_cart(&directory, "alpha.tgc", b"ALPHA    ", 0x11);
+    let (beta, _) = write_cart(&directory, "beta.tgc", b"BETA     ", 0x22);
+    app.insert_cart_file(0, &alpha).unwrap();
+    ui_frame(&ctx, &mut app, vec![]);
+    assert_eq!(
+        app.controls.cart.as_ref().map(|(crc, _)| *crc),
+        Some(alpha_crc)
+    );
+    assert!(!app.controls.profile);
+
+    // Alpha gets a profile, then a binding of its own.
+    app.set_game_profile(true);
+    let dir = input_profile::profile_dir(&directory.join("controls.txt"), alpha_crc);
+    assert!(app.controls.profile && dir.join("controls.txt").is_file());
+    app.controls
+        .bindings
+        .bind(Control::A, egui::Key::Q)
+        .unwrap();
+    app.save_controls();
+    app.controls.pad.bind(Control::A, Button::RightTrigger);
+    app.save_pad_bindings();
+
+    // Beta has none, so it uses the usual bindings.
+    app.insert_cart_file(0, &beta).unwrap();
+    ui_frame(&ctx, &mut app, vec![]);
+    assert!(!app.controls.profile);
+    assert_ne!(app.controls.bindings.key(Control::A), egui::Key::Q);
+    assert_eq!(app.controls.pad.button(Control::A), Some(Button::South));
+
+    // Back to Alpha: its profile comes back from disk.
+    app.insert_cart_file(0, &alpha).unwrap();
+    ui_frame(&ctx, &mut app, vec![]);
+    assert!(app.controls.profile);
+    assert_eq!(app.controls.bindings.key(Control::A), egui::Key::Q);
+    assert_eq!(
+        app.controls.pad.button(Control::A),
+        Some(Button::RightTrigger)
+    );
+
+    // Turning it off deletes it and goes back to the usual bindings.
+    app.set_game_profile(false);
+    assert!(!app.controls.profile && !dir.exists());
+    assert_ne!(app.controls.bindings.key(Control::A), egui::Key::Q);
+
+    // A profile deleted outside the app can still be turned off.
+    app.set_game_profile(true);
+    fs::remove_dir_all(&dir).unwrap();
+    app.set_game_profile(false);
+    assert!(!app.controls.profile, "{}", app.controls.notice);
+
+    // Straight from one profiled game to another, and a cart in slot 2.
+    let (gamma, gamma_crc) = write_cart(&directory, "gamma.tgc", b"GAMMA    ", 0x33);
+    app.set_game_profile(true);
+    app.controls
+        .bindings
+        .bind(Control::A, egui::Key::Q)
+        .unwrap();
+    app.save_controls();
+    app.eject_cart(0);
+    app.insert_cart_file(1, &gamma).unwrap();
+    ui_frame(&ctx, &mut app, vec![]);
+    assert_eq!(
+        app.controls.cart.as_ref().map(|(crc, _)| *crc),
+        Some(gamma_crc)
+    );
+    app.set_game_profile(true);
+    app.controls
+        .bindings
+        .bind(Control::A, egui::Key::W)
+        .unwrap();
+    app.save_controls();
+    app.eject_cart(1);
+    app.insert_cart_file(0, &alpha).unwrap();
+    ui_frame(&ctx, &mut app, vec![]);
+    assert_eq!(app.controls.bindings.key(Control::A), egui::Key::Q);
+    app.eject_cart(0);
+    app.insert_cart_file(1, &gamma).unwrap();
+    ui_frame(&ctx, &mut app, vec![]);
+    assert_eq!(app.controls.bindings.key(Control::A), egui::Key::W);
+
+    // Ejecting the cartridge goes back to the usual bindings.
+    app.eject_cart(1);
+    app.insert_cart_file(0, &alpha).unwrap();
+    ui_frame(&ctx, &mut app, vec![]);
+    assert!(app.controls.profile);
+    app.eject_cart(0);
+    ui_frame(&ctx, &mut app, vec![]);
+    assert!(!app.controls.profile && app.controls.cart.is_none());
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn help_lists_the_keyboard_shortcuts() {
+    let (directory, mut app) = player_app("hotkeys");
+    app.hotkeys.open = true;
+    let ctx = egui::Context::default();
+    ui_frame(&ctx, &mut app, vec![]);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    for text in [
+        "Keyboard shortcuts",
+        "Ctrl+O",
+        "Run or pause",
+        "Console controls",
+    ] {
+        assert!(visible_text_position(&output, text).is_some(), "{text:?}");
+    }
+    let _ = fs::remove_dir_all(directory);
+}

@@ -233,6 +233,7 @@ impl DesktopApp {
         let mut unassign_requested = false;
         let mut selected = None;
         let mut selected_pad = None;
+        let mut profile_requested = None;
         if self.controls.rebinding_pad.is_some()
             && ctx.input(|input| input.key_pressed(egui::Key::Escape))
         {
@@ -258,6 +259,22 @@ impl DesktopApp {
                              this window to play."
                         .to_owned(),
                 });
+                if let Some((_, title)) = &self.controls.cart
+                    && self.controls.global_path.is_ok()
+                {
+                    let mut own = self.controls.profile;
+                    let name = if title.is_empty() { "this game" } else { title };
+                    if ui
+                        .checkbox(&mut own, format!("Separate controls for {name}"))
+                        .on_hover_text(
+                            "Keep these bindings for this cartridge only; other games use the \
+                             usual ones. Turning it off deletes this game's bindings.",
+                        )
+                        .changed()
+                    {
+                        profile_requested = Some(own);
+                    }
+                }
                 ui.separator();
                 egui::Grid::new("keyboard_bindings")
                     .num_columns(3)
@@ -343,6 +360,9 @@ impl DesktopApp {
                 });
             });
 
+        if let Some(own) = profile_requested {
+            self.set_game_profile(own);
+        }
         if !open || close_requested {
             self.set_controls_open(false, ctx);
         } else if restore_requested {

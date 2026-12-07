@@ -226,6 +226,7 @@ impl DesktopApp {
                 request => self.apply_toolbar_request(ctx, request),
             }
         }
+        self.sync_input_profile();
         if self.controls.open {
             self.show_controls(ctx);
         }
@@ -336,6 +337,7 @@ impl DesktopApp {
         self.debugger.cpu.show(ctx, self.system.as_ref());
         self.show_palette_editor(ctx);
         self.about.show(ctx);
+        self.show_hotkeys(ctx);
         self.show_colourizer(ctx)
     }
 

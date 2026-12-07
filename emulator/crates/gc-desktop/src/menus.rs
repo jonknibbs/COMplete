@@ -994,6 +994,17 @@ impl DesktopApp {
     fn help_menu(&mut self, ui: &mut egui::Ui) {
         if ui
             .button(format!(
+                "{}  Keyboard shortcuts",
+                egui_phosphor::regular::KEYBOARD
+            ))
+            .on_hover_text("Every shortcut and the controls as bound now, ready to print")
+            .clicked()
+        {
+            self.hotkeys.open = true;
+            ui.close_menu();
+        }
+        if ui
+            .button(format!(
                 "{}  About {}",
                 egui_phosphor::regular::INFO,
                 about::APP_NAME

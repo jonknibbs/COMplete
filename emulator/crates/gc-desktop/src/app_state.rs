@@ -164,6 +164,13 @@ pub(crate) struct ControlsState {
     /// The UI pass the wait began in; presses from that pass do not count.
     pub(crate) pad_wait_from: u64,
     pub(crate) notice: String,
+    /// The usual `controls.txt`, used when the game has no profile.
+    pub(crate) global_path: Result<PathBuf, String>,
+    /// The inserted cartridge the bindings were chosen for: the CRC-32 of
+    /// its unpatched file and its title.
+    pub(crate) cart: Option<(u32, String)>,
+    /// Whether the bindings in use are that cartridge's own profile.
+    pub(crate) profile: bool,
 }
 
 /// The debugging tools: breakpoint entry and the Memory, Graphics and CPU

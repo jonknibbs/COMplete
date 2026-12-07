@@ -9,8 +9,10 @@ mod cpu_window;
 mod fullscreen;
 mod gamepad;
 mod graphics_viewer;
+mod hotkeys;
 mod input;
 mod input_indicator;
+mod input_profile;
 mod library;
 mod memory_viewer;
 mod menus;
@@ -102,6 +104,7 @@ struct DesktopApp {
     modem: modem_window::ModemWindow,
     palette_editor: palettes::PaletteEditor,
     about: about::AboutWindow,
+    hotkeys: hotkeys::HotkeyWindow,
     /// The current mouse press must not touch the screen: it began off the
     /// screen, on something drawn over it, or while a menu was open.
     stylus_press_blocked: bool,
@@ -161,21 +164,7 @@ impl DesktopApp {
         bindings_path: Result<PathBuf, String>,
     ) -> Self {
         let running = system.is_some();
-        let bindings = ConfigFile::load(
-            bindings_path.clone(),
-            |path| KeyBindings::load(path).map_err(|error| format!("{error}; using defaults.")),
-            KeyBindings::default,
-        );
-        let pad_bindings = ConfigFile::load(
-            bindings_path
-                .as_ref()
-                .map(|path| path.with_file_name(gamepad::FILE_NAME))
-                .map_err(Clone::clone),
-            |path| {
-                gamepad::PadBindings::load(path).map_err(|error| format!("{error}; using defaults."))
-            },
-            gamepad::PadBindings::default,
-        );
+        let (bindings, pad_bindings) = input_profile::load_bindings(bindings_path.clone());
         let states_dir = match &bindings_path {
             Ok(path) => Ok(path.with_file_name("states")),
             Err(_) => Err(
@@ -265,6 +254,9 @@ impl DesktopApp {
                 rebinding_pad: None,
                 pad_wait_from: 0,
                 notice: String::new(),
+                global_path: bindings_path.clone(),
+                cart: None,
+                profile: false,
             },
             typing: typing::Typing::default(),
             states: SaveStates::new(states_dir),
@@ -278,6 +270,7 @@ impl DesktopApp {
             modem: modem_window::ModemWindow::default(),
             palette_editor: palettes::PaletteEditor::default(),
             about: about::AboutWindow::default(),
+            hotkeys: hotkeys::HotkeyWindow::default(),
             stylus_press_blocked: false,
             battery: battery::BatteryRam::new(battery_path),
             fullscreen: fullscreen::Fullscreen::default(),

@@ -106,6 +106,11 @@ impl PadBindings {
         self.buttons[control as usize]
     }
 
+    /// Whether `button` presses a console control.
+    pub(crate) fn is_bound(&self, button: Button) -> bool {
+        self.buttons.contains(&Some(button))
+    }
+
     /// Binds `button` to `control`. A control that had it takes the
     /// control's old button; returns that control.
     pub(crate) fn bind(&mut self, control: Control, button: Button) -> Option<Control> {
@@ -525,11 +530,7 @@ impl Gamepads {
     /// Whether a tap button is held on any pad. A tap button bound to a
     /// console control presses that control instead.
     pub(crate) fn tapping(&self, bindings: &PadBindings) -> bool {
-        let free = |button: &Button| {
-            Control::ALL
-                .iter()
-                .all(|&c| bindings.button(c) != Some(*button))
-        };
+        let free = |button: &Button| !bindings.is_bound(*button);
         #[cfg(test)]
         if let Some((_, held)) = &self.fake {
             return TAP_BUTTONS

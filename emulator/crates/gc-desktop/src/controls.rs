@@ -245,7 +245,7 @@ impl KeyBindings {
     }
 }
 
-fn unavailable_key_reason(key: Key) -> Option<&'static str> {
+pub(crate) fn unavailable_key_reason(key: Key) -> Option<&'static str> {
     match key {
         Key::Escape => Some("Escape cancels remapping and cannot be assigned."),
         Key::Tab => Some("Tab is reserved for navigating the interface."),
