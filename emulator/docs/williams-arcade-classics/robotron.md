@@ -243,6 +243,8 @@ ROM patch in `85:7189`. **Low-medium risk.**
 
 ### P4. 60 fps presentation by interpolated extra renders
 
+Status: done as `williams-arcade-classics/robotron-high-refresh` (4x CPU). The design it took, which chases each new cell instead of extrapolating, is in [williams-arcade-classics-design.md](../williams-arcade-classics-design.md).
+
 Emulator-side enhancement, Batman `high-refresh` style. **Medium-high effort and risk.**
 
 - **Extra renders.** Run `85:7189` on vblanks with no native render, with the undo log. The

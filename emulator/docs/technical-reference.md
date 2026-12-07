@@ -682,6 +682,7 @@ crates/
       batman.rs       Batman & Robin high refresh
       high_refresh.rs Shared high-refresh technique (draw-only renders, tick clock, GateTimer)
       williams.rs     Williams Arcade Classics high refresh (Defender, Joust, Sinistar)
+      robotron.rs     Robotron 60 fps presentation (sprite glide, extra playfield render)
       patches.rs      Built-in per-cartridge patches (ROM edits, display holds, enhancement ids)
       compat.rs       Per-cartridge compatibility database
   gc-host/

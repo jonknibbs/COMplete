@@ -57,7 +57,7 @@ Implemented on 2026-12-07 (all experimental, off by default; enable per game in 
 | `williams-arcade-classics/robotron-timed-walk` | Robotron | ROM patch P1: `85:654E` jumps to a 17-byte stub at `85:7AA0` that lets the player step only on passes carrying a shot tick (and drops the move request otherwise, so no redraw). CPU 3x. | About 14 cells/s while walking (stock: 24 at 1x with instant DMA, 157 at 3x), inside the 12–17 estimated for hardware. Robots keep their ~10 Hz while the player walks; at 3x stock they stopped completely. |
 | `williams-arcade-classics/robotron-high-refresh` | Robotron | P4, no ROM edits (`crates/gc-enhance/src/robotron.rs`). The game keeps its 8 px grid and logic; every sprite draw goes through `85:717F` with its pixel position in `r8`/`r9`, and each draw is told apart by its caller (return address) and its order among that caller's draws in the render. A sprite that moves one cell is shown chasing it at 9/8 of a cell per its averaged step interval (2–6 vblanks), never more than a cell behind; a bigger jump (spawn, death) is shown at once. When a sprite leaves a caller's list, the later draws of that caller shift down one key: a neighbour within a cell of the one that left then glides over from its place for one step interval (display only). The offset goes into `r8`/`r9` at `717F` and is put back when it returns. While anything is sliding, an extra render runs once a vblank at the end of a gameplay pass (`65FA`): `7189` up to the playfield copy (`71B6`), without the borders and HUD; its RAM writes are undone and the registers put back. The player steps only on passes with a shot tick, as `robotron-timed-walk` does (checked at `85:654E` at run time, so the two patches can be on together). CPU 4x. | Walking up, the playfield changes on 24 of 26 vblanks (timed walk: 10); the player moves about 2 px every vblank instead of 8 px every 3–5, arriving about 4 vblanks (70 ms) later. About one vblank in nine repeats, when the game's step comes a vblank late; with the chase at exactly a cell per interval those became 4 px catch-ups instead. Shots glide the same way; robots glide over about 4 vblanks after each step. |
 
-The engine for the first three Williams games is `crates/gc-enhance/src/williams.rs`: one `Spec` per game (hook,
+The engine for Defender, Joust and Sinistar is `crates/gc-enhance/src/williams.rs` (Robotron's is `robotron.rs`): one `Spec` per game (hook,
 render block, overlays, flip call, skipped calls, timer slot, positions), sharing the gate-timer
 phase (`GateTimer`) with Batman. Scenarios: `williams-{defender,defender2,joust,sinistar,robotron}-high-refresh`
 and `williams-robotron-timed-walk` (fixtures `williams-*-hr-play`, `williams-robotron-walk-play`;
@@ -266,7 +266,7 @@ These need no new patch code, only compat-table and settings changes:
 | 5 | Plug in Defender/Defender II (two games for one mapping) | Defender, Defender II | enhancement | ~2–3 days |
 | 6 | Plug in Joust, then try the "arcade tempo" 1-unit timer | Joust | enhancement + patch | ~2–3 days |
 | 7 | Plug in Sinistar (half-rate motion) | Sinistar | enhancement | ~2–3 days |
-| 8 | Robotron P4 (cell-offset extrapolation) | Robotron | enhancement | ~3+ days |
+| 8 | Robotron P4 (cell-offset extrapolation; done as `robotron-high-refresh`) | Robotron | enhancement | ~3+ days |
 | 9 | Optional arcade-tempo tuning per game (speed tables), checked against arcade speeds and with play-testing | all | patches | open-ended |
 
 Each step needs a scenario that checks two things. With the enhancement off, state and frames
