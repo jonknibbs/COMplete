@@ -159,15 +159,32 @@ pub(crate) enum PromptChoice {
 /// Loads the BIOS from `$GC_ROM_DIR`, or else the repository's `Roms` folder
 /// (see [`gc_core::bios::default_rom_dir`]).
 pub(crate) fn load_bios_from_env() -> Result<(Bios, (PathBuf, PathBuf)), String> {
+    // Startup only comes here with a folder; File > BIOS > GC_ROM_DIR may not.
     let Some(path) = gc_core::bios::default_rom_dir() else {
-        return Err("Set GC_ROM_DIR or load BIOS files to start".to_owned());
+        return Err(format!(
+            "{} is not set. Choose the BIOS files, or a folder that holds both.",
+            gc_core::bios::ROM_DIR_ENV
+        ));
     };
     Bios::find_paths_in_dir(&path)
         .and_then(|(internal, external)| {
             Bios::load(&internal, &external).map(|bios| (bios, (internal, external)))
         })
-        .map_err(|error| format!("Could not load BIOS from {}: {error}", path.display()))
+        .map_err(|error| format!("Could not load the BIOS: {}", explain::bios(&error, None)))
 }
+
+/// Why no BIOS was loaded at startup: the default folder's error and the
+/// remembered files' error, each a whole sentence or more.
+pub(crate) fn startup_bios_message(env: Option<String>, remembered: Option<String>) -> String {
+    match (env, remembered) {
+        (Some(env), Some(remembered)) => format!("{env} {remembered}"),
+        (Some(error), None) | (None, Some(error)) => error,
+        (None, None) => NO_BIOS.to_owned(),
+    }
+}
+
+/// The status and BIOS panel message when no BIOS has been chosen yet.
+pub(crate) const NO_BIOS: &str = "Choose the BIOS files to start";
 
 pub(crate) fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
@@ -268,16 +285,14 @@ impl DesktopApp {
                     return;
                 }
                 Err(error) => Some(format!(
-                    "Could not load the last used BIOS: {error}; load BIOS files to start"
+                    "Could not load the last used BIOS: {}",
+                    explain::bios(&error, Some((&internal, &external)))
                 )),
             },
             None => None,
         };
-        self.status = match (env_error, remembered_error) {
-            (Some(env), Some(remembered)) => format!("{env}. {remembered}"),
-            (Some(error), None) | (None, Some(error)) => error,
-            (None, None) => "Set GC_ROM_DIR or load BIOS files to start".to_owned(),
-        };
+        self.status = startup_bios_message(env_error, remembered_error);
+        self.bios_problem = Some(self.status.clone());
     }
 
     /// Slot files live in a per-game folder so slot numbers are not shared
@@ -443,7 +458,10 @@ impl DesktopApp {
                     ),
                 )
             }
-            Err(error) => (ToastKind::Error, format!("Could not load {label}: {error}")),
+            Err(error) => (
+                ToastKind::Error,
+                format!("Could not load {label}: {}", explain::state(&error)),
+            ),
         };
         self.notify(kind, message);
     }
@@ -563,6 +581,7 @@ impl DesktopApp {
         paths: Option<(PathBuf, PathBuf)>,
         status: &str,
     ) {
+        self.bios_problem = None;
         let carts = self
             .system
             .as_ref()
@@ -889,8 +908,9 @@ impl DesktopApp {
         if self.system.is_none() {
             return Err("Load a BIOS before inserting a cartridge".to_owned());
         }
-        let cart = Cart::load(path)
-            .map_err(|error| format!("Could not load {}: {error}", path.display()))?;
+        let cart = Cart::load(path).map_err(|error| {
+            format!("Could not load the cartridge: {}", explain::cart(path, &error))
+        })?;
         let remembered = RememberedCart::new(path, cart.file_crc);
         let title = cart.title().to_owned();
         let note = self.put_cart(slot, cart, path);
@@ -1021,14 +1041,93 @@ impl DesktopApp {
             Ok(bios) => {
                 self.install_bios(bios, Some((internal, kernel)), "BIOS loaded; machine reset")
             }
-            Err(error) => self.notify(ToastKind::Error, format!("Could not load BIOS: {error}")),
+            Err(error) => self.bios_failed(format!(
+                "Could not load the BIOS: {}",
+                explain::bios(&error, Some((&internal, &kernel)))
+            )),
         }
     }
 
     pub(crate) fn load_bios_from_env(&mut self) {
         match load_bios_from_env() {
             Ok((bios, paths)) => self.install_bios(bios, Some(paths), "BIOS loaded; machine reset"),
-            Err(error) => self.notify(ToastKind::Error, error),
+            Err(error) => self.bios_failed(error),
+        }
+    }
+
+    /// Asks for a folder and loads the two BIOS files found in it by size.
+    pub(crate) fn load_bios_folder_dialog(&mut self) {
+        if let Some(dir) = rfd::FileDialog::new()
+            .set_title("Choose the folder with the BIOS files")
+            .pick_folder()
+        {
+            self.load_bios_folder(&dir);
+        }
+    }
+
+    pub(crate) fn load_bios_folder(&mut self, dir: &Path) {
+        let found = Bios::find_paths_in_dir(dir).and_then(|(internal, external)| {
+            Bios::load(&internal, &external).map(|bios| (bios, (internal, external)))
+        });
+        match found {
+            Ok((bios, paths)) => self.install_bios(
+                bios,
+                Some(paths),
+                &format!("BIOS loaded from {}", dir.display()),
+            ),
+            Err(error) => {
+                let reason = explain::bios(&error, None);
+                self.bios_failed(format!("Could not load the BIOS: {reason}"))
+            }
+        }
+    }
+
+    /// Reports a BIOS that could not be loaded; without a BIOS yet, the BIOS
+    /// panel shows why too.
+    fn bios_failed(&mut self, message: String) {
+        if self.system.is_none() {
+            self.bios_problem = Some(message.clone());
+        }
+        self.notify(ToastKind::Error, message);
+    }
+
+    /// The main window without a BIOS: what is missing, why, and the two
+    /// ways to add it.
+    pub(crate) fn show_bios_needed(&mut self, ui: &mut egui::Ui) {
+        use crate::theme::space;
+        let tokens = crate::theme::tokens(ui);
+        let mut choose_files = false;
+        let mut choose_folder = false;
+        ui.vertical_centered(|ui| {
+            ui.add_space((ui.available_height() * 0.25).max(space::XL));
+            ui.set_max_width(440.0);
+            ui.heading("BIOS needed");
+            ui.add_space(space::M);
+            ui.label(
+                "The Game.com's built-in software, its BIOS, does not come with the \
+                 emulator. Choose the two BIOS files from your console (the 4 KiB internal \
+                 ROM and the 256 KiB external ROM), or a folder that holds both.",
+            );
+            if let Some(problem) = &self.bios_problem
+                && problem != NO_BIOS
+            {
+                ui.add_space(space::S);
+                ui.label(egui::RichText::new(problem).color(tokens.text_weak));
+            }
+            ui.add_space(space::L);
+            let primary = egui::Button::new(
+                egui::RichText::new("Choose BIOS files…").color(tokens.on_accent),
+            )
+            .fill(tokens.accent);
+            choose_files = ui.add(primary).clicked();
+            ui.add_space(space::S);
+            choose_folder = ui.button("Choose a folder…").clicked();
+        });
+        if choose_files {
+            self.load_bios_dialog();
+        }
+        if choose_folder {
+            self.load_bios_folder_dialog();
         }
     }
 }

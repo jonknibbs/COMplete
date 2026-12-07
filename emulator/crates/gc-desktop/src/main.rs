@@ -6,6 +6,7 @@ mod cart_panel;
 mod colourizer;
 mod controls;
 mod cpu_window;
+mod explain;
 mod fullscreen;
 mod gamepad;
 mod graphics_viewer;
@@ -108,6 +109,8 @@ struct DesktopApp {
     about: about::AboutWindow,
     hotkeys: hotkeys::HotkeyWindow,
     toasts: toast::Toasts,
+    /// Why there is no BIOS yet, for the BIOS panel.
+    bios_problem: Option<String>,
     /// The current mouse press must not touch the screen: it began off the
     /// screen, on something drawn over it, or while a menu was open.
     stylus_press_blocked: bool,
@@ -275,6 +278,7 @@ impl DesktopApp {
             about: about::AboutWindow::default(),
             hotkeys: hotkeys::HotkeyWindow::default(),
             toasts: toast::Toasts::default(),
+            bios_problem: None,
             stylus_press_blocked: false,
             battery: battery::BatteryRam::new(battery_path),
             fullscreen: fullscreen::Fullscreen::default(),

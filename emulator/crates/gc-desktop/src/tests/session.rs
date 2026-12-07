@@ -862,3 +862,68 @@ fn a_saved_state_shows_a_toast_that_lets_taps_through() {
     ui_frame(&ctx, &mut app, press(false));
     let _ = fs::remove_dir_all(directory);
 }
+
+#[test]
+fn without_a_bios_the_window_says_what_to_do() {
+    let directory = test_directory("bios-needed");
+    fs::create_dir_all(&directory).unwrap();
+    let mut app =
+        DesktopApp::with_settings(None, String::new(), Ok(directory.join("controls.txt")));
+    app.bios_problem = Some(session::NO_BIOS.to_owned());
+    let ctx = egui::Context::default();
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    for text in ["BIOS needed", "Choose BIOS files…", "Choose a folder…"] {
+        assert!(visible_text_position(&output, text).is_some(), "{text:?}");
+    }
+
+    // A folder without the files: the panel and a toast say which is missing.
+    app.load_bios_folder(&directory);
+    let problem = app.bios_problem.clone().unwrap();
+    assert!(
+        problem.starts_with("Could not load the BIOS: there is no 4 KiB internal BIOS file in"),
+        "{problem}"
+    );
+    assert!(problem.ends_with("a folder that holds both."), "{problem}");
+    assert_eq!(toast(&app), problem);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, &problem).is_some());
+
+    // With both files there, it loads and the panel goes.
+    fs::write(directory.join("internal.bin"), [0u8; INTERNAL_SIZE]).unwrap();
+    fs::write(directory.join("external.bin"), vec![0u8; KERNEL_SIZE]).unwrap();
+    app.load_bios_folder(&directory);
+    assert!(app.system.is_some());
+    assert_eq!(app.bios_problem, None);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "BIOS needed").is_none());
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn startup_bios_errors_read_as_one_message() {
+    let directory = test_directory("bios-startup-errors");
+    let (internal, external) = (directory.join("gone.bin"), directory.join("gone2.bin"));
+    let Err(error) = Bios::load(&internal, &external) else {
+        panic!("the files do not exist");
+    };
+    let remembered = format!(
+        "Could not load the last used BIOS: {}",
+        explain::bios(&error, Some((&internal, &external)))
+    );
+    assert!(
+        remembered.starts_with(&format!(
+            "Could not load the last used BIOS: {} does not exist",
+            internal.display()
+        )),
+        "{remembered}"
+    );
+    let env = "Could not load the BIOS: there is no internal BIOS file in X. Choose a folder that holds both."
+        .to_owned();
+    let message = session::startup_bios_message(Some(env), Some(remembered));
+    assert!(!message.contains(".."), "{message}");
+    assert!(
+        message.contains("both. Could not load the last used BIOS"),
+        "{message}"
+    );
+    assert_eq!(session::startup_bios_message(None, None), session::NO_BIOS);
+}

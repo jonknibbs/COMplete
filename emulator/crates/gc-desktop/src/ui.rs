@@ -677,7 +677,8 @@ impl DesktopApp {
             return;
         }
         let mut panel = egui::CentralPanel::default();
-        if self.fullscreen.on {
+        // Black around the picture; the BIOS panel keeps the theme's colours.
+        if self.fullscreen.on && self.system.is_some() {
             panel = panel.frame(egui::Frame::NONE.fill(egui::Color32::BLACK));
         }
         panel.show(ctx, |ui| {
@@ -732,7 +733,7 @@ impl DesktopApp {
                 self.paint_screen_overlays(ui, response.rect);
             } else {
                 self.screen_rect = None;
-                ui.vertical_centered(|ui| ui.label("No BIOS loaded"));
+                self.show_bios_needed(ui);
             }
         });
     }
