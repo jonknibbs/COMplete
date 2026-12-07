@@ -68,7 +68,7 @@ differences.
 - The core's display-only presentation conversion recognises 16×16 image
   signatures from captured startup-logo frames and stable regions of the
   animated menu. Recognition requires both known BIOS CRCs.
-- The desktop **View → BIOS colour** preference and CLI `run --bios-colour`
+- The desktop **Video → BIOS colour** preference and CLI `run --bios-colour`
   option are independent of cartridge patches and default off. The desktop
   setting is remembered. The CLI reports unsupported BIOS identities.
 - The standard pen-index framebuffer and its CRC remain unchanged. Desktop

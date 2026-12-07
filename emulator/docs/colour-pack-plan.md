@@ -19,7 +19,7 @@ implemented:
   format, lookup and coverage.
 - **CLI:** `run --colour-pack` and `run --tags`.
 - **Desktop:** **Tools → Colourize...** in
-  [`colourizer.rs`](../crates/gc-desktop/src/colourizer.rs); **View → Colour
+  [`colourizer.rs`](../crates/gc-desktop/src/colourizer.rs); **Video → Colour
   packs**; per-cartridge settings.
 
 Measured tracking cost is about 4% on Sonic Jam gameplay, and output is
@@ -210,7 +210,7 @@ colour_pack 8B4A63F9 off
 colour_pack 1C2D3E4F D:\packs\williams-alt.gcpack
 ```
 
-- `colour_packs` is the global switch (**View → Colour Packs**), default on.
+- `colour_packs` is the global switch (**Video → Colour Packs**), default on.
 - `colour_pack <CRC> off|<path>` is written only when a cartridge differs from
   the default: a pack turned off for that cartridge, or a pack loaded from
   somewhere other than `colour-packs/<CRC>.gcpack`. This follows the existing
@@ -242,7 +242,7 @@ colour_pack 1C2D3E4F D:\packs\williams-alt.gcpack
 
 Colouring happens in its own window, **Tools → Colourize...**. It is a
 separate OS window opened with `show_viewport_immediate`, like
-**Tools → Memory...** and **Tools → Graphics...** in
+**Tools → Developer mode → Memory...** and **Graphics...** in
 [`main.rs`](../crates/gc-desktop/src/main.rs), so it can sit on a second
 monitor next to the running game. It is enabled whenever a cartridge is
 inserted, and its open/closed state and size are remembered.
@@ -468,7 +468,7 @@ in motion.
 3. Pack format, loader and saver, presentation integration, and CLI flags for
    screenshots.
 4. Desktop: the `colour_packs` and `colour_pack` settings, auto-load on
-   cartridge insert, and **View → Colour Packs**. Then the **Tools →
+   cartridge insert, and **Video → Colour Packs**. Then the **Tools →
    Colourize...** window, with a shared ROM-browser widget, painting, ramps,
    save, draft recovery and live preview.
 5. Pick from screen, coverage overlay, fill by source value, and undo.

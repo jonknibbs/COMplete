@@ -261,7 +261,7 @@ combined with `lights-out/no-flicker`. See
 the detection rules.
 
 Enable it with `gc-cli run --patch lights-out/no-flicker ...` or the desktop
-menu **Cartridge > Patches**. The title-animation experiment below is also
+menu **Emulation > Patches**. The title-animation experiment below is also
 built in as `lights-out/fast-title`; the manual copy procedure remains for
 testing outside this emulator.
 

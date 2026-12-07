@@ -278,7 +278,7 @@ fast. Batman's game loop is in fact paced by a BIOS software timer counted
 down by its Timer1 handler, so with the corrected timer clock it is capped at
 about 21 updates per second whatever the DMA model.
 
-`System::set_dma_timing(true)` (CLI `--dma-timing`; desktop **System → Speed** →
+`System::set_dma_timing(true)` (CLI `--dma-timing`; desktop **Emulation → Speed** →
 **Real-hardware DMA timing**, on by default) models this as bus contention.
 The pixels are still copied and the completion interrupt raised at once, but
 each transfer adds `DMA_CYCLES_PER_KILOPIXEL` (1000, i.e. 1.0 machine cycle
@@ -360,7 +360,7 @@ convert screen coordinates proportionally across the 200 × 160 display. The
 selected cell is reflected when software scans the touch grid through the P1
 and P2 mux. The physical touch-grid mapping is still tentative. A sustained
 touch can be necessary because BIOS code may poll the grid infrequently. The
-desktop can display this grid as a frontend-only overlay (View → Show touch
+desktop can display this grid as a frontend-only overlay (Video → Show touch
 grid, or F3); it does not affect the emulated framebuffer.
 
 ### 6.4 LCD and framebuffer
@@ -550,7 +550,9 @@ The desktop application loads BIOS images from `GC_ROM_DIR` at launch or lets
 the user select internal and external BIOS files. It can load/eject a
 cartridge, display a scaled 200 × 160 framebuffer, accept keyboard and stylus
 input, and expose CPU registers, disassembly, step/run/pause/reset controls,
-and breakpoints.
+and breakpoints. By default the window shows only the menu bar, the screen and
+the status bar; the debugger, cartridge slots, run controls and inspection
+tools appear under Tools > Developer mode (`developer_mode=`).
 
 Default Game.com-to-key mappings are:
 
@@ -561,18 +563,20 @@ Default Game.com-to-key mappings are:
 | Menu / Pause / Sound / Power | Enter / Space / M / P |
 | Stylus | Hold left mouse button over the screen |
 | Run/pause | F5 |
-| Single-step | F10 |
+| Single-step (Developer mode) | F10 |
 | Reset | F2 |
 | Save/load selected state slot | F6 / F9 |
 | Open the Colourizer | F7 |
+| Fullscreen (Esc leaves) | F11 or Alt+Enter |
 
 Bindings can be changed through the controls UI. Tab is reserved for interface
-navigation, F2/F5/F10 for debugger actions, F6/F9 for save states, and F7 for the Colourizer. The app
-has nine per-game state slots and file-based save/load. Slot files are grouped
-by cartridge title and CRC under a `states` directory adjacent to the
-keyboard-settings location.
+navigation, F2/F5/F10 for debugger actions, F6/F9 for save states, F7 for the
+Colourizer, and F11 for fullscreen. The app has nine per-game state slots and
+file-based save/load. Slot files are grouped by cartridge title and CRC under a
+`states` directory adjacent to the keyboard-settings location.
 
-The **Launch cart** action holds the stylus over the BIOS Cartridge icon for
+The **Emulation > Launch cartridge** action (and the **Launch cart** run
+control in Developer mode) holds the stylus over the BIOS Cartridge icon for
 one emulated second. This should be used after the BIOS main menu appears;
 launch attempts before the menu is ready or short taps can be missed.
 
@@ -691,9 +695,11 @@ crates/
     src/
       main.rs         DesktopApp, construction, entry point
       app_state.rs    DesktopApp sub-states, ConfigFile
-      ui.rs, menus.rs Frame loop, toolbar and menus, debugger panel
+      ui.rs, menus.rs Frame loop, menu bar and menus, debugger panel (Developer mode)
+      fullscreen.rs   Borderless fullscreen, bar overlay, cursor hiding
+      player_status.rs Status bar cart name and state icons, paused overlay, pause in background
       session.rs      BIOS, cartridge slots, auto-launch, state slots
-      cart_panel.rs   Cartridge panel, patches, cheats
+      cart_panel.rs   Cartridge slot panel (Developer mode), patches, cheats
       input.rs, controls.rs  Input bindings, controls window, stylus
       theme.rs        Handheld LCD theme (dark/light), fonts, icons
       about.rs        Help > About dialog

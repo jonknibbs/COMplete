@@ -66,8 +66,7 @@ Rules:
 - **Data colours** in the developer tools (memory heatmap, the memory
   viewer's region and change colours, graphics viewer categories) are
   categorical palettes, not theme tokens. Item 29 moves these tools behind
-  Developer mode; at that point check them on the light theme too (see
-  Follow-ups).
+  Developer mode (done); check them on the light theme too (see Follow-ups).
 - `ui.weak(..)` and `weak_text_color()` give exactly `text_weak`: the theme
   sets egui's fade colour (`widgets.noninteractive.weak_bg_fill`) so that
   egui's halfway tint lands on it. Disabled widgets fade towards the same
@@ -77,7 +76,7 @@ Rules:
 
 ## Themes
 
-View > Theme offers **Follow system** (the default), **Dark** and **Light**.
+Video > Theme offers **Follow system** (the default), **Dark** and **Light**.
 The choice is stored as `theme=` in `desktop.txt`, only when it is not the
 default. egui switches between the two installed styles when the system
 setting changes. The OS draws the window title bar, so it follows the system
@@ -123,15 +122,19 @@ outline, and pressing gives the full accent outline.
 
 ## Toolbar
 
-The top bar is one band in the button colour (`raised`). Its buttons and
-menus have the same fill, so at rest they read as plain labels on the band;
-hover and press show `hover` and `pressed` with the accent outline, as
-elsewhere. Popup menus opened from it use the normal `surface` colours.
+The menu bar (File, Emulation, Video, Audio, Input, Tools, Help) is one band in
+the button colour (`raised`). Its buttons and menus have the same fill, so at
+rest they read as plain labels on the band; hover and press show `hover` and
+`pressed` with the accent outline, as elsewhere. Popup menus opened from it use
+the normal `surface` colours. In Developer mode the run controls follow the
+menus on the same band.
 
 ## Status bar
 
-Left to right: the status message (truncated with "…" when space runs
-out), then, from the right edge, the FPS monitor and the **input
+Left to right: the cartridge name and the state icons (Paused, Rewinding,
+Fast, overclock; each appears only while it applies, in `player_status.rs`),
+then the status message (truncated with "…" when space runs out) and the
+typing badge. From the right edge: the FPS monitor and the **input
 indicator** (`input_indicator.rs`). The indicator shows what the console
 sees this frame, after keyboard, typing and stylus input are combined: a
 D-pad cross, A–D as round buttons, Menu/Pause/Sound as icon pills, and a
@@ -144,7 +147,7 @@ miniature 13 × 10 touch grid in the `lcd` colour. Held parts fill with
 **Phosphor Icons**, Regular weight (MIT), through `egui-phosphor`. Put an
 icon before the label with two spaces, as in `format!("{}  About", INFO)`.
 Icons support a label and never replace it, except in tight toolbars where
-the button has a tooltip. Planned mapping for items 29-34:
+the button has a tooltip. Planned mapping for items 30-34:
 
 | Command | Icon |
 |---|---|
@@ -197,13 +200,13 @@ of the bundled fonts and icons. The app's own licence is still to be chosen
 
 ## Follow-ups for later items
 
-- Item 29: move the debugger and developer windows behind Developer mode,
-  then audit their data colours on the light theme (the memory viewer's cyan
-  hex text and the heatmap are the obvious cases).
+- Item 29 (done): the developer windows are behind Developer mode. Audit
+  their data colours on the light theme (the memory viewer's cyan hex text
+  and the heatmap are the obvious cases).
 - Item 31: frame the game screen with `bg`. The LCD-grid and ghosting effects
   belong to the output stage, not the theme.
 - Item 33: toasts use `surface` with a 3 px left bar in `ok`, `warn` or
   `error`, plus the matching icon.
-- Item 34: Preferences gets the Theme choice as well as View > Theme.
-- Reference screenshots: capture the main window and About in both themes
-  once item 29 has settled the layout.
+- Item 34: Preferences gets the Theme choice as well as Video > Theme.
+- Reference screenshots: capture the main window and About in both themes,
+  now that item 29 has settled the layout.

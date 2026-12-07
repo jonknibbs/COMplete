@@ -490,9 +490,15 @@ app_state.rs       sub-states (AudioState, SaveStates, CartSlots, ControlsState,
 ui.rs              update_ui: the frame as a list of phases (tool windows, keyboard,
                    stylus, run controls, emulation and audio, status bar, screen)
 menus.rs           show_toolbar → Vec<ToolbarRequest>, one method per menu
+                   (File, Emulation, Video, Audio, Input, Tools, Help)
+fullscreen.rs      borderless fullscreen (F11, Alt+Enter, Esc), bar overlay and
+                   cursor hiding; closing leaves fullscreen first, so the
+                   windowed geometry is what is saved
+player_status.rs   status bar cart name and state icons, paused overlay,
+                   pause in background
 session.rs         BIOS install and startup lookup, cart slots and prompt,
                    auto-launch, save-state slots, quick save/load, previews
-cart_panel.rs      cartridge panel, patches, cheats
+cart_panel.rs      cartridge slot panel (Developer mode), patches, cheats
 options.rs         CPU speed, DMA timing, auto power-off, settings persistence
 input.rs           controls window, key capture, stylus, touch grid
 controls.rs        key bindings model and file format
@@ -501,12 +507,12 @@ memory_viewer/     MemoryViewer (own state) + heatmap.rs
 graphics_viewer.rs, audio.rs, state_preview.rs
 colourizer.rs      Tools > Colourizer: edits colour packs directly
 colourizer/        frames.rs (sprite-frame brush), sheet.rs (artwork sheets)
-palettes.rs        View > Palette: LCD shade colours, built-in and user palettes
-theme.rs           Handheld LCD theme: dark/light Tokens, egui styles, fonts, View > Theme
+palettes.rs        Video > Palette: LCD shade colours, built-in and user palettes
+theme.rs           Handheld LCD theme: dark/light Tokens, egui styles, fonts, Video > Theme
 about.rs           Help > About: version, build commit, licences
 input_indicator.rs Status bar indicator of held buttons and the stylus cell
 typing.rs          PC keyboard typed through the cart's on-screen keyboard
-cpu_window.rs      Tools > CPU Profiler (live gc_core::profiler view)
+cpu_window.rs      Tools > Developer mode > CPU Profiler (live gc_core::profiler view)
 modem_window.rs    Tools > Modem (Hayes modem and mock online service)
 rewind.rs          rewind: in-memory save states every couple of seconds,
                    the last half minute kept; hold Backspace to step back
@@ -530,7 +536,10 @@ tests/             egui harness (mod.rs) + one file per feature
   (`CartAction`, `MemoryJump`, `PromptChoice`).
 - **Toolbar.** The menus change only view state themselves (checkbox
   values, which windows are open). Everything else is a `ToolbarRequest`,
-  which `update_ui` applies after the toolbar is drawn.
+  which `update_ui` applies after the toolbar is drawn. Developer mode
+  (`developer_mode=`) gates the debugger panel, the cartridge slot panel, the
+  run controls and the inspection windows; turning it off closes them and
+  clears breakpoints, write watches and profiling.
 - **BIOS at startup.** The desktop tries `default_rom_dir()` (`$GC_ROM_DIR`,
   else the repository's `Roms` folder), then the BIOS files last loaded.
 

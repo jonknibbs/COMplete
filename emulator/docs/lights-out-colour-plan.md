@@ -204,7 +204,7 @@ framework is outside this first milestone.
   conversion so `--patch lights-out/colour` has the same effect on both.
   Disabled output must remain byte-for-byte identical to today's output.
   Graphics diagnostics remain LCD-coloured unless explicitly changed later.
-- Integrate with **Cartridge > Patches**, existing settings persistence, and
+- Integrate with **Emulation > Patches**, existing settings persistence, and
   `--patch` / `--no-patch`. Enabling or disabling should take effect without
   a power cycle. Confirm the behaviour when the matching cartridge is ejected,
   the active slot changes, or a ROM-edit patch is also enabled.

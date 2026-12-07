@@ -120,7 +120,7 @@ time. Every command that starts a machine also accepts `--dma-timing`, which
 gives DMA transfers an estimated hardware duration (1.0 machine cycle per
 pixel) instead of completing them instantly as MAME does. Graphics-heavy games
 such as Batman and Robin then run at the speed seen on real hardware; the
-desktop enables it by default (**System → Speed → Real-hardware DMA timing**).
+desktop enables it by default (**Emulation → Speed → Real-hardware DMA timing**).
 Interrupt requests latch until the CPU can take them, as on the SM8521;
 `--mame-irq` drops requests that arrive while interrupts are masked, as MAME
 does, which loses timer interrupts and runs some games too fast.
@@ -135,7 +135,7 @@ draws (boot intro, main menu, built-in applications and dialogs, cartridge
 loading and the two-cartridge chooser) when both BIOS CRCs match the
 supported pair. Frames drawn after the BIOS launches a cartridge are never
 BIOS-coloured; an unsupported BIOS is reported on stderr. The desktop has the
-independent, remembered **View** → **BIOS colour** setting, off by default. It
+independent, remembered **Video** → **BIOS colour** setting, off by default. It
 affects presentation only and does not change emulation; the setting is not
 saved in states. See [docs/bios-colour-plan.md](docs/bios-colour-plan.md).
 `run --dump-frames FILE [--dump-from N]` appends every frame's
@@ -289,22 +289,46 @@ cargo run -p gc-desktop -- --cart "..\Roms\Lights Out (1997) (71-735).tgc"
 
 The app loads BIOS images from `GC_ROM_DIR` on startup, falls back to the
 BIOS files used last time, or lets you choose the internal and external BIOS
-files through **System → BIOS**. It displays the 200×160 screen and provides
-keyboard/mouse controller input plus a debugger with register values,
-disassembly, stepping, reset, pause/run, and breakpoints. The left mouse button
-held over the screen drives the stylus.
+files through **File → BIOS**. It displays the 200×160 screen and provides
+keyboard/mouse controller input. The left mouse button held over the screen
+drives the stylus.
 
-The menus group display options under **View**; BIOS, controls, audio, and speed
-under **System**; diagnostic windows under **Tools**; and patches and cheats
-under **Cartridge**. **States** remains available alongside the
-run/pause, step, reset, and launch buttons. The **System** label shows `!` for
-an audio error and displays the CPU multiplier when it is not at stock speed.
+By default the window shows only the menu bar, the screen and the status bar.
+The menus are **File** (cartridges, save states and the BIOS), **Emulation**
+(run control, reset, rewind, launching, speed, patches, cheats and startup
+options), **Video** (fullscreen, scaling, the touch grid, palette and theme),
+**Audio**, **Input** (controls and keyboard typing), **Tools** (the Colourizer,
+link-port devices and Developer mode) and **Help**. Shortcuts are shown beside
+their commands. The **Audio** label shows `!` for an audio error, and the
+**Emulation** label shows the CPU multiplier when it is not at stock speed.
 
-**View → Theme** chooses follow system (the default), dark, or light; the
+**Tools → Developer mode** (saved as `developer_mode=` in `desktop.txt`) shows
+the debugger panel with register values, disassembly, stepping, reset,
+pause/run, and breakpoints; the cartridge slot panel; the run controls; and the
+Memory, Graphics and CPU Profiler windows. Turning it off closes those windows
+and clears breakpoints, write watches and profiling. F10 steps only in
+Developer mode.
+
+**Emulation → Pause in background** (`pause_in_background=`, off by default)
+pauses once none of the app's windows has had focus for a quarter of a second.
+It resumes when you come back only if it did the pausing, so a pause you chose
+stays. While paused, the screen is dimmed under a card that says how to resume
+(a small corner card in Developer mode). The overlay is drawn on the main
+window only.
+
+**Video → Fullscreen** (F11 or Alt+Enter) is borderless, and Esc leaves it. In
+fullscreen the cursor hides after two seconds without motion. The menu and
+status bars come over the picture for two seconds on entry, and whenever the
+mouse reaches the top or bottom edge of the display. **Video → Scaling** offers
+Fit, Integer (whole device pixels) and Stretch, saved as `scaling=`. The main
+window's size, position and maximised state are kept in `window.ron` beside the
+settings.
+
+**Video → Theme** chooses follow system (the default), dark, or light; the
 choice is saved as `theme=` in `desktop.txt`. **Help → About** shows the
 version, the build commit, and the licences of the bundled fonts and icons.
 
-Select **Tools → Memory...** to open the memory visualizer in a separate
+Select **Tools → Developer mode → Memory...** to open the memory visualizer in a separate
 window. Its **Hex** tab shows live hex/ASCII data for CPU-visible memory, RAM,
 VRAM, extended RAM, BIOS, or either inserted cartridge. Use the address field
 or **PC**, **SP**, and **Regs** to jump; the CPU view also shows the MMU bank
@@ -360,7 +384,7 @@ Saving and reuse:
 - **Save** writes `colour-packs/<CRC>.gcpack` next to the desktop settings.
   It is loaded automatically whenever that cartridge is inserted.
 - **Colourize this cartridge** turns the pack on or off for that cartridge.
-- **View → Colour packs** turns all packs on or off.
+- **Video → Colour packs** turns all packs on or off.
 - These choices, and packs saved elsewhere with **Save As...** or **Open...**,
   are remembered in the desktop settings.
 - Unsaved edits are kept in a `.draft` file every 30 seconds and when the
@@ -418,7 +442,7 @@ coverage and the most common origins.
 
 ### Cheats
 
-The **Cartridge → Cheats** menu lists optional RAM-freeze cheats for the
+The **Emulation → Cheats** menu lists optional RAM-freeze cheats for the
 inserted cartridges. The emulator includes these built-in cheats, each verified
 only for the listed image:
 
@@ -434,7 +458,7 @@ each time the app opens. The CLI enables built-in cheats with
 ...), and `gc-cli cheats [CART]` lists them.
 
 To add definitions, create `cheats.txt` in the configuration directory shown
-in **Cartridge → Cheats** (on Windows, `%APPDATA%\Game.comPLETE\cheats.txt`).
+in **Emulation → Cheats** (on Windows, `%APPDATA%\Game.comPLETE\cheats.txt`).
 Its definitions are listed after the built-in ones and cannot reuse a built-in id.
 Add one line per byte, then choose **Reload cheats**. Lines beginning with `#`
 are comments. The format is:
@@ -446,7 +470,7 @@ example/lives|1234ABCD|8000|E123|09|Example infinite lives
 
 This example is illustrative, not a working cheat. Numeric fields are
 hexadecimal without `0x`; CRC32 must have eight digits, and size is the
-original cartridge file size. The **Cartridge → Cheats** menu shows each
+original cartridge file size. The **Emulation → Cheats** menu shows each
 inserted cartridge's original CRC32 and size in hexadecimal, even if a ROM patch
 is enabled. A patch may still change whether a cheat works. IDs must be unique
 and contain only letters, digits, `-`, `_`, or `/`. Supported addresses are
@@ -506,7 +530,7 @@ drops when the machine is reset, rewound or loaded. From the command line,
 and service. The modem is in `crates/gc-host/src/link/modem.rs`, the service in
 `crates/gc-host/src/link/online_service.rs`.
 
-Select **Tools → Graphics...** to open the graphics viewer in another window.
+Select **Tools → Developer mode → Graphics...** to open the graphics viewer in another window.
 The Game.com has no hardware sprite table: the viewer shows its two bitmap VRAM
 pages, raw memory images, and the DMA transfers games use to draw graphics.
 
@@ -549,7 +573,7 @@ states and do not alter emulated timing, memory, or the framebuffer.
 
 ### Speed
 
-The **System → Speed** menu has a CPU overclock slider from 1× to 8× in
+The **Emulation → Speed** menu has a CPU overclock slider from 1× to 8× in
 0.25× steps, plus a reset to stock. Only the CPU runs faster; vblank, timers,
 and sound stay at real time, so CPU-bound games can draw more frames without
 speeding up their music. Some games may still run faster if they time themselves
@@ -561,7 +585,7 @@ graphics-heavy games such as Batman and Robin run about twice as fast as on a
 real console. A higher CPU speed also shortens transfers. Both settings are
 saved in `desktop.txt` and are not stored in save states.
 
-The **System → Disable BIOS auto power-off** option keeps the known BIOS from
+The **Emulation → Disable BIOS auto power-off** option keeps the known BIOS from
 turning the emulated console off after inactivity, both in the BIOS menu and
 in games that use its inactivity timer (including Lights Out). It does not
 disable normal CPU halts or Windows sleep. It is off by default and
@@ -571,7 +595,7 @@ This setting is saved in `desktop.txt`, not in save states.
 
 ### Audio
 
-Desktop sound is enabled by default. The **System → Audio** menu provides
+Desktop sound is enabled by default. The **Audio** menu provides
 **Mute**, a volume slider (initially 50%), and **Restart audio device**. These
 controls affect host playback only, not the Game.com's Sound button or emulated
 timing, and are kept in the desktop settings. Playback requires a default device
@@ -621,8 +645,9 @@ A cartridge given on the command line (`gc-desktop FILE` or
 one and does not replace it. The remembered slot 2 cartridge is still inserted
 when auto-load is enabled.
 
-The **Cartridge** menu inserts a file into slot 1 or slot 2, lists recent
-cartridges, ejects either slot, and has two settings:
+The **File** menu opens a cartridge into slot 1 (**Open cartridge…**, Ctrl+O),
+inserts one into slot 2, lists recent cartridges, and ejects either slot. Two
+startup settings are in the **Emulation** menu:
 
 - **Auto-load last cartridge at startup** (on by default) restores both slots.
   When off, the startup prompt is shown every time.
@@ -630,7 +655,7 @@ cartridges, ejects either slot, and has two settings:
   the app selects the Cartridge icon once the BIOS menu is reached, retrying a
   few times until cartridge code runs, so the remembered game starts directly.
 
-**Cartridge > Patches** lists the built-in patches for the inserted
+**Emulation → Patches** lists the built-in patches for the inserted
 cartridges, with a description on hover. The choices are saved in
 `desktop.txt` and reapplied whenever that game is loaded. Display-only patches
 (for example **Hide board redraw flicker** for Lights Out) take effect
@@ -649,33 +674,34 @@ Ejecting keeps the remembered cartridges; **Start without cartridge** forgets
 both slots. Inserting or ejecting a
 cartridge restarts the machine.
 
-The panel above the status bar always shows both slots: header title, file
-name, size, and CRC32, or **Empty**, with per-slot **Insert…** and **Eject**
-buttons. The BIOS launches slot 1. The panel follows cartridge changes, BIOS
-reloads, resets, and save-state loads, and warns when a save state needs a
-different cartridge layout than the one inserted.
+In Developer mode, the panel above the status bar shows both slots: header
+title, file name, size, and CRC32, or **Empty**, with per-slot **Insert…** and
+**Eject** buttons. The BIOS launches slot 1. The panel follows cartridge
+changes, BIOS reloads, resets, and save-state loads, and warns when a save state
+needs a different cartridge layout than the one inserted.
 
 To launch a cartridge manually, wait for the BIOS main menu, then select
-**Launch cart** (disabled while slot 1 is empty). This holds the stylus on the
+**Emulation → Launch cartridge** (disabled while slot 1 is empty), or **Launch
+cart** in the Developer mode run controls. This holds the stylus on the
 Cartridge icon for one emulated second; selecting it before the main menu
 appears will not launch the game. Alternatively, press and hold the Cartridge
 icon with the mouse for about a second. A brief click can be missed because
 the BIOS polls the touch grid infrequently; the A key alone is not a reliable
 way to launch a cartridge.
 
-To skip the BIOS entirely, select **Boot into game** on the toolbar. It
+To skip the BIOS entirely, select **Emulation → Boot into game**. It
 restarts the console and fast-forwards silently through the BIOS boot, the
 Cartridge selection and the BIOS cartridge animation (a second or two), then
 resumes at normal speed from the slot 1 cartridge's first frame.
 
-To see which stylus cell a pointer selects, choose **View → Show touch grid**
+To see which stylus cell a pointer selects, choose **Video → Show touch grid**
 or press **F3**. The overlay highlights the pointer cell and the cell currently
 being pressed, and does not change the emulated display.
 
 ### Keyboard typing
 
 Carts with an on-screen keyboard can be typed on with the PC keyboard. Press
-**F8** or choose **Tools → Keyboard typing**; the status bar shows **⌨ Typing**
+**F8** or choose **Input → Keyboard typing**; the status bar shows **⌨ Typing**
 while it is on. Typed and pasted text is entered by tapping the cart's own
 keys: the keyboard is opened, switched to capitals or symbols, and closed as
 needed, two to four characters a second depending on the cart (text queues
@@ -719,6 +745,11 @@ Next to it, an input indicator shows what the console sees this frame: a
 D-pad, the A-D buttons, Menu/Pause/Sound and a miniature touch grid. Held
 buttons and the touched stylus cell light up; hover over it to list them.
 
+At the left-hand end, the status bar shows the cartridge's name (from its file
+name) and short-lived icons that appear only while they apply: Paused,
+Rewinding, Fast (boot into game) and the overclock. Fast-forward is not a
+feature yet, so Fast covers only boot-into-game.
+
 Default controls:
 
 | Game.com input | Desktop input |
@@ -730,26 +761,27 @@ Default controls:
 | Show touch grid | F3 |
 | Keyboard typing on/off | F8 |
 | Run or pause | F5 |
-| Single-step | F10 |
+| Single-step (Developer mode) | F10 |
 | Reset | F2 |
 | Save/load selected state slot | F6 / F9 |
 | Open the Colourizer | F7 |
+| Fullscreen on/off (Esc leaves) | F11 or Alt+Enter |
 
-Select **System → Controls...** to view or change any Game.com button.
+Select **Input → Controls...** to view or change any Game.com button.
 Click its current key and press the replacement; Escape cancels. Assigning a
 key already in use swaps the two bindings. **Restore defaults** resets all
 bindings. Tab is reserved for interface navigation, and F2, F5, and F10 are
-reserved for debugger shortcuts; F6 and F9 are reserved for save states, and
-F7 opens the Colourizer.
+reserved for debugger shortcuts; F6 and F9 are reserved for save states, F7
+opens the Colourizer, and F11 is reserved for fullscreen.
 Bindings use single logical keys, not modifier keys or combinations.
 
-The **States** menu selects one of nine per-game slots. F6 saves to the
+The **File → State slot** submenu selects one of nine per-game slots. F6 saves to the
 selected slot and F9 loads it; **Save state as…** and **Load state…** provide
 file dialogs. Slot files are stored under a `states` directory alongside the
 keyboard settings, grouped by cartridge title and CRC (and both cartridge slots
 when two are inserted). Patched ROMs have separate slots.
 Desktop saves also write a screenshot sidecar (`slot1.gcs.png`, for example),
-including the save date/time. The **States** menu displays the selected slot's
+including the save date/time. The **State slot** submenu displays the selected slot's
 screenshot and local date/time with its UTC offset. Screenshots use the current
 display colours, without debugger overlays. Keep the sidecar with its state when
 moving files; older or CLI-created states still load normally and show the file
@@ -767,7 +799,8 @@ it is `$XDG_CONFIG_HOME/gamecomplete/controls.txt`, or
 not absolute. A settings folder from before the rename (`Game.com Emulator`,
 or `gamecom-emulator` on Linux) is moved to the new name on first launch.
 The BIOS paths, remembered cartridges (path and CRC32 per slot), recent cartridges, and
-cartridge settings are stored in `desktop.txt` in the same directory. Both
+cartridge settings are stored in `desktop.txt` in the same directory. The main
+window's size, position and maximised state are stored in `window.ron` there. Both
 files are written to a temporary file first, so a failed write keeps the
 previous file.
 A settings file that cannot be read is copied to `<file>.bad` (for example

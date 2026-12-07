@@ -238,7 +238,7 @@ design and approve a compatible reconstruction or persistence scheme.
 ### 4. Activation and integration
 
 - Add an off-by-default, presentation-only cartridge patch such as
-  `sonic-jam/colour`, using the existing **Cartridge > Patches**, persisted
+  `sonic-jam/colour`, using the existing **Emulation > Patches**, persisted
   patch preferences and CLI `--patch` / `--no-patch` conventions. Match
   `original_crc` `8B4A63F9` and size `0x200000`; neither filename is special.
   Start with the captured BIOS pair and clearly report unsupported identities.
