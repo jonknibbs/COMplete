@@ -38,6 +38,8 @@ pub(crate) struct Shortcuts {
     pub(crate) open_cart: bool,
     /// Ctrl+L: File > Game library.
     pub(crate) library: bool,
+    /// Ctrl+,: File > Preferences.
+    pub(crate) preferences: bool,
 }
 
 impl Shortcuts {
@@ -75,6 +77,7 @@ impl Shortcuts {
             typing: shortcut(Hotkey::Typing.key()),
             open_cart: command(Hotkey::OpenCart.key()),
             library: command(Hotkey::Library.key()),
+            preferences: command(Hotkey::Preferences.key()),
         }
     }
 }
@@ -253,14 +256,18 @@ impl DesktopApp {
             }
         }
         let keys = self.read_keyboard(ctx, keyboard_enabled);
-        // Ctrl+L works on the home screen too, unless typing in a field.
+        // Ctrl+L and Ctrl+, work on the home screen too, unless typing in a field.
         let library_enabled = keyboard_enabled
             || (self.library.open && !self.welcome.open && !ctx.wants_keyboard_input());
-        let library_key = ctx.input(|input| {
-            Shortcuts::read(input, 0, library_enabled && input.focused, false).library
+        let (library_key, preferences_key) = ctx.input(|input| {
+            let keys = Shortcuts::read(input, 0, library_enabled && input.focused, false);
+            (keys.library, keys.preferences)
         });
         if library_key && self.system.is_some() {
             self.toggle_library();
+        }
+        if preferences_key {
+            self.open_preferences(None);
         }
         run.toggle |= keys.toggle;
         run.step |= keys.step && self.settings.developer_mode;
@@ -349,6 +356,7 @@ impl DesktopApp {
         self.show_palette_editor(ctx);
         self.about.show(ctx);
         self.show_hotkeys(ctx);
+        self.show_preferences(ctx);
         self.show_state_picker(ctx);
         self.show_colourizer(ctx)
     }

@@ -21,10 +21,12 @@ mod modem_window;
 mod options;
 mod palettes;
 mod player_status;
+mod preferences;
 mod presentation;
 mod rewind;
 mod screen_frame;
 mod session;
+mod setting_widgets;
 mod settings;
 mod state_picker;
 mod state_preview;
@@ -113,6 +115,7 @@ struct DesktopApp {
     toasts: toast::Toasts,
     state_picker: state_picker::StatePicker,
     welcome: welcome::Welcome,
+    preferences: preferences::Preferences,
     /// Why there is no BIOS yet, for the BIOS panel.
     bios_problem: Option<String>,
     /// The current mouse press must not touch the screen: it began off the
@@ -288,6 +291,7 @@ impl DesktopApp {
             toasts: toast::Toasts::default(),
             state_picker: state_picker::StatePicker::default(),
             welcome: welcome::Welcome::default(),
+            preferences: preferences::Preferences::default(),
             bios_problem: None,
             stylus_press_blocked: false,
             battery: battery::BatteryRam::new(battery_path),

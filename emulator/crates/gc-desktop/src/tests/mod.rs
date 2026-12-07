@@ -10,6 +10,7 @@ mod input;
 mod modem;
 mod options;
 mod player;
+mod preferences;
 mod screen_picture;
 mod session;
 mod theme;

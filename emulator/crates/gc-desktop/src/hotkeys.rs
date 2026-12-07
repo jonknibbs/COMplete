@@ -19,6 +19,7 @@ pub(crate) struct Section {
 pub(crate) enum Hotkey {
     OpenCart,
     Library,
+    Preferences,
     Fullscreen,
     LeaveFullscreen,
     Quit,
@@ -35,9 +36,10 @@ pub(crate) enum Hotkey {
 
 impl Hotkey {
     /// In reference order.
-    pub(crate) const ALL: [Hotkey; 14] = [
+    pub(crate) const ALL: [Hotkey; 15] = [
         Hotkey::OpenCart,
         Hotkey::Library,
+        Hotkey::Preferences,
         Hotkey::Fullscreen,
         Hotkey::LeaveFullscreen,
         Hotkey::Quit,
@@ -57,6 +59,7 @@ impl Hotkey {
         match self {
             Hotkey::OpenCart => egui::Key::O,
             Hotkey::Library => egui::Key::L,
+            Hotkey::Preferences => egui::Key::Comma,
             Hotkey::Fullscreen => egui::Key::F11,
             Hotkey::LeaveFullscreen => egui::Key::Escape,
             Hotkey::Quit => egui::Key::F4,
@@ -77,6 +80,7 @@ impl Hotkey {
         match self {
             Hotkey::OpenCart => "Ctrl+O",
             Hotkey::Library => "Ctrl+L",
+            Hotkey::Preferences => "Ctrl+,",
             Hotkey::Fullscreen => "F11 or Alt+Enter",
             Hotkey::LeaveFullscreen => "Esc",
             Hotkey::Quit => "Alt+F4",
@@ -107,6 +111,7 @@ impl Hotkey {
         match self {
             Hotkey::OpenCart => "Open cartridge",
             Hotkey::Library => "Game library",
+            Hotkey::Preferences => "Preferences",
             Hotkey::Fullscreen => "Fullscreen",
             Hotkey::LeaveFullscreen => "Leave fullscreen",
             Hotkey::Quit => "Quit",
@@ -126,6 +131,7 @@ impl Hotkey {
         match self {
             Hotkey::OpenCart
             | Hotkey::Library
+            | Hotkey::Preferences
             | Hotkey::Fullscreen
             | Hotkey::LeaveFullscreen
             | Hotkey::Quit => "General",
@@ -344,8 +350,12 @@ mod tests {
                 .count();
             assert_eq!(rows, 1, "{hotkey:?}");
             // The text names the key that is read (Esc is short for Escape).
+            let key = hotkey.key();
             if hotkey != Hotkey::LeaveFullscreen {
-                assert!(hotkey.keys().contains(hotkey.key().name()), "{hotkey:?}");
+                assert!(
+                    hotkey.keys().contains(key.name()) || hotkey.keys().contains(key.symbol_or_name()),
+                    "{hotkey:?}"
+                );
             }
         }
     }

@@ -204,6 +204,17 @@ impl DesktopApp {
         });
         ui.separator();
         if ui
+            .add(
+                egui::Button::new("Preferences…").shortcut_text(Hotkey::Preferences.menu_keys()),
+            )
+            .on_hover_text("Every setting in one window")
+            .clicked()
+        {
+            self.open_preferences(None);
+            ui.close_menu();
+        }
+        ui.separator();
+        if ui
             .add(egui::Button::new("Quit").shortcut_text(Hotkey::Quit.menu_keys()))
             .on_hover_text("Close Game.comPLETE")
             .clicked()
@@ -363,95 +374,29 @@ impl DesktopApp {
         }
         ui.separator();
         let overclock = self.effective_overclock();
-        let patch_overclock = self.system.as_ref().and_then(System::patch_overclock);
         ui.menu_button(
             if overclock == OVERCLOCK_STOCK {
                 "Speed".to_owned()
             } else {
                 format!("Speed ({})", overclock_label(overclock))
             },
-            |ui| self.speed_menu(ui, overclock, patch_overclock, requests),
+            |ui| self.speed_menu(ui, requests),
         );
         ui.menu_button("Patches", |ui| self.patches_menu(ui, requests));
         ui.menu_button("Cheats", |ui| self.cheats_menu(ui, requests));
         ui.separator();
-        let mut changed = ui
-            .checkbox(
-                &mut self.settings.auto_load,
-                "Auto-load last cartridge at startup",
-            )
-            .on_hover_text("When off, a cartridge prompt is shown at startup")
-            .changed();
-        if ui
-            .checkbox(&mut self.settings.auto_launch, "Auto-launch cartridge")
-            .on_hover_text(
-                "After inserting a slot 1 cartridge, select it on the BIOS menu automatically",
-            )
-            .changed()
-        {
-            changed = true;
-            if !self.settings.auto_launch {
-                self.carts.auto_launch = None;
-                self.carts.fast_launch = false;
-            }
-        }
-        changed |= ui
-            .checkbox(
-                &mut self.settings.pause_in_background,
-                "Pause in background",
-            )
-            .on_hover_text("Pause while the window is not active, and carry on when you come back")
-            .changed();
-        if changed {
-            requests.push(ToolbarRequest::SaveSettings);
-        }
-        let mut disable_auto_power_off = self.settings.disable_auto_power_off;
-        if ui
-            .checkbox(&mut disable_auto_power_off, "Disable BIOS auto power-off")
-            .on_hover_text(
-                "Prevents the verified BIOS from powering off after inactivity. \
-                 If the console is already off, press Power to wake it.",
-            )
-            .changed()
-        {
-            requests.push(ToolbarRequest::SetAutoPowerOffDisabled(
-                disable_auto_power_off,
-            ));
-        }
-        if self.settings.disable_auto_power_off
-            && self
-                .system
-                .as_ref()
-                .is_some_and(|system| !system.auto_power_off_disable_supported())
-        {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                "This setting requires the known internal and external BIOS ROMs.",
-            );
-        }
+        self.auto_load_setting(ui, requests);
+        self.auto_launch_setting(ui, requests);
+        self.pause_in_background_setting(ui, requests);
+        self.auto_power_off_setting(ui, requests);
     }
 
     /// Input: key bindings and keyboard typing.
     fn input_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        if ui
-            .button("Controls…")
-            .on_hover_text("Choose the keys and controller buttons for the console")
-            .clicked()
-        {
+        if self.controls_button(ui, requests) {
             ui.close_menu();
-            requests.push(ToolbarRequest::ToggleControls);
         }
-        let mut typing = self.settings.keyboard_typing;
-        if ui
-            .checkbox(&mut typing, Hotkey::Typing.hint("Keyboard typing"))
-            .on_hover_text(
-                "Type on the cartridge's on-screen keyboard with the PC keyboard; \
-                 the keyboard opens itself when needed. Arrow keys still move.",
-            )
-            .changed()
-        {
-            requests.push(ToolbarRequest::ToggleKeyboardTyping);
-        }
+        self.keyboard_typing_setting(ui, requests);
     }
 
     /// Tools: the Colourizer, the link-port devices and Developer mode with
@@ -497,17 +442,7 @@ impl DesktopApp {
             self.modem.open = true;
         }
         ui.separator();
-        let mut developer = self.settings.developer_mode;
-        if ui
-            .checkbox(&mut developer, "Developer mode")
-            .on_hover_text(
-                "Show the debugger panel, the cartridge slots, the run controls and the \
-                 inspection tools (Memory, Graphics, CPU Profiler)",
-            )
-            .changed()
-        {
-            requests.push(ToolbarRequest::SetDeveloperMode(developer));
-        }
+        self.developer_mode_setting(ui, requests);
         if !self.settings.developer_mode {
             return;
         }
@@ -562,275 +497,69 @@ impl DesktopApp {
             ui.close_menu();
         }
         ui.menu_button("Scaling", |ui| {
-            for scaling in ScreenScaling::ALL {
-                if ui
-                    .radio_value(&mut self.settings.scaling, scaling, scaling.label())
-                    .on_hover_text(scaling.hint())
-                    .clicked()
-                {
-                    requests.push(ToolbarRequest::SaveSettings);
-                    ui.close_menu();
-                }
+            if self.scaling_setting(ui, requests) {
+                ui.close_menu();
             }
         })
         .response
         .on_hover_text("How the game screen fills the window");
         ui.menu_button("Filter", |ui| {
-            for filter in ScreenFilter::ALL {
-                if ui
-                    .radio_value(&mut self.settings.screen_filter, filter, filter.label())
-                    .on_hover_text(filter.hint())
-                    .clicked()
-                {
-                    requests.push(ToolbarRequest::SaveSettings);
-                    ui.close_menu();
-                }
+            if self.filter_setting(ui, requests) {
+                ui.close_menu();
             }
         })
         .response
         .on_hover_text("How the game screen's pixels are smoothed when scaled up");
         ui.menu_button("Picture", |ui| {
-            if picture_menu(ui, &mut self.settings.picture) {
-                requests.push(ToolbarRequest::SaveSettings);
-            }
+            self.picture_setting(ui, requests);
         })
         .response
         .on_hover_text("Brightness, contrast and gamma of the game screen (not screenshots)");
         ui.menu_button("LCD effects", |ui| {
-            if ui
-                .checkbox(&mut self.settings.lcd_grid, "Pixel grid")
-                .on_hover_text(
-                    "Thin light lines between pixels, where the unlit panel shows through. \
-                     Shown from 3x size up.",
-                )
-                .changed()
-            {
-                requests.push(ToolbarRequest::SaveSettings);
-            }
+            self.lcd_grid_setting(ui, requests);
             ui.separator();
-            for ghosting in Ghosting::ALL {
-                if ui
-                    .radio_value(&mut self.settings.lcd_ghosting, ghosting, ghosting.label())
-                    .on_hover_text(ghosting.hint())
-                    .clicked()
-                {
-                    requests.push(ToolbarRequest::SaveSettings);
-                    ui.close_menu();
-                }
+            if self.ghosting_setting(ui, requests) {
+                ui.close_menu();
             }
         })
         .response
         .on_hover_text("Make the screen look like the real LCD (not screenshots)");
-        if ui
-            .checkbox(&mut self.settings.device_frame, "Device frame")
-            .on_hover_text("Draw a handheld around the screen; the stylus still uses the screen")
-            .changed()
-        {
-            requests.push(ToolbarRequest::SaveSettings);
-        }
-        if ui
-            .checkbox(&mut self.settings.transitions, "Smooth transitions")
-            .on_hover_text(
-                "Fade between palettes, colours and picture settings, and on reset or \
-                 state load; ease the screen into a new scaling or frame",
-            )
-            .changed()
-        {
-            requests.push(ToolbarRequest::SaveSettings);
-        }
+        self.device_frame_setting(ui, requests);
+        self.transitions_setting(ui, requests);
         ui.separator();
-        if ui
-            .checkbox(
-                &mut self.settings.show_touch_grid,
-                Hotkey::TouchGrid.hint("Show touch grid"),
-            )
-            .on_hover_text("Overlay the 13×10 stylus grid on the game screen")
-            .changed()
-        {
-            requests.push(ToolbarRequest::SaveSettings);
-        }
-        if ui
-            .checkbox(&mut self.settings.bios_colour, "BIOS colour")
-            .on_hover_text(
-                "Colour verified startup-logo and main-menu scenes for the known BIOS. \
-                 Other screens keep the original LCD palette.",
-            )
-            .changed()
-        {
-            requests.push(ToolbarRequest::SaveSettings);
-        }
-        if ui
-            .checkbox(&mut self.settings.colour_packs, "Colour packs")
-            .on_hover_text(
-                "Colour cartridges that have a colour pack. Make or edit one with \
-                 Tools > Colourize...",
-            )
-            .changed()
-        {
-            requests.push(ToolbarRequest::SaveSettings);
-        }
-        let settings = &mut *self.settings;
-        let mut edit = false;
+        self.touch_grid_setting(ui, requests);
+        self.bios_colour_setting(ui, requests);
+        self.colour_packs_setting(ui, requests);
         ui.menu_button("Palette", |ui| {
-            let (changed, open_editor) =
-                palettes::menu(ui, &mut settings.palette, &settings.custom_palettes);
-            if changed {
-                requests.push(ToolbarRequest::PaletteChanged);
-            }
-            edit = open_editor;
+            self.palette_setting(ui, requests);
         })
         .response
         .on_hover_text(
             "Colours of the screen's shades where no colour pack or BIOS colour applies",
         );
-        if edit {
-            self.palette_editor.open = true;
-        }
         ui.menu_button("Theme", |ui| {
-            if let Some(choice) = theme::menu(ui, self.settings.theme) {
-                requests.push(ToolbarRequest::SetTheme(choice));
+            if self.theme_setting(ui, requests) {
                 ui.close_menu();
             }
         })
         .response
         .on_hover_text("Colours of the app's own windows and menus (not the game screen)");
-        if self.settings.bios_colour {
-            if self
-                .system
-                .as_ref()
-                .is_some_and(|system| !system.bios_colour_supported())
-            {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    "BIOS colour requires the known internal and external BIOS ROMs.",
-                );
-            } else {
-                ui.label("Only positively identified BIOS logo/menu images are coloured.");
-            }
-        }
     }
 
     fn audio_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        if ui
-            .checkbox(&mut self.audio.muted, "Mute")
-            .on_hover_text("Silence the emulator")
-            .changed()
-        {
-            self.settings.muted = self.audio.muted;
-            requests.push(ToolbarRequest::SaveSettings);
-        }
-        let volume = ui
-            .add(egui::Slider::new(&mut self.audio.volume, 0.0..=1.0).text("Volume"))
-            .on_hover_text("How loud the game plays");
-        // Saved when the drag ends (or on a click or key change), not per step.
-        if volume.drag_stopped() || volume.changed() && !volume.dragged() {
-            self.settings.volume = (self.audio.volume * 100.0).round() as u8;
-            requests.push(ToolbarRequest::SaveSettings);
-        }
-        let mut smooth = self.settings.smooth_sample_starts;
-        if ui
-            .checkbox(&mut smooth, "Smooth sample starts")
-            .on_hover_text(
-                "Fade in digitised sounds over 3 ms. Many start far \
-                 from silence and pop, as they do on hardware.",
-            )
-            .changed()
-        {
-            requests.push(ToolbarRequest::SetSmoothSampleStarts(smooth));
-        }
+        self.mute_setting(ui, requests);
+        self.volume_setting(ui, requests);
+        self.smooth_samples_setting(ui, requests);
         ui.separator();
-        ui.label("Output");
-        for profile in gc_host::audio_output::OutputProfile::ALL {
-            if ui
-                .radio(self.settings.audio_profile == profile, profile.label())
-                .on_hover_text(profile.description())
-                .clicked()
-            {
-                requests.push(ToolbarRequest::SetAudioProfile(profile));
-            }
-        }
-        ui.separator();
-        ui.label("SG2 noise is experimental (unverified feedback circuit).");
-        if let Some(error) = &self.audio.error {
-            ui.colored_label(ui.visuals().warn_fg_color, error);
-        }
-        if ui
-            .button("Restart audio device")
-            .on_hover_text("Reconnect to the sound output, after changing speakers or headphones")
-            .clicked()
-        {
-            requests.push(ToolbarRequest::RestartAudio);
-        }
+        self.audio_output_setting(ui, requests);
     }
 
-    fn speed_menu(
-        &mut self,
-        ui: &mut egui::Ui,
-        overclock: u32,
-        patch_overclock: Option<u32>,
-        requests: &mut Requests,
-    ) {
-        if patch_overclock.is_some() {
-            ui.label(format!(
-                "An enabled patch has set the CPU speed to {}.",
-                overclock_label(overclock)
-            ));
-            ui.label(format!(
-                "Disable the patch to restore {}.",
-                overclock_label(self.settings.overclock)
-            ));
-        }
-        let mut multiplier = overclock as f32 / 100.0;
-        if ui
-            .add_enabled(
-                patch_overclock.is_none(),
-                egui::Slider::new(
-                    &mut multiplier,
-                    OVERCLOCK_MIN as f32 / 100.0..=OVERCLOCK_MAX as f32 / 100.0,
-                )
-                .step_by(0.25)
-                .suffix("×")
-                .text("CPU speed"),
-            )
-            .on_hover_text(
-                "Runs the CPU faster while vblank, timers and sound stay at real time. \
-                 CPU-bound games draw more frames, but games that advance once per \
-                 frame also play faster.",
-            )
-            .changed()
-        {
-            requests.push(ToolbarRequest::SetOverclock(
-                (multiplier * 100.0).round() as u32
-            ));
-        }
-        if let Some(warning) = self.overclock_warning() {
-            ui.colored_label(ui.visuals().warn_fg_color, warning);
-        }
-        if ui
-            .add_enabled(
-                patch_overclock.is_none() && self.settings.overclock != OVERCLOCK_STOCK,
-                egui::Button::new("Reset to stock speed (1×)"),
-            )
-            .on_hover_text("Run the CPU at the console's own speed")
-            .clicked()
-        {
-            requests.push(ToolbarRequest::SetOverclock(OVERCLOCK_STOCK));
+    fn speed_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
+        if self.cpu_speed_setting(ui, requests) {
             ui.close_menu();
         }
         ui.separator();
-        let mut dma_timing = self.settings.dma_timing;
-        if ui
-            .checkbox(&mut dma_timing, "Real-hardware DMA timing")
-            .on_hover_text(
-                "Gives each graphics transfer an estimated hardware duration instead \
-                 of finishing it instantly (as MAME does). Graphics-heavy games such \
-                 as Batman and Robin then run at their real speed. A higher CPU \
-                 speed also shortens transfers.",
-            )
-            .changed()
-        {
-            requests.push(ToolbarRequest::SetDmaTiming(dma_timing));
-        }
+        self.dma_timing_setting(ui, requests);
     }
 
     /// The patches for the inserted cartridges, as checkboxes.
@@ -1107,44 +836,4 @@ impl DesktopApp {
             ui.close_menu();
         }
     }
-}
-
-/// Video > Picture: brightness, contrast and gamma sliders and a reset.
-/// Returns whether to save the settings: when a drag ends, or on a click,
-/// key change or reset, not on every step of a drag.
-fn picture_menu(ui: &mut egui::Ui, picture: &mut PictureAdjust) -> bool {
-    let mut save = false;
-    let mut slider = |ui: &mut egui::Ui, slider: egui::Slider, hint: &str| {
-        let response = ui.add(slider).on_hover_text(hint);
-        save |= response.drag_stopped() || response.changed() && !response.dragged();
-    };
-    slider(
-        ui,
-        egui::Slider::new(&mut picture.brightness, PictureAdjust::BRIGHTNESS).text("Brightness"),
-        "Lighten or darken every shade",
-    );
-    slider(
-        ui,
-        egui::Slider::new(&mut picture.contrast, PictureAdjust::CONTRAST)
-            .text("Contrast")
-            .suffix("%"),
-        "Spread the shades apart or bring them together",
-    );
-    slider(
-        ui,
-        egui::Slider::new(&mut picture.gamma, PictureAdjust::GAMMA)
-            .text("Gamma")
-            .custom_formatter(|value, _| format!("{:.2}", value / 100.0))
-            .custom_parser(|text| text.trim().parse::<f64>().ok().map(|value| value * 100.0)),
-        "Lighten (above 1) or darken (below 1) the middle shades only",
-    );
-    if ui
-        .add_enabled(!picture.is_neutral(), egui::Button::new("Reset"))
-        .on_hover_text("Back to the unadjusted picture")
-        .clicked()
-    {
-        *picture = PictureAdjust::NEUTRAL;
-        save = true;
-    }
-    save
 }
