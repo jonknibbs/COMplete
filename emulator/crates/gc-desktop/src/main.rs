@@ -6,6 +6,7 @@ mod cart_panel;
 mod colourizer;
 mod controls;
 mod cpu_window;
+mod fullscreen;
 mod graphics_viewer;
 mod input;
 mod input_indicator;
@@ -49,6 +50,9 @@ use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK, SCREEN_HEIG
 use gc_core::{Bios, Cart, StopReason, System, savestate};
 use settings::{DesktopSettings, RememberedCart};
 
+/// Where eframe keeps the main window's geometry, beside the settings.
+const WINDOW_FILE_NAME: &str = "window.ron";
+
 const USAGE: &str = "usage: gc-desktop [[--cart] CARTRIDGE.tgc]";
 
 struct DesktopApp {
@@ -84,6 +88,9 @@ struct DesktopApp {
     stylus_press_blocked: bool,
     /// The console's battery-backed RAM file.
     battery: battery::BatteryRam,
+    fullscreen: fullscreen::Fullscreen,
+    /// How the menu and status bars are drawn this frame.
+    chrome: fullscreen::Chrome,
 }
 
 impl DesktopApp {
@@ -215,6 +222,8 @@ impl DesktopApp {
             about: about::AboutWindow::default(),
             stylus_press_blocked: false,
             battery: battery::BatteryRam::new(battery_path),
+            fullscreen: fullscreen::Fullscreen::default(),
+            chrome: fullscreen::Chrome::Docked,
         }
     }
 
@@ -255,6 +264,13 @@ impl eframe::App for DesktopApp {
         self.update_ui(ctx);
     }
 
+    /// Only the main window's size, position, maximised and fullscreen
+    /// state are kept between runs (eframe's window persistence), not the
+    /// state of egui's own widgets.
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if let Some(system) = &self.system {
             self.battery.save(system);
@@ -275,6 +291,12 @@ fn main() -> eframe::Result<()> {
             .with_inner_size([1100.0, 720.0])
             .with_drag_and_drop(true)
             .with_icon(about::window_icon()),
+        // Restores the last size, position (kept on a connected monitor)
+        // and maximised state over the defaults above.
+        persist_window: true,
+        persistence_path: controls::settings_path()
+            .ok()
+            .map(|path| path.with_file_name(WINDOW_FILE_NAME)),
         ..Default::default()
     };
     eframe::run_native(

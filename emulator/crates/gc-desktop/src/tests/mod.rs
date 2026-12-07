@@ -3,6 +3,7 @@
 mod battery;
 mod cart_panel;
 mod cpu;
+mod fullscreen;
 mod input;
 mod modem;
 mod options;

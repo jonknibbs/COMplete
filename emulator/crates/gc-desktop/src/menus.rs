@@ -2,6 +2,7 @@
 //! in Developer mode, the run controls. The FPS monitor is in the status bar.
 
 use super::*;
+use crate::fullscreen::Chrome;
 
 /// Something the toolbar asked for this frame. The menus change only view
 /// state themselves (checkbox values, which windows are open); anything
@@ -36,6 +37,8 @@ pub(crate) enum ToolbarRequest {
     SetTheme(theme::ThemeChoice),
     /// Tools > Developer mode was switched.
     SetDeveloperMode(bool),
+    /// Video > Fullscreen was switched.
+    SetFullscreen(bool),
 }
 
 pub(crate) type Requests = Vec<ToolbarRequest>;
@@ -57,28 +60,39 @@ impl DesktopApp {
         } else {
             "Audio"
         };
-        egui::TopBottomPanel::top("toolbar")
-            .frame(egui::Frame::side_top_panel(&ctx.style()).fill(band))
-            .show(ctx, |ui| {
-                let widgets = &mut ui.visuals_mut().widgets;
-                widgets.inactive.bg_fill = band;
-                widgets.inactive.weak_bg_fill = band;
-                ui.horizontal_wrapped(|ui| {
-                    ui.menu_button("File", |ui| self.file_menu(ui, &mut requests));
-                    ui.menu_button(emulation_label, |ui| self.emulation_menu(ui, &mut requests));
-                    ui.menu_button("Video", |ui| self.video_menu(ui, &mut requests));
-                    ui.menu_button(audio_label, |ui| self.audio_menu(ui, &mut requests))
-                        .response
-                        .on_hover_text("Sound settings; ! indicates an audio error");
-                    ui.menu_button("Input", |ui| self.input_menu(ui, &mut requests));
-                    ui.menu_button("Tools", |ui| self.tools_menu(ui, ctx, &mut requests));
-                    ui.menu_button("Help", |ui| self.help_menu(ui));
-                    if self.settings.developer_mode {
-                        ui.separator();
-                        self.run_controls(ui, &mut requests);
-                    }
-                });
+        let frame = egui::Frame::side_top_panel(&ctx.style()).fill(band);
+        let chrome = self.chrome;
+        let contents = |ui: &mut egui::Ui| {
+            let widgets = &mut ui.visuals_mut().widgets;
+            widgets.inactive.bg_fill = band;
+            widgets.inactive.weak_bg_fill = band;
+            ui.horizontal_wrapped(|ui| {
+                ui.menu_button("File", |ui| self.file_menu(ui, &mut requests));
+                ui.menu_button(emulation_label, |ui| self.emulation_menu(ui, &mut requests));
+                ui.menu_button("Video", |ui| self.video_menu(ui, &mut requests));
+                ui.menu_button(audio_label, |ui| self.audio_menu(ui, &mut requests))
+                    .response
+                    .on_hover_text("Sound settings; ! indicates an audio error");
+                ui.menu_button("Input", |ui| self.input_menu(ui, &mut requests));
+                ui.menu_button("Tools", |ui| self.tools_menu(ui, ctx, &mut requests));
+                ui.menu_button("Help", |ui| self.help_menu(ui));
+                if self.settings.developer_mode {
+                    ui.separator();
+                    self.run_controls(ui, &mut requests);
+                }
             });
+        };
+        match chrome {
+            Chrome::Docked => {
+                egui::TopBottomPanel::top("toolbar")
+                    .frame(frame)
+                    .show(ctx, contents);
+            }
+            Chrome::Overlay => {
+                fullscreen::overlay_bar(ctx, "toolbar_overlay", true, frame, contents)
+            }
+            Chrome::Hidden => {}
+        }
         requests
     }
 
@@ -448,8 +462,37 @@ impl DesktopApp {
         }
     }
 
-    /// Video: palette, colour, the touch grid and the app theme.
+    /// Video: fullscreen, scaling, palette, colour, the touch grid and the
+    /// app theme.
     fn video_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
+        let fullscreen = self.fullscreen.on;
+        if ui
+            .add(
+                egui::Button::new("Fullscreen")
+                    .selected(fullscreen)
+                    .shortcut_text("F11"),
+            )
+            .on_hover_text("Borderless fullscreen; Alt+Enter also switches it, Esc leaves it")
+            .clicked()
+        {
+            requests.push(ToolbarRequest::SetFullscreen(!fullscreen));
+            ui.close_menu();
+        }
+        ui.menu_button("Scaling", |ui| {
+            for scaling in ScreenScaling::ALL {
+                if ui
+                    .radio_value(&mut self.settings.scaling, scaling, scaling.label())
+                    .on_hover_text(scaling.hint())
+                    .clicked()
+                {
+                    requests.push(ToolbarRequest::SaveSettings);
+                    ui.close_menu();
+                }
+            }
+        })
+        .response
+        .on_hover_text("How the game screen fills the window");
+        ui.separator();
         if ui
             .checkbox(&mut self.settings.show_touch_grid, "Show touch grid (F3)")
             .on_hover_text("Overlay the 13×10 stylus grid on the game screen")
@@ -835,6 +878,7 @@ impl DesktopApp {
                 self.save_settings();
             }
             ToolbarRequest::SetDeveloperMode(enabled) => self.set_developer_mode(enabled),
+            ToolbarRequest::SetFullscreen(on) => self.fullscreen.set(ctx, on),
         }
     }
 

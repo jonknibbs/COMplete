@@ -281,7 +281,7 @@ fn screen_on_top(ctx: &egui::Context, screen: egui::Rect, pos: egui::Pos2) -> bo
 
 /// Whether a drop-down menu or popup is showing (egui draws them in the
 /// foreground layer).
-fn menu_open(ctx: &egui::Context) -> bool {
+pub(crate) fn menu_open(ctx: &egui::Context) -> bool {
     ctx.memory(|memory| {
         memory
             .areas()

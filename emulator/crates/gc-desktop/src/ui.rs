@@ -2,6 +2,7 @@
 //! frame loop.
 
 use super::*;
+use crate::fullscreen::Chrome;
 
 pub(crate) const TARGET_FPS: f64 = 59.732155;
 
@@ -207,6 +208,9 @@ impl DesktopApp {
         if let Some(path) = dropped {
             self.choose_startup_cart(&path);
         }
+        let menu_open = input::menu_open(ctx);
+        self.chrome = self.fullscreen.chrome(ctx, menu_open, Instant::now());
+        self.fullscreen.leave_before_close(ctx);
         for request in self.show_toolbar(ctx) {
             match request {
                 ToolbarRequest::Toggle => run.toggle = true,
@@ -229,6 +233,15 @@ impl DesktopApp {
             && self.carts.prompt.is_none()
             && !keyboard_was_focused
             && !ctx.wants_keyboard_input();
+        if keyboard_enabled {
+            match fullscreen::take_key(ctx, self.fullscreen.on, menu_open) {
+                Some(fullscreen::FullscreenKey::Toggle) => {
+                    self.fullscreen.set(ctx, !self.fullscreen.on);
+                }
+                Some(fullscreen::FullscreenKey::Leave) => self.fullscreen.set(ctx, false),
+                None => {}
+            }
+        }
         let keys = self.read_keyboard(ctx, keyboard_enabled);
         run.toggle |= keys.toggle;
         run.step |= keys.step && self.settings.developer_mode;
@@ -542,47 +555,71 @@ impl DesktopApp {
         if let Some(notice) = self.typing.take_notices().pop() {
             self.status = format!("Keyboard typing: {notice}");
         }
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                // FPS first, from the right; the status takes what is left.
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.fps_readout(ui);
-                    ui.separator();
-                    let input = self
-                        .system
-                        .as_ref()
-                        .map(|system| *system.bus().input())
-                        .unwrap_or_default();
-                    input_indicator::show(ui, input);
-                    ui.separator();
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(&self.status).truncate());
-                        self.show_typing_badge(ui);
-                    });
-                });
-            });
-            for error in [&self.controls.bindings.error, &self.settings.error]
-                .into_iter()
-                .flatten()
-            {
-                ui.colored_label(ui.visuals().error_fg_color, error);
+        match self.chrome {
+            Chrome::Docked => {
+                egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_contents(ui));
             }
-        });
+            Chrome::Overlay => fullscreen::overlay_bar(
+                ctx,
+                "status_overlay",
+                false,
+                egui::Frame::side_top_panel(&ctx.style()),
+                |ui| self.status_contents(ui),
+            ),
+            Chrome::Hidden => {}
+        }
     }
 
-    /// The game screen, with the touch grid and rewind overlays.
-    fn show_screen(&mut self, ctx: &egui::Context) {
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.vertical_centered(|ui| {
-                if let Some(texture) = self.update_screen_texture(ui.ctx()) {
-                    let response = ui.image((texture, screen_size(ui.available_size())));
-                    self.screen_rect = Some(response.rect);
-                    self.paint_screen_overlays(ui, response.rect);
-                } else {
-                    self.screen_rect = None;
-                    ui.label("No BIOS loaded");
-                }
+    /// The status message, input indicator, FPS and settings errors.
+    fn status_contents(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            // FPS first, from the right; the status takes what is left.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                self.fps_readout(ui);
+                ui.separator();
+                let input = self
+                    .system
+                    .as_ref()
+                    .map(|system| *system.bus().input())
+                    .unwrap_or_default();
+                input_indicator::show(ui, input);
+                ui.separator();
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(&self.status).truncate());
+                    self.show_typing_badge(ui);
+                });
             });
+        });
+        for error in [&self.controls.bindings.error, &self.settings.error]
+            .into_iter()
+            .flatten()
+        {
+            ui.colored_label(ui.visuals().error_fg_color, error);
+        }
+    }
+
+    /// The game screen, with the touch grid and rewind overlays. Fullscreen
+    /// uses the whole display, with black around the picture.
+    fn show_screen(&mut self, ctx: &egui::Context) {
+        let mut panel = egui::CentralPanel::default();
+        if self.fullscreen.on {
+            panel = panel.frame(egui::Frame::NONE.fill(egui::Color32::BLACK));
+        }
+        panel.show(ctx, |ui| {
+            if let Some(texture) = self.update_screen_texture(ui.ctx()) {
+                let rect = screen_rect_in(
+                    ui.available_rect_before_wrap(),
+                    self.settings.scaling,
+                    ui.ctx().pixels_per_point(),
+                );
+                let response = ui.allocate_rect(rect, egui::Sense::hover());
+                egui::Image::new((texture, rect.size())).paint_at(ui, rect);
+                self.screen_rect = Some(response.rect);
+                self.paint_screen_overlays(ui, response.rect);
+            } else {
+                self.screen_rect = None;
+                ui.vertical_centered(|ui| ui.label("No BIOS loaded"));
+            }
         });
     }
 
@@ -729,11 +766,75 @@ fn disassembly(ui: &mut egui::Ui, system: &System) {
     }
 }
 
-/// The screen scaled to fit `available`, keeping its aspect ratio and
-/// never smaller than 1:1.
-fn screen_size(available: Vec2) -> Vec2 {
-    let scale = (available.x / SCREEN_WIDTH as f32)
-        .min(available.y / SCREEN_HEIGHT as f32)
-        .max(1.0);
-    Vec2::new(SCREEN_WIDTH as f32 * scale, SCREEN_HEIGHT as f32 * scale)
+/// How the screen fills the space it has (Video > Scaling).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ScreenScaling {
+    /// As large as fits, keeping the aspect ratio.
+    Fit,
+    /// The largest whole multiple of 200x160 device pixels that fits, so
+    /// every console pixel is the same size.
+    Integer,
+    /// All the space, ignoring the aspect ratio.
+    Stretch,
+}
+
+impl ScreenScaling {
+    pub(crate) const ALL: [Self; 3] = [Self::Fit, Self::Integer, Self::Stretch];
+
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::Fit => "fit",
+            Self::Integer => "integer",
+            Self::Stretch => "stretch",
+        }
+    }
+
+    pub(crate) fn from_id(id: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|scaling| scaling.id().eq_ignore_ascii_case(id))
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Fit => "Fit",
+            Self::Integer => "Integer",
+            Self::Stretch => "Stretch",
+        }
+    }
+
+    pub(crate) fn hint(self) -> &'static str {
+        match self {
+            Self::Fit => "As large as fits, keeping the screen's shape",
+            Self::Integer => "Whole multiples only: every pixel the same size, maybe with a border",
+            Self::Stretch => "Fill the space, ignoring the screen's shape",
+        }
+    }
+}
+
+/// Where the screen goes in `area`: scaled by `scaling`, never smaller than
+/// 1:1, centred (top-left aligned on an axis where it does not fit), and on
+/// whole device pixels.
+pub(crate) fn screen_rect_in(
+    area: egui::Rect,
+    scaling: ScreenScaling,
+    pixels_per_point: f32,
+) -> egui::Rect {
+    let native = Vec2::new(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32);
+    let ratio = area.size() / native;
+    let size = match scaling {
+        ScreenScaling::Fit => native * ratio.min_elem().max(1.0),
+        ScreenScaling::Integer => {
+            // Whole device pixels per console pixel.
+            // At least 1:1 in points, as the other modes are.
+            let factor = (ratio.min_elem() * pixels_per_point)
+                .floor()
+                .max(pixels_per_point.ceil());
+            native * factor / pixels_per_point
+        }
+        ScreenScaling::Stretch => area.size().max(native),
+    };
+    let min = area.min + ((area.size() - size) / 2.0).max(Vec2::ZERO);
+    let snap = |value: f32| (value * pixels_per_point).round() / pixels_per_point;
+    egui::Rect::from_min_size(egui::pos2(snap(min.x), snap(min.y)), size)
 }

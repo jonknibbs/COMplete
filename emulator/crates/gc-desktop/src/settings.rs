@@ -14,6 +14,7 @@ use gc_host::audio_output::OutputProfile;
 
 use crate::palettes::{self, Palette};
 use crate::theme::ThemeChoice;
+use crate::ui::ScreenScaling;
 
 pub(crate) const FILE_NAME: &str = "desktop.txt";
 pub(crate) const MAX_RECENT: usize = 8;
@@ -118,6 +119,8 @@ pub(crate) struct DesktopSettings {
     /// Tools -> Developer mode: the debugger panel, cartridge slots, run
     /// controls and inspection tools.
     pub developer_mode: bool,
+    /// Video -> Scaling: how the screen fills the window.
+    pub scaling: ScreenScaling,
 }
 
 /// How a cartridge's colour pack differs from the default: turned off,
@@ -154,6 +157,7 @@ impl Default for DesktopSettings {
             custom_palettes: Vec::new(),
             theme: ThemeChoice::System,
             developer_mode: false,
+            scaling: ScreenScaling::Fit,
         }
     }
 }
@@ -298,6 +302,11 @@ impl DesktopSettings {
                 "smooth_sample_starts" => settings.smooth_sample_starts = flag(value)?,
                 "muted" => settings.muted = flag(value)?,
                 "developer_mode" => settings.developer_mode = flag(value)?,
+                "scaling" => {
+                    settings.scaling = ScreenScaling::from_id(value.trim()).ok_or_else(|| {
+                        format!("line {line_no} scaling must be fit, integer or stretch")
+                    })?;
+                }
                 "theme" => {
                     settings.theme = ThemeChoice::from_id(value.trim()).ok_or_else(|| {
                         format!("line {line_no} theme must be system, dark or light")
@@ -449,6 +458,9 @@ impl DesktopSettings {
         }
         if self.developer_mode {
             out.push_str("developer_mode=true\n");
+        }
+        if self.scaling != ScreenScaling::Fit {
+            out.push_str(&format!("scaling={}\n", self.scaling.id()));
         }
         if self.theme != ThemeChoice::System {
             out.push_str(&format!("theme={}\n", self.theme.id()));
@@ -628,6 +640,7 @@ mod tests {
             volume: 25,
             theme: ThemeChoice::Light,
             developer_mode: true,
+            scaling: ScreenScaling::Integer,
             palette: "My palette".to_owned(),
             custom_palettes: vec![Palette {
                 name: "My palette".to_owned(),
@@ -762,6 +775,7 @@ mod tests {
             ("version=1\nbios_internal=a.bin\n", "both BIOS paths"),
             ("version=1\ncolour=green\n", "unknown setting"),
             ("version=1\ntheme=sepia\n", "system, dark or light"),
+            ("version=1\nscaling=zoom\n", "fit, integer or stretch"),
             ("version=1\npatch=lights-out/no-flicker\n", "<patch id>"),
             (
                 "version=1\npatch=lights-out/no-flicker yes\n",
