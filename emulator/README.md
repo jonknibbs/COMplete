@@ -303,7 +303,7 @@ keyboard/mouse controller input. The left mouse button held over the screen
 drives the stylus.
 
 By default the window shows only the menu bar, the screen and the status bar.
-The menus are **File** (cartridges, save states and the BIOS), **Emulation**
+The menus are **File** (the game library, cartridges, save states and the BIOS), **Emulation**
 (run control, reset, rewind, launching, speed, patches, cheats and startup
 options), **Video** (fullscreen, scaling, the touch grid, palette and theme),
 **Audio**, **Input** (controls and keyboard typing), **Tools** (the Colourizer,
@@ -639,12 +639,49 @@ saved; loading a state clears queued output.
 The host-only speaker filter and click-suppression offset restart on a state
 load, assuming a settled speaker in the restored DAC mode.
 
+### Game library
+
+**File → Game library** (Ctrl+L) replaces the game screen with a home screen of
+the `.tgc` cartridges in the library folder. **Change folder…** picks the folder,
+saved as `library_folder=` in `desktop.txt`. Without one, the library uses the
+folder of the startup or most recent cartridge. Press Ctrl+L again, or **Back to
+game**, to return to the game.
+
+Each cartridge shows its picture, its title (from the compatibility list, else
+the file name), an icon when it is in the compatibility list (hover for notes),
+an icon when it has a colour pack, when it was last played, and its play time.
+Switch between grid and list views, search by name, and sort by title, last
+played or play time. The filters show favourites, cartridges in the
+compatibility list, and cartridges with a colour pack. A star marks a favourite.
+
+Double-click a cartridge to boot into it. Emulation pauses while the library is
+open and resumes when you go back. Starting a cartridge closes the library, and
+keyboard and stylus input do not reach the console while it is showing. With no
+cartridge to load at startup, the library takes the place of the cartridge
+prompt when its folder has cartridges. The prompt still appears for a load error
+or an empty folder.
+
+Play time counts emulated frames with the cartridge in slot 1, not the time
+spent in boot into game. Favourites, last-played times and play times are kept in
+`library.txt` beside the settings, keyed by each file's CRC32.
+
+Pictures are kept in a `library` folder beside the settings. A background thread
+takes a thumbnail of each cartridge that has none: it boots the cartridge on its
+own machine and keeps the screen shown longest in the 30 seconds after it first
+draws, which is usually the title. Thumbnails are stored in
+`library/thumbnails/`. The thread pauses while the library is closed, and a
+cartridge that never draws is not tried again. Right-click a cartridge for box
+art: choose a PNG (shrunk to fit 640 px), use the current game screen (for the
+cartridge in slot 1), remove it, or take the thumbnail again. Box art is stored in
+`library/covers/`. Only PNG is supported, up to 4096 px on each side.
+
 ### Cartridges
 
 On first launch, once a BIOS is available, the app asks for a cartridge:
 **Choose cartridge…**, one of the recently used cartridges, or **Start without
 cartridge** (BIOS only). Cancelling the prompt also boots the BIOS without a
-cartridge. On later launches the last selected cartridges are inserted into
+cartridge. When the library folder has cartridges, the game library is shown
+instead (see above). On later launches the last selected cartridges are inserted into
 their respective slots and the machine boots automatically. If either file is
 missing, unreadable, or its CRC32
 no longer matches, the app explains why and shows the prompt instead.
@@ -807,18 +844,19 @@ it is `$XDG_CONFIG_HOME/gamecomplete/controls.txt`, or
 `~/.config/gamecomplete/controls.txt` if `XDG_CONFIG_HOME` is unset or
 not absolute. A settings folder from before the rename (`Game.com Emulator`,
 or `gamecom-emulator` on Linux) is moved to the new name on first launch.
-The BIOS paths, remembered cartridges (path and CRC32 per slot), recent cartridges, and
-cartridge settings are stored in `desktop.txt` in the same directory. The main
-window's size, position and maximised state are stored in `window.ron` there. Both
-files are written to a temporary file first, so a failed write keeps the
-previous file.
+The BIOS paths, remembered cartridges (path and CRC32 per slot), recent cartridges,
+the library folder, and cartridge settings are stored in `desktop.txt` in the same
+directory. The main window's size, position and maximised state are stored in
+`window.ron` there. The library's favourites and play log are in `library.txt`, and
+its pictures in the `library` folder. These files are written to a temporary file
+first, so a failed write keeps the previous file.
 A settings file that cannot be read is copied to `<file>.bad` (for example
 `desktop.txt.bad`) before the next save writes defaults over it.
 The app displays an error if settings cannot be read or saved.
 
 Game keyboard and stylus input are disabled while the controls window or the
-cartridge prompt is open,
-but emulation continues unless paused. Keyboard input and debugger shortcuts
+cartridge prompt is open, and while the game library is showing. Emulation
+continues unless paused, except that the library pauses it. Keyboard input and debugger shortcuts
 are also disabled while an interface widget has keyboard focus; click outside
 it or press Escape to return to the game.
 

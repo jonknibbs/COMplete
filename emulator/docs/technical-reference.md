@@ -589,6 +589,14 @@ configuration directory. On Windows this is
 absolute. Keyboard and stylus game input is disabled while controls are being
 edited or a UI widget has keyboard focus.
 
+The game library keeps its play log (favourites, last played, play frames per
+cartridge CRC-32) in `library.txt` beside `desktop.txt`, and its pictures in
+`library/thumbnails/<CRC>.png` and `library/covers/<CRC>.png`, with
+`library/thumbnails/<CRC>.failed.txt` marking carts whose thumbnail failed. The
+library folder is the `library_folder=` line in `desktop.txt`. The thumbnail
+worker runs on its own thread and boots each cartridge on a separate machine, so
+it does not touch the running session.
+
 ## 9. Debugging and observability
 
 The core supports PC breakpoints, an optional stop on unknown opcodes, and
@@ -701,6 +709,9 @@ crates/
       fullscreen.rs   Borderless fullscreen, bar overlay, cursor hiding
       player_status.rs Status bar cart name and state icons, paused overlay, pause in background
       session.rs      BIOS, cartridge slots, auto-launch, state slots
+      library/        Game library (File > Game library, Ctrl+L): mod.rs (cart list, play
+                      log, search and sort), view.rs (home screen, launch, pausing,
+                      play time), thumbs.rs (thumbnail worker, box art PNGs)
       cart_panel.rs   Cartridge slot panel (Developer mode), patches, cheats
       input.rs, controls.rs  Input bindings, controls window, stylus
       theme.rs        Handheld LCD theme (dark/light), fonts, icons

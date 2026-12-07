@@ -523,6 +523,12 @@ rewind.rs          rewind: in-memory save states every couple of seconds,
                    the last half minute kept; hold Backspace to step back
 web_link_window.rs Tools > Web Link PC (drives gc_host::link::web_link over the UART)
 battery.rs         battery-backed extended RAM file (System::set_battery_ram)
+library/mod.rs     game library (PLAN item 30): cart list from the ROM folder, play
+                   log (library.txt), search, filters and sorting
+library/view.rs    File > Game library home screen (Ctrl+L): grid and list, box art
+                   menu, launch, pausing, play-time counting
+library/thumbs.rs  thumbnail worker (boots carts without a picture on a background
+                   thread), box art PNGs in library/covers and library/thumbnails
 tests/             egui harness (mod.rs) + one file per feature
 ```
 

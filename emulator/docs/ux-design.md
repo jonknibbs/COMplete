@@ -147,7 +147,8 @@ miniature 13 × 10 touch grid in the `lcd` colour. Held parts fill with
 **Phosphor Icons**, Regular weight (MIT), through `egui-phosphor`. Put an
 icon before the label with two spaces, as in `format!("{}  About", INFO)`.
 Icons support a label and never replace it, except in tight toolbars where
-the button has a tooltip. Planned mapping for items 30-34:
+the button has a tooltip. The Library and Favourite rows are in use (item 30).
+The other rows are the planned mapping for items 31-34:
 
 | Command | Icon |
 |---|---|
@@ -198,11 +199,26 @@ button), a one-line description, the independence notice, and the licences
 of the bundled fonts and icons. The app's own licence is still to be chosen
 (item 13); the dialog says so until then.
 
+## Game library
+
+The home screen (item 30) is a set of cards on `surface`, with the selected
+card on `raised`. Until a card has a thumbnail or box art, its picture area is
+the `lcd` colour with the cartridge's header title, so the area reads as part of
+the game. The title sits below the picture, and the status icons follow it: the
+check icon for the compatibility list is `ok`, and the colour-pack icon is
+`accent`. The favourite star is in the card's top-right corner: `accent` when
+set, and a translucent dark star when not. The list view uses the same icons in
+its rows. Search, sort, the filters and the grid/list choice are normal widgets
+in a wrapped toolbar, with the folder and Rescan on a row below.
+
 ## Follow-ups for later items
 
 - Item 29 (done): the developer windows are behind Developer mode. Audit
   their data colours on the light theme (the memory viewer's cyan hex text
   and the heatmap are the obvious cases).
+- Item 30 (done): the colour-pack icon uses `accent`, which the rules above
+  reserve for focus, selection and the primary action. Decide whether it
+  should be `text_weak` or `lcd` when item 34 settles the look.
 - Item 31: frame the game screen with `bg`. The LCD-grid and ghosting effects
   belong to the output stage, not the theme.
 - Item 33: toasts use `surface` with a 3 px left bar in `ok`, `warn` or
