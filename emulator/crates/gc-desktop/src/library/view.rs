@@ -7,10 +7,12 @@ use std::time::Instant;
 use eframe::egui;
 use egui_phosphor::regular as icon;
 
+use super::thumbs;
 use super::{
     LibraryEntry, PlayStats, Sort, arrange, last_played_label, play_time_label, scan, unix_now,
 };
 use crate::DesktopApp;
+use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 /// Tile size in the grid, and the thumbnail inside it (the console screen
 /// at 0.8x).
@@ -28,6 +30,15 @@ pub(crate) enum LibraryAction {
     ChooseFolder,
     Rescan,
     Close,
+    /// Pick a PNG as the cartridge's box art.
+    ChooseCover(u32),
+    /// Use this PNG as the cartridge's box art.
+    SetCover(u32, PathBuf),
+    /// Use the game screen as the box art of slot 1's cartridge.
+    CoverFromScreen(u32),
+    RemoveCover(u32),
+    /// Take the automatic thumbnail again.
+    RetakeThumbnail(u32),
 }
 
 impl DesktopApp {
@@ -60,7 +71,7 @@ impl DesktopApp {
         let has_pack = |crc: u32| {
             settings_path.is_some_and(|path| settings.colour_pack_file(path, crc).is_file())
         };
-        match scan(&folder, has_pack) {
+        match scan(&folder, has_pack, &mut library.scan_cache) {
             Ok((entries, unreadable)) => {
                 library.message = match (entries.is_empty(), unreadable) {
                     (true, 0) => Some(format!("No .tgc cartridges in {}.", folder.display())),
@@ -151,6 +162,173 @@ impl DesktopApp {
             }
             LibraryAction::Rescan => self.rescan_library(),
             LibraryAction::Close => self.close_library(),
+            LibraryAction::ChooseCover(crc) => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_title("Box art (PNG image)")
+                    .add_filter("PNG image", &["png"])
+                    .pick_file()
+                {
+                    self.apply_library_action(LibraryAction::SetCover(crc, path));
+                }
+            }
+            LibraryAction::SetCover(crc, path) => {
+                let result = thumbs::read_png(&path).and_then(|picture| {
+                    self.save_cover(crc, &thumbs::fit_within(picture, thumbs::MAX_COVER_SIDE))
+                });
+                self.library.message = result.err();
+            }
+            LibraryAction::CoverFromScreen(crc) => {
+                let screen = self.system.as_ref().map(|system| thumbs::Picture {
+                    width: SCREEN_WIDTH,
+                    height: SCREEN_HEIGHT,
+                    rgba: system.framebuffer_rgba_with_bios_colour(self.settings.bios_colour),
+                });
+                if let Some(picture) = screen {
+                    self.library.message = self.save_cover(crc, &picture).err();
+                }
+            }
+            LibraryAction::RemoveCover(crc) => {
+                if let Some(dir) = self.library.picture_dir.clone() {
+                    self.library.message = remove_picture(&thumbs::cover_path(&dir, crc)).err();
+                }
+                self.library.pictures.reload(crc);
+            }
+            LibraryAction::RetakeThumbnail(crc) => {
+                let Some(dir) = self.library.picture_dir.clone() else {
+                    return;
+                };
+                self.library.message = remove_picture(&thumbs::thumbnail_path(&dir, crc))
+                    .and_then(|()| remove_picture(&thumbs::failed_path(&dir, crc)))
+                    .err();
+                self.library.pictures.failed.remove(&crc);
+                self.library.pictures.reload(crc);
+                // Asked for directly: box art would hide that none is shown.
+                let cart = self
+                    .library
+                    .entries
+                    .iter()
+                    .find(|entry| entry.crc == crc)
+                    .map(|entry| entry.path.clone());
+                if let Some(cart) = cart {
+                    self.request_thumbnail(crc, &cart, &dir);
+                }
+            }
+        }
+    }
+
+    /// Writes `picture` as the box art of `crc`.
+    fn save_cover(&mut self, crc: u32, picture: &thumbs::Picture) -> Result<(), String> {
+        let dir = self
+            .library
+            .picture_dir
+            .as_ref()
+            .ok_or("No configuration directory was found to keep box art in")?;
+        thumbs::write_png(&thumbs::cover_path(dir, crc), picture)?;
+        self.library.pictures.reload(crc);
+        Ok(())
+    }
+
+    /// The picture of a cartridge, asking the worker for a thumbnail when
+    /// there is none yet.
+    fn entry_picture(
+        &mut self,
+        ctx: &egui::Context,
+        crc: u32,
+        path: &Path,
+    ) -> Option<egui::TextureHandle> {
+        let dir = self.library.picture_dir.clone()?;
+        let texture = self.library.pictures.texture(ctx, &dir, crc);
+        if texture.is_none()
+            && self.library.auto_thumbnails
+            && !self.library.pictures.failed.contains_key(&crc)
+        {
+            self.request_thumbnail(crc, path, &dir);
+        }
+        texture
+    }
+
+    /// Asks the worker (started on first use) for a thumbnail of `cart`.
+    fn request_thumbnail(&mut self, crc: u32, cart: &Path, dir: &Path) {
+        let Some(bios) = self
+            .system
+            .as_ref()
+            .map(|system| system.bus().bios().clone())
+        else {
+            return;
+        };
+        let pictures = &mut self.library.pictures;
+        let worker = pictures
+            .worker
+            .get_or_insert_with(|| thumbs::ThumbnailWorker::start(bios));
+        if !worker.request(crc, cart, dir) {
+            pictures.worker = None;
+            pictures
+                .failed
+                .insert(crc, "The thumbnail thread stopped".to_owned());
+        }
+    }
+
+    /// Takes in thumbnails the worker finished; returns how many are left.
+    fn poll_thumbnails(&mut self, ctx: &egui::Context) -> usize {
+        let pictures = &mut self.library.pictures;
+        let Some(worker) = &mut pictures.worker else {
+            return 0;
+        };
+        for done in worker.finished() {
+            match done.result {
+                Ok(()) => pictures.reload(done.crc),
+                Err(error) => {
+                    pictures.failed.insert(done.crc, error);
+                }
+            }
+        }
+        let left = pictures
+            .worker
+            .as_ref()
+            .map_or(0, |worker| worker.pending.len());
+        if left > 0 {
+            ctx.request_repaint_after(std::time::Duration::from_millis(300));
+        }
+        left
+    }
+
+    /// The right-click menu of a cartridge: its box art and thumbnail.
+    fn picture_menu(&self, ui: &mut egui::Ui, crc: u32, actions: &mut Vec<LibraryAction>) {
+        let has_cover = self
+            .library
+            .picture_dir
+            .as_ref()
+            .is_some_and(|dir| thumbs::cover_path(dir, crc).is_file());
+        if ui.button("Choose box art…").clicked() {
+            actions.push(LibraryAction::ChooseCover(crc));
+            ui.close_menu();
+        }
+        if ui
+            .add_enabled(
+                self.library.playing == Some(crc),
+                egui::Button::new("Use the game screen as box art"),
+            )
+            .on_disabled_hover_text("Play the cartridge first, then use its screen")
+            .clicked()
+        {
+            actions.push(LibraryAction::CoverFromScreen(crc));
+            ui.close_menu();
+        }
+        if has_cover && ui.button("Remove box art").clicked() {
+            actions.push(LibraryAction::RemoveCover(crc));
+            ui.close_menu();
+        }
+        let failed = self.library.pictures.failed.get(&crc);
+        if ui
+            .button("Take thumbnail again")
+            .on_hover_text(failed.map_or(
+                "Boot the cartridge again to its title screen",
+                String::as_str,
+            ))
+            .clicked()
+        {
+            actions.push(LibraryAction::RetakeThumbnail(crc));
+            ui.close_menu();
         }
     }
 
@@ -180,7 +358,16 @@ impl DesktopApp {
     /// The home screen, filling the central area. Returns what was done.
     pub(crate) fn show_library(&mut self, ui: &mut egui::Ui) -> Vec<LibraryAction> {
         let mut actions = Vec::new();
+        let left = self.poll_thumbnails(ui.ctx());
         self.library_header(ui, &mut actions);
+        if left > 0 {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.weak(format!(
+                    "Taking thumbnails from title screens… {left} to go"
+                ));
+            });
+        }
         ui.separator();
         let shown = arrange(
             &self.library.entries,
@@ -298,6 +485,11 @@ impl DesktopApp {
         now: u64,
         actions: &mut Vec<LibraryAction>,
     ) {
+        let (crc, path) = {
+            let entry = &self.library.entries[index];
+            (entry.crc, entry.path.clone())
+        };
+        let picture = self.entry_picture(ui.ctx(), crc, &path);
         let entry = &self.library.entries[index];
         let stats = self.library.log.stats(entry.crc);
         let selected = self.library.selected == Some(entry.crc);
@@ -316,7 +508,10 @@ impl DesktopApp {
                     .show(ui, |ui| {
                         ui.vertical(|ui| {
                             let (thumb, _) = ui.allocate_exact_size(THUMB, egui::Sense::hover());
-                            paint_placeholder(ui, thumb, entry);
+                            match &picture {
+                                Some(texture) => paint_picture(ui, thumb, texture),
+                                None => paint_placeholder(ui, thumb, entry),
+                            }
                             ui.add(
                                 egui::Label::new(egui::RichText::new(entry.title()).strong())
                                     .truncate(),
@@ -345,7 +540,9 @@ impl DesktopApp {
         } else if response.clicked() {
             self.library.selected = Some(entry.crc);
         }
-        response.on_hover_text("Double-click to play");
+        response
+            .on_hover_text("Double-click to play; right-click for box art")
+            .context_menu(|ui| self.picture_menu(ui, crc, actions));
     }
 
     /// The cartridges as a table.
@@ -388,6 +585,8 @@ impl DesktopApp {
                     let title = ui
                         .selectable_label(self.library.selected == Some(entry.crc), entry.title())
                         .on_hover_text(format!("{}\nDouble-click to play", entry.path.display()));
+                    let crc = entry.crc;
+                    title.context_menu(|ui| self.picture_menu(ui, crc, actions));
                     if title.double_clicked() {
                         actions.push(LibraryAction::Launch(entry.path.clone()));
                     } else if title.clicked() {
@@ -445,6 +644,34 @@ fn favourite_star(ui: &mut egui::Ui, tile: egui::Rect, stats: &PlayStats) -> egu
         egui::Button::new(egui::RichText::new(text).size(18.0).color(colour)).frame(false),
     )
     .on_hover_text(hint)
+}
+
+/// Deletes a picture file; one already gone is fine.
+fn remove_picture(path: &Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("Could not remove {}: {error}", path.display())),
+    }
+}
+
+/// A thumbnail or box art, as large as fits in `rect` keeping its shape.
+fn paint_picture(ui: &egui::Ui, rect: egui::Rect, texture: &egui::TextureHandle) {
+    let size = texture.size_vec2();
+    let scale = (rect.width() / size.x).min(rect.height() / size.y);
+    let shown = egui::Rect::from_center_size(rect.center(), size * scale);
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(
+        rect,
+        crate::theme::radius::WIDGET,
+        crate::theme::tokens(ui).bg,
+    );
+    painter.image(
+        texture.id(),
+        shown,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        egui::Color32::WHITE,
+    );
 }
 
 /// Until a thumbnail exists: the LCD colour with the header title.

@@ -636,6 +636,10 @@ impl DesktopApp {
     /// The game screen, with the touch grid and rewind overlays. Fullscreen
     /// uses the whole display, with black around the picture.
     fn show_screen(&mut self, ctx: &egui::Context) {
+        if let Some(worker) = &self.library.pictures.worker {
+            // Thumbnails wait while a game is being played.
+            worker.set_paused(!self.library.open);
+        }
         if self.library.open {
             self.screen_rect = None;
             let actions = egui::CentralPanel::default()

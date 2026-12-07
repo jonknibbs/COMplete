@@ -3,11 +3,16 @@
 //! favourite, last played, play time), searched, filtered and sorted for the
 //! home screen in `view`.
 
+pub(crate) mod thumbs;
 mod view;
 
-use std::collections::BTreeMap;
+#[cfg(test)]
+pub(crate) use view::LibraryAction;
+
+use std::collections::{BTreeMap, HashMap};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use gc_core::Cart;
 
@@ -139,11 +144,17 @@ impl PlayLog {
     }
 }
 
+/// What is known of a file from an earlier scan: its size and change time
+/// then, and the entry read from it (`None`: not a cartridge).
+pub(crate) type ScanCache = HashMap<PathBuf, (u64, Option<SystemTime>, Option<LibraryEntry>)>;
+
 /// Reads every `.tgc` file in `folder` (not its subfolders), sorted by name.
-/// Files that are not cartridges are left out and counted.
+/// Files that are not cartridges are left out and counted. Files unchanged
+/// since they went into `cache` are not read again.
 pub(crate) fn scan(
     folder: &Path,
     has_colour_pack: impl Fn(u32) -> bool,
+    cache: &mut ScanCache,
 ) -> Result<(Vec<LibraryEntry>, usize), String> {
     let read = std::fs::read_dir(folder)
         .map_err(|error| format!("Could not open {}: {error}", folder.display()))?;
@@ -154,24 +165,44 @@ pub(crate) fn scan(
         let is_cart = path
             .extension()
             .is_some_and(|extension| extension.eq_ignore_ascii_case("tgc"));
-        if !is_cart || !path.is_file() {
+        // Follows symbolic links, as `DirEntry::metadata` does not.
+        let Ok(metadata) = std::fs::metadata(&path) else {
+            continue;
+        };
+        if !is_cart || !metadata.is_file() {
+            continue;
+        }
+        let stamp = (metadata.len(), metadata.modified().ok());
+        if let Some((len, modified, entry)) = cache.get(&path)
+            && (*len, *modified) == stamp
+        {
+            match entry {
+                Some(entry) => entries.push(LibraryEntry {
+                    has_colour_pack: has_colour_pack(entry.crc),
+                    ..entry.clone()
+                }),
+                None => unreadable += 1,
+            }
             continue;
         }
         let Ok(cart) = Cart::load(&path) else {
+            cache.insert(path, (stamp.0, stamp.1, None));
             unreadable += 1;
             continue;
         };
         let name = path
             .file_stem()
             .map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
-        entries.push(LibraryEntry {
+        let entry = LibraryEntry {
             header_title: cart.title().trim().to_owned(),
             crc: cart.file_crc,
             compat: gc_enhance::compat::lookup(cart.file_crc, cart.file_size),
             has_colour_pack: has_colour_pack(cart.file_crc),
             name,
-            path,
-        });
+            path: path.clone(),
+        };
+        cache.insert(path, (stamp.0, stamp.1, Some(entry.clone())));
+        entries.push(entry);
     }
     entries.sort_by_key(|entry| entry.name.to_lowercase());
     Ok((entries, unreadable))
@@ -204,10 +235,23 @@ pub(crate) struct Library {
     /// The CRC-32 of the file in slot 1 as the library knows it (before
     /// any patch), which play time is counted against.
     pub(crate) playing: Option<u32>,
+    pub(crate) scan_cache: ScanCache,
+    /// Thumbnails and box art.
+    pub(crate) pictures: thumbs::Pictures,
+    /// Where the pictures are kept (`library/` beside the settings).
+    pub(crate) picture_dir: Option<PathBuf>,
+    /// Take thumbnails of cartridges that have none (off in unit tests,
+    /// which would otherwise boot every test cartridge in the background).
+    pub(crate) auto_thumbnails: bool,
 }
 
 impl Library {
     pub(crate) fn new(log_path: Result<PathBuf, String>) -> Self {
+        let picture_dir = log_path
+            .as_ref()
+            .ok()
+            .and_then(|path| path.parent())
+            .map(|dir| dir.join(thumbs::DIR_NAME));
         Self {
             open: false,
             startup: false,
@@ -222,6 +266,10 @@ impl Library {
             log: crate::app_state::ConfigFile::load(log_path, PlayLog::load, PlayLog::default),
             unsaved_frames: 0,
             playing: None,
+            scan_cache: ScanCache::new(),
+            pictures: thumbs::Pictures::default(),
+            picture_dir,
+            auto_thumbnails: !cfg!(test),
         }
     }
 

@@ -1,6 +1,7 @@
 //! The game library home screen (PLAN item 30).
 
 use super::*;
+use crate::library::LibraryAction;
 
 /// A session whose library folder holds three cartridges, at startup.
 fn library_session(name: &str) -> (PathBuf, PathBuf) {
@@ -243,5 +244,158 @@ fn a_patched_cartridge_keeps_its_play_time_under_its_file() {
     assert!(app.library.log.stats(file_crc).last_played.is_some());
     app.record_play(10);
     assert_eq!(app.library.log.stats(file_crc).frames, 10);
+    let _ = fs::remove_dir_all(directory);
+}
+
+fn entry_crc(app: &DesktopApp, name: &str) -> u32 {
+    app.library
+        .entries
+        .iter()
+        .find(|entry| entry.name == name)
+        .unwrap()
+        .crc
+}
+
+#[test]
+fn box_art_can_be_chosen_taken_from_the_screen_and_removed() {
+    use crate::library::thumbs;
+    let (directory, roms) = library_session("library-box-art");
+    let mut app = player_launch(&directory);
+    let ctx = egui::Context::default();
+    let crc = entry_crc(&app, "Beta Racer");
+    let pictures = directory.join(thumbs::DIR_NAME);
+    assert_eq!(app.library.picture_dir.as_deref(), Some(pictures.as_path()));
+
+    // A PNG of any size and colour type.
+    let art = directory.join("art.png");
+    let picture = thumbs::Picture {
+        width: 3,
+        height: 4,
+        rgba: [10, 20, 30, 128].repeat(12),
+    };
+    thumbs::write_png(&art, &picture).unwrap();
+    app.apply_library_action(LibraryAction::SetCover(crc, art));
+    assert_eq!(app.library.message, None);
+    let cover = thumbs::cover_path(&pictures, crc);
+    assert_eq!(thumbs::read_png(&cover).unwrap(), picture);
+    let texture = app.library.pictures.texture(&ctx, &pictures, crc);
+    assert_eq!(texture.unwrap().size(), [3, 4]);
+
+    // Not a PNG: refused with a message, the cover kept.
+    let bad = directory.join("bad.png");
+    fs::write(&bad, "nope").unwrap();
+    app.apply_library_action(LibraryAction::SetCover(crc, bad));
+    assert!(app.library.message.is_some());
+    assert!(cover.is_file());
+
+    app.apply_library_action(LibraryAction::RemoveCover(crc));
+    assert!(!cover.exists());
+    assert!(app.library.pictures.texture(&ctx, &pictures, crc).is_none());
+
+    // While playing, the game screen becomes the box art.
+    app.launch_from_library(&roms.join("Beta Racer.tgc"));
+    app.apply_library_action(LibraryAction::CoverFromScreen(crc));
+    let taken = thumbs::read_png(&cover).unwrap();
+    assert_eq!((taken.width, taken.height), (SCREEN_WIDTH, SCREEN_HEIGHT));
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn a_cartridge_without_a_title_screen_is_not_retried_endlessly() {
+    let directory = test_directory("library-thumbnail-fails");
+    let roms = directory.join("roms");
+    write_cart(&roms, "Blank.tgc", b"BLANK    ", 0);
+    DesktopSettings {
+        library_folder: Some(roms.clone()),
+        auto_load: false,
+        ..Default::default()
+    }
+    .save(&directory.join(settings::FILE_NAME))
+    .unwrap();
+    let mut app = player_launch(&directory);
+    app.library.auto_thumbnails = true;
+    let crc = entry_crc(&app, "Blank");
+    let ctx = egui::Context::default();
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    let _ = output;
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(
+        visible_text_position(&output, "Taking thumbnails from title screens… 1 to go").is_some()
+    );
+    // The test BIOS is all zeros, so the cartridge never draws.
+    let started = Instant::now();
+    while !app.library.pictures.failed.contains_key(&crc) {
+        assert!(
+            started.elapsed() < Duration::from_secs(60),
+            "the worker answers"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+        ui_frame(&ctx, &mut app, vec![]);
+    }
+    let worker = app.library.pictures.worker.as_ref().unwrap();
+    assert!(worker.pending.is_empty(), "not asked again");
+
+    // Remembered on disk, so the next run does not boot it again.
+    let pictures = directory.join(crate::library::thumbs::DIR_NAME);
+    assert!(crate::library::thumbs::failed_path(&pictures, crc).is_file());
+    drop(app);
+    let mut app = player_launch(&directory);
+    app.library.auto_thumbnails = true;
+    ui_frame(&ctx, &mut app, vec![]);
+    ui_frame(&ctx, &mut app, vec![]);
+    assert!(app.library.pictures.failed.contains_key(&crc));
+    assert!(app.library.pictures.worker.is_none(), "nothing to take");
+
+    // Asking again clears the mark and takes it again, even with box art.
+    let art = directory.join("art.png");
+    crate::library::thumbs::write_png(
+        &art,
+        &crate::library::thumbs::Picture {
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 255],
+        },
+    )
+    .unwrap();
+    app.apply_library_action(LibraryAction::SetCover(crc, art));
+    app.apply_library_action(LibraryAction::RetakeThumbnail(crc));
+    assert!(!crate::library::thumbs::failed_path(&pictures, crc).exists());
+    assert!(!app.library.pictures.failed.contains_key(&crc));
+    let worker = app.library.pictures.worker.as_ref().unwrap();
+    assert!(worker.pending.contains(&crc));
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn rescanning_reads_only_changed_files() {
+    let (directory, roms) = library_session("library-scan-cache");
+    let mut app = player_launch(&directory);
+    assert_eq!(app.library.entries.len(), 3);
+    // Same size and change time: taken from the cache, not read again.
+    let gamma = roms.join("Gamma Golf.tgc");
+    let modified = fs::metadata(&gamma).unwrap().modified().unwrap();
+    let length = fs::metadata(&gamma).unwrap().len() as usize;
+    fs::write(&gamma, vec![0xEE; length]).unwrap();
+    let file = fs::File::options().write(true).open(&gamma).unwrap();
+    file.set_modified(modified).unwrap();
+    drop(file);
+    let header = |app: &DesktopApp| {
+        app.library
+            .entries
+            .iter()
+            .find(|entry| entry.name == "Gamma Golf")
+            .unwrap()
+            .header_title
+            .clone()
+    };
+    app.rescan_library();
+    assert_eq!(header(&app), "GAMMAGLF", "the cached entry");
+    // Changed: read again (now without a header).
+    let file = fs::File::options().write(true).open(&gamma).unwrap();
+    file.set_modified(modified + Duration::from_secs(5))
+        .unwrap();
+    drop(file);
+    app.rescan_library();
+    assert_ne!(header(&app), "GAMMAGLF", "read again");
     let _ = fs::remove_dir_all(directory);
 }
