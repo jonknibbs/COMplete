@@ -656,12 +656,14 @@ impl DesktopApp {
             panel = panel.frame(egui::Frame::NONE.fill(egui::Color32::BLACK));
         }
         panel.show(ctx, |ui| {
-            if let Some(texture) = self.update_screen_texture(ui.ctx()) {
-                let rect = screen_rect_in(
-                    ui.available_rect_before_wrap(),
-                    self.settings.scaling,
-                    ui.ctx().pixels_per_point(),
-                );
+            let pixels_per_point = ui.ctx().pixels_per_point();
+            let rect = screen_rect_in(
+                ui.available_rect_before_wrap(),
+                self.settings.scaling,
+                pixels_per_point,
+            );
+            let scale = whole_device_scale(rect, pixels_per_point);
+            if let Some(texture) = self.update_screen_texture(ui.ctx(), scale) {
                 let response = ui.allocate_rect(rect, egui::Sense::hover());
                 egui::Image::new((texture, rect.size())).paint_at(ui, rect);
                 self.screen_rect = Some(response.rect);
@@ -673,19 +675,31 @@ impl DesktopApp {
         });
     }
 
-    /// Uploads the current frame to the screen texture; `None` without a
-    /// system.
-    fn update_screen_texture(&mut self, ctx: &egui::Context) -> Option<egui::TextureId> {
+    /// Uploads the current frame, adjusted and filtered for display, to the
+    /// screen texture; `None` without a system. `scale` is the whole number
+    /// of device pixels per console pixel.
+    fn update_screen_texture(
+        &mut self,
+        ctx: &egui::Context,
+        scale: usize,
+    ) -> Option<egui::TextureId> {
         let system = self.system.as_ref()?;
-        let image = ColorImage::from_rgba_unmultiplied(
-            [SCREEN_WIDTH, SCREEN_HEIGHT],
+        if self.screen.is_none() {
+            self.presenter.invalidate();
+        }
+        // Only a changed frame or setting is rebuilt and uploaded.
+        if let Some((image, options)) = self.presenter.update(
             &system.framebuffer_rgba_with_bios_colour(self.settings.bios_colour),
-        );
-        let texture = self.screen.get_or_insert_with(|| {
-            ctx.load_texture("gamecom-screen", image.clone(), TextureOptions::NEAREST)
-        });
-        texture.set(image, TextureOptions::NEAREST);
-        Some(texture.id())
+            self.settings.screen_filter,
+            self.settings.picture,
+            scale,
+        ) {
+            match &mut self.screen {
+                Some(texture) => texture.set(image, options),
+                None => self.screen = Some(ctx.load_texture("gamecom-screen", image, options)),
+            }
+        }
+        self.screen.as_ref().map(TextureHandle::id)
     }
 
     /// The touch grid, when shown, and the rewind overlay while rewinding.
@@ -861,6 +875,15 @@ impl ScreenScaling {
             Self::Stretch => "Fill the space, ignoring the screen's shape",
         }
     }
+}
+
+/// Whole device pixels per console pixel for a screen drawn in `rect`, at
+/// least 1. Allows for the rounding in `rect`'s stored corners, which at
+/// fractional display scales can leave an exact 3x a hair under 3.
+pub(crate) fn whole_device_scale(rect: egui::Rect, pixels_per_point: f32) -> usize {
+    let native = Vec2::new(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32);
+    let scale = (rect.size() * pixels_per_point / native).min_elem();
+    ((scale + 1e-3).floor() as usize).max(1)
 }
 
 /// Where the screen goes in `area`: scaled by `scaling`, never smaller than

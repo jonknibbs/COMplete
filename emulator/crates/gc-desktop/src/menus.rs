@@ -518,6 +518,27 @@ impl DesktopApp {
         })
         .response
         .on_hover_text("How the game screen fills the window");
+        ui.menu_button("Filter", |ui| {
+            for filter in ScreenFilter::ALL {
+                if ui
+                    .radio_value(&mut self.settings.screen_filter, filter, filter.label())
+                    .on_hover_text(filter.hint())
+                    .clicked()
+                {
+                    requests.push(ToolbarRequest::SaveSettings);
+                    ui.close_menu();
+                }
+            }
+        })
+        .response
+        .on_hover_text("How the game screen's pixels are smoothed when scaled up");
+        ui.menu_button("Picture", |ui| {
+            if picture_menu(ui, &mut self.settings.picture) {
+                requests.push(ToolbarRequest::SaveSettings);
+            }
+        })
+        .response
+        .on_hover_text("Brightness, contrast and gamma of the game screen (not screenshots)");
         ui.separator();
         if ui
             .checkbox(&mut self.settings.show_touch_grid, "Show touch grid (F3)")
@@ -941,4 +962,43 @@ impl DesktopApp {
             ui.close_menu();
         }
     }
+}
+
+/// Video > Picture: brightness, contrast and gamma sliders and a reset.
+/// Returns whether to save the settings: when a drag ends, or on a click,
+/// key change or reset, not on every step of a drag.
+fn picture_menu(ui: &mut egui::Ui, picture: &mut PictureAdjust) -> bool {
+    let mut save = false;
+    let mut slider = |ui: &mut egui::Ui, slider: egui::Slider, hint: &str| {
+        let response = ui.add(slider).on_hover_text(hint);
+        save |= response.drag_stopped() || response.changed() && !response.dragged();
+    };
+    slider(
+        ui,
+        egui::Slider::new(&mut picture.brightness, PictureAdjust::BRIGHTNESS).text("Brightness"),
+        "Lighten or darken every shade",
+    );
+    slider(
+        ui,
+        egui::Slider::new(&mut picture.contrast, PictureAdjust::CONTRAST)
+            .text("Contrast")
+            .suffix("%"),
+        "Spread the shades apart or bring them together",
+    );
+    slider(
+        ui,
+        egui::Slider::new(&mut picture.gamma, PictureAdjust::GAMMA)
+            .text("Gamma")
+            .custom_formatter(|value, _| format!("{:.2}", value / 100.0))
+            .custom_parser(|text| text.trim().parse::<f64>().ok().map(|value| value * 100.0)),
+        "Lighten (above 1) or darken (below 1) the middle shades only",
+    );
+    if ui
+        .add_enabled(!picture.is_neutral(), egui::Button::new("Reset"))
+        .clicked()
+    {
+        *picture = PictureAdjust::NEUTRAL;
+        save = true;
+    }
+    save
 }

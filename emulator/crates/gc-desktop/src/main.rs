@@ -17,6 +17,7 @@ mod modem_window;
 mod options;
 mod palettes;
 mod player_status;
+mod presentation;
 mod rewind;
 mod session;
 mod settings;
@@ -42,14 +43,15 @@ use std::time::{Duration, Instant};
 
 use controls::{Capture, Control, KeyBindings, KeyboardState};
 use eframe::egui;
-use egui::{ColorImage, TextureHandle, TextureOptions, Vec2};
+use egui::{TextureHandle, TextureOptions, Vec2};
 use gc_core::bus::{BankSource, GRID_COLUMNS, GRID_ROWS, InputState};
 use gc_core::cheats::Cheat;
 use gc_core::cpu::{decode, format_instr};
 use gc_core::patches::Patch;
-use gc_enhance::patches::PatchSet;
 use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK, SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::{Bios, Cart, StopReason, System, savestate};
+use gc_enhance::patches::PatchSet;
+use presentation::{PictureAdjust, ScreenFilter};
 use settings::{DesktopSettings, RememberedCart};
 
 /// Where eframe keeps the main window's geometry, beside the settings.
@@ -61,6 +63,8 @@ struct DesktopApp {
     audio: AudioState,
     system: Option<System>,
     screen: Option<TextureHandle>,
+    /// Applies the picture adjustment and filter to each shown frame.
+    presenter: presentation::Presenter,
     screen_rect: Option<egui::Rect>,
     running: bool,
     next_frame_at: Instant,
@@ -208,6 +212,7 @@ impl DesktopApp {
             },
             system,
             screen: None,
+            presenter: presentation::Presenter::default(),
             screen_rect: None,
             running,
             next_frame_at: Instant::now(),

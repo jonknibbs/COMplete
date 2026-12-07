@@ -9,6 +9,7 @@ mod input;
 mod modem;
 mod options;
 mod player;
+mod screen_picture;
 mod session;
 mod theme;
 mod ui;
@@ -16,6 +17,7 @@ mod viewers;
 mod web_link;
 
 use super::*;
+use egui::ColorImage;
 
 use gc_core::bios::{BiosError, INTERNAL_SIZE, KERNEL_SIZE};
 

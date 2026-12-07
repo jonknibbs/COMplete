@@ -13,6 +13,7 @@ use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK};
 use gc_host::audio_output::OutputProfile;
 
 use crate::palettes::{self, Palette};
+use crate::presentation::{PictureAdjust, ScreenFilter};
 use crate::theme::ThemeChoice;
 use crate::ui::ScreenScaling;
 
@@ -121,6 +122,10 @@ pub(crate) struct DesktopSettings {
     pub developer_mode: bool,
     /// Video -> Scaling: how the screen fills the window.
     pub scaling: ScreenScaling,
+    /// Video -> Filter: how console pixels are smoothed when scaled.
+    pub screen_filter: ScreenFilter,
+    /// Video -> Picture: brightness, contrast and gamma of the shown screen.
+    pub picture: PictureAdjust,
     /// Emulation -> Pause in background.
     pub pause_in_background: bool,
     /// The folder File -> Game library shows; when unset, the startup or
@@ -163,6 +168,8 @@ impl Default for DesktopSettings {
             theme: ThemeChoice::System,
             developer_mode: false,
             scaling: ScreenScaling::Fit,
+            screen_filter: ScreenFilter::Pixels,
+            picture: PictureAdjust::NEUTRAL,
             pause_in_background: false,
             library_folder: None,
         }
@@ -315,6 +322,39 @@ impl DesktopSettings {
                     settings.scaling = ScreenScaling::from_id(value.trim()).ok_or_else(|| {
                         format!("line {line_no} scaling must be fit, integer or stretch")
                     })?;
+                }
+                "screen_filter" => {
+                    settings.screen_filter =
+                        ScreenFilter::from_id(value.trim()).ok_or_else(|| {
+                            format!(
+                                "line {line_no} screen_filter must be pixels, sharp-bilinear, \
+                                 soft or smooth-edges"
+                            )
+                        })?;
+                }
+                "brightness" => {
+                    settings.picture.brightness = value
+                        .trim()
+                        .parse::<i8>()
+                        .ok()
+                        .filter(|v| PictureAdjust::BRIGHTNESS.contains(v))
+                        .ok_or_else(|| format!("line {line_no} brightness must be -50 to 50"))?;
+                }
+                "contrast" => {
+                    settings.picture.contrast = value
+                        .trim()
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|v| PictureAdjust::CONTRAST.contains(v))
+                        .ok_or_else(|| format!("line {line_no} contrast must be 50 to 150"))?;
+                }
+                "gamma" => {
+                    settings.picture.gamma = value
+                        .trim()
+                        .parse::<u8>()
+                        .ok()
+                        .filter(|v| PictureAdjust::GAMMA.contains(v))
+                        .ok_or_else(|| format!("line {line_no} gamma must be 50 to 200"))?;
                 }
                 "theme" => {
                     settings.theme = ThemeChoice::from_id(value.trim()).ok_or_else(|| {
@@ -478,6 +518,19 @@ impl DesktopSettings {
         }
         if self.scaling != ScreenScaling::Fit {
             out.push_str(&format!("scaling={}\n", self.scaling.id()));
+        }
+        if self.screen_filter != ScreenFilter::Pixels {
+            out.push_str(&format!("screen_filter={}\n", self.screen_filter.id()));
+        }
+        let picture = self.picture;
+        if picture.brightness != PictureAdjust::NEUTRAL.brightness {
+            out.push_str(&format!("brightness={}\n", picture.brightness));
+        }
+        if picture.contrast != PictureAdjust::NEUTRAL.contrast {
+            out.push_str(&format!("contrast={}\n", picture.contrast));
+        }
+        if picture.gamma != PictureAdjust::NEUTRAL.gamma {
+            out.push_str(&format!("gamma={}\n", picture.gamma));
         }
         if self.theme != ThemeChoice::System {
             out.push_str(&format!("theme={}\n", self.theme.id()));
@@ -658,6 +711,12 @@ mod tests {
             theme: ThemeChoice::Light,
             developer_mode: true,
             scaling: ScreenScaling::Integer,
+            screen_filter: ScreenFilter::SmoothEdges,
+            picture: PictureAdjust {
+                brightness: -12,
+                contrast: 130,
+                gamma: 180,
+            },
             pause_in_background: true,
             library_folder: Some(directory.join("my = games")),
             palette: "My palette".to_owned(),
@@ -795,6 +854,11 @@ mod tests {
             ("version=1\ncolour=green\n", "unknown setting"),
             ("version=1\ntheme=sepia\n", "system, dark or light"),
             ("version=1\nscaling=zoom\n", "fit, integer or stretch"),
+            ("version=1\nscreen_filter=crt\n", "pixels, sharp-bilinear"),
+            ("version=1\nbrightness=51\n", "-50 to 50"),
+            ("version=1\nbrightness=bright\n", "-50 to 50"),
+            ("version=1\ncontrast=49\n", "50 to 150"),
+            ("version=1\ngamma=201\n", "50 to 200"),
             ("version=1\npatch=lights-out/no-flicker\n", "<patch id>"),
             (
                 "version=1\npatch=lights-out/no-flicker yes\n",
