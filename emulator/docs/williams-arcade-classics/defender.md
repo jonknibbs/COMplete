@@ -231,3 +231,73 @@ required.
   stay the same per second.
 - Check the ship explosion duration with candidate 1's gate at 1x and 4x (`$0354` trace as above).
 - Check `williams-defender2-play` too: same loop.
+
+## Native 60 fps feasibility (research, 2026-12-07)
+
+Question: could Defender have rendered at 60 fps on a stock (1x) Game.com, and what would it
+take? Method: `profile --fixture williams-defender-play --frames 600 --press 0:right`, with and
+without `--dma-timing`, render cost split from folded stacks. Wave 1 only; DMA timing is our
+estimate, not a hardware measurement.
+
+**Verdict:** not as written: one render costs more than a whole vblank of CPU. With a rewritten
+draw path, 60 fps is borderline; 30 fps is realistic at 1x.
+
+### Budget per vblank (1x)
+
+| | Cycles |
+|---|---:|
+| One vblank | about 92.6k |
+| Timer 1 interrupt (PCM samples + system tick), 26-27% of all cycles | -24k |
+| Left for the game | **about 68k** |
+| Render without interrupt time (instant DMA / DMA timing) | 86k / 101k |
+| One logic update | about 15k |
+| Needed for 60 fps | **about 100-116k** |
+
+The game's own work would have to shrink by about 35-40%.
+
+### Render `81:6B63` per call (instant DMA)
+
+| Part | Cycles |
+|---|---:|
+| Game code (object walks, culling, collisions) | 37k |
+| BIOS `draw_image` (service `1D`), about 40 blits | 33k |
+| Interrupts landing during the render | 33k |
+| Other BIOS services (`0A`, `26`, `27`, text), mostly HUD/score | 16k |
+
+With DMA timing the total is 141k (119k instant), the extra mostly DMA time inside `draw_image`.
+
+### CPU wins (estimates, largest first)
+
+1. **Bypass `draw_image`: about 20-25k per render.** Each call costs about 800 non-interrupt
+   cycles with instant DMA: the cart wrapper (`80:47FA`), the bank-switch thunk (`20F1`), the
+   generic service dispatcher (kernel `3D90`, table at `3DA4`), BIOS clipping and parameter setup
+   (about 450 cycles of `draw_image` self time), and the DMA kick (kernel `34AE`: saves IE0/IE1/PS1,
+   writes the DMA registers, halts until done). Only about 110 cycles program the DMA. A cart-side
+   blitter writing precomputed DMA registers for on-screen sprites would plausibly cost 100-150.
+2. **Redraw HUD/score only when changed: about 15-20k.** `81:6F40` (HUD/scanner frame) and
+   `81:70FB` (score) cost 12-13k each per render and go through the BIOS text and fill services.
+   With page flipping, a change must be drawn into both pages. Not checked: how much of each page
+   the render clears every frame, which decides whether the HUD can persist.
+3. **Leaner Timer 1 handler: about 5-9k per vblank (unverified).** The interrupt runs about
+   160 times per vblank; two in three only `dec $AC` and return (the sample path runs when `$AC`
+   reaches 0, then `mov $AC,#3`), yet each pays about 85 cycles of dispatch (`int:1076` -> `2045`
+   -> `2133` save PS0/MMU2 -> `jmp @$0102`). `$0102` is a RAM vector, so a cart could install its
+   own handler or run Timer 1 slower if the sample rate allows. Needs checking against sound
+   output.
+4. **Enemy/humanoid draw loops (`81:72C8`, `81:77CB`): a few k.** About 27k of game code per
+   render, spread out with no single hot loop; one visible cost is `div rr4,#5` in `81:7414`
+   (round-robin stride, about 13 per render).
+
+Wins 1-3 together come to roughly 45-55k per frame, about the cut needed, on paper and at wave-1
+load. Explosions (ungated, see Overclock) and crowded later waves would push it over budget, so a
+real 60 fps cart would likely still drop frames under load.
+
+### 30 fps at 1x
+
+At 30 fps the game gets about 136k non-interrupt cycles per frame, which already covers render +
+logic (100-116k) with some headroom; win 1 alone would make it comfortable. A 30 Hz render
+interpolated between the 20 Hz logic updates (2 renders per update instead of high refresh's 3)
+looks within reach of the original developers, so the 20 Hz beat was a conservative choice rather
+than a hard limit. The slow Game.com LCD (ghosting) also reduces the visible benefit of 60 fps.
+
+Scratch profiles and folded stacks: `target/agents/main/def*.{txt,folded}`.
