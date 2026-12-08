@@ -4,6 +4,7 @@
 use super::*;
 use crate::fullscreen::Chrome;
 use crate::hotkeys::Hotkey;
+use crate::preferences::Page;
 
 /// Something the toolbar asked for this frame. The menus change only view
 /// state themselves (checkbox values, which windows are open); anything
@@ -204,9 +205,7 @@ impl DesktopApp {
         });
         ui.separator();
         if ui
-            .add(
-                egui::Button::new("Preferences…").shortcut_text(Hotkey::Preferences.menu_keys()),
-            )
+            .add(egui::Button::new("Preferences…").shortcut_text(Hotkey::Preferences.menu_keys()))
             .on_hover_text("Every setting in one window")
             .clicked()
         {
@@ -295,7 +294,8 @@ impl DesktopApp {
         }
     }
 
-    /// Emulation: run control, speed, patches, cheats and startup options.
+    /// Emulation: run control, speed, patches, cheats and pausing in the
+    /// background; the startup options are in Preferences.
     fn emulation_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         if ui
             .add(
@@ -385,10 +385,8 @@ impl DesktopApp {
         ui.menu_button("Patches", |ui| self.patches_menu(ui, requests));
         ui.menu_button("Cheats", |ui| self.cheats_menu(ui, requests));
         ui.separator();
-        self.auto_load_setting(ui, requests);
-        self.auto_launch_setting(ui, requests);
         self.pause_in_background_setting(ui, requests);
-        self.auto_power_off_setting(ui, requests);
+        self.more_settings(ui, "Startup and more…", Page::General);
     }
 
     /// Input: key bindings and keyboard typing.
@@ -476,8 +474,8 @@ impl DesktopApp {
         }
     }
 
-    /// Video: fullscreen, scaling, palette, colour, the touch grid and the
-    /// app theme.
+    /// Video: the most-used screen settings; the rest (and the app theme)
+    /// are in Preferences.
     fn video_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         let fullscreen = self.fullscreen.on;
         if ui
@@ -525,10 +523,8 @@ impl DesktopApp {
         .response
         .on_hover_text("Make the screen look like the real LCD (not screenshots)");
         self.device_frame_setting(ui, requests);
-        self.transitions_setting(ui, requests);
         ui.separator();
         self.touch_grid_setting(ui, requests);
-        self.bios_colour_setting(ui, requests);
         self.colour_packs_setting(ui, requests);
         ui.menu_button("Palette", |ui| {
             self.palette_setting(ui, requests);
@@ -537,21 +533,44 @@ impl DesktopApp {
         .on_hover_text(
             "Colours of the screen's shades where no colour pack or BIOS colour applies",
         );
-        ui.menu_button("Theme", |ui| {
-            if self.theme_setting(ui, requests) {
-                ui.close_menu();
-            }
-        })
-        .response
-        .on_hover_text("Colours of the app's own windows and menus (not the game screen)");
+        ui.separator();
+        self.more_settings(ui, "More video settings…", Page::Video);
     }
 
+    /// Audio: mute and volume, and the device error with a way to restart
+    /// it; the rest is in Preferences.
     fn audio_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         self.mute_setting(ui, requests);
         self.volume_setting(ui, requests);
-        self.smooth_samples_setting(ui, requests);
+        if let Some(error) = &self.audio.error {
+            ui.separator();
+            ui.colored_label(ui.visuals().warn_fg_color, error);
+            if ui
+                .button("Restart audio device")
+                .on_hover_text(
+                    "Reconnect to the sound output, after changing speakers or headphones",
+                )
+                .clicked()
+            {
+                requests.push(ToolbarRequest::RestartAudio);
+                ui.close_menu();
+            }
+        }
         ui.separator();
-        self.audio_output_setting(ui, requests);
+        self.more_settings(ui, "More audio settings…", Page::Audio);
+    }
+
+    /// The last item of a menu: its page of Preferences, for the settings the
+    /// menu leaves out.
+    fn more_settings(&mut self, ui: &mut egui::Ui, label: &str, page: Page) {
+        if ui
+            .button(label)
+            .on_hover_text(format!("Open the {} page of Preferences", page.label()))
+            .clicked()
+        {
+            self.open_preferences(Some(page));
+            ui.close_menu();
+        }
     }
 
     fn speed_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {

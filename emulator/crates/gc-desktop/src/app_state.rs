@@ -45,6 +45,18 @@ impl<T> ConfigFile<T> {
         }
     }
 
+    /// Records that the file loaded only in part: `message` stays shown, as
+    /// a load failure does, and the file is first copied to `<file>.bad`
+    /// since the next save drops what could not be read.
+    pub(crate) fn loaded_in_part(&mut self, message: String) {
+        let message = match &self.path {
+            Ok(file) => keep_bad_copy(file, message),
+            Err(_) => message,
+        };
+        self.load_error = Some(message.clone());
+        self.error = Some(message);
+    }
+
     /// Writes the value with `write`; a failure, described by `failed`, is
     /// kept in `error`. Without a path, `error` becomes the path's error.
     pub(crate) fn store(
@@ -68,12 +80,31 @@ fn keep_bad_copy(file: &Path, error: String) -> String {
     if !file.exists() {
         return error;
     }
-    let mut bad = file.as_os_str().to_owned();
-    bad.push(".bad");
-    let bad = PathBuf::from(bad);
+    // An earlier copy is never overwritten: the next free `.bad`, `.bad2`, …
+    // is used, unless one already holds this very file.
+    let contents = std::fs::read(file).ok();
+    let mut number = 1;
+    let bad = loop {
+        let mut name = file.as_os_str().to_owned();
+        name.push(if number == 1 {
+            ".bad".to_owned()
+        } else {
+            format!(".bad{number}")
+        });
+        let bad = PathBuf::from(name);
+        if !bad.exists() {
+            break bad;
+        }
+        if contents.is_some() && std::fs::read(&bad).ok() == contents {
+            return format!("{error} The file was kept as {}.", bad.display());
+        }
+        number += 1;
+    };
     match std::fs::copy(file, &bad) {
         Ok(_) => format!("{error} The file was kept as {}.", bad.display()),
-        Err(copy) => format!("{error} It could not be copied aside ({copy}) and will be overwritten."),
+        Err(copy) => {
+            format!("{error} It could not be copied aside ({copy}) and will be overwritten.")
+        }
     }
 }
 

@@ -1,12 +1,14 @@
 //! File > Preferences: every setting on one of seven pages. The widgets are
 //! the menus' own (see `setting_widgets`), so changes apply at once and are
-//! saved as they are made.
+//! saved as they are made. Each page can be put back to its defaults.
 
 use eframe::egui;
 
 use crate::DesktopApp;
+use crate::OVERCLOCK_STOCK;
 use crate::library::LibraryAction;
 use crate::menus::{Requests, ToolbarRequest};
+use crate::settings::DesktopSettings;
 use crate::theme::{self, space};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -213,22 +215,12 @@ pub(crate) const ENTRIES: &[Entry] = &[
             app.palette_setting(ui, r);
         },
     ),
-    entry(
-        Page::Audio,
-        "Sound",
-        "mute silence sound",
-        |app, ui, r| {
-            app.mute_setting(ui, r);
-        },
-    ),
-    entry(
-        Page::Audio,
-        "Sound",
-        "volume loud sound",
-        |app, ui, r| {
-            app.volume_setting(ui, r);
-        },
-    ),
+    entry(Page::Audio, "Sound", "mute silence sound", |app, ui, r| {
+        app.mute_setting(ui, r);
+    }),
+    entry(Page::Audio, "Sound", "volume loud sound", |app, ui, r| {
+        app.volume_setting(ui, r);
+    }),
     entry(
         Page::Audio,
         "Sound",
@@ -393,7 +385,10 @@ impl DesktopApp {
             .add(
                 egui::TextEdit::singleline(&mut self.preferences.search)
                     .id(egui::Id::new(SEARCH_ID))
-                    .hint_text(format!("{}  Search", egui_phosphor::regular::MAGNIFYING_GLASS))
+                    .hint_text(format!(
+                        "{}  Search",
+                        egui_phosphor::regular::MAGNIFYING_GLASS
+                    ))
                     .desired_width(PAGE_LIST_WIDTH),
             )
             .on_hover_text("Find a setting on any page (Ctrl+F)");
@@ -402,20 +397,17 @@ impl DesktopApp {
         }
         ui.add_space(space::S);
         let searching = !self.preferences.search.trim().is_empty();
-        ui.with_layout(
-            egui::Layout::top_down_justified(egui::Align::Min),
-            |ui| {
-                ui.spacing_mut().button_padding.y = space::S;
-                for page in Page::ALL {
-                    let text = format!("{}  {}", page.icon(), page.label());
-                    let chosen = !searching && self.preferences.page == page;
-                    if ui.selectable_label(chosen, text).clicked() {
-                        self.preferences.page = page;
-                        self.preferences.search.clear();
-                    }
+        ui.with_layout(egui::Layout::top_down_justified(egui::Align::Min), |ui| {
+            ui.spacing_mut().button_padding.y = space::S;
+            for page in Page::ALL {
+                let text = format!("{}  {}", page.icon(), page.label());
+                let chosen = !searching && self.preferences.page == page;
+                if ui.selectable_label(chosen, text).clicked() {
+                    self.preferences.page = page;
+                    self.preferences.search.clear();
                 }
-            },
-        );
+            }
+        });
     }
 
     /// The chosen page, or the search results from every page.
@@ -423,11 +415,19 @@ impl DesktopApp {
         let query = self.preferences.search.trim().to_lowercase();
         let entries: Vec<&Entry> = if query.is_empty() {
             let page = self.preferences.page;
-            ui.heading(page.label());
+            ui.horizontal(|ui| {
+                ui.heading(page.label());
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.restore_defaults_button(ui, page, requests);
+                });
+            });
             ENTRIES.iter().filter(|entry| entry.page == page).collect()
         } else {
             ui.heading("Search results");
-            ENTRIES.iter().filter(|entry| entry.matches(&query)).collect()
+            ENTRIES
+                .iter()
+                .filter(|entry| entry.matches(&query))
+                .collect()
         };
         if entries.is_empty() {
             ui.add_space(space::M);
@@ -459,6 +459,136 @@ impl DesktopApp {
                 }
             });
         }
+    }
+
+    /// "Restore defaults" for a page, greyed out while it has nothing to restore.
+    fn restore_defaults_button(&mut self, ui: &mut egui::Ui, page: Page, requests: &mut Requests) {
+        let hint = match page {
+            Page::Input => {
+                "Put this page back as it was at first (the Controls window resets keys)"
+            }
+            Page::Paths => {
+                "Show the startup cartridge's folder in the library again (the BIOS files stay)"
+            }
+            _ => "Put every setting on this page back as it was at first",
+        };
+        if ui
+            .add_enabled(
+                !self.page_is_default(page),
+                egui::Button::new("Restore defaults"),
+            )
+            .on_hover_text(hint)
+            .on_disabled_hover_text("Every setting on this page is at its default")
+            .clicked()
+        {
+            self.restore_page_defaults(page, requests);
+            self.notify(
+                crate::ToastKind::Ok,
+                format!("{} settings restored to their defaults", page.label()),
+            );
+        }
+    }
+
+    /// Whether every setting on `page` that "Restore defaults" covers is at
+    /// its default.
+    pub(crate) fn page_is_default(&self, page: Page) -> bool {
+        let d = DesktopSettings::default();
+        let s = &*self.settings;
+        match page {
+            Page::General => {
+                s.theme == d.theme
+                    && s.auto_load == d.auto_load
+                    && s.auto_launch == d.auto_launch
+                    && s.pause_in_background == d.pause_in_background
+            }
+            Page::Video => {
+                s.scaling == d.scaling
+                    && s.screen_filter == d.screen_filter
+                    && s.picture == d.picture
+                    && s.lcd_grid == d.lcd_grid
+                    && s.lcd_ghosting == d.lcd_ghosting
+                    && s.device_frame == d.device_frame
+                    && s.transitions == d.transitions
+                    && s.show_touch_grid == d.show_touch_grid
+                    && s.bios_colour == d.bios_colour
+                    && s.colour_packs == d.colour_packs
+                    && s.palette == d.palette
+            }
+            Page::Audio => {
+                s.muted == d.muted
+                    && s.volume == d.volume
+                    && s.smooth_sample_starts == d.smooth_sample_starts
+                    && s.audio_profile == d.audio_profile
+            }
+            Page::Input => s.keyboard_typing == d.keyboard_typing,
+            Page::Paths => s.library_folder == d.library_folder,
+            Page::Enhancements => {
+                s.overclock == d.overclock
+                    && s.dma_timing == d.dma_timing
+                    && s.disable_auto_power_off == d.disable_auto_power_off
+            }
+            Page::Advanced => s.developer_mode == d.developer_mode,
+        }
+    }
+
+    /// Puts `page`'s settings back to their defaults, through the same
+    /// requests the widgets use so each applies at once. Custom palettes,
+    /// key bindings, patches and the BIOS files are kept.
+    pub(crate) fn restore_page_defaults(&mut self, page: Page, requests: &mut Requests) {
+        let d = DesktopSettings::default();
+        match page {
+            Page::General => {
+                requests.push(ToolbarRequest::SetTheme(d.theme));
+                let s = &mut *self.settings;
+                s.auto_load = d.auto_load;
+                s.auto_launch = d.auto_launch;
+                s.pause_in_background = d.pause_in_background;
+                if !d.auto_launch {
+                    self.carts.auto_launch = None;
+                    self.carts.fast_launch = false;
+                }
+            }
+            Page::Video => {
+                let s = &mut *self.settings;
+                s.scaling = d.scaling;
+                s.screen_filter = d.screen_filter;
+                s.picture = d.picture;
+                s.lcd_grid = d.lcd_grid;
+                s.lcd_ghosting = d.lcd_ghosting;
+                s.device_frame = d.device_frame;
+                s.transitions = d.transitions;
+                s.show_touch_grid = d.show_touch_grid;
+                s.bios_colour = d.bios_colour;
+                s.colour_packs = d.colour_packs;
+                s.palette = d.palette;
+                requests.push(ToolbarRequest::PaletteChanged);
+            }
+            Page::Audio => {
+                self.audio.muted = d.muted;
+                self.audio.volume = f32::from(d.volume) / 100.0;
+                self.settings.muted = d.muted;
+                self.settings.volume = d.volume;
+                requests.push(ToolbarRequest::SetSmoothSampleStarts(
+                    d.smooth_sample_starts,
+                ));
+                requests.push(ToolbarRequest::SetAudioProfile(d.audio_profile));
+            }
+            Page::Input => {
+                if self.settings.keyboard_typing != d.keyboard_typing {
+                    requests.push(ToolbarRequest::ToggleKeyboardTyping);
+                }
+            }
+            Page::Paths => self.settings.library_folder = d.library_folder,
+            Page::Enhancements => {
+                requests.push(ToolbarRequest::SetOverclock(OVERCLOCK_STOCK));
+                requests.push(ToolbarRequest::SetDmaTiming(d.dma_timing));
+                requests.push(ToolbarRequest::SetAutoPowerOffDisabled(
+                    d.disable_auto_power_off,
+                ));
+            }
+            Page::Advanced => requests.push(ToolbarRequest::SetDeveloperMode(d.developer_mode)),
+        }
+        requests.push(ToolbarRequest::SaveSettings);
     }
 
     /// Where the BIOS files are, and a way to choose others.
@@ -518,16 +648,26 @@ mod tests {
             assert!(ENTRIES.iter().any(|entry| entry.page == page), "{page:?}");
         }
         let order = |page| Page::ALL.iter().position(|p| *p == page).unwrap();
-        assert!(ENTRIES.windows(2).all(|pair| order(pair[0].page) <= order(pair[1].page)));
+        assert!(
+            ENTRIES
+                .windows(2)
+                .all(|pair| order(pair[0].page) <= order(pair[1].page))
+        );
     }
 
     #[test]
     fn search_needs_every_word_in_any_case() {
-        let volume = ENTRIES.iter().find(|entry| entry.terms.starts_with("volume")).unwrap();
+        let volume = ENTRIES
+            .iter()
+            .find(|entry| entry.terms.starts_with("volume"))
+            .unwrap();
         assert!(volume.matches("audio volume"));
         assert!(volume.matches("sound"));
         assert!(!volume.matches("volume gamma"));
-        let power = ENTRIES.iter().find(|entry| entry.terms.contains("power-off")).unwrap();
+        let power = ENTRIES
+            .iter()
+            .find(|entry| entry.terms.contains("power-off"))
+            .unwrap();
         assert!(power.matches("power off") && power.matches("power-off"));
     }
 }

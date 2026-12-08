@@ -211,14 +211,14 @@ fn overclock_labels_are_compact() {
 }
 
 #[test]
-fn auto_power_off_option_is_available_in_the_system_menu() {
+fn auto_power_off_option_is_on_the_enhancements_page() {
     let directory = test_directory("auto-power-off-menu");
     let path = directory.join("controls.txt");
     let mut app = test_app(path.clone());
     let ctx = egui::Context::default();
 
-    let output = ui_frame(&ctx, &mut app, vec![]);
-    click_text(&ctx, &mut app, &output, "Emulation");
+    app.open_preferences(Some(crate::preferences::Page::Enhancements));
+    ui_frame(&ctx, &mut app, vec![]);
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Disable BIOS auto power-off").is_some());
     click_text(&ctx, &mut app, &output, "Disable BIOS auto power-off");
