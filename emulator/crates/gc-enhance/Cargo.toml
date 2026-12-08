@@ -3,6 +3,9 @@ name = "gc-enhance"
 description = "Optional per-game enhancements for the Game.com core (colour, patches)"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

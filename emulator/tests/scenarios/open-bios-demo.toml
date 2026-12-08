@@ -1,0 +1,14 @@
+description = "The homebrew studio's demo cart on its open BIOS (demo/): boots, draws the room, and the hero walks right. Needs no BIOS dumps, so a clone without ROMs still checks a real cart."
+open_bios = true
+cart = "carts/demo.tgc"
+press = ["200:right:60"]
+
+[[check]]
+frame = 150
+not_blank = true
+hash = "EF693061"
+
+[[check]]
+frame = 300
+moving = 120
+hash = "A3AE93BF"

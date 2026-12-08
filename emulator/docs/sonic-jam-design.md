@@ -51,7 +51,7 @@ display-only colours, see the pack repository's `docs/sonic-jam-colour-plan.md`.
 ## Identity and evidence
 
 The findings apply to
-[`Sonic Jam (1998) (71-734).tgc`](<../../Roms/Sonic Jam (1998) (71-734).tgc>).
+`Sonic Jam (1998) (71-734).tgc` (not included; use your own dump).
 `Sonic Jam (USA).tgc` is byte-for-byte identical.
 
 | Property | Value |

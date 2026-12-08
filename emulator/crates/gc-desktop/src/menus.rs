@@ -158,7 +158,7 @@ impl DesktopApp {
         ui.separator();
         if ui
             .add(egui::Button::new("Quit").shortcut_text(Hotkey::Quit.menu_keys()))
-            .on_hover_text("Close Game.comPLETE")
+            .on_hover_text("Close COMplete")
             .clicked()
         {
             ui.close_menu();
@@ -860,12 +860,15 @@ fn bios_menu(ui: &mut egui::Ui, requests: &mut Requests) {
             ui.close_menu();
             requests.push(ToolbarRequest::LoadBiosDialog);
         }
-        if ui
-            .button("GC_ROM_DIR")
-            .on_hover_text(
-                "Load BIOS images from the GC_ROM_DIR directory, or the repository's Roms folder",
-            )
-            .clicked()
+        // A developer's shortcut: packaged builds have no repository folder.
+        if !cfg!(gc_dist)
+            && ui
+                .button("Load from GC_ROM_DIR")
+                .on_hover_text(
+                    "Load BIOS images from the folder named by the GC_ROM_DIR environment \
+                     variable, or the repository's Roms folder",
+                )
+                .clicked()
         {
             ui.close_menu();
             requests.push(ToolbarRequest::LoadBiosFromEnv);

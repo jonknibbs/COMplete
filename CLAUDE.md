@@ -1,6 +1,9 @@
-# Game.comPLETE
+# COMplete
 
 Rust emulator workspace in `emulator/`; ROMs and BIOS in `Roms/` (used by default, no `--roms` needed).
+The repo is public (MIT, github.com/jonknibbs/COMplete): no ROMs, BIOS dumps or personal paths in
+tracked files. `emulator/demo/` holds the studio's open BIOS and demo cart; with no ROM folder configured,
+`check` runs only `open_bios = true` scenarios and `smoke` skips, so a fresh clone and CI stay green.
 The homebrew studio (assembler, ROM packer, engine, editor) is a separate repo in
 `../Game.com development tooling`; it uses `gc-core` from here as a path dependency, so keep
 `gc_core::cpu::{decode, disasm, format_instr}` public.
@@ -14,15 +17,15 @@ Build once, then call the binary directly (from `emulator/`):
 
 ```
 cargo build --release -q -p gc-cli
-./target/release/gc-cli.exe check                 # all scenarios, one line each
-./target/release/gc-cli.exe check <name>          # one scenario
-./target/release/gc-cli.exe check --bless         # record new hashes (only after viewing the PNG)
+./target/release/gc-cli check                 # all scenarios, one line each
+./target/release/gc-cli check <name>          # one scenario
+./target/release/gc-cli check --bless         # record new hashes (only after viewing the PNG)
 ```
 
 - Quickest full check: `tools/quickcheck.sh` (build + check + smoke; prints nothing on success,
-  skips if no sources changed; `--force` to rerun, and exits 3 if the lock or `gc-cli.exe` makes it
+  skips if no sources changed; `--force` to rerun, and exits 3 if the lock or `gc-cli` makes it
   skip). A Stop hook runs it automatically at the end of each turn and reports failures back, so don't re-run check/smoke just to confirm a pass. Runs are
-  serialized by a lock (`target/.quickcheck-lock`); if `gc-cli.exe` is busy, the run skips and retries
+  serialized by a lock (`target/.quickcheck-lock`); if `gc-cli` is busy, the run skips and retries
   next turn instead of reporting a build failure. It also runs `cargo check --workspace --all-targets`,
   so a broken desktop or test build is reported too. It skips scenarios marked `slow = true` (Batman,
   Sonic Jam high refresh and the Monopoly board: deep fixture chains or high CPU speed); `--force`
@@ -56,7 +59,7 @@ cargo build --release -q -p gc-cli
   `run --probe X,Y,W,H`.
 - Subagents (`.claude/agents/`: code-reviewer, project-reviewer, smoke-triage, mame-parity, cart-surveyor, game-analyst, hw-reference,
   plan-keeper) run gc-cli through `tools/agent-cli.sh <args>`, which runs a private copy of the
-  binary so it never blocks a build of `gc-cli.exe`. Use it too for any long run started in the
+  binary so it never blocks a build of `gc-cli`. Use it too for any long run started in the
   background. Agents write scratch output to `target/agents/<agent>/`, never bless and never commit.
 - A failing check writes `target/check/<scenario>_<frame>.png`; view that PNG only on failure.
 - To see what happens over a run, use one contact sheet instead of many screenshots or dumps:

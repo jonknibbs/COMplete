@@ -199,7 +199,7 @@ pub(crate) fn reference(keys: &KeyBindings, pad: &PadBindings, family: PadFamily
 pub(crate) fn printable_page(sections: &[Section]) -> String {
     let mut page = String::from(
         "<!DOCTYPE html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">\n\
-         <title>Game.comPLETE keyboard shortcuts</title>\n<style>\n\
+         <title>COMplete keyboard shortcuts</title>\n<style>\n\
          body { font: 11pt system-ui, sans-serif; margin: 2em; color: #111; }\n\
          h1 { font-size: 16pt; margin: 0 0 0.5em; }\n\
          .sections { columns: 2; column-gap: 2em; }\n\
@@ -211,7 +211,7 @@ pub(crate) fn printable_page(sections: &[Section]) -> String {
          kbd { font: 10pt ui-monospace, monospace; border: 1px solid #aaa; \
          border-radius: 3px; padding: 0 3px; }\n\
          @media print { body { margin: 0; } }\n\
-         </style></head><body>\n<h1>Game.comPLETE keyboard shortcuts</h1>\n\
+         </style></head><body>\n<h1>COMplete keyboard shortcuts</h1>\n\
          <div class=\"sections\">\n",
     );
     for section in sections {
@@ -319,7 +319,7 @@ impl DesktopApp {
         if save
             && let Some(path) = rfd::FileDialog::new()
                 .add_filter("Web page", &["html"])
-                .set_file_name("Game.comPLETE shortcuts.html")
+                .set_file_name("COMplete shortcuts.html")
                 .save_file()
         {
             self.hotkeys.message = Some(

@@ -1,27 +1,36 @@
-# Game.comPLETE
+# COMplete
 
 A Rust emulator for the Tiger Game.com and its Sharp SM8521 CPU. The current
 goal is instruction-level compatibility with MAME so CPU traces can be compared.
-The repository does not include BIOS dumps or cartridge ROMs; provide your own.
+The repository does not include BIOS dumps or cartridge ROMs; provide your own
+(or try the open BIOS and demo cart in [demo/](demo/README.md)).
+
+COMplete is not affiliated with or endorsed by Tiger Electronics or Hasbro;
+"Game.com" is their trademark, used only to name the hardware emulated.
 
 ## Requirements
 
 - Rust and Cargo (edition 2024).
 - A Game.com internal BIOS image (4 KiB) and external BIOS image (256 KiB).
-- Optional `.tgc` cartridge images in `Roms\` or another directory.
-- On Linux, building the desktop app needs `libudev-dev` and `pkg-config`
-  (for example `sudo apt install libudev-dev pkg-config`), because game
-  controller support uses `gilrs`.
+- Optional `.tgc` cartridge images in `Roms/` or another directory.
+- On Linux, building the desktop app needs `libudev-dev`, `libasound2-dev` and
+  `pkg-config` (for example `sudo apt install libudev-dev libasound2-dev pkg-config`),
+  for game controllers (`gilrs`) and audio (`cpal`).
 
-Set `GC_ROM_DIR` to the directory containing the BIOS images. BIOS selection
-prefers known-good CRCs when more than one image of a matching size is present.
+Set `GC_ROM_DIR` to the directory containing the BIOS images, or put them in a
+`Roms` folder beside `emulator/`. BIOS selection prefers known-good CRCs when
+more than one image of a matching size is present.
 
-```powershell
-$env:GC_ROM_DIR = (Resolve-Path ..\Roms).Path
+```sh
+export GC_ROM_DIR="$PWD/../Roms"                  # PowerShell: $env:GC_ROM_DIR = (Resolve-Path ../Roms).Path
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p gc-cli -- bios
 ```
+
+No dumps? [demo/](demo/README.md) holds an open BIOS and a demo cart from the
+homebrew studio, written without any Tiger code:
+`cargo run -p gc-cli -- --roms demo run --cart demo/carts/demo.tgc --frames 600 --screenshot demo.png`.
 
 ROM-backed integration tests are skipped when the required BIOS or cartridge
 images are absent. With the known images, they check the main-menu framebuffer
@@ -35,24 +44,24 @@ global `--roms <directory>` option.
 ```text
 cargo run -p gc-cli -- bios
 cargo run -p gc-cli -- scan
-cargo run -p gc-cli -- info "..\Roms\Lights Out (1997) (71-735).tgc"
-cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1200
-cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1800 --tap 1200:30:40:60 --screenshot lights-out.ppm
-cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1200 --sheet boot.png --every 150
-cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 1800 --tap 1200:30:40:60 --audio lights-out.wav
-cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 600 --save-state lights-out.gcs
-cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --load-state lights-out.gcs --frames 600 --save-state lights-out-next.gcs
-cargo run -p gc-cli -- audio-profile --cart "..\Roms\Sonic Jam (1998) (71-734).tgc" --frames 2000 --from-frame 1200 --tap 1200:30:40:60
+cargo run -p gc-cli -- info "../Roms/Lights Out (1997) (71-735).tgc"
+cargo run -p gc-cli -- run --cart "../Roms/Lights Out (1997) (71-735).tgc" --frames 1200
+cargo run -p gc-cli -- run --cart "../Roms/Lights Out (1997) (71-735).tgc" --frames 1800 --tap 1200:30:40:60 --screenshot lights-out.ppm
+cargo run -p gc-cli -- run --cart "../Roms/Lights Out (1997) (71-735).tgc" --frames 1200 --sheet boot.png --every 150
+cargo run -p gc-cli -- run --cart "../Roms/Lights Out (1997) (71-735).tgc" --frames 1800 --tap 1200:30:40:60 --audio lights-out.wav
+cargo run -p gc-cli -- run --cart "../Roms/Lights Out (1997) (71-735).tgc" --frames 600 --save-state lights-out.gcs
+cargo run -p gc-cli -- run --cart "../Roms/Lights Out (1997) (71-735).tgc" --load-state lights-out.gcs --frames 600 --save-state lights-out-next.gcs
+cargo run -p gc-cli -- audio-profile --cart "../Roms/Sonic Jam (1998) (71-734).tgc" --frames 2000 --from-frame 1200 --tap 1200:30:40:60
 cargo run -p gc-cli -- state lights-out.gcs
 cargo run -p gc-cli -- trace --steps 100000 --from-frame 100 --out trace.txt
 cargo run -p gc-cli -- dump --region vram --offset 0 --count 8192 --out vram.bin
 cargo run -p gc-cli -- dump --region cpu --offset 2A40 --count 64 --frames 1200
 cargo run -p gc-cli -- patches
-cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 2000 --patch lights-out/no-flicker
-cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 3000 --colour-pack "../../Game.com colour packs/packs/lights-out.gcpack" --tap 1200:30:40:60 --tap 1900:100:103:60 --tap 2501:180:151:20 --tap 2621:18:18:25 --tap 2696:68:18:25 --tap 2771:118:18:25 --screenshot lights-out.ppm
+cargo run -p gc-cli -- run --cart "../Roms/Lights Out (1997) (71-735).tgc" --frames 2000 --patch lights-out/no-flicker
+cargo run -p gc-cli -- run --cart "../Roms/Lights Out (1997) (71-735).tgc" --frames 3000 --colour-pack "../../Game.com colour packs/packs/lights-out.gcpack" --tap 1200:30:40:60 --tap 1900:100:103:60 --tap 2501:180:151:20 --tap 2621:18:18:25 --tap 2696:68:18:25 --tap 2771:118:18:25 --screenshot lights-out.ppm
 cargo run -p gc-cli -- run --frames 1200 --bios-colour --screenshot bios-menu.ppm
 cargo run -p gc-cli -- cheats
-cargo run -p gc-cli -- run --cart "..\Roms\Batman and Robin (1997) (71-709).tgc" --load-state batman.gcs --frames 3000 --cheat batman-and-robin/no-damage
+cargo run -p gc-cli -- run --cart "../Roms/Batman and Robin (1997) (71-709).tgc" --load-state batman.gcs --frames 3000 --cheat batman-and-robin/no-damage
 ```
 
 `patches [CART]` lists the built-in cartridge patches, and `info` shows those
@@ -220,12 +229,17 @@ Games can be tested without the desktop app, with compact output that is cheap
 to read for both people and AI assistants. Without `--roms` or `GC_ROM_DIR`, the
 CLI uses the repository's `Roms` folder. Build once and call the binary directly:
 
-```powershell
+```sh
 cargo build --release -q -p gc-cli
-.\target\release\gc-cli.exe check                    # every scenario
-.\target\release\gc-cli.exe check sonic-jam-level1   # one scenario
-.\target\release\gc-cli.exe check --bless            # record current hashes
+./target/release/gc-cli check                    # every scenario
+./target/release/gc-cli check sonic-jam-level1   # one scenario
+./target/release/gc-cli check --bless            # record current hashes
 ```
+
+(`./target/release/gc-cli` works as written in PowerShell, Git Bash, Linux and
+macOS.) Without a ROM folder, `check` runs only the `open_bios` scenarios, which
+boot the homebrew studio's demo cart on its open BIOS ([demo/](demo/README.md)),
+and says how many it skipped; `smoke` is skipped.
 
 **Scenarios.** Each file in [tests/scenarios](tests/scenarios/README.md) is one
 scripted run: a cartridge (or none, for the BIOS), optional save state, patches,
@@ -288,9 +302,9 @@ frames (default `--frames / 16`, plus the final frame, up to 64) into one
 native-resolution PNG and prints which frames it holds, row-major. It is the
 quickest way to find the frame numbers for new checkpoints or input scripts:
 
-```powershell
-.\target\release\gc-cli.exe run --cart "..\Roms\Sonic Jam (1998) (71-734).tgc" --frames 3400 `
-  --tap 1200:30:40:60 --press 2150:a:10 --press 2450:a:10 --press 2650:a:10 `
+```sh
+./target/release/gc-cli run --cart "../Roms/Sonic Jam (1998) (71-734).tgc" --frames 3400 \
+  --tap 1200:30:40:60 --press 2150:a:10 --press 2450:a:10 --press 2650:a:10 \
   --press 3100:right:300 --sheet sonic.png --every 300
 ```
 
@@ -301,7 +315,7 @@ need no extra dependencies (`gc_host::png`).
 
 ```powershell
 cargo run -p gc-desktop
-cargo run -p gc-desktop -- --cart "..\Roms\Lights Out (1997) (71-735).tgc"
+cargo run -p gc-desktop -- --cart "../Roms/Lights Out (1997) (71-735).tgc"
 ```
 
 The app loads BIOS images from `GC_ROM_DIR` on startup, falls back to the
@@ -485,7 +499,7 @@ each time the app opens. The CLI enables built-in cheats with
 ...), and `gc-cli cheats [CART]` lists them.
 
 To add definitions, create `cheats.txt` in the configuration directory shown
-in **Emulation → Cheats** (on Windows, `%APPDATA%\Game.comPLETE\cheats.txt`).
+in **Emulation → Cheats** (on Windows, `%APPDATA%\COMplete\cheats.txt`).
 Its definitions are listed after the built-in ones and cannot reuse a built-in id.
 Add one line per byte, then choose **Reload cheats**. Lines beginning with `#`
 are comments. The format is:
@@ -731,7 +745,7 @@ immediately. This includes the opt-in **Colour the puzzle screen** patch
 for verified Lights Out gameplay. Patches that edit ROM bytes power-cycle
 the machine. Patches are applied in memory only; the ROM file is never changed.
 Patch definition files (see above) placed in a `patches` folder in the
-configuration directory (on Windows, `%APPDATA%\Game.comPLETE\patches\*.toml`)
+configuration directory (on Windows, `%APPDATA%\COMplete\patches\*.toml`)
 are loaded at startup and listed with the built-in patches, marked
 **(from file)**. If any file is invalid, none are loaded and the menu says why.
 
@@ -898,14 +912,14 @@ framebuffer and machine state while keeping the current pause/run and debugger
 settings.
 
 Changes are saved immediately and restored on the next launch. On Windows,
-the settings file is `%APPDATA%\Game.comPLETE\controls.txt`; on macOS it
-is `~/Library/Application Support/Game.comPLETE/controls.txt`; on Linux
-it is `$XDG_CONFIG_HOME/gamecomplete/controls.txt`, or
-`~/.config/gamecomplete/controls.txt` if `XDG_CONFIG_HOME` is unset or
+the settings file is `%APPDATA%\COMplete\controls.txt`; on macOS it
+is `~/Library/Application Support/COMplete/controls.txt`; on Linux
+it is `$XDG_CONFIG_HOME/complete-gamecom/controls.txt`, or
+`~/.config/complete-gamecom/controls.txt` if `XDG_CONFIG_HOME` is unset or
 not absolute. The controller bindings are in `gamepad.txt` in the same folder,
 and each game with its own bindings has a `profiles/<CRC32>` folder there. A
-settings folder from before the rename (`Game.com Emulator`,
-or `gamecom-emulator` on Linux) is moved to the new name on first launch.
+settings folder under an earlier name (`Game.comPLETE` or `Game.com Emulator`;
+`gamecomplete` or `gamecom-emulator` on Linux) is moved to the new name on first launch.
 The BIOS paths, remembered cartridges (path and CRC32 per slot), recent cartridges,
 the library folder, and cartridge settings are stored in `desktop.txt` in the same
 directory. The main window's size, position and maximised state are stored in
@@ -936,7 +950,7 @@ turns that off from the next start.
 
 `tools/package.sh` builds the app with the `dist` profile (release without the
 debug info that windows-gnu builds embed in the exe) and writes
-`target/package/Game.comPLETE-<version>-windows-x64.zip`, a portable zip with
+`target/package/COMplete-<version>-windows-x64.zip`, a portable zip with
 the exe, `README.txt`, `portable.txt` and the font and icon licences. The zip is
 the only release format; there is no installer. The script then starts the packaged app once with
 `--exit-after-start`, which quits after the first frame, and prints the

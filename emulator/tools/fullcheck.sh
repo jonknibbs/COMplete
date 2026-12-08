@@ -31,6 +31,11 @@ stage() {
 if [ ! -d "${GC_COLOUR_PACKS:-../../Game.com colour packs/packs}" ]; then
   echo "note  no colour packs folder: the *-colour scenarios and shipped-pack test are skipped"
 fi
+# With no ROM folder configured only the open-BIOS demo scenario runs, smoke
+# is skipped and the ROM tests skip themselves.
+if [ -z "${GC_ROM_DIR:-}" ] && [ ! -d ../Roms ]; then
+  echo "note  no ROM folder (../Roms or GC_ROM_DIR): only the open-BIOS scenarios run; smoke and ROM tests skip"
+fi
 stage quickcheck bash tools/quickcheck.sh --force
 # nextest runs every test from every binary in one shared pool, so the stage
 # takes about as long as the slowest test instead of the sum of all binaries.

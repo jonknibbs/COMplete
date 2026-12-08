@@ -10,7 +10,7 @@
 #
 # Only one run at a time: a second run waits for the first (up to $QUICKCHECK_WAIT
 # seconds, default 150), then quietly skips. A run that is killed (hook timeout)
-# stops its gc-cli child and does not count as checked. If gc-cli.exe is in use by
+# stops its gc-cli child and does not count as checked. If gc-cli is in use by
 # something else, the run is skipped and retried next time instead of reported as
 # a build failure.
 set -u
@@ -27,12 +27,16 @@ stamp=target/.quickcheck-stamp
 start=target/.quickcheck-start
 lock=target/.quickcheck-lock
 
+# Windows builds name the binary gc-cli.exe; Linux and macOS, gc-cli.
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; *) exe= ;; esac
+gc_cli=./target/release/gc-cli$exe
+
 # The colour packs live in their own repository (see tests/scenarios/README.md).
 packs="${GC_COLOUR_PACKS:-../../Game.com colour packs/packs}"
 
 changed() {
   [ "$force" = 1 ] || [ ! -f "$stamp" ] ||
-    [ -n "$(find crates tests "$packs" Cargo.toml -newer "$stamp" \( -name '*.rs' -o -name '*.toml' -o -name '*.tsv' -o -name '*.gcpack' \) -print -quit 2>/dev/null)" ]
+    [ -n "$(find crates tests demo "$packs" Cargo.toml -newer "$stamp" \( -name '*.rs' -o -name '*.toml' -o -name '*.tsv' -o -name '*.gcpack' -o -name '*.tgc' -o -name '*.bin' \) -print -quit 2>/dev/null)" ]
 }
 changed || exit 0
 
@@ -86,8 +90,8 @@ report=""
 run cargo build --release -q -p gc-cli; status=$?
 build=$(cat "$out")
 if [ $status -ne 0 ]; then
-  if printf '%s\n' "$build" | grep -q 'failed to remove file.*gc-cli.exe'; then
-    [ "$force" = 1 ] && { echo "SKIPPED: gc-cli.exe in use; nothing checked"; exit 3; }
+  if printf '%s\n' "$build" | grep -q 'failed to remove file.*gc-cli'; then
+    [ "$force" = 1 ] && { echo "SKIPPED: gc-cli in use; nothing checked"; exit 3; }
     exit 0                    # binary in use (a gc-cli still running); retry next time
   fi
   report="BUILD FAILED:
@@ -95,12 +99,12 @@ $(printf '%s\n' "$build" | grep -E '^(error|  -->)' | head -20)"
 else
   # Scenarios marked `slow = true` run only in forced runs (fullcheck).
   slow=--skip-slow; [ "$force" = 1 ] && slow=
-  run ./target/release/gc-cli.exe check $slow; check=$(cat "$out")
+  run "$gc_cli" check $slow; check=$(cat "$out")
   fails=$(printf '%s\n' "$check" | grep -E '^(FAIL|ERR )')
   [ -n "$fails" ] && report="CHECK FAILURES (PNGs in target/check/):
 $fails"
-  run ./target/release/gc-cli.exe smoke; smoke=$(cat "$out")
-  if ! printf '%s\n' "$smoke" | grep -q ', 0 changed vs baseline'; then
+  run "$gc_cli" smoke; smoke=$(cat "$out")
+  if ! printf '%s\n' "$smoke" | grep -qE ', 0 changed vs baseline|^smoke skipped'; then
     report="${report:+$report
 }SMOKE CHANGES (inspect with: gc-cli smoke --sheet x.png):
 $(printf '%s\n' "$smoke" | head -25)"

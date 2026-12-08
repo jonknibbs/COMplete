@@ -24,7 +24,7 @@ All addresses and bytes below are hexadecimal unless stated otherwise.
 ## Identity and evidence
 
 These addresses and the patch are specific to
-[`Lights Out (1997) (71-735).tgc`](<../../Roms/Lights Out (1997) (71-735).tgc>):
+`Lights Out (1997) (71-735).tgc` (not included; use your own dump):
 
 | Property | Value |
 |---|---|

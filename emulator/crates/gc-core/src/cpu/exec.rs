@@ -283,7 +283,8 @@ fn unary8(ps1: &mut u8, idx: u8, x: u8) -> u8 {
     res as u8
 }
 
-/// Decimal adjust, transcribed from MAME's table-like logic.
+/// Decimal adjust, following MAME's SM8500 core (BSD-3-Clause, copyright
+/// Wilbert Pol; notice in THIRD-PARTY-NOTICES.md at the repository root).
 fn da8(ps1: &mut u8, d1: u32) -> u32 {
     let mut res = d1;
     let f = *ps1;

@@ -3,6 +3,9 @@ name = "gc-host"
 description = "What a Game.com frontend plugs in around the console: link-port peers, on-screen typing, cheat definitions, colour packs, patch definition files, soft patches, audio output, PNG"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 publish.workspace = true
 
 [dependencies]

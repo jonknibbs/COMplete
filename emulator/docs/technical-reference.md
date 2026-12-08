@@ -1,4 +1,4 @@
-# Game.comPLETE: Technical Reference
+# COMplete: Technical Reference
 
 This document describes the emulator implementation in this workspace, not a
 hardware specification. It is intended as a guide to the current architecture,
@@ -600,10 +600,10 @@ launch attempts before the menu is ready or short taps can be missed.
 
 Keyboard settings are saved immediately in the platform's application
 configuration directory. On Windows this is
-`%APPDATA%\Game.comPLETE\controls.txt`; on macOS it is
-`~/Library/Application Support/Game.comPLETE/controls.txt`; on Linux it is
-`$XDG_CONFIG_HOME/gamecomplete/controls.txt`, or
-`~/.config/gamecomplete/controls.txt` when the variable is unset or not
+`%APPDATA%\COMplete\controls.txt`; on macOS it is
+`~/Library/Application Support/COMplete/controls.txt`; on Linux it is
+`$XDG_CONFIG_HOME/complete-gamecom/controls.txt`, or
+`~/.config/complete-gamecom/controls.txt` when the variable is unset or not
 absolute. Controller bindings are in `gamepad.txt` in the same folder, and
 per-game profiles in `profiles/<CRC32>/`. Keyboard, gamepad and stylus game
 input is disabled while controls are being edited or a UI widget has keyboard

@@ -61,7 +61,7 @@ Skip formatting, naming taste and anything clippy already flags.
   output). Mark anything you could not confirm as *plausible* with what would settle it.
 - You may run `cargo check -q --workspace`, `cargo test -q -p <crate> <filter>`,
   `cargo tree` and `cargo clippy -q` from `emulator/`. Run gc-cli only through
-  `emulator/tools/agent-cli.sh <args>` (never the main `target/release/gc-cli.exe`, never
+  `emulator/tools/agent-cli.sh <args>` (never the main `target/release/gc-cli`, never
   `cargo build --release`). Scratch output goes under `emulator/target/agents/project-reviewer/`.
 - Questions about hardware behaviour belong to **mame-parity**; suggest one rather than guessing.
 

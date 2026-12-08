@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::theme::space;
 
-pub(crate) const APP_NAME: &str = "Game.comPLETE";
+pub(crate) const APP_NAME: &str = "COMplete";
 pub(crate) const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The git commit this binary was built from, or "unknown".
 pub(crate) const BUILD_HASH: &str = env!("GC_BUILD_HASH");

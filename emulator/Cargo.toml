@@ -5,10 +5,18 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/jonknibbs/COMplete"
 publish = false
 
 # Functions stay under ~100 lines (CLAUDE.md); a long dispatch table that
 # reads best whole carries an `#[expect(clippy::too_many_lines, reason = ...)]`.
+# `gc_dist` is set by tools/package.sh for packaged builds, which must not
+# carry the build machine's paths (see `gc_core::bios::dev_checkout_root`).
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(gc_dist)"] }
+
 [workspace.lints.clippy]
 too_many_lines = "warn"
 

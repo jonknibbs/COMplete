@@ -1,0 +1,98 @@
+# Builds, lints and tests the emulator on every push and pull request.
+# CI has no BIOS dumps or cartridges: the ROM tests skip themselves, smoke is
+# skipped, and `gc-cli check` runs the open-BIOS demo scenario (emulator/demo/).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 6 * * 1"   # weekly, so new advisories against the locked dependencies show up
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+    working-directory: emulator
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux packages (gamepad support)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: emulator
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -q -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --release -q
+      - name: Scenarios
+        run: |
+          cargo build --release -q -p gc-cli
+          ./target/release/gc-cli check
+          ./target/release/gc-cli smoke
+
+  msrv:
+    name: Minimum Rust version (1.89)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libasound2-dev pkg-config
+      - uses: dtolnay/rust-toolchain@1.89
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: emulator
+      - run: cargo check --workspace --all-targets -q
+
+  fuzz:
+    name: Fuzz (30 s per parser)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: emulator/fuzz
+      - run: cargo clippy --manifest-path fuzz/Cargo.toml -q -- -D warnings
+      - name: Run every target
+        run: |
+          cargo build --release -q --manifest-path fuzz/Cargo.toml
+          for t in savestate softpatch colour_pack cheats patch_defs; do
+            fuzz/target/release/gc-fuzz run "$t" --seconds 30 &
+          done
+          status=0
+          for job in $(jobs -p); do wait "$job" || status=1; done
+          exit $status
+
+  audit:
+    name: Dependency advisories
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo audit
+        run: |
+          cargo install --locked cargo-audit
+          cargo audit --file Cargo.lock

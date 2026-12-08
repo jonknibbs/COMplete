@@ -11,7 +11,7 @@ You are told which carts or scenarios changed and, ideally, what code change cau
 ## How to run things
 
 - Always run gc-cli through `emulator/tools/agent-cli.sh <args>` (a private copy of the binary,
-  so you never block the main session's builds). Never call `target/release/gc-cli.exe` directly
+  so you never block the main session's builds). Never call `target/release/gc-cli` directly
   and never run `cargo build` yourself.
 - Put every file you write (sheets, profiles, screenshots) under `emulator/target/agents/smoke-triage/`.
 - Never run `--bless`, `smoke --bless` or `check --bless`, never edit source, never commit.

@@ -11,8 +11,9 @@ references and report differences precisely. Answer one focused question per run
 ## References
 
 - **MAME** (BSD, behavioural reference only, never copy code):
-  `C:\Users\jonkn\.copilot\session-state\3931c457-f357-44a1-9677-ffe3ef642978\files\mame\`
-  (the `gamecom` driver and the `sm8500` CPU).
+  the folder named by `$MAME_SRC` (a MAME source checkout: the `gamecom` driver in
+  `src/mame/tiger/` and the `sm8500` CPU in `src/devices/cpu/sm8500/`). If it is unset, sparse-clone
+  those two folders of `https://github.com/mamedev/mame` into `emulator/target/agents/mame-parity/mame/`.
 - **FPGA core** (GPL Verilog, MiSTer GameCom by Jamie Blanks; Pocket port): main file
   `src/fpga/rtl/sm8521.v` (~7.4k lines). Fetch only the parts you need:
   `gh api repos/jakesjews/Analogue_Pocket_GameCom/contents/<path> -H "Accept: application/vnd.github.raw"`

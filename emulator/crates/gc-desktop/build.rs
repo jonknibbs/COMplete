@@ -6,8 +6,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 
-const PRODUCT: &str = "Game.comPLETE";
-const DESCRIPTION: &str = "Game.comPLETE desktop emulator";
+const PRODUCT: &str = "COMplete";
+const DESCRIPTION: &str = "COMplete desktop emulator";
 
 fn git(args: &[&str]) -> Option<String> {
     let output = Command::new("git").args(args).output().ok()?;

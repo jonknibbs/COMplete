@@ -143,15 +143,15 @@ pub(crate) fn state(error: &StateError) -> String {
             format!("the file could not be read ({error}). Check the file, then try again.")
         }
         StateError::NotAState => {
-            "that file is not a Game.com save state. Choose a .gcs file saved by Game.comPLETE."
+            "that file is not a Game.com save state. Choose a .gcs file saved by COMplete."
                 .to_owned()
         }
         StateError::UnsupportedVersion(version) if *version > savestate::VERSION => format!(
-            "it was saved by a newer version of Game.comPLETE (format {version}). Update the \
+            "it was saved by a newer version of COMplete (format {version}). Update the \
              app to load it."
         ),
         StateError::UnsupportedVersion(version) => format!(
-            "it was saved by an old version of Game.comPLETE (format {version}) that this one \
+            "it was saved by an old version of COMplete (format {version}) that this one \
              cannot read. Load a newer save."
         ),
         // A length field past the end means a damaged state, not another file.

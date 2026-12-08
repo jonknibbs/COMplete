@@ -29,8 +29,7 @@ pub const PACK_DIR_ENV: &str = "GC_COLOUR_PACKS";
 pub fn default_pack_dir() -> Option<std::path::PathBuf> {
     let dir: std::path::PathBuf = match std::env::var_os(PACK_DIR_ENV) {
         Some(dir) if !dir.is_empty() => dir.into(),
-        _ => std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../../Game.com colour packs/packs"),
+        _ => gc_core::bios::dev_checkout_root()?.join("../Game.com colour packs/packs"),
     };
     dir.is_dir().then_some(dir)
 }

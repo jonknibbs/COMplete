@@ -255,18 +255,19 @@ fn command_line_accepts_one_cartridge() {
 fn bios_submenu_loads_from_environment_or_reports_the_error() {
     let directory = test_directory("bios-menu");
     let mut app = test_app(directory.join("controls.txt"));
-    let expected = match load_bios_from_env() {
-        Ok(_) => "BIOS loaded; machine reset".to_owned(),
-        Err(error) => error,
-    };
+    // Without a BIOS (a clone with no ROMs) the error is a toast, not the status.
+    let expected = load_bios_from_env().map(|_| ());
     let ctx = egui::Context::default();
     let size = Vec2::new(1100.0, 720.0);
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_text(&ctx, &mut app, &output, "File");
     let output = ui_frame(&ctx, &mut app, vec![]);
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "BIOS", size);
-    click_text(&ctx, &mut app, &output, "GC_ROM_DIR");
-    assert_eq!(app.session.status, expected);
+    click_text(&ctx, &mut app, &output, "Load from GC_ROM_DIR");
+    match expected {
+        Ok(()) => assert_eq!(app.session.status, "BIOS loaded; machine reset"),
+        Err(error) => assert_eq!(toast(&app), error),
+    }
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Load BIOS…").is_none());
     if directory.exists() {

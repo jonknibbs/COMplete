@@ -4,7 +4,7 @@
 #
 #   tools/agent-cli.sh <gc-cli args...>
 #
-# Windows will not let cargo replace target/release/gc-cli.exe while it runs, so
+# Windows will not let cargo replace target/release/gc-cli(.exe) while it runs, so
 # a `run` or `smoke` started straight from that path makes concurrent builds
 # (quickcheck, the main session) fail or skip. Running a copy keeps the release
 # binary free. The copy has the same bytes, so fixture caches (keyed on the
@@ -15,7 +15,9 @@
 # Arguments are passed unchanged and resolve against the caller's directory.
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
-bin="$root/target/release/gc-cli.exe"
+# Windows builds name the binary gc-cli.exe; Linux and macOS, gc-cli.
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; *) exe= ;; esac
+bin="$root/target/release/gc-cli$exe"
 snaps="$root/target/agent-bin"
 
 stale() {
@@ -25,8 +27,8 @@ stale() {
 
 if stale; then
   if ! out=$(cd "$root" && cargo build --release -q -p gc-cli 2>&1); then
-    if [ -f "$bin" ] && printf '%s\n' "$out" | grep -q 'failed to remove file.*gc-cli.exe'; then
-      echo "agent-cli: gc-cli.exe busy, using the existing (older) build" >&2
+    if [ -f "$bin" ] && printf '%s\n' "$out" | grep -q 'failed to remove file.*gc-cli'; then
+      echo "agent-cli: gc-cli busy, using the existing (older) build" >&2
     else
       printf '%s\n' "$out" | grep -E '^(error|  -->)' | head -20 >&2
       echo "agent-cli: build failed" >&2
@@ -37,8 +39,8 @@ fi
 
 mkdir -p "$snaps"
 # Remove copies left by killed runs (copies still running cannot be deleted).
-find "$snaps" -name 'gc-cli-*.exe' -mmin +60 -delete 2>/dev/null
-snap="$snaps/gc-cli-$$-$RANDOM.exe"
+find "$snaps" -name 'gc-cli-*' -mmin +60 -delete 2>/dev/null
+snap="$snaps/gc-cli-$$-$RANDOM$exe"
 cp "$bin" "$snap" || exit 1
 trap 'rm -f "$snap"' EXIT
 "$snap" "$@"

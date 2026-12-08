@@ -45,7 +45,7 @@ unchanged; see [the enhancement](#the-batman-and-robinhigh-refresh-enhancement-p
 ## Identity and evidence
 
 The findings apply to
-[`Batman and Robin (1997) (71-709).tgc`](<../../Roms/Batman and Robin (1997) (71-709).tgc>).
+`Batman and Robin (1997) (71-709).tgc` (not included; use your own dump).
 
 | Property | Value |
 |---|---|

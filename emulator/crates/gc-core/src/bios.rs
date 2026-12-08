@@ -22,8 +22,19 @@ pub fn default_rom_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os(ROM_DIR_ENV) {
         return Some(PathBuf::from(dir));
     }
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../Roms");
+    let repo = dev_checkout_root()?.join("Roms");
     repo.is_dir().then_some(repo)
+}
+
+/// The root of the repository this was built from (the folder holding
+/// `emulator/`), so development builds find the checkout's `Roms` folder and
+/// sibling repositories. `None` in packaged builds (`--cfg gc_dist`, set by
+/// `tools/package.sh`), which must not carry the build machine's paths.
+pub fn dev_checkout_root() -> Option<PathBuf> {
+    #[cfg(gc_dist)]
+    return None;
+    #[cfg(not(gc_dist))]
+    Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
 }
 
 pub const INTERNAL_SIZE: usize = 0x1000;

@@ -21,6 +21,8 @@ A failing checkpoint writes `target/check/<scenario>_<frame>.png`.
 description = "What this covers."
 fixture = "sonic-jam-level1"           # start from tests/fixtures/<name>.toml (see below)
 cart = "Sonic Jam (1998) (71-734).tgc"  # in the ROM dir; omit for BIOS only
+open_bios = true                       # run on demo/ (open BIOS; carts in carts/) instead of
+                                       # the ROM dir: needs no dumps (no fixture)
 cart2 = "Quiz Wiz - Cyber Trivia (1997) (71-524).tgc"  # slot 2 (optional)
 load_state = "states/x.gcs"            # relative to this file (optional)
 colour_pack = "x.gcpack"               # colour cartridge frames with a pack from the colour packs folder (optional)
@@ -62,6 +64,15 @@ file in its `packs` folder: `$GC_COLOUR_PACKS` if set, otherwise
 `../Game.com colour packs/packs` beside this repository. Without that folder,
 `check` skips every scenario that names a pack and says how many it skipped; a
 pack scenario named on the command line fails with the reason instead.
+
+### Without BIOS dumps
+
+When no ROM folder is configured (no `Roms` folder, `GC_ROM_DIR` or `--roms`), `check` runs only
+the `open_bios = true` scenarios and says how many others it skipped; `smoke`
+says it skipped. That keeps a fresh clone and CI green. A configured folder
+without a BIOS is an error, not a skip, so a typo cannot pass unnoticed.
+`open-bios-demo` boots the homebrew studio's demo cart on its open BIOS
+([demo/](../../demo/README.md)).
 
 ## Fixtures
 

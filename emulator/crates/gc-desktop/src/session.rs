@@ -161,7 +161,7 @@ pub(crate) enum PromptChoice {
 /// Loads the BIOS from `$GC_ROM_DIR`, or else the repository's `Roms` folder
 /// (see [`gc_core::bios::default_rom_dir`]).
 pub(crate) fn load_bios_from_env() -> Result<(Bios, (PathBuf, PathBuf)), String> {
-    // Startup only comes here with a folder; File > BIOS > GC_ROM_DIR may not.
+    // Startup only comes here with a folder; File > BIOS > Load from GC_ROM_DIR may not.
     let Some(path) = gc_core::bios::default_rom_dir() else {
         return Err(format!(
             "{} is not set. Choose the BIOS files, or a folder that holds both.",

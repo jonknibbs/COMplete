@@ -192,7 +192,7 @@ fn menus_group_settings_and_keep_status_indicators_visible() {
         "Controls…",
         "Speed (1.5×)",
         "Load BIOS…",
-        "GC_ROM_DIR",
+        "Load from GC_ROM_DIR",
     ] {
         assert!(
             visible_text_position(&output, text).is_none(),
@@ -205,7 +205,7 @@ fn menus_group_settings_and_keep_status_indicators_visible() {
     let output = ui_frame(&ctx, &mut app, vec![]);
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "BIOS", size);
     assert!(visible_text_position(&output, "Load BIOS…").is_some());
-    assert!(visible_text_position(&output, "GC_ROM_DIR").is_some());
+    assert!(visible_text_position(&output, "Load from GC_ROM_DIR").is_some());
 
     // Input holds the controls.
     click_menu_item(&ctx, &mut app, &output, "Input", "Controls…");
@@ -303,7 +303,7 @@ fn nested_menus_remain_usable_on_a_small_display() {
     assert!(visible_text_position(&output, "No recent cartridges").is_some());
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "BIOS", size);
     assert!(visible_text_position(&output, "Load BIOS…").is_some());
-    assert!(visible_text_position(&output, "GC_ROM_DIR").is_some());
+    assert!(visible_text_position(&output, "Load from GC_ROM_DIR").is_some());
 
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
     click_text_at_size(&ctx, &mut app, &output, "Emulation", size);

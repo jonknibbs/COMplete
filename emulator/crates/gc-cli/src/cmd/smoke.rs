@@ -213,6 +213,13 @@ fn print_rows(rows: &[Row], baseline: &BTreeMap<String, String>, compare: bool, 
 pub fn run(roms: &Option<PathBuf>, o: Options) -> AnyResult<()> {
     QUIET.store(true, Ordering::Relaxed);
     let t = Instant::now();
+    // A clone with no ROM folder configured has nothing to smoke-test; it
+    // says so and passes, as `check` does. A configured folder without carts
+    // is still an error.
+    if roms.is_none() {
+        println!("smoke skipped: no ROM folder (set GC_ROM_DIR)");
+        return Ok(());
+    }
     let list = carts(rom_dir(roms)?)?;
     if list.is_empty() {
         return Err("no cartridges found".into());

@@ -1,11 +1,11 @@
-Game.comPLETE
+COMplete
 =============
 
 An emulator for Tiger Electronics' Game.com handheld (1997).
 
 Getting started
 ---------------
-1. Run Game.comPLETE.exe. A welcome guide walks you through setting up.
+1. Run COMplete.exe. A welcome guide walks you through setting up.
 2. Choose the two BIOS files from your own console (internal and external).
    They are not included.
 3. Choose the folder your cartridge images (.tgc) are in. The game library
@@ -24,4 +24,9 @@ a problem.
 
 Licences
 --------
-The bundled fonts and icons are under the licences in the "licences" folder.
+COMplete is MIT-licensed (licences/COMplete-MIT.txt). The bundled fonts and
+icons, and the MAME-derived code noted in THIRD-PARTY-NOTICES.md, are under the
+licences in the "licences" folder.
+
+COMplete is not affiliated with or endorsed by Tiger Electronics or Hasbro.
+"Game.com" is their trademark, used only to name the hardware emulated.

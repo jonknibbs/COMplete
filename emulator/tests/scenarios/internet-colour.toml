@@ -34,8 +34,8 @@ rgba_hash = "D5C8902B"
 
 [[check]]
 frame = 1950   # terminal: banner and the on-screen keyboard
-hash = "127DF44C"
-rgba_hash = "E483F238"
+hash = "C346F2F1"
+rgba_hash = "71C15669"
 
 [[check]]
 frame = 2250   # mail list

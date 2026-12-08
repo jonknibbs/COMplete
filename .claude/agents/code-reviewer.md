@@ -62,7 +62,7 @@ flags (clippy runs with `-D warnings` in `tools/fullcheck.sh`).
   you cannot make concrete, or report it as *plausible* with what would settle it.
 - You may run `cargo check -q` / `cargo test -q -p <crate> <filter>` from `emulator/` to confirm
   a suspicion, and gc-cli only through `emulator/tools/agent-cli.sh <args>` (never the main
-  `target/release/gc-cli.exe`, never `cargo build --release`). Scratch files go under
+  `target/release/gc-cli`, never `cargo build --release`). Scratch files go under
   `emulator/target/agents/code-reviewer/`.
 
 ## Report
