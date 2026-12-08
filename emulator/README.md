@@ -10,7 +10,7 @@ COMplete is not affiliated with or endorsed by Tiger Electronics or Hasbro;
 
 ## Requirements
 
-- Rust and Cargo (edition 2024).
+- Rust 1.89 or later and Cargo (edition 2024; CI checks 1.89).
 - A Game.com internal BIOS image (4 KiB) and external BIOS image (256 KiB).
 - Optional `.tgc` cartridge images in `Roms/` or another directory.
 - On Linux, building the desktop app needs `libudev-dev`, `libasound2-dev` and
@@ -951,7 +951,7 @@ turns that off from the next start.
 `tools/package.sh` builds the app with the `dist` profile (release without the
 debug info that windows-gnu builds embed in the exe) and writes
 `target/package/COMplete-<version>-windows-x64.zip`, a portable zip with
-the exe, `README.txt`, `portable.txt` and the font and icon licences. The zip is
+the exe, `README.txt`, `portable.txt`, `licences/COMplete-MIT.txt` and the third-party licences (fonts, icons and the MAME-derived code in `THIRD-PARTY-NOTICES.md`). The zip is
 the only release format; there is no installer. The script then starts the packaged app once with
 `--exit-after-start`, which quits after the first frame, and prints the
 cold-start time from its log (about 0.4 s to the first frame on the

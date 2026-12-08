@@ -777,8 +777,8 @@ docs/
 its own workspace, so normal builds never compile it; fullcheck builds and
 lints it so it keeps compiling.
 
-Run every target for 5 minutes before each release (and after changing a
-parser), from `emulator/`:
+CI runs every target for 30 seconds on each push. Run every target for 5 minutes
+before each release (and after changing a parser), from `emulator/`:
 
 ```sh
 cargo build --release --manifest-path fuzz/Cargo.toml

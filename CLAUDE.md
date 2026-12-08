@@ -1,7 +1,7 @@
 # COMplete
 
 Rust emulator workspace in `emulator/`; ROMs and BIOS in `Roms/` (used by default, no `--roms` needed).
-The repo is public (MIT, github.com/jonknibbs/COMplete): no ROMs, BIOS dumps or personal paths in
+The repo is published as github.com/jonknibbs/COMplete (MIT): no ROMs, BIOS dumps or personal paths in
 tracked files. `emulator/demo/` holds the studio's open BIOS and demo cart; with no ROM folder configured,
 `check` runs only `open_bios = true` scenarios and `smoke` skips, so a fresh clone and CI stay green.
 The homebrew studio (assembler, ROM packer, engine, editor) is a separate repo in
@@ -34,6 +34,9 @@ cargo build --release -q -p gc-cli
   clippy with `-D warnings`, and clippy on the `fuzz/` crate; one line per stage). Tests run under
   `cargo nextest` (all binaries share one pool, so the stage takes as long as the slowest test); it
   falls back to `cargo test` if nextest is missing. Keep each ROM test well under ~20 s: split long ones so they run in parallel.
+- `.github/workflows/ci.yml` runs on each push to `main` and on pull requests: clippy, tests, the open-BIOS
+  `check`, MSRV (1.89), the 30 s fuzz run and `cargo audit`. It does not replace fullcheck, and the ROM
+  scenarios stay local.
 - After CPU, timing, memory or video changes, run `gc-cli smoke` (all carts, ~15 s): it prints
   only carts that changed vs `tests/smoke-baseline.tsv`. Investigate with `smoke --sheet x.png`;
   `smoke --bless` only once the change is confirmed intended.
