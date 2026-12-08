@@ -1,4 +1,4 @@
-//! Game controllers (PLAN item 32).
+//! Game controllers.
 
 use super::*;
 

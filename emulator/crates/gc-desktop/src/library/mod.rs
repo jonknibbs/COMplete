@@ -1,4 +1,4 @@
-//! The game library (PLAN item 30): the cartridges in a ROM folder, with
+//! The game library: the cartridges in a ROM folder, with
 //! what the app knows about each (compatibility list entry, colour pack,
 //! favourite, last played, play time), searched, filtered and sorted for the
 //! home screen in `view`.

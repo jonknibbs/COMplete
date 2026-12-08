@@ -1,7 +1,7 @@
 # Desktop design language
 
-The style guide for the desktop app (`crates/gc-desktop`). Every UX polish
-item in `PLAN.md` (28-35) follows it. The code lives in
+The style guide for the desktop app (`crates/gc-desktop`). Every UX change
+follows it. The code lives in
 `crates/gc-desktop/src/theme.rs`, which is the source of truth for the exact
 values; this document explains them and sets the rules for using them.
 
@@ -232,4 +232,4 @@ in a wrapped toolbar, with the folder and Rescan on a row below.
   themes (its pages, search box and Restore defaults buttons).
 - Reference screenshots: capture the main window, the game library,
   Preferences and About in both themes. No UI screenshot tooling exists yet,
-  so this is still open (see items 34 and 35 in PLAN.md).
+  so this is still open.

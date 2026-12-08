@@ -1,9 +1,8 @@
 # Emulator architecture
 
-2026-12-08 · Describes the code at `1b62633`, after the refactor in
-[architecture-review.md](architecture-review.md) (roadmap steps 1–8), the later
+2026-12-08 · Describes the code at `1b62633`, after the architecture refactor, the later
 moves of the enhancement lifecycle and presentation out of `System`, the
-enhancement save-state contract and the desktop split (PLAN items 40 and 41).
+enhancement save-state contract and the desktop split.
 
 ## Summary
 
@@ -579,7 +578,7 @@ rewind.rs          rewind: in-memory save states every couple of seconds,
                    the last half minute kept; hold Backspace to step back
 web_link_window.rs Tools > Web Link PC (drives gc_host::link::web_link over the UART)
 battery.rs         battery-backed extended RAM file (System::set_battery_ram)
-library/mod.rs     game library (PLAN item 30): cart list from the ROM folder, play
+library/mod.rs     game library: cart list from the ROM folder, play
                    log (library.txt), search, filters and sorting
 library/view.rs    File > Game library home screen (Ctrl+L): grid and list, box art
                    menu, launch, pausing, play-time counting
@@ -654,7 +653,7 @@ unchanged. Each enhancement got a scenario before it moved.
   `monopoly-board-colour` (about 80 s each cold, under load). The long pole left in quickcheck is `mkt-sewer-colour`, about 48 s
   cold.
 - **Desktop panels.** Many panels are still `impl DesktopApp` blocks. Since
-  PLAN item 41, each one outside main.rs and ui.rs touches only one sub-state
+  the desktop split, each one outside main.rs and ui.rs touches only one sub-state
   (session, input or display), and settings reach them through `SettingsContext`.
 - **Colour plans.** The per-game colour plans live in the pack repository
   (**Game.com colour packs**, `docs/`), separate from `colour-pack-plan.md`.

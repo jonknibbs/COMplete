@@ -989,4 +989,3 @@ it or press Escape to return to the game.
   [docs/hardware-reference-videos.md](docs/hardware-reference-videos.md).
 - The desktop app's visual style guide (theme colours, type, spacing, icons)
   is in [docs/ux-design.md](docs/ux-design.md).
-- The implementation milestones are tracked in [PLAN.md](PLAN.md).

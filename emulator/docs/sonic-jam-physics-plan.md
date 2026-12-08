@@ -337,8 +337,7 @@ has slope angles. If it has no angles, slopes are out of scope.
 - Add a `rom_boot`-style test that loads the state, applies the patch, runs a
   scripted input, and checks per-loop positions.
 - Document the patch, its variants, and limitations in
-  [sonic-jam-design.md](sonic-jam-design.md) and [PLAN.md](../PLAN.md)
-  item 17.
+  [sonic-jam-design.md](sonic-jam-design.md).
 
 ## Risks and open questions
 

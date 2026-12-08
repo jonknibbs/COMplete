@@ -1,4 +1,4 @@
-//! Game controllers (PLAN item 32): every connected pad presses the
+//! Game controllers: every connected pad presses the
 //! console's buttons, alongside the keyboard. The default layout goes by
 //! button position, so Xbox, PlayStation and Switch pads play the same way:
 //! the bottom face button is A whatever its label. The Controls window can

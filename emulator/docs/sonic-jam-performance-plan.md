@@ -41,8 +41,8 @@ the supplied ROM revision (CRC32 `8B4A63F9`, size `0x200000`), and the known
 BIOS pair.
 
 > **Removed.** The probe compiled against core internals and had to be
-> ported with every core refactor, so it was deleted in step 1 of
-> [architecture-review.md](architecture-review.md). Its findings below stand.
+> ported with every core refactor, so it was deleted in the architecture
+> refactor. Its findings below stand.
 > To rerun it, check out a commit that still has it:
 > `git show 0142bdd:emulator/crates/gc-core/examples/sonic_renderer_probe.rs`.
 > For routine costs today, use `gc-cli profile --fixture sonic-jam-level1`;

@@ -1,4 +1,4 @@
-//! The first-run welcome (PLAN item 33): three short steps that get a new
+//! The first-run welcome: three short steps that get a new
 //! player from nothing to playing: the BIOS, the folder with their games,
 //! and the controls. It opens once, for a new settings file; Help >
 //! Welcome guide opens it again.

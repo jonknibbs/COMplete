@@ -4,3 +4,12 @@ Claude Setup.exe
 __pycache__/
 /resources/
 /recordings/
+
+# Internal planning and review notes: kept locally, not published
+/emulator/PLAN.md
+/emulator/docs/architecture-review.md
+/emulator/docs/design-security-review.md
+/emulator/docs/release-readiness-review.md
+/emulator/docs/enhancement-status.md
+/emulator/docs/memory-visualizer-mockup.svg
+/emulator/docs/archive/

@@ -146,7 +146,7 @@ pub(crate) mod space {
     pub const M: f32 = 8.0;
     pub const L: f32 = 12.0;
     pub const XL: f32 = 16.0;
-    #[allow(dead_code, reason = "page margins for the UX items 29-34 (PLAN.md)")]
+    #[allow(dead_code, reason = "page margins, kept with the rest of the spacing scale")]
     pub const XXL: f32 = 24.0;
 }
 

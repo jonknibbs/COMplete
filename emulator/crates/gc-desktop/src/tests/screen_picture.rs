@@ -1,4 +1,4 @@
-//! Screen filters and picture adjustment (PLAN item 31).
+//! Screen filters and picture adjustment.
 
 use super::*;
 

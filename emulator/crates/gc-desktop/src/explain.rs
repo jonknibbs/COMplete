@@ -1,4 +1,4 @@
-//! Plain-language errors (PLAN item 33): what went wrong with a BIOS,
+//! Plain-language errors: what went wrong with a BIOS,
 //! cartridge or save-state file, in words a player can act on, ending with
 //! the next step to take. Each message is meant to follow a prefix such as
 //! "Could not load the cartridge: ". Paths, CRCs and the system's own error

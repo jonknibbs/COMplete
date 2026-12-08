@@ -1,4 +1,4 @@
-//! The game library home screen (PLAN item 30).
+//! The game library home screen.
 
 use super::*;
 use crate::library::LibraryAction;

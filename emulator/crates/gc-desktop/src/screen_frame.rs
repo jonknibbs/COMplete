@@ -1,6 +1,6 @@
 //! Where the game screen sits in the window: the optional device frame
 //! drawn around it (Video > Device frame) and the eased move when the
-//! layout changes (PLAN item 31). The screen rect stays the stylus area, so
+//! layout changes. The screen rect stays the stylus area, so
 //! touches line up with the picture whatever is drawn around it.
 
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};

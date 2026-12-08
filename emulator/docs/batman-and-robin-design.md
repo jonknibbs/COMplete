@@ -292,7 +292,7 @@ took one or two vblanks. Simulation therefore advances a fixed step per loop.
 
 This has the following consequences for higher refresh rates:
 
-- **Overclocking alone** ([PLAN.md](../PLAN.md) item 15, now implemented)
+- **Overclocking alone** (now implemented)
   was measured from `game.gcs` with no input. Page flips rose from 38.8/s at
   1× to 45.8/s at 1.5×, then levelled off at 46.4–47.0/s from 2× to 4×. Main
   loop passes grew from 39/s to about 2,100/s at 3×, mostly cheap passes that

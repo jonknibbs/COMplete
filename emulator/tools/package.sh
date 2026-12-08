@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Packages the desktop app for Windows (PLAN item 35) as a portable zip:
+# Packages the desktop app for Windows as a portable zip:
 #   target/package/COMplete-<version>-windows-x64.zip
 # It builds the app (the dist profile: release without debug info), stages
 # it with README.txt, the licences and portable.txt, then starts the staged

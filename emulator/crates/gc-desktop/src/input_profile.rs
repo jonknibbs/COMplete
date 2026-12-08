@@ -1,4 +1,4 @@
-//! Per-game input profiles (PLAN item 32): a game can have its own key and
+//! Per-game input profiles: a game can have its own key and
 //! controller bindings, kept in `profiles/<CRC32>/` beside `controls.txt`
 //! and keyed by the CRC-32 of the unpatched cartridge file, so ROM patches
 //! keep the profile. Without a profile a game uses the usual bindings.

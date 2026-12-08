@@ -1,4 +1,4 @@
-//! File > Save states… (PLAN item 33): the inserted game's state slots as
+//! File > Save states…: the inserted game's state slots as
 //! cards with a thumbnail, when each was saved, and Save and Load buttons.
 //! The highlighted card is the slot F6 and F9 use.
 

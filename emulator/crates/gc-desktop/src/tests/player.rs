@@ -1,4 +1,4 @@
-//! The player-first layout (PLAN item 29): Developer mode off shows only the
+//! The player-first layout: Developer mode off shows only the
 //! menu bar, the screen and the status bar.
 
 use super::*;

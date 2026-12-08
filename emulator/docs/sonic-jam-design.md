@@ -210,8 +210,8 @@ console would resolve this.
 
 The probe emulated a faster CPU by executing extra `Cpu::step` calls for each
 `System::step`. Timers, the PCM interrupt rate, audio, and vblank timing stayed
-at real time. This approximates the decoupled clock described in
-[PLAN.md](../PLAN.md) item 15. All runs start from the frame-3100 state and
+at real time. This approximates the decoupled clock that the
+overclocking core now implements. All runs start from the frame-3100 state and
 hold Right for 600 vblanks. Faster runs reach different parts of the level, so
 the workloads diverge.
 

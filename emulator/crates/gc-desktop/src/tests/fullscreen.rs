@@ -1,4 +1,4 @@
-//! Fullscreen, its hiding bars and cursor, and screen scaling (PLAN item 29).
+//! Fullscreen, its hiding bars and cursor, and screen scaling.
 
 use super::*;
 use crate::fullscreen::Chrome;

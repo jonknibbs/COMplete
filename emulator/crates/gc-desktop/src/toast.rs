@@ -1,4 +1,4 @@
-//! Toast notifications (PLAN item 33): short messages for the result of
+//! Toast notifications: short messages for the result of
 //! something the player did (a state saved, a cheat switched, an error they
 //! can recover from), stacked in the bottom-right corner of the space the
 //! panels leave. Each fades out on its own, sooner for good news than for

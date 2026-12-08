@@ -249,7 +249,7 @@ rows that change scene between 1x and 2x are not comparable. Confirm a
 candidate by profiling from a fixture or save state at both speeds before
 writing a patch. A CPU-bound game that speeds up when overclocked also plays
 faster unless its movement is time-based, which is why overclocking needs the
-per-game database (PLAN item 16) to flag such titles.
+per-game database to flag such titles.
 
 ## Frame pacing in gameplay (second pass)
 

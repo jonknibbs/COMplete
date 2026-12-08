@@ -1,4 +1,4 @@
-//! File > Preferences (PLAN item 34).
+//! File > Preferences.
 
 use super::*;
 use crate::preferences::Page;
