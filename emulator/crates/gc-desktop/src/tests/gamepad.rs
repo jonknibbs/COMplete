@@ -251,7 +251,7 @@ fn the_mouse_wins_over_a_pad_tap_and_focus_loss_lifts_it() {
     assert!(app.input.pad_touching);
 
     // The mouse on the screen takes over while it is down.
-    let rect = app.screen_rect.unwrap();
+    let rect = app.display.screen_rect.unwrap();
     let corner = rect.min + Vec2::splat(1.0);
     let pointer = |pressed| {
         vec![

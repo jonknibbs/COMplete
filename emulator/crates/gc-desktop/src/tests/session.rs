@@ -840,7 +840,7 @@ fn a_saved_state_shows_a_toast_that_lets_taps_through() {
     );
     // ...so a tap on the screen's bottom-right corner, under it, still
     // reaches the console.
-    let corner = app.screen_rect.unwrap().right_bottom() - Vec2::splat(2.0);
+    let corner = app.display.screen_rect.unwrap().right_bottom() - Vec2::splat(2.0);
     let press = |pressed| {
         vec![
             egui::Event::PointerMoved(corner),

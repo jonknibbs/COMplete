@@ -65,7 +65,7 @@ impl DesktopApp {
             "Audio"
         };
         let frame = egui::Frame::side_top_panel(&ctx.style()).fill(band);
-        let chrome = self.chrome;
+        let chrome = self.display.chrome;
         let contents = |ui: &mut egui::Ui| {
             let widgets = &mut ui.visuals_mut().widgets;
             widgets.inactive.bg_fill = band;
@@ -477,7 +477,7 @@ impl DesktopApp {
     /// Video: the most-used screen settings; the rest (and the app theme)
     /// are in Preferences.
     fn video_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        let fullscreen = self.fullscreen.on;
+        let fullscreen = self.display.fullscreen.on;
         if ui
             .add(
                 egui::Button::new("Fullscreen")
@@ -740,7 +740,7 @@ impl DesktopApp {
                     "Emu {:5.1} FPS ({:3.0}%)  UI {:5.1} FPS",
                     self.session.emu_fps.fps,
                     self.session.emu_fps.fps / TARGET_FPS * 100.0,
-                    self.ui_fps.fps
+                    self.display.ui_fps.fps
                 ))
                 .monospace(),
             )
@@ -795,7 +795,7 @@ impl DesktopApp {
                 self.save_settings();
             }
             ToolbarRequest::SetDeveloperMode(enabled) => self.set_developer_mode(enabled),
-            ToolbarRequest::SetFullscreen(on) => self.fullscreen.set(ctx, on),
+            ToolbarRequest::SetFullscreen(on) => self.display.fullscreen.set(ctx, on),
             ToolbarRequest::ToggleLibrary => self.toggle_library(),
         }
     }

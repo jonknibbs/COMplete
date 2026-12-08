@@ -97,11 +97,11 @@ fn scaling_is_chosen_from_the_video_menu_and_saved() {
 
     // The screen eases into its new place over a few frames.
     ui_frame(&ctx, &mut app, vec![]);
-    assert!(app.screen_move.moving());
-    while app.screen_move.moving() {
+    assert!(app.display.screen_move.moving());
+    while app.display.screen_move.moving() {
         ui_frame(&ctx, &mut app, vec![]);
     }
-    let screen = app.screen_rect.unwrap();
+    let screen = app.display.screen_rect.unwrap();
     assert_eq!(
         screen.width() % SCREEN_WIDTH as f32,
         0.0,
@@ -115,11 +115,11 @@ fn fullscreen_hides_the_bars_and_cursor_until_the_mouse_moves() {
     let (directory, mut app) = player_app("fullscreen");
     let ctx = egui::Context::default();
     ui_frame(&ctx, &mut app, vec![]);
-    let windowed = app.screen_rect.unwrap();
-    assert_eq!(app.chrome, Chrome::Docked);
+    let windowed = app.display.screen_rect.unwrap();
+    assert_eq!(app.display.chrome, Chrome::Docked);
 
     let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F11, true)]);
-    assert!(app.fullscreen.on);
+    assert!(app.display.fullscreen.on);
     assert_eq!(sent_fullscreen(&output), Some(true));
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F11, false)]);
 
@@ -129,9 +129,9 @@ fn fullscreen_hides_the_bars_and_cursor_until_the_mouse_moves() {
     for _ in 0..2 {
         output = ui_frame(&ctx, &mut app, vec![]);
     }
-    assert_eq!(app.chrome, Chrome::Overlay);
+    assert_eq!(app.display.chrome, Chrome::Overlay);
     assert!(visible_text_position(&output, "File").is_some());
-    let screen = app.screen_rect.unwrap();
+    let screen = app.display.screen_rect.unwrap();
     assert_eq!(screen.height(), SIZE.y, "uses the whole display");
     assert!(screen.height() > windowed.height());
     assert_eq!(screen.center().x, SIZE.x / 2.0);
@@ -143,19 +143,19 @@ fn fullscreen_hides_the_bars_and_cursor_until_the_mouse_moves() {
     ui_frame(&ctx, &mut app, press(centre, false));
 
     // Mouse still: bars and cursor go; the picture stays put.
-    app.fullscreen.forget_motion();
+    app.display.fullscreen.forget_motion();
     let output = ui_frame(&ctx, &mut app, vec![]);
-    assert_eq!(app.chrome, Chrome::Hidden);
+    assert_eq!(app.display.chrome, Chrome::Hidden);
     assert!(visible_text_position(&output, "File").is_none());
     assert!(visible_text_position(&output, "Emu").is_none());
     assert_eq!(output.platform_output.cursor_icon, egui::CursorIcon::None);
-    assert_eq!(app.screen_rect.unwrap(), screen);
+    assert_eq!(app.display.screen_rect.unwrap(), screen);
 
     // Moving the mouse over the picture brings back only the cursor, so
     // the screen's top rows can still be tapped.
     let top_row = egui::pos2(centre.x, screen.top() + crate::fullscreen::EDGE + 2.0);
     let output = ui_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(top_row)]);
-    assert_eq!(app.chrome, Chrome::Hidden);
+    assert_eq!(app.display.chrome, Chrome::Hidden);
     assert_ne!(output.platform_output.cursor_icon, egui::CursorIcon::None);
     ui_frame(&ctx, &mut app, press(top_row, true));
     assert_eq!(
@@ -176,12 +176,12 @@ fn fullscreen_hides_the_bars_and_cursor_until_the_mouse_moves() {
     let edge = egui::pos2(centre.x, 1.0);
     ui_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(edge)]);
     let output = ui_frame(&ctx, &mut app, vec![]);
-    assert_eq!(app.chrome, Chrome::Overlay);
+    assert_eq!(app.display.chrome, Chrome::Overlay);
     let file = visible_text_position(&output, "File").expect("menu bar shows");
-    app.fullscreen.forget_motion();
+    app.display.fullscreen.forget_motion();
     ui_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(file)]);
     ui_frame(&ctx, &mut app, vec![]);
-    assert_eq!(app.chrome, Chrome::Overlay, "kept while over the bar");
+    assert_eq!(app.display.chrome, Chrome::Overlay, "kept while over the bar");
 
     // Alt+Enter leaves, without pressing the Menu button bound to Enter.
     let output = ui_frame(
@@ -189,7 +189,7 @@ fn fullscreen_hides_the_bars_and_cursor_until_the_mouse_moves() {
         &mut app,
         vec![key(egui::Key::Enter, true, egui::Modifiers::ALT)],
     );
-    assert!(!app.fullscreen.on);
+    assert!(!app.display.fullscreen.on);
     assert_eq!(sent_fullscreen(&output), Some(false));
     assert_eq!(buttons(&app), 0, "Alt+Enter is not the Menu button");
     ui_frame(
@@ -198,13 +198,13 @@ fn fullscreen_hides_the_bars_and_cursor_until_the_mouse_moves() {
         vec![key(egui::Key::Enter, false, egui::Modifiers::ALT)],
     );
     ui_frame(&ctx, &mut app, vec![]);
-    assert_eq!(app.chrome, Chrome::Docked);
+    assert_eq!(app.display.chrome, Chrome::Docked);
 
     // Esc leaves too.
     app.apply_toolbar_request(&ctx, ToolbarRequest::SetFullscreen(true));
-    assert!(app.fullscreen.on);
+    assert!(app.display.fullscreen.on);
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Escape, true)]);
-    assert!(!app.fullscreen.on);
+    assert!(!app.display.fullscreen.on);
     let _ = fs::remove_dir_all(directory);
 }
 
@@ -226,17 +226,17 @@ fn the_window_reporting_fullscreen_is_followed() {
     };
     // eframe restoring a fullscreen window at start.
     frame(&mut app, true);
-    assert!(app.fullscreen.on);
+    assert!(app.display.fullscreen.on);
     // Asking to leave is not undone while the window still says fullscreen.
     app.apply_toolbar_request(&ctx, ToolbarRequest::SetFullscreen(false));
     frame(&mut app, true);
-    assert!(!app.fullscreen.on);
+    assert!(!app.display.fullscreen.on);
     // The OS leaving fullscreen by itself.
     frame(&mut app, false);
-    app.fullscreen.set(&ctx, true);
+    app.display.fullscreen.set(&ctx, true);
     frame(&mut app, true);
     frame(&mut app, false);
-    assert!(!app.fullscreen.on);
+    assert!(!app.display.fullscreen.on);
     let _ = fs::remove_dir_all(directory);
 }
 
@@ -266,7 +266,7 @@ fn closing_in_fullscreen_leaves_it_first_so_the_window_size_is_kept() {
     assert!(sent.contains(&egui::ViewportCommand::CancelClose));
     assert!(sent.contains(&egui::ViewportCommand::Fullscreen(false)));
     assert!(!sent.contains(&egui::ViewportCommand::Close));
-    assert!(!app.fullscreen.on);
+    assert!(!app.display.fullscreen.on);
 
     // Once the window is windowed again, it closes.
     let output = ui_frame(&ctx, &mut app, vec![]);

@@ -4,7 +4,7 @@
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 
-use eframe::egui::TextureHandle;
+use eframe::egui::{self, TextureHandle};
 
 use crate::controls::{Control, KeyBindings, KeyboardState};
 use crate::session::{AutoLaunch, CartPrompt};
@@ -202,6 +202,21 @@ pub(crate) struct Input {
     /// The current mouse press must not touch the screen: it began off the
     /// screen, on something drawn over it, or while a menu was open.
     pub(crate) stylus_press_blocked: bool,
+}
+
+/// The screen picture and how it is laid out: the texture, the picture
+/// adjustment, the layout animation, fullscreen and the bars drawn over it.
+pub(crate) struct Display {
+    pub(crate) screen: Option<TextureHandle>,
+    /// Applies the picture adjustment and filter to each shown frame.
+    pub(crate) presenter: crate::presentation::Presenter,
+    /// Eases the screen into a new layout.
+    pub(crate) screen_move: crate::screen_frame::ScreenMove,
+    pub(crate) screen_rect: Option<egui::Rect>,
+    pub(crate) ui_fps: crate::ui::FpsCounter,
+    pub(crate) fullscreen: crate::fullscreen::Fullscreen,
+    /// How the menu and status bars are drawn this frame.
+    pub(crate) chrome: crate::fullscreen::Chrome,
 }
 
 #[derive(Default)]

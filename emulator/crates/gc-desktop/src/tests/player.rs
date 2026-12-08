@@ -45,7 +45,7 @@ fn player_layout_shows_only_menus_screen_and_status_bar() {
             "{hidden:?} belongs to Developer mode"
         );
     }
-    assert!(app.screen_rect.is_some(), "the game screen shows");
+    assert!(app.display.screen_rect.is_some(), "the game screen shows");
 
     // The inspection tools are not offered, and Step is not in Emulation.
     let _ = output;
@@ -283,7 +283,7 @@ fn paused_overlay_says_how_to_resume_and_leaves_the_frame_alone() {
         ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, false)])
     };
     let hint = visible_text_position(&output, "F5 to resume").expect("overlay shows");
-    assert!(app.screen_rect.unwrap().contains(hint), "on the screen");
+    assert!(app.display.screen_rect.unwrap().contains(hint), "on the screen");
     assert_eq!(
         app.session.system
             .as_ref()

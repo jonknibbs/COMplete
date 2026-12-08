@@ -71,7 +71,7 @@ fn startup_without_a_cartridge_shows_the_library_instead_of_the_prompt() {
     for title in ["Alpha Quest", "Beta Racer", "Gamma Golf"] {
         assert!(visible_text_position(&output, title).is_some(), "{title}");
     }
-    assert!(app.screen_rect.is_none(), "no game screen, so no stylus");
+    assert!(app.display.screen_rect.is_none(), "no game screen, so no stylus");
 
     click_text(&ctx, &mut app, &output, "Start without a cartridge");
     assert!(!app.library.open);

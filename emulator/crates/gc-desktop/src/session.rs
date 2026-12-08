@@ -453,7 +453,7 @@ impl DesktopApp {
         let result = data.and_then(|data| system.load_state(&data));
         let (kind, message) = match result {
             Ok(()) => {
-                self.presenter.invalidate();
+                self.display.presenter.invalidate();
                 self.session.states.rewind.clear();
                 self.state_restored();
                 (
@@ -669,7 +669,7 @@ impl DesktopApp {
         self.session.battery.save(system);
         system.power_on();
         // A new picture appears at once, not out of the last game's.
-        self.presenter.restart();
+        self.display.presenter.restart();
         self.web_link.unplug();
         self.modem.unplug();
         self.session.states.rewind.clear();

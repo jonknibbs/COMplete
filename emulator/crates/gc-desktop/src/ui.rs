@@ -219,8 +219,8 @@ impl DesktopApp {
             self.choose_startup_cart(&path);
         }
         let menu_open = input::menu_open(ctx);
-        self.chrome = self.fullscreen.chrome(ctx, menu_open, Instant::now());
-        self.fullscreen.leave_before_close(ctx);
+        self.display.chrome = self.display.fullscreen.chrome(ctx, menu_open, Instant::now());
+        self.display.fullscreen.leave_before_close(ctx);
         for request in self.show_toolbar(ctx) {
             match request {
                 ToolbarRequest::Toggle => run.toggle = true,
@@ -247,11 +247,11 @@ impl DesktopApp {
             && !keyboard_was_focused
             && !ctx.wants_keyboard_input();
         if keyboard_enabled {
-            match fullscreen::take_key(ctx, self.fullscreen.on, menu_open) {
+            match fullscreen::take_key(ctx, self.display.fullscreen.on, menu_open) {
                 Some(fullscreen::FullscreenKey::Toggle) => {
-                    self.fullscreen.set(ctx, !self.fullscreen.on);
+                    self.display.fullscreen.set(ctx, !self.display.fullscreen.on);
                 }
-                Some(fullscreen::FullscreenKey::Leave) => self.fullscreen.set(ctx, false),
+                Some(fullscreen::FullscreenKey::Leave) => self.display.fullscreen.set(ctx, false),
                 None => {}
             }
         }
@@ -299,8 +299,8 @@ impl DesktopApp {
         }
 
         let now = Instant::now();
-        self.ui_fps.record(1);
-        self.ui_fps.update(now);
+        self.display.ui_fps.record(1);
+        self.display.ui_fps.update(now);
         self.session.emu_fps.update(now);
 
         self.show_status_bar(ctx);
@@ -530,7 +530,7 @@ impl DesktopApp {
             && let Some(system) = &mut self.session.system
         {
             system.reset();
-            self.presenter.invalidate();
+            self.display.presenter.invalidate();
             // The restarted program knows nothing of a call or link session.
             self.web_link.unplug();
             self.modem.unplug();
@@ -633,7 +633,7 @@ impl DesktopApp {
         if let Some(notice) = self.input.typing.take_notices().pop() {
             self.session.status = format!("Keyboard typing: {notice}");
         }
-        match self.chrome {
+        match self.display.chrome {
             Chrome::Docked => {
                 egui::TopBottomPanel::bottom("status").show(ctx, |ui| self.status_contents(ui));
             }
@@ -685,9 +685,9 @@ impl DesktopApp {
             worker.set_paused(!self.library.open);
         }
         if self.library.open {
-            self.screen_rect = None;
+            self.display.screen_rect = None;
             // The game screen comes back in place, not from where it was.
-            self.screen_move = Default::default();
+            self.display.screen_move = Default::default();
             let actions = egui::CentralPanel::default()
                 .show(ctx, |ui| self.show_library(ui))
                 .inner;
@@ -699,7 +699,7 @@ impl DesktopApp {
         }
         let mut panel = egui::CentralPanel::default();
         // Black around the picture; the BIOS panel keeps the theme's colours.
-        if self.fullscreen.on && self.session.system.is_some() {
+        if self.display.fullscreen.on && self.session.system.is_some() {
             panel = panel.frame(egui::Frame::NONE.fill(egui::Color32::BLACK));
         }
         panel.show(ctx, |ui| {
@@ -721,7 +721,7 @@ impl DesktopApp {
             let target = framed
                 .unwrap_or_else(|| screen_rect_in(area, self.settings.scaling, pixels_per_point));
             let now = ui.ctx().input(|input| input.time);
-            let rect = self.screen_move.place(
+            let rect = self.display.screen_move.place(
                 target,
                 (self.settings.scaling, frame),
                 now,
@@ -729,7 +729,7 @@ impl DesktopApp {
             );
             let scale = whole_device_scale(rect, pixels_per_point);
             if let Some(texture) = self.update_screen_texture(ui.ctx(), scale) {
-                if self.presenter.settling() || self.screen_move.moving() {
+                if self.display.presenter.settling() || self.display.screen_move.moving() {
                     // Fades and moves go on even while the game is paused.
                     ui.ctx().request_repaint();
                 }
@@ -750,10 +750,10 @@ impl DesktopApp {
                         unlit,
                     );
                 }
-                self.screen_rect = Some(response.rect);
+                self.display.screen_rect = Some(response.rect);
                 self.paint_screen_overlays(ui, response.rect);
             } else {
-                self.screen_rect = None;
+                self.display.screen_rect = None;
                 self.show_bios_needed(ui);
             }
         });
@@ -768,8 +768,8 @@ impl DesktopApp {
         scale: usize,
     ) -> Option<egui::TextureId> {
         let system = self.session.system.as_ref()?;
-        if self.screen.is_none() {
-            self.presenter.invalidate();
+        if self.display.screen.is_none() {
+            self.display.presenter.invalidate();
         }
         // Only a changed frame or setting is rebuilt and uploaded.
         let look = Look {
@@ -780,18 +780,18 @@ impl DesktopApp {
             transitions: self.settings.transitions,
         };
         let now = ctx.input(|input| input.time);
-        if let Some((image, options)) = self.presenter.update(
+        if let Some((image, options)) = self.display.presenter.update(
             &system.framebuffer_rgba_with_bios_colour(self.settings.bios_colour),
             look,
             scale,
             now,
         ) {
-            match &mut self.screen {
+            match &mut self.display.screen {
                 Some(texture) => texture.set(image, options),
-                None => self.screen = Some(ctx.load_texture("gamecom-screen", image, options)),
+                None => self.display.screen = Some(ctx.load_texture("gamecom-screen", image, options)),
             }
         }
-        self.screen.as_ref().map(TextureHandle::id)
+        self.display.screen.as_ref().map(TextureHandle::id)
     }
 
     /// Identifies how the framebuffer is coloured, so a change of palette,

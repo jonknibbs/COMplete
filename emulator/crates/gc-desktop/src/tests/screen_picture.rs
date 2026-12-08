@@ -12,7 +12,7 @@ fn player_app(name: &str) -> (PathBuf, DesktopApp) {
 }
 
 fn texture_size(app: &DesktopApp) -> [usize; 2] {
-    app.screen.as_ref().expect("screen texture").size()
+    app.display.screen.as_ref().expect("screen texture").size()
 }
 
 #[test]
@@ -32,7 +32,7 @@ fn the_filter_is_chosen_from_the_video_menu_and_prescales_the_screen() {
     // The texture is prescaled by the whole number of pixels the screen
     // covers, so only the fractional rest is blended.
     ui_frame_at_size(&ctx, &mut app, vec![], SIZE);
-    let screen = app.screen_rect.unwrap();
+    let screen = app.display.screen_rect.unwrap();
     let whole = (screen.width() / SCREEN_WIDTH as f32).floor() as usize;
     assert!(whole >= 2, "{screen:?}");
     assert_eq!(
@@ -43,7 +43,7 @@ fn the_filter_is_chosen_from_the_video_menu_and_prescales_the_screen() {
     // A smaller window prescales less.
     let small = Vec2::new(500.0, 420.0);
     ui_frame_at_size(&ctx, &mut app, vec![], small);
-    let screen = app.screen_rect.unwrap();
+    let screen = app.display.screen_rect.unwrap();
     let whole = (screen.width() / SCREEN_WIDTH as f32).floor() as usize;
     assert_eq!(
         texture_size(&app),
@@ -119,7 +119,7 @@ fn sharp_bilinear_prescales_by_the_whole_scale_at_150_percent() {
     for size in [SIZE, Vec2::new(700.0, 500.0), Vec2::new(1301.0, 911.0)] {
         ui_frame_at_size(&ctx, &mut app, vec![], size);
         ui_frame_at_size(&ctx, &mut app, vec![], size);
-        let screen = app.screen_rect.unwrap();
+        let screen = app.display.screen_rect.unwrap();
         let device = (screen.width() * 1.5).round() as usize;
         assert_eq!(device % SCREEN_WIDTH, 0, "{size:?}: whole multiple");
         assert_eq!(
@@ -160,7 +160,7 @@ fn lcd_effects_are_chosen_from_the_video_menu_and_fade_while_paused() {
     assert!(!app.session.running);
     app.settings.picture.brightness = 40;
     let output = ui_frame_at_size(&ctx, &mut app, vec![], SIZE);
-    assert!(app.presenter.settling());
+    assert!(app.display.presenter.settling());
     assert_eq!(
         output.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
         std::time::Duration::ZERO

@@ -61,7 +61,7 @@ impl DesktopApp {
     }
 
     pub(crate) fn hovered_touch_cell(&self, ctx: &egui::Context) -> Option<(usize, usize)> {
-        let rect = self.screen_rect?;
+        let rect = self.display.screen_rect?;
         let pos = ctx.input(|input| input.pointer.hover_pos())?;
         if !rect.contains(pos) {
             return None;
@@ -412,7 +412,7 @@ impl DesktopApp {
 
     pub(crate) fn update_stylus(&mut self, ctx: &egui::Context) {
         self.input.pad_touching = false;
-        let Some(rect) = self.screen_rect else {
+        let Some(rect) = self.display.screen_rect else {
             return;
         };
         let (pressed, down, origin, pos) = ctx.input(|input| {

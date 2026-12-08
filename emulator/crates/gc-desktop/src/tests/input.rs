@@ -6,7 +6,7 @@ use super::*;
 fn stylus_is_released_when_main_window_loses_focus() {
     let ctx = egui::Context::default();
     let mut app = test_app(test_directory("stylus-focus").join("settings"));
-    app.screen_rect = Some(egui::Rect::from_min_size(
+    app.display.screen_rect = Some(egui::Rect::from_min_size(
         egui::Pos2::ZERO,
         Vec2::new(200.0, 160.0),
     ));
@@ -344,7 +344,7 @@ fn choosing_a_menu_item_over_the_screen_does_not_touch_it() {
     app.session.running = false;
     let ctx = egui::Context::default();
     let output = settled_frame(&ctx, &mut app);
-    let screen = app.screen_rect.expect("the screen is shown");
+    let screen = app.display.screen_rect.expect("the screen is shown");
     assert!(
         tap_touches(&ctx, &mut app, screen.center()),
         "a plain tap touches"
@@ -372,7 +372,7 @@ fn a_click_that_closes_a_menu_does_not_touch_the_screen() {
     app.session.running = false;
     let ctx = egui::Context::default();
     let output = settled_frame(&ctx, &mut app);
-    let screen = app.screen_rect.expect("the screen is shown");
+    let screen = app.display.screen_rect.expect("the screen is shown");
     // Somewhere on the screen away from the View menu.
     let spot = egui::pos2(screen.right() - 20.0, screen.bottom() - 20.0);
 
@@ -394,7 +394,7 @@ fn a_press_that_starts_off_the_screen_does_not_touch_it_when_dragged_on() {
     app.session.running = false;
     let ctx = egui::Context::default();
     settled_frame(&ctx, &mut app);
-    let screen = app.screen_rect.expect("the screen is shown");
+    let screen = app.display.screen_rect.expect("the screen is shown");
     let outside = egui::pos2(screen.left() + 10.0, screen.bottom() + 5.0);
     ui_frame(&ctx, &mut app, press(outside, true));
     ui_frame(
@@ -414,7 +414,7 @@ fn the_stylus_follows_the_picture_inside_the_device_frame() {
     app.settings.device_frame = true;
     let ctx = egui::Context::default();
     settled_frame(&ctx, &mut app);
-    let screen = app.screen_rect.unwrap();
+    let screen = app.display.screen_rect.unwrap();
     let body = crate::screen_frame::body_rect(screen);
     assert!(body.width() > screen.width() * 1.5, "the frame is drawn");
     let cell = |x: u32, y: u32| {

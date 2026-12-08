@@ -51,7 +51,8 @@ use session::*;
 use ui::*;
 
 use app_state::{
-    AudioState, CartSlots, ConfigFile, ControlsState, Debugger, Input, SaveStates, Session,
+    AudioState, CartSlots, ConfigFile, ControlsState, Debugger, Display, Input, SaveStates,
+    Session,
 };
 use menus::ToolbarRequest;
 use toast::ToastKind;
@@ -83,15 +84,10 @@ const USAGE: &str = "usage: gc-desktop [[--cart] CARTRIDGE.tgc]";
 struct DesktopApp {
     /// The machine, its cartridges and save states, and running it.
     session: Session,
-    screen: Option<TextureHandle>,
-    /// Applies the picture adjustment and filter to each shown frame.
-    presenter: presentation::Presenter,
+    /// The screen picture, its layout and fullscreen.
+    display: Display,
     /// Keyboard, controllers and stylus: bindings and what is held.
     input: Input,
-    /// Eases the screen into a new layout.
-    screen_move: screen_frame::ScreenMove,
-    screen_rect: Option<egui::Rect>,
-    ui_fps: FpsCounter,
     settings: ConfigFile<DesktopSettings>,
     cheats: ConfigFile<Vec<DesktopCheat>>,
     /// The built-in patches plus those in `patches/*.toml` beside the settings.
@@ -111,9 +107,6 @@ struct DesktopApp {
     preferences: preferences::Preferences,
     /// Why there is no BIOS yet, for the BIOS panel.
     bios_problem: Option<String>,
-    fullscreen: fullscreen::Fullscreen,
-    /// How the menu and status bars are drawn this frame.
-    chrome: fullscreen::Chrome,
     /// Emulation was paused because the window lost focus.
     auto_paused: bool,
     /// Since when (egui input time) none of the app's windows has had focus.
@@ -303,11 +296,15 @@ impl DesktopApp {
                 states: SaveStates::new(states_dir),
                 battery: battery::BatteryRam::new(battery_path),
             },
-            screen: None,
-            presenter: presentation::Presenter::default(),
-            screen_move: screen_frame::ScreenMove::default(),
-            screen_rect: None,
-            ui_fps: FpsCounter::new(Instant::now()),
+            display: Display {
+                screen: None,
+                presenter: presentation::Presenter::default(),
+                screen_move: screen_frame::ScreenMove::default(),
+                screen_rect: None,
+                ui_fps: FpsCounter::new(Instant::now()),
+                fullscreen: fullscreen::Fullscreen::default(),
+                chrome: fullscreen::Chrome::Docked,
+            },
             input: Input {
                 gamepads: gamepad::Gamepads::default(),
                 pad_cursor: gamepad::PadCursor::default(),
@@ -345,8 +342,6 @@ impl DesktopApp {
             welcome: welcome::Welcome::default(),
             preferences: preferences::Preferences::default(),
             bios_problem: None,
-            fullscreen: fullscreen::Fullscreen::default(),
-            chrome: fullscreen::Chrome::Docked,
             auto_paused: false,
             unfocused_since: None,
             library: library::Library::new(library_path),
