@@ -129,6 +129,13 @@ goes backwards (reset, rewind, state load), in the CLI and the desktop alike.
 | Escape hatch (tests only) | `cpu_mut()`, `bus_mut()`, `parts_mut()`: compiled only under `cfg(test)` or the `test-support` feature, which other crates enable as a dev-dependency |
 | Test support (doc-hidden) | `test_set_frame`, `test_set_cycles`, `test_framebuffer_mut` |
 
+The homebrew studio (github.com/jonknibbs/gamecom-studio) depends on `gc-core`
+through git at a release tag. Besides `System`, `Bios` and `Cart`, it uses
+`cpu::{decode, disasm, Instr, Flow}`, `bios::default_rom_dir`,
+`Bios::find_paths_in_dir`, `bus::{BankSource, button}`, `system::lcd_palette`,
+`regs` (`name` and the register constants) and `audio::SAMPLE_RATE`. Keep these
+public even where nothing in this workspace uses them.
+
 `poke` writes through `Cpu::write_byte`, as the CPU would. That keeps the
 CPU's copy of the register file (`00–0F`) and its SYS/SP/PS0 latches in step
 with memory. The desktop memory editor uses it. No production code uses

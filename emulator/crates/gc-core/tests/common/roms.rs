@@ -150,4 +150,3 @@ pub fn batman_route(registry: Registry, dma_timing: bool) -> Option<System> {
     }
     Some(system)
 }
-

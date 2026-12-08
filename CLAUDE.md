@@ -5,8 +5,9 @@ The repo is published as github.com/jonknibbs/COMplete (MIT): no ROMs, BIOS dump
 tracked files. `emulator/demo/` holds the studio's open BIOS and demo cart; with no ROM folder configured,
 `check` runs only `open_bios = true` scenarios and `smoke` skips, so a fresh clone and CI stay green.
 The homebrew studio (assembler, ROM packer, engine, editor) is a separate repo in
-`../Game.com development tooling`; it uses `gc-core` from here as a path dependency, so keep
-`gc_core::cpu::{decode, disasm, format_instr}` public.
+`../Game.com development tooling` (github.com/jonknibbs/gamecom-studio); it uses `gc-core` from
+here as a git dependency pinned to a tag (`v0.1.0`), so keep the API it uses public (listed in
+`docs/architecture.md` section 2.2) and tag a new release when the studio needs a change.
 The colour packs (`.gcpack`, specs, `tools/colourize`, per-game colour plans) are another repo,
 `../COMplete-colour-packs` (or the older local name `../Game.com colour packs`); the `*-colour` scenarios load packs from its `packs/` folder (or
 `$GC_COLOUR_PACKS`) and are skipped when it is missing. Pack work happens there.
