@@ -16,9 +16,9 @@ shortcuts lists the keys; game controllers work too.
 
 Where things are kept
 ---------------------
-Settings, save states and battery saves are kept in %APPDATA%\Game.comPLETE,
-or, in the portable zip, in the "settings" folder beside the app (see
-portable.txt). Its "logs" folder holds the log of the last two runs, and
+Settings, save states and battery saves are kept in the "settings" folder
+beside the app, so the whole folder can be moved (see portable.txt). Its
+"logs" folder holds the log of the last two runs, and
 "crashes" holds a report for each crash. Please include both when you report
 a problem.
 

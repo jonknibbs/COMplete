@@ -962,11 +962,8 @@ turns that off from the next start.
 `tools/package.sh` builds the app with the `dist` profile (release without the
 debug info that windows-gnu builds embed in the exe) and writes
 `target/package/Game.comPLETE-<version>-windows-x64.zip`, a portable zip with
-the exe, `README.txt`, `portable.txt` and the font and icon licences. With Inno
-Setup 6 installed it also builds `Game.comPLETE-<version>-setup.exe` from
-`tools/package/installer.iss`: a per-user install (all users on request) with a
-Start menu entry, an optional desktop icon and an optional `.tgc` file
-association. The script then starts the packaged app once with
+the exe, `README.txt`, `portable.txt` and the font and icon licences. The zip is
+the only release format; there is no installer. The script then starts the packaged app once with
 `--exit-after-start`, which quits after the first frame, and prints the
 cold-start time from its log (about 0.4 s to the first frame on the
 development machine). A window that does not fit its screen at startup (a
