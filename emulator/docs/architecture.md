@@ -653,9 +653,9 @@ unchanged. Each enhancement got a scenario before it moved.
   ones (8x CPU), the seven Williams high-refresh, HUD-skip and timed-walk ones, and
   `monopoly-board-colour` (about 80 s each cold, under load). The long pole left in quickcheck is `mkt-sewer-colour`, about 48 s
   cold.
-- **Desktop panels** are still `impl DesktopApp` blocks, several of which
-  reach more than one sub-state at once. `settings` is still a `DesktopApp`
-  field rather than a context argument. PLAN item 41 tracks both.
+- **Desktop panels.** Many panels are still `impl DesktopApp` blocks. Since
+  PLAN item 41, each one outside main.rs and ui.rs touches only one sub-state
+  (session, input or display), and settings reach them through `SettingsContext`.
 - **Colour plans.** The per-game colour plans remain separate documents
   from `colour-pack-plan.md`.
 
