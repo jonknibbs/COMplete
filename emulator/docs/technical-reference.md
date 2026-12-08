@@ -695,6 +695,7 @@ crates/
       regs.rs         On-chip register addresses and names
       savestate.rs    Versioned state serialization and validation
       system.rs       System (host layer) over Machine; stepping, timing, rendering
+      system/         access.rs (accessors, debugging hooks), diagnostics.rs (tracing, profiler)
   gc-enhance/
     src/
       bios_colour/    BIOS colour scenes, palettes, Solitaire table
@@ -703,6 +704,7 @@ crates/
       batman.rs       Batman & Robin high refresh
       high_refresh.rs Shared high-refresh technique (draw-only renders, tick clock, GateTimer)
       williams.rs     Williams Arcade Classics high refresh (Defender, Joust, Sinistar)
+      williams/       games.rs (per-game specs), state.rs (save-state section)
       robotron.rs     Robotron 60 fps presentation (sprite glide, extra playfield render) and the HUD-skip patch
       patches.rs      Built-in per-cartridge patches (ROM edits, display holds, enhancement ids)
       compat.rs       Per-cartridge compatibility database
@@ -715,6 +717,7 @@ crates/
       png.rs          PNG encoder
       cheats.rs       Cheat definitions, file format and built-in list
       colour_pack.rs  Colour packs (a Colouriser applied through provenance tags)
+      colour_pack/    text.rs (the pack text format: read, parse, write)
       sprite_frames.rs Sprite-frame sheets for colour pack editing
   gc-cli/
     src/
@@ -738,7 +741,7 @@ crates/
       presentation.rs Output stage: filters, picture, LCD grid and ghosting, fades
       screen_frame.rs Device frame around the screen, eased screen moves
       player_status.rs Status bar cart name and state icons, paused overlay, pause in background
-      session.rs      BIOS, cartridge slots, auto-launch, state slots
+      session.rs      BIOS, cartridge slots, auto-launch; session/states.rs: state slots
       toast.rs        Toast notifications (bottom-right, click-through, fading by kind)
       explain.rs      Plain-language BIOS, cartridge and save-state errors with a next step
       welcome.rs      First-run welcome guide (BIOS, games folder, controls)

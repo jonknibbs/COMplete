@@ -497,10 +497,15 @@ recommended CPU speed where one is known, and known issues.
 
 ```text
 main.rs            DesktopApp struct, constructors, argument parsing, main()
-app_state.rs       sub-states (AudioState, SaveStates, CartSlots, ControlsState,
-                   Debugger) and ConfigFile<T>
+app_state.rs       DesktopApp's sub-states: Session (machine, carts, states,
+                   battery, audio, frame clocks, status, cheats and patches),
+                   Input (bindings, controllers, stylus, typing), Display
+                   (screen texture, presenter, layout, fullscreen), plus
+                   AudioState, SaveStates, CartSlots, ControlsState, Debugger
+                   and ConfigFile<T>
 ui.rs              update_ui: the frame as a list of phases (tool windows, keyboard,
-                   stylus, run controls, emulation and audio, status bar, screen)
+                   stylus, run controls, emulation and audio, status bar, screen);
+                   ui/layout.rs (scaling, screen rectangle), ui/debugger_panel.rs
 menus.rs           show_toolbar → Vec<ToolbarRequest>, one method per menu
                    (File, Emulation, Video, Audio, Input, Tools, Help)
 fullscreen.rs      borderless fullscreen (F11, Alt+Enter, Esc), bar overlay and
@@ -509,7 +514,8 @@ fullscreen.rs      borderless fullscreen (F11, Alt+Enter, Esc), bar overlay and
 player_status.rs   status bar cart name and state icons, paused overlay,
                    pause in background
 session.rs         BIOS install and startup lookup, cart slots and prompt,
-                   auto-launch, save-state slots, quick save/load, previews
+                   auto-launch; session/states.rs: save-state slots, quick
+                   save/load, previews, rewind
 cart_panel.rs      cartridge slot panel (Developer mode), patches, cheats
 options.rs         CPU speed, DMA timing, auto power-off, settings persistence
 input.rs           controls window, key capture, stylus, touch grid
@@ -530,10 +536,13 @@ sibling_patch.rs   patch files beside a cartridge: apply, ask or ignore; the sta
 app_log.rs         release builds: stderr goes to logs/gc-desktop.log
 crash.rs           panic reports in crashes/, and the offer to open that folder
 instance.rs        one window: a second launch hands its cartridge to the running one
-memory_viewer/     MemoryViewer (own state) + heatmap.rs
+memory_viewer/     MemoryViewer (own state), heatmap.rs, tabs.rs (heat map,
+                   VRAM, search tabs)
 graphics_viewer.rs, audio.rs, state_preview.rs
 colourizer.rs      Tools > Colourizer: edits colour packs directly
-colourizer/        frames.rs (sprite-frame brush), sheet.rs (artwork sheets)
+colourizer/        frames.rs (sprite-frame brush), sheet.rs (artwork sheets),
+                   canvas.rs (screen canvas and paint tools)
+graphics_viewer/   browser.rs (memory decoded as pixels)
 palettes.rs        Video > Palette: LCD shade colours, built-in and user palettes
 presentation.rs    Output stage from the frame to the screen texture: Video > Filter,
                    Picture, LCD effects (pixel grid, ghosting) and the crossfades of
