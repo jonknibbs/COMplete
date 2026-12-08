@@ -518,7 +518,12 @@ toast.rs           toast notifications: results of player actions, bottom-right,
 explain.rs         plain-language BIOS, cartridge and save-state errors, with a next step
 welcome.rs         first-run welcome guide (BIOS, games folder, controls)
 state_picker.rs    File > Save states window: slot cards with thumbnails and save times
-settings.rs        settings file
+settings.rs        settings file, read line by line (a bad line costs only itself)
+preferences.rs     File > Preferences: seven pages, search, Restore defaults
+setting_widgets.rs one widget per setting, shared by the menus and Preferences
+app_log.rs         release builds: stderr goes to logs/gc-desktop.log
+crash.rs           panic reports in crashes/, and the offer to open that folder
+instance.rs        one window: a second launch hands its cartridge to the running one
 memory_viewer/     MemoryViewer (own state) + heatmap.rs
 graphics_viewer.rs, audio.rs, state_preview.rs
 colourizer.rs      Tools > Colourizer: edits colour packs directly
@@ -527,10 +532,10 @@ palettes.rs        Video > Palette: LCD shade colours, built-in and user palette
 presentation.rs    Output stage from the frame to the screen texture: Video > Filter,
                    Picture, LCD effects (pixel grid, ghosting) and the crossfades of
                    Smooth transitions. Screenshots and previews bypass it.
-screen_frame.rs    Video > Device frame: the handheld shell around the screen, and the
+screen_frame.rs    Preferences > Video > Device frame: the handheld shell around the screen, and the
                    eased move when scaling or the frame changes. The screen rect stays
                    the stylus area.
-theme.rs           Handheld LCD theme: dark/light Tokens, egui styles, fonts, Video > Theme
+theme.rs           Handheld LCD theme: dark/light Tokens, egui styles, fonts (theme choice in Preferences > General)
 about.rs           Help > About: version, build commit, licences
 input_indicator.rs Status bar indicator of held buttons and the stylus cell
 typing.rs          PC keyboard typed through the cart's on-screen keyboard

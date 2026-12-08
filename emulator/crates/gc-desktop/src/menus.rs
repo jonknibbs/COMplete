@@ -35,7 +35,7 @@ pub(crate) enum ToolbarRequest {
     BootIntoGame,
     /// View > Palette chose another palette.
     PaletteChanged,
-    /// Video > Theme chose another theme.
+    /// Preferences > General > Theme chose another theme.
     SetTheme(theme::ThemeChoice),
     /// Tools > Developer mode was switched.
     SetDeveloperMode(bool),

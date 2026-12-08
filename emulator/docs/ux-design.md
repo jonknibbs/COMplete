@@ -76,7 +76,8 @@ Rules:
 
 ## Themes
 
-Video > Theme offers **Follow system** (the default), **Dark** and **Light**.
+Preferences > General > Theme offers **Follow system** (the default), **Dark**
+and **Light**. It is only in Preferences, not in the menus.
 The choice is stored as `theme=` in `desktop.txt`, only when it is not the
 default. egui switches between the two installed styles when the system
 setting changes. The OS draws the window title bar, so it follows the system
@@ -219,13 +220,16 @@ in a wrapped toolbar, with the folder and Rescan on a row below.
   and the heatmap are the obvious cases).
 - Item 30 (done): the colour-pack icon uses `accent`, which the rules above
   reserve for focus, selection and the primary action. Decide whether it
-  should be `text_weak` or `lcd` when item 34 settles the look.
-- Item 31 (done): the device frame (Video > Device frame) uses fixed charcoal
+  should be `text_weak` or `lcd`.
+- Item 31 (done): the device frame (Preferences > Video > Device frame) uses fixed charcoal
   shell colours rather than theme tokens, so it looks the same in both themes.
   The LCD-grid and ghosting effects belong to the output stage, not the theme.
 - Item 33 (done): toasts use `surface` with a 3 px left bar in `ok`, `warn` or
   `error`, plus the matching icon. Tooltips with shortcuts are not yet on the
   graphics and memory viewers' controls, or on the game library's buttons.
-- Item 34: Preferences gets the Theme choice as well as Video > Theme.
-- Reference screenshots: capture the main window and About in both themes,
-  now that item 29 has settled the layout.
+- Item 34 (done): the Theme choice is only in Preferences > General, so the
+  theme is found in one place. Preferences has its own look to check in both
+  themes (its pages, search box and Restore defaults buttons).
+- Reference screenshots: capture the main window, the game library,
+  Preferences and About in both themes. No UI screenshot tooling exists yet,
+  so this is still open (see items 34 and 35 in PLAN.md).

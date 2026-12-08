@@ -726,6 +726,11 @@ crates/
     src/
       main.rs         DesktopApp, construction, entry point
       app_state.rs    DesktopApp sub-states, ConfigFile
+      preferences.rs  File > Preferences window: seven pages, search, Restore defaults
+      setting_widgets.rs One widget per setting, shared by the menus and Preferences
+      app_log.rs      Release builds: stderr goes to logs/gc-desktop.log
+      crash.rs        Panic reports in crashes/, and the offer to open that folder
+      instance.rs     One window: a second launch hands its cartridge over
       ui.rs, menus.rs Frame loop, menu bar and menus, debugger panel (Developer mode)
       fullscreen.rs   Borderless fullscreen, bar overlay, cursor hiding
       presentation.rs Output stage: filters, picture, LCD grid and ghosting, fades
