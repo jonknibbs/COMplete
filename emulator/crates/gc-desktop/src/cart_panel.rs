@@ -29,9 +29,11 @@ pub(crate) fn disabled_cheats(definitions: Vec<Cheat>) -> Vec<DesktopCheat> {
 
 /// Built-in cheats followed by any definitions in the user's file.
 pub(crate) fn read_cheats(path: &Path) -> Result<Vec<DesktopCheat>, String> {
-    let contents = match std::fs::read_to_string(path) {
+    let contents = match gc_core::file::read_text_capped(path, gc_host::cheats::MAX_FILE) {
         Ok(contents) => contents,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+        Err(gc_core::file::ReadError::Io(error))
+            if error.kind() == std::io::ErrorKind::NotFound =>
+        {
             return Ok(disabled_cheats(gc_host::cheats::builtin()));
         }
         Err(error) => return Err(format!("Could not read {}: {error}", path.display())),

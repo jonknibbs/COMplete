@@ -39,9 +39,13 @@ use std::path::Path;
 use gc_core::patches::{DisplayHold, Patch, RomEdit};
 use toml_edit::{DocumentMut, Item, TableLike};
 
+/// Largest definition file read; real ones are a few kilobytes.
+pub const MAX_FILE: u64 = 1 << 20;
+
 /// Reads and parses one definition file.
 pub fn load_file(path: &Path) -> Result<Vec<Patch>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let text = gc_core::file::read_text_capped(path, MAX_FILE)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     parse(&text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -340,5 +344,14 @@ rom_edit = [{ offset = 0x10, original = "FF", patched = "00" }]
             edit("01 02", "03 04")
         );
         assert!(error_of(&overlap).contains("overlap"));
+    }
+
+    #[test]
+    fn load_file_refuses_an_oversized_file() {
+        let path = std::env::temp_dir().join(format!("gc-host-defs-big-{}.toml", std::process::id()));
+        std::fs::File::create(&path).unwrap().set_len(MAX_FILE + 1).unwrap();
+        let result = load_file(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert!(result.unwrap_err().contains("limit"));
     }
 }

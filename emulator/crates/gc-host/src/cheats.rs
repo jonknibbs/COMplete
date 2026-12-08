@@ -15,6 +15,9 @@ batman-and-robin/no-damage|B336E530|200000|02C0|14|No damage (Batman and Robin)
 batman-and-robin/infinite-lives|B336E530|200000|02C1|03|Infinite lives (Batman and Robin)
 ";
 
+/// Largest cheats file read; real ones are a few kilobytes.
+pub const MAX_FILE: u64 = 1 << 20;
+
 /// The built-in definitions.
 pub fn builtin() -> Vec<Cheat> {
     parse(BUILTIN).expect("built-in cheats are valid")

@@ -25,9 +25,9 @@ cargo build --release -q -p gc-cli
   Sonic Jam high refresh and the Monopoly board: deep fixture chains or high CPU speed); `--force`
   and fullcheck run them.
 - Before each commit, run `tools/fullcheck.sh` (quickcheck + the workspace tests in release +
-  clippy with `-D warnings`; one line per stage). Tests run under `cargo nextest` (all binaries
-  share one pool, so the stage takes as long as the slowest test); it falls back to `cargo test`
-  if nextest is missing. Keep each ROM test well under ~20 s: split long ones so they run in parallel.
+  clippy with `-D warnings`, and clippy on the `fuzz/` crate; one line per stage). Tests run under
+  `cargo nextest` (all binaries share one pool, so the stage takes as long as the slowest test); it
+  falls back to `cargo test` if nextest is missing. Keep each ROM test well under ~20 s: split long ones so they run in parallel.
 - After CPU, timing, memory or video changes, run `gc-cli smoke` (all carts, ~15 s): it prints
   only carts that changed vs `tests/smoke-baseline.tsv`. Investigate with `smoke --sheet x.png`;
   `smoke --bless` only once the change is confirmed intended.

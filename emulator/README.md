@@ -581,7 +581,8 @@ Game.com Internet cartridge. The cartridge is a dial-up terminal: it sends
 `atz` and `atdt<number>`, then shows an 80×24 ANSI terminal (about 32×18 of it
 at a time; the arrow buttons pan). Every number reaches a built-in mock online
 service: log in with any name and password, then read and send mail (sent mail
-gets an automatic reply), browse a few text web pages, read news, or log off.
+gets an automatic reply; the mailbox holds 50 messages), browse a few text web
+pages, read news, or log off.
 Nothing goes to the real internet. To dial, choose **Connect To Delphi**, enter
 any number and tap **Connect**. The window shows the line state, a log of the
 AT commands, results and text, and the mailbox, and can hang up. The modem and

@@ -337,3 +337,19 @@ fn a_patch_that_cannot_apply_is_left_out_and_not_kept_enabled() {
     assert!(toast(&app).contains("Could not apply"), "{}", toast(&app));
     fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn an_oversized_cheats_file_is_refused() {
+    let directory = test_directory("cheats-oversized");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("cheats.txt");
+    fs::File::create(&path)
+        .unwrap()
+        .set_len(gc_host::cheats::MAX_FILE + 1)
+        .unwrap();
+    let Err(error) = crate::cart_panel::read_cheats(&path) else {
+        panic!("an oversized cheats file was read");
+    };
+    assert!(error.contains("limit"), "{error}");
+    let _ = fs::remove_dir_all(directory);
+}

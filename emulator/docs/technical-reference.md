@@ -729,7 +729,7 @@ crates/
   gc-desktop/
     src/
       main.rs         DesktopApp, construction, entry point
-      app_state.rs    DesktopApp sub-states, ConfigFile
+      app_state.rs    DesktopApp sub-states (Session, Input, Display, ...), ConfigFile
       preferences.rs  File > Preferences window: seven pages, search, Restore defaults
       setting_widgets.rs One widget per setting, shared by the menus and Preferences
       sibling_patch.rs   Patch files beside a cartridge: apply, ask or ignore
