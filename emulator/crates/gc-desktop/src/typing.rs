@@ -111,8 +111,8 @@ impl crate::DesktopApp {
         self.save_settings();
         let profile = self
             .typing
-            .sync(self.settings.keyboard_typing, self.system.as_ref());
-        self.status = match (self.settings.keyboard_typing, profile) {
+            .sync(self.settings.keyboard_typing, self.session.system.as_ref());
+        self.session.status = match (self.settings.keyboard_typing, profile) {
             (false, _) => "Keyboard typing off".to_owned(),
             (true, Some(name)) => format!(
                 "Keyboard typing on: keys type on the {name} on-screen keyboard (arrows still \

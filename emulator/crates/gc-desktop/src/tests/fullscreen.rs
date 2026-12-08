@@ -139,7 +139,7 @@ fn fullscreen_hides_the_bars_and_cursor_until_the_mouse_moves() {
     // The stylus still reaches the screen while the bars show.
     let centre = screen.center();
     ui_frame(&ctx, &mut app, press(centre, true));
-    assert!(app.system.as_ref().unwrap().bus().input().stylus.is_some());
+    assert!(app.session.system.as_ref().unwrap().bus().input().stylus.is_some());
     ui_frame(&ctx, &mut app, press(centre, false));
 
     // Mouse still: bars and cursor go; the picture stays put.
@@ -159,7 +159,7 @@ fn fullscreen_hides_the_bars_and_cursor_until_the_mouse_moves() {
     assert_ne!(output.platform_output.cursor_icon, egui::CursorIcon::None);
     ui_frame(&ctx, &mut app, press(top_row, true));
     assert_eq!(
-        app.system
+        app.session.system
             .as_ref()
             .unwrap()
             .bus()

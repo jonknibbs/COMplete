@@ -124,8 +124,8 @@ impl DesktopApp {
             requests,
         );
         if changed && !self.settings.auto_launch {
-            self.carts.auto_launch = None;
-            self.carts.fast_launch = false;
+            self.session.carts.auto_launch = None;
+            self.session.carts.fast_launch = false;
         }
         changed
     }
@@ -279,7 +279,7 @@ impl DesktopApp {
         );
         if self.settings.bios_colour {
             if self
-                .system
+                .session.system
                 .as_ref()
                 .is_some_and(|system| !system.bios_colour_supported())
             {
@@ -326,11 +326,11 @@ impl DesktopApp {
 
     pub(crate) fn mute_setting(&mut self, ui: &mut egui::Ui, requests: &mut Requests) -> bool {
         let changed = ui
-            .checkbox(&mut self.audio.muted, "Mute")
+            .checkbox(&mut self.session.audio.muted, "Mute")
             .on_hover_text("Silence the emulator")
             .changed();
         if changed {
-            self.settings.muted = self.audio.muted;
+            self.settings.muted = self.session.audio.muted;
             requests.push(ToolbarRequest::SaveSettings);
         }
         changed
@@ -339,11 +339,11 @@ impl DesktopApp {
     /// Saved when the drag ends (or on a click or key change), not per step.
     pub(crate) fn volume_setting(&mut self, ui: &mut egui::Ui, requests: &mut Requests) -> bool {
         let volume = ui
-            .add(egui::Slider::new(&mut self.audio.volume, 0.0..=1.0).text("Volume"))
+            .add(egui::Slider::new(&mut self.session.audio.volume, 0.0..=1.0).text("Volume"))
             .on_hover_text("How loud the game plays");
         let save = volume.drag_stopped() || volume.changed() && !volume.dragged();
         if save {
-            self.settings.volume = (self.audio.volume * 100.0).round() as u8;
+            self.settings.volume = (self.session.audio.volume * 100.0).round() as u8;
             requests.push(ToolbarRequest::SaveSettings);
         }
         save
@@ -388,7 +388,7 @@ impl DesktopApp {
             }
         }
         ui.label("SG2 noise is experimental (unverified feedback circuit).");
-        if let Some(error) = &self.audio.error {
+        if let Some(error) = &self.session.audio.error {
             ui.colored_label(ui.visuals().warn_fg_color, error);
         }
         if ui
@@ -439,7 +439,7 @@ impl DesktopApp {
     /// The CPU speed slider, with any warning and a reset to stock.
     pub(crate) fn cpu_speed_setting(&mut self, ui: &mut egui::Ui, requests: &mut Requests) -> bool {
         let overclock = self.effective_overclock();
-        let patch_overclock = self.system.as_ref().and_then(System::patch_overclock);
+        let patch_overclock = self.session.system.as_ref().and_then(System::patch_overclock);
         if patch_overclock.is_some() {
             ui.label(format!(
                 "An enabled patch has set the CPU speed to {}.",
@@ -527,7 +527,7 @@ impl DesktopApp {
         }
         if self.settings.disable_auto_power_off
             && self
-                .system
+                .session.system
                 .as_ref()
                 .is_some_and(|system| !system.auto_power_off_disable_supported())
         {

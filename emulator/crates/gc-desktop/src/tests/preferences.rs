@@ -194,7 +194,7 @@ fn restore_defaults_puts_a_page_back_and_applies_it_at_once() {
     assert_eq!(app.settings.picture, defaults.picture);
     assert_eq!(app.settings.palette, defaults.palette);
     assert_eq!(
-        *app.system.as_ref().unwrap().lcd_pens(),
+        *app.session.system.as_ref().unwrap().lcd_pens(),
         defaults.lcd_pens(),
         "the palette applies at once"
     );
@@ -275,8 +275,8 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         unknown_lines: vec!["future=1".to_owned()],
     };
     *app.settings = changed.clone();
-    app.audio.muted = true;
-    app.audio.volume = 0.1;
+    app.session.audio.muted = true;
+    app.session.audio.volume = 0.1;
     for page in Page::ALL {
         assert!(!app.page_is_default(page), "{page:?} starts changed");
         let mut requests = Vec::new();
@@ -299,8 +299,8 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         ..DesktopSettings::default()
     };
     assert_eq!(*app.settings, expected);
-    assert!(!app.audio.muted && app.audio.volume == 0.5);
-    assert_eq!(app.system.as_ref().unwrap().overclock(), 100);
+    assert!(!app.session.audio.muted && app.session.audio.volume == 0.5);
+    assert_eq!(app.session.system.as_ref().unwrap().overclock(), 100);
     let _ = fs::remove_dir_all(directory);
 }
 

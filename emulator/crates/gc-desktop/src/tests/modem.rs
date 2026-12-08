@@ -33,11 +33,11 @@ fn modem_window_opens_from_tools_and_takes_over_the_link_cable() {
 fn modem_call_drops_when_the_machine_goes_back_in_time() {
     let directory = test_directory("modem-unplug");
     let mut app = test_app(directory.join("settings"));
-    let state = app.system.as_ref().unwrap().save_state();
+    let state = app.session.system.as_ref().unwrap().save_state();
     app.modem.open = true;
     // Dial as the cart would; the mock service answers.
     let window = &mut app.modem;
-    let uart = app.system.as_mut().unwrap().link_mut();
+    let uart = app.session.system.as_mut().unwrap().link_mut();
     window
         .link
         .modem
@@ -52,8 +52,8 @@ fn modem_call_drops_when_the_machine_goes_back_in_time() {
         }
     );
     assert!(app.modem.link.service.connected());
-    app.system.as_mut().unwrap().load_state(&state).unwrap();
-    app.modem.frame_completed(app.system.as_mut().unwrap());
+    app.session.system.as_mut().unwrap().load_state(&state).unwrap();
+    app.modem.frame_completed(app.session.system.as_mut().unwrap());
     assert_eq!(app.modem.link.modem.line(), &Line::OnHook);
     assert!(!app.modem.link.service.connected());
     assert!(app.modem.notice.as_ref().unwrap().contains("Call dropped"));

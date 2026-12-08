@@ -52,7 +52,7 @@ pub(crate) fn test_app(path: PathBuf) -> DesktopApp {
         "Test machine".to_owned(),
         Ok(path),
     );
-    app.running = false;
+    app.session.running = false;
     // Most tests exercise the developer layout (debugger, slots, run controls).
     app.settings.developer_mode = true;
     app
@@ -198,7 +198,7 @@ pub(crate) fn click_menu_item(
 }
 
 pub(crate) fn buttons(app: &DesktopApp) -> u16 {
-    app.system.as_ref().unwrap().bus().input().buttons
+    app.session.system.as_ref().unwrap().bus().input().buttons
 }
 
 pub(crate) fn zero_bios() -> Bios {
@@ -219,22 +219,22 @@ pub(crate) fn write_cart(dir: &Path, file: &str, title: &[u8; 9], fill: u8) -> (
 /// A new session whose BIOS becomes available, as at startup.
 pub(crate) fn launch(dir: &Path, command_line_cart: Option<PathBuf>) -> DesktopApp {
     let mut app = DesktopApp::with_settings(None, String::new(), Ok(dir.join("controls.txt")));
-    assert!(app.carts.startup_pending);
-    app.carts.command_line = command_line_cart;
+    assert!(app.session.carts.startup_pending);
+    app.session.carts.command_line = command_line_cart;
     app.settings.developer_mode = true;
     app.install_bios(zero_bios(), None, "Test BIOS");
-    assert!(!app.carts.startup_pending);
+    assert!(!app.session.carts.startup_pending);
     app
 }
 
 pub(crate) fn slot_crc(app: &DesktopApp, slot: usize) -> Option<u32> {
-    app.system.as_ref().unwrap().bus().carts()[slot]
+    app.session.system.as_ref().unwrap().bus().carts()[slot]
         .as_ref()
         .map(|cart| cart.file_crc)
 }
 
 pub(crate) fn prompt_message(app: &DesktopApp) -> Option<&str> {
-    app.carts
+    app.session.carts
         .prompt
         .as_ref()
         .expect("the cartridge prompt should be open")

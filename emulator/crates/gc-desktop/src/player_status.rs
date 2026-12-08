@@ -27,14 +27,14 @@ impl DesktopApp {
     /// The inserted cartridge's name: its file name without the extension,
     /// or the title in its header. Slot 1 first.
     pub(crate) fn cart_title(&self) -> Option<String> {
-        let system = self.system.as_ref()?;
+        let system = self.session.system.as_ref()?;
         let (slot, cart) = system
             .bus()
             .carts()
             .iter()
             .enumerate()
             .find_map(|(slot, cart)| cart.as_ref().map(|cart| (slot, cart)))?;
-        let name = self.carts.files[slot]
+        let name = self.session.carts.files[slot]
             .as_ref()
             .and_then(|(_, path)| path.file_stem())
             .map(|stem| stem.to_string_lossy().into_owned())
@@ -50,10 +50,10 @@ impl DesktopApp {
     /// Why emulation is paused, or `None` while it runs (or there is nothing
     /// to run, or a prompt or rewind has the screen).
     pub(crate) fn pause_reason(&self) -> Option<PauseReason> {
-        (self.system.is_some()
-            && !self.running
-            && self.carts.prompt.is_none()
-            && self.states.rewind_hold.is_none())
+        (self.session.system.is_some()
+            && !self.session.running
+            && self.session.carts.prompt.is_none()
+            && self.session.states.rewind_hold.is_none())
         .then_some(if self.auto_paused {
             PauseReason::Background
         } else {
@@ -74,7 +74,7 @@ impl DesktopApp {
                 .on_hover_text(hint);
         };
         for slot in 0..2 {
-            if let Some(patch) = self.carts.sibling.applied(slot) {
+            if let Some(patch) = self.session.carts.sibling.applied(slot) {
                 badge(
                     ui,
                     format!("{} {}", icon::BANDAIDS, patch.name),
@@ -103,7 +103,7 @@ impl DesktopApp {
             ),
             None => {}
         }
-        if self.states.rewind_hold.is_some() {
+        if self.session.states.rewind_hold.is_some() {
             badge(
                 ui,
                 format!("{} Rewinding", icon::REWIND),
@@ -111,7 +111,7 @@ impl DesktopApp {
                 &format!("Rewinding while {} is held", Hotkey::Rewind.key().name()),
             );
         }
-        if self.running && self.fast_launching() {
+        if self.session.running && self.fast_launching() {
             badge(
                 ui,
                 format!("{} Fast", icon::FAST_FORWARD),
@@ -222,18 +222,18 @@ impl DesktopApp {
         } else {
             self.unfocused_since.get_or_insert(now);
         }
-        if player_toggled || (self.auto_paused && self.running) {
+        if player_toggled || (self.auto_paused && self.session.running) {
             self.auto_paused = false;
             return false;
         }
-        if self.system.is_none() {
+        if self.session.system.is_none() {
             return false;
         }
         if focused {
             let resume = self.auto_paused;
             self.auto_paused = false;
             resume
-        } else if self.settings.pause_in_background && self.running && !self.auto_paused {
+        } else if self.settings.pause_in_background && self.session.running && !self.auto_paused {
             let since = self.unfocused_since.unwrap_or(now);
             if now - since >= FOCUS_GRACE {
                 self.auto_paused = true;

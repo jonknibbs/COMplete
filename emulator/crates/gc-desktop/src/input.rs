@@ -31,7 +31,7 @@ impl DesktopApp {
             );
         }
         if let Some((column, row)) = self
-            .system
+            .session.system
             .as_ref()
             .and_then(|system| system.bus().input().stylus)
             .map(|(column, row)| (column as usize, row as usize))
@@ -449,10 +449,10 @@ impl DesktopApp {
         self.pad_touching = stylus.is_none() && pad.is_some();
         let stylus = stylus.or(pad);
         if let Some((x, y)) = stylus {
-            if let Some(system) = &mut self.system {
+            if let Some(system) = &mut self.session.system {
                 system.input_mut().set_stylus_pixel(x, y);
             }
-        } else if let Some(system) = &mut self.system {
+        } else if let Some(system) = &mut self.session.system {
             system.input_mut().stylus = None;
         }
     }

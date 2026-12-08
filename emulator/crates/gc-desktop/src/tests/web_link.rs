@@ -30,7 +30,7 @@ fn web_link_window_opens_from_tools_and_sends_a_message() {
     app.run_one_frame();
     assert_eq!(app.web_link.pc.current(), Some(&Command::Hello));
     assert_eq!(
-        app.system
+        app.session.system
             .as_ref()
             .unwrap()
             .bus()
@@ -51,15 +51,15 @@ fn web_link_window_opens_from_tools_and_sends_a_message() {
 fn web_link_cable_drops_when_the_machine_goes_back_in_time() {
     let directory = test_directory("web-link-unplug");
     let mut app = test_app(directory.join("settings"));
-    let state = app.system.as_ref().unwrap().save_state();
+    let state = app.session.system.as_ref().unwrap().save_state();
     app.run_one_frame();
     app.web_link.open = true;
     app.web_link.send(Command::List);
     app.run_one_frame();
     assert!(app.web_link.pc.busy());
     // Going back in time unplugs the cable.
-    app.system.as_mut().unwrap().load_state(&state).unwrap();
-    app.web_link.frame_completed(app.system.as_mut().unwrap());
+    app.session.system.as_mut().unwrap().load_state(&state).unwrap();
+    app.web_link.frame_completed(app.session.system.as_mut().unwrap());
     assert!(!app.web_link.pc.busy());
     assert!(
         app.web_link

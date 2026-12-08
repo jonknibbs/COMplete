@@ -13,7 +13,7 @@ fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
     // First launch: nothing is remembered, so the BIOS waits for a choice.
     let mut app = launch(&directory, None);
     assert_eq!(prompt_message(&app), None);
-    assert!(!app.running);
+    assert!(!app.session.running);
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
     for text in ["Choose cartridge…", "Start without cartridge", "Cancel"] {
@@ -24,14 +24,14 @@ fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
     }
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
     assert!(
-        !app.running,
+        !app.session.running,
         "shortcuts must not start the BIOS behind the prompt"
     );
 
     // Dropping a cartridge answers the prompt and remembers it.
     let _ = drop_file(&ctx, &mut app, game.clone());
-    assert!(app.carts.prompt.is_none(), "{}", app.status);
-    assert!(app.running);
+    assert!(app.session.carts.prompt.is_none(), "{}", app.session.status);
+    assert!(app.session.running);
     assert_eq!(slot_crc(&app, 0), Some(crc));
     let remembered = RememberedCart::new(&game, crc);
     assert_eq!(app.settings.cart.as_ref(), Some(&remembered));
@@ -48,19 +48,19 @@ fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
 
     // Later launches insert it automatically.
     let app = launch(&directory, None);
-    assert!(app.carts.prompt.is_none(), "{}", app.status);
-    assert!(app.running);
+    assert!(app.session.carts.prompt.is_none(), "{}", app.session.status);
+    assert!(app.session.running);
     assert_eq!(slot_crc(&app, 0), Some(crc));
-    assert!(app.status.contains("GAME ONE"), "{}", app.status);
+    assert!(app.session.status.contains("GAME ONE"), "{}", app.session.status);
     assert_eq!(
-        app.carts.files[0].as_ref().map(|(_, path)| path.clone()),
+        app.session.carts.files[0].as_ref().map(|(_, path)| path.clone()),
         Some(remembered.path.clone())
     );
 
     // A command-line cartridge skips the auto-load and is not remembered.
     let (other, other_crc) = write_cart(&roms, "other.tgc", b"OTHER    ", 0x33);
     let app = launch(&directory, Some(other.clone()));
-    assert!(app.carts.prompt.is_none(), "{}", app.status);
+    assert!(app.session.carts.prompt.is_none(), "{}", app.session.status);
     assert_eq!(slot_crc(&app, 0), Some(other_crc));
     assert_eq!(app.settings.cart.as_ref(), Some(&remembered));
 
@@ -72,13 +72,13 @@ fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
         "{:?}",
         prompt_message(&app)
     );
-    assert!(!app.running);
+    assert!(!app.session.running);
     assert_eq!(slot_crc(&app, 0), None);
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, prompt_message(&app).unwrap()).is_some());
     let _ = click_text(&ctx, &mut app, &output, "game one.tgc");
-    assert!(app.carts.prompt.is_none(), "{}", app.status);
+    assert!(app.session.carts.prompt.is_none(), "{}", app.session.status);
     assert_eq!(slot_crc(&app, 0), Some(changed_crc));
     assert_eq!(
         app.settings.cart.as_ref().map(|cart| cart.crc),
@@ -96,8 +96,8 @@ fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
     let _ = click_text(&ctx, &mut app, &output, "Start without cartridge");
-    assert!(app.carts.prompt.is_none());
-    assert!(app.running);
+    assert!(app.session.carts.prompt.is_none());
+    assert!(app.session.running);
     assert_eq!(slot_crc(&app, 0), None);
     assert_eq!(app.settings.cart, None);
     let saved = DesktopSettings::load(&settings_file).unwrap();
@@ -109,12 +109,12 @@ fn startup_prompt_remembers_and_auto_loads_the_cartridge() {
     // without a cartridge boots the BIOS without changing the settings.
     let mut app = launch(&directory, None);
     assert!(app.library.open, "the home screen asks");
-    assert!(app.carts.prompt.is_none());
+    assert!(app.session.carts.prompt.is_none());
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
     let _ = click_text(&ctx, &mut app, &output, "Start without a cartridge");
     assert!(!app.library.open);
-    assert!(app.running);
+    assert!(app.session.running);
     assert_eq!(DesktopSettings::load(&settings_file).unwrap(), saved);
 
     // With auto-load off, a remembered cartridge is offered but not inserted.
@@ -146,7 +146,7 @@ fn ejecting_slot_2_is_remembered_across_launches() {
     assert_eq!(saved.cart, Some(RememberedCart::new(&alpha, alpha_crc)));
 
     let app = launch(&directory, None);
-    assert!(app.carts.prompt.is_none(), "{}", app.status);
+    assert!(app.session.carts.prompt.is_none(), "{}", app.session.status);
     assert_eq!(slot_crc(&app, 0), Some(alpha_crc));
     assert_eq!(slot_crc(&app, 1), None);
 }
@@ -167,12 +167,12 @@ fn startup_remembers_both_cartridge_slots() {
     assert_eq!(saved.recent[0].crc, beta_crc);
 
     let mut app = launch(&directory, None);
-    assert!(app.carts.prompt.is_none(), "{}", app.status);
-    assert!(app.running);
+    assert!(app.session.carts.prompt.is_none(), "{}", app.session.status);
+    assert!(app.session.running);
     assert_eq!(slot_crc(&app, 0), Some(alpha_crc));
     assert_eq!(slot_crc(&app, 1), Some(beta_crc));
-    assert_eq!(app.carts.files[1], Some((beta_crc, absolute(&beta))));
-    app.running = false;
+    assert_eq!(app.session.carts.files[1], Some((beta_crc, absolute(&beta))));
+    app.session.running = false;
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "alpha.tgc").is_some());
@@ -201,14 +201,14 @@ fn startup_remembers_both_cartridge_slots() {
     second_only.cart = None;
     second_only.save(&settings_file).unwrap();
     let mut app = launch(&directory, None);
-    assert!(app.carts.prompt.is_none(), "{}", app.status);
-    assert!(app.running);
+    assert!(app.session.carts.prompt.is_none(), "{}", app.session.status);
+    assert!(app.session.running);
     assert_eq!(slot_crc(&app, 0), None);
     assert_eq!(slot_crc(&app, 1), Some(beta_crc));
     app.settings.auto_launch = true;
     app.boot();
     assert!(
-        app.carts.auto_launch.is_none(),
+        app.session.carts.auto_launch.is_none(),
         "auto-launch still requires slot 1"
     );
 
@@ -216,11 +216,11 @@ fn startup_remembers_both_cartridge_slots() {
     write_cart(&directory, "beta.tgc", b"BETA     ", 0x44);
     let mut app = launch(&directory, None);
     assert!(prompt_message(&app).unwrap().contains("has changed"));
-    assert!(!app.running);
+    assert!(!app.session.running);
     assert_eq!(slot_crc(&app, 0), None);
     assert_eq!(slot_crc(&app, 1), None);
     app.resolve_cart_prompt(PromptChoice::Cancel);
-    assert!(app.running);
+    assert!(app.session.running);
     assert_eq!(DesktopSettings::load(&settings_file).unwrap(), saved);
 
     fs::write(&beta, [0u8; 10]).unwrap();
@@ -238,7 +238,7 @@ fn startup_remembers_both_cartridge_slots() {
     assert_eq!(forgotten.cart, None);
     assert_eq!(forgotten.cart2, None);
     assert_eq!(forgotten.recent, saved.recent);
-    assert!(app.running);
+    assert!(app.session.running);
     assert_eq!(slot_crc(&app, 0), None);
     assert_eq!(slot_crc(&app, 1), None);
 
@@ -264,9 +264,9 @@ fn remembered_bios_paths_are_saved_and_reloaded() {
     assert_eq!(app.settings.bios, Some((internal, external)));
     if gc_core::bios::default_rom_dir().is_none() {
         app.load_startup_bios();
-        assert!(app.system.is_some(), "{}", app.status);
+        assert!(app.session.system.is_some(), "{}", app.session.status);
         assert!(
-            app.carts.prompt.is_some(),
+            app.session.carts.prompt.is_some(),
             "the startup prompt follows the BIOS"
         );
     }
@@ -339,24 +339,24 @@ fn auto_launch_setting_arms_on_slot_1_boot_and_reset_cancels_it() {
     let (game, _) = write_cart(&directory, "game.tgc", b"GAME     ", 0x11);
     let mut app = test_app(directory.join("controls.txt"));
     app.insert_cart_file(0, &game).unwrap();
-    assert!(app.carts.auto_launch.is_none());
+    assert!(app.session.carts.auto_launch.is_none());
 
     app.settings.auto_launch = true;
     app.insert_cart_file(0, &game).unwrap();
-    assert!(app.carts.auto_launch.is_some());
+    assert!(app.session.carts.auto_launch.is_some());
     assert!(
-        app.status.contains("launched from the BIOS menu"),
+        app.session.status.contains("launched from the BIOS menu"),
         "{}",
-        app.status
+        app.session.status
     );
-    app.running = false;
+    app.session.running = false;
     let ctx = egui::Context::default();
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F2, true)]);
-    assert!(app.carts.auto_launch.is_none());
+    assert!(app.session.carts.auto_launch.is_none());
 
     app.eject_cart(0);
     assert!(
-        app.carts.auto_launch.is_none(),
+        app.session.carts.auto_launch.is_none(),
         "an empty slot 1 cannot be launched"
     );
     fs::remove_dir_all(&directory).unwrap();
@@ -392,7 +392,7 @@ fn bios_submenu_loads_from_environment_or_reports_the_error() {
     let output = ui_frame(&ctx, &mut app, vec![]);
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "BIOS", size);
     click_text(&ctx, &mut app, &output, "GC_ROM_DIR");
-    assert_eq!(app.status, expected);
+    assert_eq!(app.session.status, expected);
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Load BIOS…").is_none());
     if directory.exists() {
@@ -412,28 +412,28 @@ fn quick_save_and_load_use_per_game_slots() {
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, false)]);
 
     for _ in 0..3 {
-        app.system.as_mut().unwrap().run_frame();
+        app.session.system.as_mut().unwrap().run_frame();
     }
-    let saved = app.system.as_ref().unwrap().save_state();
+    let saved = app.session.system.as_ref().unwrap().save_state();
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F6, true)]);
     let slot1 = directory.join("states").join("no-cart").join("slot1.gcs");
-    assert!(slot1.is_file(), "{}", app.status);
+    assert!(slot1.is_file(), "{}", app.session.status);
     assert_eq!(fs::read(&slot1).unwrap(), saved);
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F6, false)]);
 
-    app.states.slot = 2;
+    app.session.states.slot = 2;
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, true)]);
     assert!(toast(&app).contains("slot 2 is empty"), "{}", toast(&app));
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, false)]);
 
-    app.states.slot = 1;
+    app.session.states.slot = 1;
     for _ in 0..2 {
-        app.system.as_mut().unwrap().run_frame();
+        app.session.system.as_mut().unwrap().run_frame();
     }
-    app.system.as_mut().unwrap().breakpoints_mut().push(0x1234);
+    app.session.system.as_mut().unwrap().breakpoints_mut().push(0x1234);
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, true)]);
-    let system = app.system.as_ref().unwrap();
-    assert_eq!(system.frame(), 3, "{}", app.status);
+    let system = app.session.system.as_ref().unwrap();
+    assert_eq!(system.frame(), 3, "{}", app.session.status);
     assert_eq!(system.save_state(), saved);
     assert_eq!(system.breakpoints(), [0x1234]);
     assert!(toast(&app).contains("Loaded slot 1"), "{}", toast(&app));
@@ -444,13 +444,13 @@ fn quick_save_and_load_use_per_game_slots() {
     let rom = vec![0u8; 0x8000];
     let cart = Cart::from_bytes(&rom).unwrap();
     let cart_crc = cart.file_crc;
-    app.system.as_mut().unwrap().insert_cart(0, cart);
-    assert!(game_state_key(app.system.as_ref().unwrap()).ends_with(&format!("-{cart_crc:08X}")));
+    app.session.system.as_mut().unwrap().insert_cart(0, cart);
+    assert!(game_state_key(app.session.system.as_ref().unwrap()).ends_with(&format!("-{cart_crc:08X}")));
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F9, true)]);
     assert!(toast(&app).contains("empty"), "{}", toast(&app));
     app.load_state_from(&slot1, "slot 1");
     assert!(toast(&app).contains("Could not load"), "{}", toast(&app));
-    assert_eq!(app.system.as_ref().unwrap().frame(), 3);
+    assert_eq!(app.session.system.as_ref().unwrap().frame(), 3);
 
     fs::remove_dir_all(&directory).unwrap();
 }
@@ -459,10 +459,10 @@ fn quick_save_and_load_use_per_game_slots() {
 fn state_preview_saves_exact_screen_and_timestamp_and_refreshes_slots() {
     let directory = test_directory("state-preview");
     let mut app = test_app(directory.join("controls.txt"));
-    app.system.as_mut().unwrap().test_framebuffer_mut()[0] = 3;
+    app.session.system.as_mut().unwrap().test_framebuffer_mut()[0] = 3;
     let expected = ColorImage::from_rgba_unmultiplied(
         [SCREEN_WIDTH, SCREEN_HEIGHT],
-        &app.system
+        &app.session.system
             .as_ref()
             .unwrap()
             .framebuffer_rgba_with_bios_colour(app.settings.bios_colour),
@@ -488,7 +488,7 @@ fn state_preview_saves_exact_screen_and_timestamp_and_refreshes_slots() {
     };
     let output = open_slots(&ctx, &mut app);
     assert!(visible_text_position(&output, &format!("Saved: {}", preview.saved_at)).is_some());
-    let texture = app.states.preview_texture.as_ref().unwrap().id();
+    let texture = app.session.states.preview_texture.as_ref().unwrap().id();
     assert!(
         output.shapes.iter().any(|shape| {
             matches!(&shape.shape, egui::Shape::Rect(rect)
@@ -505,17 +505,17 @@ fn state_preview_saves_exact_screen_and_timestamp_and_refreshes_slots() {
         .unwrap();
     let _ = click_at(&ctx, &mut app, slot2);
     let mut output = ui_frame(&ctx, &mut app, vec![]);
-    assert_eq!(app.states.slot, 2);
-    if app.states.preview.is_none() {
+    assert_eq!(app.session.states.slot, 2);
+    if app.session.states.preview.is_none() {
         output = open_slots(&ctx, &mut app);
     }
     assert!(visible_text_position(&output, "Empty slot for this game").is_some());
-    assert!(app.states.preview_texture.is_none());
+    assert!(app.session.states.preview_texture.is_none());
 
-    app.states.slot = 1;
-    app.system.as_mut().unwrap().test_framebuffer_mut()[0] = 0;
+    app.session.states.slot = 1;
+    app.session.system.as_mut().unwrap().test_framebuffer_mut()[0] = 0;
     app.quick_save();
-    assert!(app.states.preview.is_none());
+    assert!(app.session.states.preview.is_none());
     let updated = state_preview::read(&path).unwrap().unwrap();
     assert_ne!(updated.image, preview.image);
     fs::remove_dir_all(&directory).unwrap();
@@ -534,8 +534,8 @@ fn state_preview_handles_legacy_replaced_and_corrupt_sidecars() {
     let path = app.slot_path().unwrap();
     let screenshot = path.with_extension("gcs.png");
 
-    app.system.as_mut().unwrap().run_frame();
-    savestate::write_file(&path, &app.system.as_ref().unwrap().save_state()).unwrap();
+    app.session.system.as_mut().unwrap().run_frame();
+    savestate::write_file(&path, &app.session.system.as_ref().unwrap().save_state()).unwrap();
     assert!(state_preview::read(&path).unwrap().unwrap().image.is_none());
     fs::remove_file(&screenshot).unwrap();
     let legacy = state_preview::read(&path).unwrap().unwrap();
@@ -564,7 +564,7 @@ fn state_preview_handles_legacy_replaced_and_corrupt_sidecars() {
     );
     assert_eq!(
         savestate::read_file(&path).unwrap(),
-        app.system.as_ref().unwrap().save_state()
+        app.session.system.as_ref().unwrap().save_state()
     );
     fs::remove_dir_all(&directory).unwrap();
 }
@@ -711,8 +711,8 @@ fn boot_into_game_needs_a_slot_1_cartridge() {
     let mut app = test_app(test_directory("boot-into-game-empty").join("controls.txt"));
     app.boot_into_game();
     assert!(!app.fast_launching());
-    assert!(!app.running);
-    assert!(app.status.contains("slot 1"), "{}", app.status);
+    assert!(!app.session.running);
+    assert!(app.session.status.contains("slot 1"), "{}", app.session.status);
 }
 
 /// With the real BIOS and Sonic Jam available, Boot into game reaches the
@@ -731,22 +731,22 @@ fn boot_into_game_fast_forwards_into_the_cartridge() {
         "Test machine".to_owned(),
         Ok(test_directory("boot-into-game").join("controls.txt")),
     );
-    app.running = false;
-    app.system
+    app.session.running = false;
+    app.session.system
         .as_mut()
         .unwrap()
         .insert_cart(0, Cart::from_bytes(&rom).unwrap());
     app.boot_into_game();
-    assert!(app.fast_launching() && app.running);
+    assert!(app.fast_launching() && app.session.running);
     for _ in 0..1000 {
         if !app.fast_launching() {
             break;
         }
         app.run_fast_launch(Duration::from_millis(25));
     }
-    assert!(!app.fast_launching(), "{}", app.status);
-    assert_eq!(app.status, "Booted into the cartridge");
-    let system = app.system.as_ref().unwrap();
+    assert!(!app.fast_launching(), "{}", app.session.status);
+    assert_eq!(app.session.status, "Booted into the cartridge");
+    let system = app.session.system.as_ref().unwrap();
     assert_eq!(system.frame_owner(), FrameOwner::Cartridge);
     assert!(
         system.frame() > AUTO_LAUNCH_FRAME + 200,
@@ -754,7 +754,7 @@ fn boot_into_game_fast_forwards_into_the_cartridge() {
         system.frame()
     );
     assert!(
-        app.carts.auto_launch.is_none(),
+        app.session.carts.auto_launch.is_none(),
         "no further taps once in the game"
     );
     eprintln!("boot into game reached frame {}", system.frame());
@@ -767,9 +767,9 @@ fn holding_backspace_rewinds_continuously_with_an_overlay() {
     for _ in 0..(rewind::SNAPSHOT_INTERVAL * 3 + 10) {
         app.run_one_frame();
     }
-    let frame = |app: &DesktopApp| app.system.as_ref().unwrap().frame();
+    let frame = |app: &DesktopApp| app.session.system.as_ref().unwrap().frame();
     let before = frame(&app);
-    assert_eq!(app.states.rewind.len(), 4, "one snapshot every interval");
+    assert_eq!(app.session.states.rewind.len(), 4, "one snapshot every interval");
 
     // Pressing steps back at once, past the too-recent newest snapshot.
     let ctx = egui::Context::default();
@@ -780,7 +780,7 @@ fn holding_backspace_rewinds_continuously_with_an_overlay() {
         (interval..interval + 20).contains(&(before - first)),
         "{before} -> {first}"
     );
-    assert!(app.states.rewind_hold.is_some());
+    assert!(app.session.states.rewind_hold.is_some());
     assert!(
         output
             .shapes
@@ -797,7 +797,7 @@ fn holding_backspace_rewinds_continuously_with_an_overlay() {
 
     // Releasing ends the hold and the overlay.
     let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Backspace, false)]);
-    assert!(app.states.rewind_hold.is_none());
+    assert!(app.session.states.rewind_hold.is_none());
     assert!(
         !output
             .shapes
@@ -807,7 +807,7 @@ fn holding_backspace_rewinds_continuously_with_an_overlay() {
 
     // Resetting the machine forgets the history.
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F2, true)]);
-    assert_eq!(app.states.rewind.len(), 0);
+    assert_eq!(app.session.states.rewind.len(), 0);
     app.rewind();
     assert_eq!(toast(&app), "Nothing to rewind to yet");
 }
@@ -828,7 +828,7 @@ fn a_saved_state_shows_a_toast_that_lets_taps_through() {
     let output = ui_frame(&ctx, &mut app, vec![]);
     let pos = visible_text_position(&output, &message).expect("the toast is drawn");
     assert!(
-        !app.status.contains("Saved slot"),
+        !app.session.status.contains("Saved slot"),
         "toasts replace the status line"
     );
     // The toast takes no pointer input...
@@ -856,7 +856,7 @@ fn a_saved_state_shows_a_toast_that_lets_taps_through() {
     let mut cell = gc_core::bus::InputState::default();
     cell.set_stylus_pixel(199, 159);
     assert_eq!(
-        app.system.as_ref().unwrap().bus().input().stylus,
+        app.session.system.as_ref().unwrap().bus().input().stylus,
         cell.stylus
     );
     ui_frame(&ctx, &mut app, press(false));
@@ -892,7 +892,7 @@ fn without_a_bios_the_window_says_what_to_do() {
     fs::write(directory.join("internal.bin"), [0u8; INTERNAL_SIZE]).unwrap();
     fs::write(directory.join("external.bin"), vec![0u8; KERNEL_SIZE]).unwrap();
     app.load_bios_folder(&directory);
-    assert!(app.system.is_some());
+    assert!(app.session.system.is_some());
     assert_eq!(app.bios_problem, None);
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "BIOS needed").is_none());
@@ -950,13 +950,13 @@ fn the_save_states_window_saves_and_loads_any_slot() {
     );
 
     // Save into the first slot from its card.
-    app.states.slot = 4;
+    app.session.states.slot = 4;
     for _ in 0..3 {
-        app.system.as_mut().unwrap().run_frame();
+        app.session.system.as_mut().unwrap().run_frame();
     }
     let _ = click_text(&ctx, &mut app, &output, "Save");
     assert_eq!(
-        app.states.slot, 1,
+        app.session.states.slot, 1,
         "the card's slot becomes the current one"
     );
     assert!(toast(&app).starts_with("Saved slot 1"), "{}", toast(&app));
@@ -965,18 +965,18 @@ fn the_save_states_window_saves_and_loads_any_slot() {
     assert_eq!(visible_text_positions(&output, "Empty").len(), 16);
 
     // Load it back after running on.
-    let frame = app.system.as_ref().unwrap().frame();
+    let frame = app.session.system.as_ref().unwrap().frame();
     for _ in 0..5 {
-        app.system.as_mut().unwrap().run_frame();
+        app.session.system.as_mut().unwrap().run_frame();
     }
     let _ = click_text(&ctx, &mut app, &output, "Load");
-    assert_eq!(app.system.as_ref().unwrap().frame(), frame);
+    assert_eq!(app.session.system.as_ref().unwrap().frame(), frame);
     assert!(toast(&app).starts_with("Loaded slot 1"), "{}", toast(&app));
 
     // Another game has its own, empty, slots; the window follows it.
     let (cart, _) = write_cart(&directory, "other.tgc", b"OTHER    ", 0x44);
     app.insert_cart_file(0, &cart).unwrap();
-    app.running = false;
+    app.session.running = false;
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(
         visible_text_position(&output, "other").is_some(),
@@ -1009,7 +1009,7 @@ fn the_welcome_guide_walks_through_bios_games_and_controls() {
 
     // Game keys wait while the guide is open.
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::ArrowUp, true)]);
-    assert_eq!(app.system.as_ref().unwrap().bus().input().buttons, 0);
+    assert_eq!(app.session.system.as_ref().unwrap().bus().input().buttons, 0);
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::ArrowUp, false)]);
 
     let output = ui_frame(&ctx, &mut app, vec![]);
@@ -1035,7 +1035,7 @@ fn a_cartridge_prompt_waits_until_the_welcome_guide_closes() {
     let directory = test_directory("welcome-prompt");
     let mut app = test_app(directory.join("controls.txt"));
     app.settings.developer_mode = false;
-    app.carts.prompt = Some(crate::session::CartPrompt {
+    app.session.carts.prompt = Some(crate::session::CartPrompt {
         message: Some("Could not load the cartridge".to_owned()),
     });
     app.open_welcome();
@@ -1058,7 +1058,7 @@ fn a_games_folder_chosen_in_the_welcome_guide_opens_the_home_screen() {
     let directory = test_directory("welcome-library");
     let mut app = launch(&directory, None);
     app.settings.developer_mode = false;
-    assert!(app.carts.prompt.as_ref().is_some_and(|p| p.message.is_none()));
+    assert!(app.session.carts.prompt.as_ref().is_some_and(|p| p.message.is_none()));
     app.open_welcome();
     let roms = directory.join("roms");
     write_cart(&roms, "Alpha Quest.tgc", b"ALPHAQST ", 1);
@@ -1067,7 +1067,7 @@ fn a_games_folder_chosen_in_the_welcome_guide_opens_the_home_screen() {
     ui_frame(&ctx, &mut app, vec![]);
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_text(&ctx, &mut app, &output, "Skip");
-    assert!(app.carts.prompt.is_none());
+    assert!(app.session.carts.prompt.is_none());
     assert!(app.library.open && app.library.startup);
     let _ = fs::remove_dir_all(directory);
 }
@@ -1085,7 +1085,7 @@ fn the_cartridge_prompt_waits_for_the_controls_window_the_guide_opens() {
     let label = "Change controls\u{2026}";
     click_text(&ctx, &mut app, &output, label);
     assert!(app.controls.open);
-    assert!(app.carts.prompt.is_some(), "no games folder: the prompt stays");
+    assert!(app.session.carts.prompt.is_some(), "no games folder: the prompt stays");
     ui_frame(&ctx, &mut app, vec![]);
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Choose a cartridge").is_none());

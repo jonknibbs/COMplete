@@ -24,20 +24,20 @@ fn stylus_is_released_when_main_window_loses_focus() {
         ..Default::default()
     };
     let _ = ctx.run(input, |ctx| app.update_stylus(ctx));
-    assert!(app.system.as_ref().unwrap().bus().input().stylus.is_some());
+    assert!(app.session.system.as_ref().unwrap().bus().input().stylus.is_some());
 
     let input = egui::RawInput {
         focused: false,
         ..Default::default()
     };
     let _ = ctx.run(input, |ctx| app.update_stylus(ctx));
-    assert_eq!(app.system.as_ref().unwrap().bus().input().stylus, None);
+    assert_eq!(app.session.system.as_ref().unwrap().bus().input().stylus, None);
 }
 
 #[test]
 fn touch_grid_uses_transparent_dark_gray() {
     let mut app = test_app(test_directory("touch-grid-colours").join("controls.txt"));
-    app.system.as_mut().unwrap().bus_mut().input_mut().stylus = Some((1, 1));
+    app.session.system.as_mut().unwrap().bus_mut().input_mut().stylus = Some((1, 1));
     let ctx = egui::Context::default();
     let output = ctx.run(egui::RawInput::default(), |ctx| {
         let painter = ctx.layer_painter(egui::LayerId::background());
@@ -78,13 +78,13 @@ fn touch_grid_shortcut_persists_without_changing_emulation() {
     let directory = test_directory("touch-grid");
     let path = directory.join("controls.txt");
     let mut app = test_app(path.clone());
-    let framebuffer = app.system.as_ref().unwrap().framebuffer().to_vec();
+    let framebuffer = app.session.system.as_ref().unwrap().framebuffer().to_vec();
     let ctx = egui::Context::default();
 
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F3, true)]);
     assert!(app.settings.show_touch_grid);
     assert_eq!(
-        app.system.as_ref().unwrap().framebuffer().as_ref(),
+        app.session.system.as_ref().unwrap().framebuffer().as_ref(),
         framebuffer.as_slice()
     );
     assert!(
@@ -197,7 +197,7 @@ fn controls_window_remaps_swaps_saves_and_restores_defaults() {
     assert!(visible_text_position(&output, "Press a key...").is_some());
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
     assert_eq!(app.controls.rebinding, Some(Control::A));
-    assert!(!app.running);
+    assert!(!app.session.running);
     assert!(app.controls.notice.contains("reserved"));
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, false)]);
     let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::X, true)]);
@@ -240,27 +240,27 @@ fn controls_window_remaps_swaps_saves_and_restores_defaults() {
 fn debugger_shortcuts_still_work_and_do_not_repeat() {
     let directory = test_directory("shortcuts");
     let mut app = test_app(directory.join("controls.txt"));
-    let system = app.system.take();
+    let system = app.session.system.take();
     let ctx = egui::Context::default();
     let _ = ui_frame(&ctx, &mut app, vec![]);
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
-    assert!(app.running);
+    assert!(app.session.running);
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
-    assert!(app.running, "holding F5 must not toggle repeatedly");
+    assert!(app.session.running, "holding F5 must not toggle repeatedly");
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, false)]);
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
-    assert!(!app.running);
+    assert!(!app.session.running);
 
-    app.system = system;
+    app.session.system = system;
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F10, true)]);
-    let cycles = app.system.as_ref().unwrap().cycles();
+    let cycles = app.session.system.as_ref().unwrap().cycles();
     assert!(cycles > 0, "F10 must execute one instruction");
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F10, true)]);
-    assert_eq!(app.system.as_ref().unwrap().cycles(), cycles);
-    app.system.as_mut().unwrap().cpu_mut().pc = 0x4321;
+    assert_eq!(app.session.system.as_ref().unwrap().cycles(), cycles);
+    app.session.system.as_mut().unwrap().cpu_mut().pc = 0x4321;
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F2, true)]);
     assert_eq!(
-        app.system.as_ref().unwrap().cpu().pc,
+        app.session.system.as_ref().unwrap().cpu().pc,
         gc_core::cpu::RESET_PC
     );
 }
@@ -270,7 +270,7 @@ fn debugger_text_focus_blocks_game_and_debugger_keys() {
     let directory = test_directory("focus");
     let mut app = test_app(directory.join("controls.txt"));
     let ctx = egui::Context::default();
-    app.system.as_mut().unwrap().cpu_mut().pc = 0x4321;
+    app.session.system.as_mut().unwrap().cpu_mut().pc = 0x4321;
     let _ = ui_frame(&ctx, &mut app, vec![]);
     ctx.memory_mut(|memory| memory.request_focus(egui::Id::new("breakpoint_input")));
     let _ = ui_frame(&ctx, &mut app, vec![]);
@@ -289,9 +289,9 @@ fn debugger_text_focus_blocks_game_and_debugger_keys() {
     );
     assert_eq!(app.debugger.breakpoint_input, "z");
     assert_eq!(buttons(&app), 0);
-    assert!(!app.running);
-    assert_eq!(app.system.as_ref().unwrap().cpu().pc, 0x4321);
-    assert_eq!(app.system.as_ref().unwrap().cycles(), 0);
+    assert!(!app.session.running);
+    assert_eq!(app.session.system.as_ref().unwrap().cpu().pc, 0x4321);
+    assert_eq!(app.session.system.as_ref().unwrap().cycles(), 0);
 
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Enter, true)]);
     assert!(!ctx.wants_keyboard_input());
@@ -325,7 +325,7 @@ fn settled_frame(ctx: &egui::Context, app: &mut DesktopApp) -> egui::FullOutput 
 }
 
 fn stylus(app: &DesktopApp) -> Option<(u8, u8)> {
-    app.system.as_ref().unwrap().bus().input().stylus
+    app.session.system.as_ref().unwrap().bus().input().stylus
 }
 
 /// A tap on the screen and back off it, checking it touched.
@@ -341,7 +341,7 @@ fn tap_touches(ctx: &egui::Context, app: &mut DesktopApp, pos: egui::Pos2) -> bo
 fn choosing_a_menu_item_over_the_screen_does_not_touch_it() {
     let directory = test_directory("menu-over-screen");
     let mut app = test_app(directory.join("controls.txt"));
-    app.running = false;
+    app.session.running = false;
     let ctx = egui::Context::default();
     let output = settled_frame(&ctx, &mut app);
     let screen = app.screen_rect.expect("the screen is shown");
@@ -369,7 +369,7 @@ fn choosing_a_menu_item_over_the_screen_does_not_touch_it() {
 fn a_click_that_closes_a_menu_does_not_touch_the_screen() {
     let directory = test_directory("menu-dismiss");
     let mut app = test_app(directory.join("controls.txt"));
-    app.running = false;
+    app.session.running = false;
     let ctx = egui::Context::default();
     let output = settled_frame(&ctx, &mut app);
     let screen = app.screen_rect.expect("the screen is shown");
@@ -391,7 +391,7 @@ fn a_click_that_closes_a_menu_does_not_touch_the_screen() {
 fn a_press_that_starts_off_the_screen_does_not_touch_it_when_dragged_on() {
     let directory = test_directory("drag-onto-screen");
     let mut app = test_app(directory.join("controls.txt"));
-    app.running = false;
+    app.session.running = false;
     let ctx = egui::Context::default();
     settled_frame(&ctx, &mut app);
     let screen = app.screen_rect.expect("the screen is shown");

@@ -45,7 +45,7 @@ impl DesktopApp {
     /// bindings, when the cartridge changes. Call once per UI update.
     pub(crate) fn sync_input_profile(&mut self) {
         let cart = self
-            .system
+            .session.system
             .as_ref()
             .and_then(|system| system.bus().carts().iter().flatten().next())
             .map(|cart| (cart.original_crc, cart.title().trim().to_owned()));

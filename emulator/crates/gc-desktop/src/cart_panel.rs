@@ -88,7 +88,7 @@ impl DesktopApp {
             .filter(|(i, cheat)| if *i == index { enabled } else { cheat.enabled })
             .map(|(_, cheat)| cheat.definition.clone())
             .collect();
-        let Some(system) = &mut self.system else {
+        let Some(system) = &mut self.session.system else {
             self.notify(ToastKind::Warn, "Load a BIOS before enabling cheats");
             return;
         };
@@ -116,7 +116,7 @@ impl DesktopApp {
             .and_then(|path| read_cheats(path));
         match result {
             Ok(cheats) => {
-                if let Some(system) = &mut self.system {
+                if let Some(system) = &mut self.session.system {
                     system
                         .set_cheats(Vec::new())
                         .expect("empty cheat list is valid");
@@ -141,7 +141,7 @@ impl DesktopApp {
         self.settings.set_patch(patch, enabled);
         self.save_settings();
         let state = if enabled { "enabled" } else { "disabled" };
-        let Some(system) = &mut self.system else {
+        let Some(system) = &mut self.session.system else {
             return;
         };
         let mut swapped = false;
@@ -159,7 +159,7 @@ impl DesktopApp {
                 .collect();
             match cart.with_patches(&chosen) {
                 Ok(cart) => {
-                    if let Some((crc, _)) = &mut self.carts.files[slot] {
+                    if let Some((crc, _)) = &mut self.session.carts.files[slot] {
                         *crc = cart.file_crc;
                     }
                     system.insert_cart(slot, cart);
@@ -181,7 +181,7 @@ impl DesktopApp {
             )
         } else if patch.changes_rom() {
             self.boot();
-            self.running = true;
+            self.session.running = true;
             format!("Patch {} {state}; the machine was power-cycled", patch.id)
         } else {
             format!("Patch {} {state}", patch.id)
@@ -228,7 +228,7 @@ impl DesktopApp {
                 .show(ui, |ui| {
                     for slot in 0..2 {
                         let cart = self
-                            .system
+                            .session.system
                             .as_ref()
                             .and_then(|system| system.bus().carts()[slot].as_ref());
                         let name = format!("Slot {}", slot + 1);
@@ -255,7 +255,7 @@ impl DesktopApp {
                                         title.on_hover_text("Not in the compatibility database");
                                     }
                                 }
-                                let file = self.carts.files[slot]
+                                let file = self.session.carts.files[slot]
                                     .as_ref()
                                     .filter(|(crc, _)| *crc == cart.file_crc)
                                     .map(|(_, path)| path);
@@ -284,7 +284,7 @@ impl DesktopApp {
                         }
                         ui.horizontal(|ui| {
                             if ui
-                                .add_enabled(self.system.is_some(), egui::Button::new("Insert…"))
+                                .add_enabled(self.session.system.is_some(), egui::Button::new("Insert…"))
                                 .on_hover_text(format!("Insert a cartridge into slot {}", slot + 1))
                                 .clicked()
                             {
@@ -306,7 +306,7 @@ impl DesktopApp {
                         ui.end_row();
                     }
                 });
-            if let Some(warning) = &self.carts.warning {
+            if let Some(warning) = &self.session.carts.warning {
                 ui.colored_label(ui.visuals().warn_fg_color, warning);
             }
         });
@@ -314,7 +314,7 @@ impl DesktopApp {
     }
 
     pub(crate) fn show_cart_prompt(&self, ctx: &egui::Context) -> Option<PromptChoice> {
-        let prompt = self.carts.prompt.as_ref()?;
+        let prompt = self.session.carts.prompt.as_ref()?;
         let mut choice = None;
         let response = egui::Modal::new(egui::Id::new("cartridge_prompt")).show(ctx, |ui| {
             ui.set_max_width(460.0);

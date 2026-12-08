@@ -233,7 +233,7 @@ impl crate::DesktopApp {
     /// Patch files: Ask first). Emulation waits until every question is
     /// answered, so nothing has run when an allowed patch goes in.
     pub(crate) fn show_sibling_patch_question(&mut self, ctx: &egui::Context) {
-        if let Some(allow) = self.carts.sibling.show_question(ctx) {
+        if let Some(allow) = self.session.carts.sibling.show_question(ctx) {
             self.answer_sibling_patch(allow);
             ctx.request_repaint();
         }
@@ -242,19 +242,19 @@ impl crate::DesktopApp {
     /// The player's answer: an allowed patch replaces the slot's cartridge
     /// and powers on again, keeping the launch already under way.
     pub(crate) fn answer_sibling_patch(&mut self, allow: bool) {
-        let Some((slot, cart, note)) = self.carts.sibling.answer(allow) else {
+        let Some((slot, cart, note)) = self.session.carts.sibling.answer(allow) else {
             return;
         };
         let (cart, patch_note) = self.with_enabled_patches(cart);
-        if let Some(system) = &mut self.system {
-            if let Some((crc, _)) = &mut self.carts.files[slot] {
+        if let Some(system) = &mut self.session.system {
+            if let Some((crc, _)) = &mut self.session.carts.files[slot] {
                 *crc = cart.file_crc;
             }
             system.insert_cart(slot, cart);
             system.power_on();
         }
         for note in note.into_iter().chain(patch_note) {
-            self.status = format!("{}; {note}", self.status);
+            self.session.status = format!("{}; {note}", self.session.status);
         }
     }
 }

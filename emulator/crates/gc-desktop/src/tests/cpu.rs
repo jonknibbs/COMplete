@@ -7,14 +7,14 @@ fn cpu_profiler_runs_only_while_its_window_is_open() {
     let mut app = test_app(test_directory("cpu-profiler").join("controls.txt"));
     let ctx = egui::Context::default();
     app.run_one_frame();
-    assert!(app.system.as_ref().unwrap().profiler().is_none());
+    assert!(app.session.system.as_ref().unwrap().profiler().is_none());
 
     app.debugger.cpu.open = true;
     for _ in 0..30 {
         app.run_one_frame();
     }
     let profiler = app
-        .system
+        .session.system
         .as_ref()
         .unwrap()
         .profiler()
@@ -27,6 +27,6 @@ fn cpu_profiler_runs_only_while_its_window_is_open() {
 
     app.debugger.cpu.open = false;
     app.run_one_frame();
-    assert!(app.system.as_ref().unwrap().profiler().is_none());
+    assert!(app.session.system.as_ref().unwrap().profiler().is_none());
     assert!(app.debugger.cpu.rows.is_empty());
 }

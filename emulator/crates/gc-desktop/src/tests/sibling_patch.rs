@@ -31,7 +31,7 @@ fn save_ask_setting(directory: &Path) {
 
 /// The CRC32 of the image in slot 1, as inserted.
 fn inserted_crc(app: &DesktopApp) -> u32 {
-    app.carts.files[0].as_ref().unwrap().0
+    app.session.carts.files[0].as_ref().unwrap().0
 }
 
 #[test]
@@ -42,17 +42,17 @@ fn apply_patches_the_cartridge_and_names_the_patch_until_ejected() {
     assert_eq!(app.settings.sibling_patches, SiblingPatchMode::Apply);
     app.insert_cart_file(0, &cart).unwrap();
     assert_ne!(inserted_crc(&app), crc);
-    assert!(app.status.contains("applied patch file game.ips"), "{}", app.status);
-    assert_eq!(app.carts.sibling.applied(0).unwrap().name, "game.ips");
+    assert!(app.session.status.contains("applied patch file game.ips"), "{}", app.session.status);
+    assert_eq!(app.session.carts.sibling.applied(0).unwrap().name, "game.ips");
 
     let ctx = egui::Context::default();
-    app.running = false;
+    app.session.running = false;
     let badge = format!("{} game.ips", icon::BANDAIDS);
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, &badge).is_some(), "the badge names it");
 
     app.eject_cart(0);
-    assert!(app.carts.sibling.applied(0).is_none());
+    assert!(app.session.carts.sibling.applied(0).is_none());
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, &badge).is_none());
     let _ = fs::remove_dir_all(directory);
@@ -66,9 +66,9 @@ fn ignore_runs_the_cartridge_as_it_is_on_disk() {
     app.settings.sibling_patches = SiblingPatchMode::Ignore;
     app.insert_cart_file(0, &cart).unwrap();
     assert_eq!(inserted_crc(&app), crc);
-    assert!(app.carts.sibling.applied(0).is_none());
-    assert!(app.carts.sibling.question().is_none());
-    assert!(!app.status.contains("game.ips"), "{}", app.status);
+    assert!(app.session.carts.sibling.applied(0).is_none());
+    assert!(app.session.carts.sibling.question().is_none());
+    assert!(!app.session.status.contains("game.ips"), "{}", app.session.status);
     let _ = fs::remove_dir_all(directory);
 }
 
@@ -81,7 +81,7 @@ fn ask_shows_the_patch_and_waits_for_an_answer() {
     app.settings.sibling_patches = SiblingPatchMode::Ask;
     app.insert_cart_file(0, &cart).unwrap();
     assert_eq!(inserted_crc(&app), crc, "unpatched until allowed");
-    let question = app.carts.sibling.question().unwrap();
+    let question = app.session.carts.sibling.question().unwrap();
     assert_eq!((question.name.as_str(), question.crc), ("game.ips", patch_crc));
 
     // The question shows the file's name and CRC32, and no frame runs.
@@ -91,17 +91,17 @@ fn ask_shows_the_patch_and_waits_for_an_answer() {
     assert!(visible_text_position(&output, &format!("{patch_crc:08X}")).is_some());
     std::thread::sleep(std::time::Duration::from_millis(40));
     let output = ui_frame(&ctx, &mut app, vec![]);
-    assert_eq!(app.system.as_ref().unwrap().frame(), 0);
+    assert_eq!(app.session.system.as_ref().unwrap().frame(), 0);
 
     let _ = click_text(&ctx, &mut app, &output, "Apply patch");
-    assert!(app.carts.sibling.question().is_none());
+    assert!(app.session.carts.sibling.question().is_none());
     assert_ne!(inserted_crc(&app), crc);
-    assert_eq!(app.carts.sibling.applied(0).unwrap().name, "game.ips");
-    assert!(app.running);
+    assert_eq!(app.session.carts.sibling.applied(0).unwrap().name, "game.ips");
+    assert!(app.session.running);
 
     // The answer holds for this session: no second question.
     app.insert_cart_file(0, &cart).unwrap();
-    assert!(app.carts.sibling.question().is_none());
+    assert!(app.session.carts.sibling.question().is_none());
     assert_ne!(inserted_crc(&app), crc);
     let _ = fs::remove_dir_all(directory);
 }
@@ -114,19 +114,19 @@ fn ask_refused_runs_unpatched_and_is_not_asked_again() {
     app.settings.sibling_patches = SiblingPatchMode::Ask;
     app.insert_cart_file(0, &cart).unwrap();
     app.answer_sibling_patch(false);
-    assert!(app.carts.sibling.question().is_none());
-    assert!(app.carts.sibling.applied(0).is_none());
+    assert!(app.session.carts.sibling.question().is_none());
+    assert!(app.session.carts.sibling.applied(0).is_none());
     assert_eq!(inserted_crc(&app), crc);
-    assert!(app.running, "emulation carries on unpatched");
+    assert!(app.session.running, "emulation carries on unpatched");
 
     app.insert_cart_file(0, &cart).unwrap();
-    assert!(app.carts.sibling.question().is_none());
+    assert!(app.session.carts.sibling.question().is_none());
     assert_eq!(inserted_crc(&app), crc);
 
     // A changed patch file is a new question.
     fs::write(directory.join("game.ips"), b"PATCH\x00\x01\x00\x00\x01\x55EOF").unwrap();
     app.insert_cart_file(0, &cart).unwrap();
-    assert!(app.carts.sibling.question().is_some());
+    assert!(app.session.carts.sibling.question().is_some());
     let _ = fs::remove_dir_all(directory);
 }
 
@@ -142,14 +142,14 @@ fn both_slots_are_asked_in_turn_at_startup() {
     app.save_settings();
 
     let mut app = launch(&directory, None);
-    assert_eq!(app.carts.sibling.question().unwrap().name, "alpha.ips");
+    assert_eq!(app.session.carts.sibling.question().unwrap().name, "alpha.ips");
     app.answer_sibling_patch(true);
-    assert_eq!(app.carts.sibling.question().unwrap().name, "beta.ips");
+    assert_eq!(app.session.carts.sibling.question().unwrap().name, "beta.ips");
     app.answer_sibling_patch(false);
-    assert!(app.carts.sibling.question().is_none());
+    assert!(app.session.carts.sibling.question().is_none());
     assert_ne!(slot_crc(&app, 0), Some(crc), "slot 1 patched");
     assert_eq!(slot_crc(&app, 1), Some(crc), "slot 2 as on disk");
-    assert_eq!(app.carts.files[0].as_ref().unwrap().0, slot_crc(&app, 0).unwrap());
+    assert_eq!(app.session.carts.files[0].as_ref().unwrap().0, slot_crc(&app, 0).unwrap());
     let _ = fs::remove_dir_all(directory);
 }
 
@@ -161,21 +161,21 @@ fn allowing_a_patch_keeps_the_launch_and_the_remembered_cartridge() {
 
     // From the command line: answering does not make it the startup cart.
     let mut app = launch(&directory, Some(cart.clone()));
-    assert!(app.carts.sibling.question().is_some());
+    assert!(app.session.carts.sibling.question().is_some());
     app.answer_sibling_patch(true);
     assert_ne!(slot_crc(&app, 0), Some(crc));
     let saved = DesktopSettings::load(&directory.join(settings::FILE_NAME)).unwrap();
     assert!(saved.cart.is_none());
-    assert!(app.running);
+    assert!(app.session.running);
 
     // Boot into game stays armed through the answer.
     let mut app = test_app(directory.join("controls.txt"));
     app.settings.sibling_patches = SiblingPatchMode::Ask;
     app.insert_cart_file(0, &cart).unwrap();
     app.boot_into_game();
-    assert!(app.carts.fast_launch);
+    assert!(app.session.carts.fast_launch);
     app.answer_sibling_patch(true);
-    assert!(app.carts.fast_launch);
+    assert!(app.session.carts.fast_launch);
     assert_ne!(slot_crc(&app, 0), Some(crc));
     let _ = fs::remove_dir_all(directory);
 }

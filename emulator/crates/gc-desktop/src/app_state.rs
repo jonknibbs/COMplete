@@ -167,6 +167,23 @@ impl SaveStates {
 
 /// Which cartridges are in the slots and how they got there: the startup
 /// choice, prompts, the files they came from and the boot-into-game launch.
+/// The emulated machine and what runs it: the cartridges and where they came
+/// from, save states, battery RAM, audio, the frame clocks and the status line.
+pub(crate) struct Session {
+    pub(crate) system: Option<gc_core::System>,
+    pub(crate) running: bool,
+    pub(crate) carts: CartSlots,
+    pub(crate) states: SaveStates,
+    /// The console's battery-backed RAM file.
+    pub(crate) battery: crate::battery::BatteryRam,
+    pub(crate) audio: AudioState,
+    pub(crate) next_frame_at: std::time::Instant,
+    pub(crate) present_clock: crate::ui::PresentClock,
+    pub(crate) emu_fps: crate::ui::FpsCounter,
+    pub(crate) status: String,
+    pub(crate) cartridge_tap: crate::session::CartridgeTap,
+}
+
 #[derive(Default)]
 pub(crate) struct CartSlots {
     /// The startup cartridge has not been chosen yet; happens once a BIOS is available.

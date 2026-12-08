@@ -92,8 +92,8 @@ impl DesktopApp {
         if !self.library.open {
             self.library.open = true;
             self.library.startup = startup;
-            self.library.resume_on_close = self.running && !startup;
-            self.running = false;
+            self.library.resume_on_close = self.session.running && !startup;
+            self.session.running = false;
         }
         if self.library.folder != self.library_folder() || self.library.entries.is_empty() {
             self.rescan_library();
@@ -109,11 +109,11 @@ impl DesktopApp {
         self.library.open = false;
         if std::mem::take(&mut self.library.startup) {
             self.boot();
-            self.running = true;
-            self.status = "Started without a cartridge".to_owned();
+            self.session.running = true;
+            self.session.status = "Started without a cartridge".to_owned();
         } else if std::mem::take(&mut self.library.resume_on_close) {
-            self.running = true;
-            self.next_frame_at = Instant::now();
+            self.session.running = true;
+            self.session.next_frame_at = Instant::now();
         }
     }
 
@@ -178,7 +178,7 @@ impl DesktopApp {
                 self.library.message = result.err();
             }
             LibraryAction::CoverFromScreen(crc) => {
-                let screen = self.system.as_ref().map(|system| thumbs::Picture {
+                let screen = self.session.system.as_ref().map(|system| thumbs::Picture {
                     width: SCREEN_WIDTH,
                     height: SCREEN_HEIGHT,
                     rgba: system.framebuffer_rgba_with_bios_colour(self.settings.bios_colour),
@@ -250,7 +250,7 @@ impl DesktopApp {
     /// Asks the worker (started on first use) for a thumbnail of `cart`.
     fn request_thumbnail(&mut self, crc: u32, cart: &Path, dir: &Path) {
         let Some(bios) = self
-            .system
+            .session.system
             .as_ref()
             .map(|system| system.bus().bios().clone())
         else {

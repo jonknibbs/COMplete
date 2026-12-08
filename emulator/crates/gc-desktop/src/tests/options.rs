@@ -10,7 +10,7 @@ fn high_refresh_patch_overrides_speed_without_persisting_it() {
     let patch = gc_enhance::patches::find("sonic-jam/high-refresh-movement").unwrap();
     let mut cart = Cart::from_bytes(&vec![0; patch.cart_size]).unwrap();
     cart.original_crc = patch.cart_crc;
-    app.system.as_mut().unwrap().insert_cart(0, cart);
+    app.session.system.as_mut().unwrap().insert_cart(0, cart);
     app.set_overclock(250);
 
     app.set_patch(patch, true);
@@ -48,11 +48,11 @@ fn overclock_setting_applies_and_persists_across_bios_loads() {
     let directory = test_directory("overclock");
     let path = directory.join("controls.txt");
     let mut app = test_app(path.clone());
-    assert_eq!(app.system.as_ref().unwrap().overclock(), OVERCLOCK_STOCK);
+    assert_eq!(app.session.system.as_ref().unwrap().overclock(), OVERCLOCK_STOCK);
 
     app.set_overclock(250);
-    assert_eq!(app.system.as_ref().unwrap().overclock(), 250);
-    assert_eq!(app.status, "CPU speed 2.5×");
+    assert_eq!(app.session.system.as_ref().unwrap().overclock(), 250);
+    assert_eq!(app.session.status, "CPU speed 2.5×");
     let settings_path = path.with_file_name(settings::FILE_NAME);
     assert_eq!(
         DesktopSettings::load(&settings_path).unwrap().overclock,
@@ -60,26 +60,26 @@ fn overclock_setting_applies_and_persists_across_bios_loads() {
     );
 
     app.install_bios(zero_bios(), None, "BIOS reloaded");
-    assert_eq!(app.system.as_ref().unwrap().overclock(), 250);
+    assert_eq!(app.session.system.as_ref().unwrap().overclock(), 250);
     let reopened = test_app(path.clone());
-    assert_eq!(reopened.system.as_ref().unwrap().overclock(), 250);
+    assert_eq!(reopened.session.system.as_ref().unwrap().overclock(), 250);
 
     app.set_overclock(800);
-    assert_eq!(app.system.as_ref().unwrap().overclock(), 800);
-    assert_eq!(app.status, "CPU speed 8×");
+    assert_eq!(app.session.system.as_ref().unwrap().overclock(), 800);
+    assert_eq!(app.session.status, "CPU speed 8×");
     assert_eq!(
         DesktopSettings::load(&settings_path).unwrap().overclock,
         800
     );
     app.install_bios(zero_bios(), None, "BIOS reloaded at 8×");
-    assert_eq!(app.system.as_ref().unwrap().overclock(), 800);
+    assert_eq!(app.session.system.as_ref().unwrap().overclock(), 800);
     let reopened = test_app(path.clone());
-    assert_eq!(reopened.system.as_ref().unwrap().overclock(), 800);
+    assert_eq!(reopened.session.system.as_ref().unwrap().overclock(), 800);
 
     app.set_overclock(9999);
     assert_eq!(app.settings.overclock, OVERCLOCK_MAX);
     app.set_overclock(OVERCLOCK_STOCK);
-    assert_eq!(app.system.as_ref().unwrap().overclock(), OVERCLOCK_STOCK);
+    assert_eq!(app.session.system.as_ref().unwrap().overclock(), OVERCLOCK_STOCK);
     assert_eq!(
         DesktopSettings::load(&settings_path).unwrap().overclock,
         OVERCLOCK_STOCK
@@ -93,7 +93,7 @@ fn smooth_sample_starts_default_on_and_persist_across_bios_loads() {
     let path = directory.join("controls.txt");
     let mut app = test_app(path.clone());
     let smooth = |app: &mut DesktopApp| {
-        app.system
+        app.session.system
             .as_mut()
             .unwrap()
             .audio_mut()
@@ -103,7 +103,7 @@ fn smooth_sample_starts_default_on_and_persist_across_bios_loads() {
 
     app.set_smooth_sample_starts(false);
     assert!(!smooth(&mut app));
-    assert_eq!(app.status, "Smooth sample starts off");
+    assert_eq!(app.session.status, "Smooth sample starts off");
     let settings_path = path.with_file_name(settings::FILE_NAME);
     assert!(
         !DesktopSettings::load(&settings_path)
@@ -132,16 +132,16 @@ fn audio_profile_persists_without_touching_the_machine() {
     let path = directory.join("controls.txt");
     let mut app = test_app(path.clone());
     assert_eq!(app.settings.audio_profile, OutputProfile::Accurate);
-    let before = app.system.as_ref().unwrap().save_state();
+    let before = app.session.system.as_ref().unwrap().save_state();
 
     app.set_audio_profile(OutputProfile::Clean);
-    assert_eq!(app.status, "Audio output: Clean");
+    assert_eq!(app.session.status, "Audio output: Clean");
     let settings_path = path.with_file_name(settings::FILE_NAME);
     assert_eq!(
         DesktopSettings::load(&settings_path).unwrap().audio_profile,
         OutputProfile::Clean
     );
-    assert_eq!(app.system.as_ref().unwrap().save_state(), before);
+    assert_eq!(app.session.system.as_ref().unwrap().save_state(), before);
     assert_eq!(test_app(path).settings.audio_profile, OutputProfile::Clean);
     fs::remove_dir_all(directory).unwrap();
 }
@@ -151,20 +151,20 @@ fn dma_timing_defaults_on_and_persists_across_bios_loads() {
     let directory = test_directory("dma-timing");
     let path = directory.join("controls.txt");
     let mut app = test_app(path.clone());
-    assert!(app.system.as_ref().unwrap().dma_timing());
+    assert!(app.session.system.as_ref().unwrap().dma_timing());
 
     app.set_dma_timing(false);
-    assert!(!app.system.as_ref().unwrap().dma_timing());
-    assert_eq!(app.status, "DMA timing off");
+    assert!(!app.session.system.as_ref().unwrap().dma_timing());
+    assert_eq!(app.session.status, "DMA timing off");
     let settings_path = path.with_file_name(settings::FILE_NAME);
     assert!(!DesktopSettings::load(&settings_path).unwrap().dma_timing);
     app.install_bios(zero_bios(), None, "BIOS reloaded");
-    assert!(!app.system.as_ref().unwrap().dma_timing());
+    assert!(!app.session.system.as_ref().unwrap().dma_timing());
     let reopened = test_app(path.clone());
-    assert!(!reopened.system.as_ref().unwrap().dma_timing());
+    assert!(!reopened.session.system.as_ref().unwrap().dma_timing());
 
     app.set_dma_timing(true);
-    assert!(app.system.as_ref().unwrap().dma_timing());
+    assert!(app.session.system.as_ref().unwrap().dma_timing());
     assert!(DesktopSettings::load(&settings_path).unwrap().dma_timing);
     fs::remove_dir_all(directory).unwrap();
 }
@@ -174,11 +174,11 @@ fn auto_power_off_setting_applies_and_persists_across_bios_loads() {
     let directory = test_directory("auto-power-off");
     let path = directory.join("controls.txt");
     let mut app = test_app(path.clone());
-    assert!(!app.system.as_ref().unwrap().auto_power_off_disabled());
+    assert!(!app.session.system.as_ref().unwrap().auto_power_off_disabled());
 
     app.set_auto_power_off_disabled(true);
-    assert!(app.system.as_ref().unwrap().auto_power_off_disabled());
-    assert_eq!(app.status, "BIOS auto power-off disabled");
+    assert!(app.session.system.as_ref().unwrap().auto_power_off_disabled());
+    assert_eq!(app.session.status, "BIOS auto power-off disabled");
     let settings_path = path.with_file_name(settings::FILE_NAME);
     assert!(
         DesktopSettings::load(&settings_path)
@@ -187,12 +187,12 @@ fn auto_power_off_setting_applies_and_persists_across_bios_loads() {
     );
 
     app.install_bios(zero_bios(), None, "BIOS reloaded");
-    assert!(app.system.as_ref().unwrap().auto_power_off_disabled());
+    assert!(app.session.system.as_ref().unwrap().auto_power_off_disabled());
     let reopened = test_app(path.clone());
-    assert!(reopened.system.as_ref().unwrap().auto_power_off_disabled());
+    assert!(reopened.session.system.as_ref().unwrap().auto_power_off_disabled());
 
     app.set_auto_power_off_disabled(false);
-    assert!(!app.system.as_ref().unwrap().auto_power_off_disabled());
+    assert!(!app.session.system.as_ref().unwrap().auto_power_off_disabled());
     assert!(
         !DesktopSettings::load(&settings_path)
             .unwrap()
@@ -224,7 +224,7 @@ fn auto_power_off_option_is_on_the_enhancements_page() {
     click_text(&ctx, &mut app, &output, "Disable BIOS auto power-off");
 
     assert!(app.settings.disable_auto_power_off);
-    assert!(app.system.as_ref().unwrap().auto_power_off_disabled());
+    assert!(app.session.system.as_ref().unwrap().auto_power_off_disabled());
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(
         visible_text_position(

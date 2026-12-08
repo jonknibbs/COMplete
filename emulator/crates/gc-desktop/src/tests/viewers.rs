@@ -64,7 +64,7 @@ fn named_memory_watches_persist_per_game_and_install_on_the_bus() {
         }]
     );
     assert_eq!(
-        restored.system.as_ref().unwrap().write_watches(),
+        restored.session.system.as_ref().unwrap().write_watches(),
         [(0xA123, 0xA123)]
     );
     fs::remove_dir_all(dir).unwrap();
@@ -121,16 +121,16 @@ fn memory_native_viewport_opens_refreshes_closes_and_reopens() {
     assert!(visible_text_position(&output, "ADDRESS").is_none());
     assert!(visible_text_position(child_outputs.borrow().last().unwrap(), "ADDRESS").is_some());
 
-    app.system.as_mut().unwrap().bus_mut().ram_mut()[0x30] = 0xA5;
+    app.session.system.as_mut().unwrap().bus_mut().ram_mut()[0x30] = 0xA5;
     app.debugger.memory.start = 0x30;
     send_keys.set(true);
-    let frame = app.system.as_ref().unwrap().frame();
-    let cycles = app.system.as_ref().unwrap().cycles();
+    let frame = app.session.system.as_ref().unwrap().frame();
+    let cycles = app.session.system.as_ref().unwrap().cycles();
     ui_frame(&ctx, &mut app, vec![]);
-    assert!(!app.running);
+    assert!(!app.session.running);
     assert_eq!(buttons(&app), 0);
-    assert_eq!(app.system.as_ref().unwrap().frame(), frame);
-    assert_eq!(app.system.as_ref().unwrap().cycles(), cycles);
+    assert_eq!(app.session.system.as_ref().unwrap().frame(), frame);
+    assert_eq!(app.session.system.as_ref().unwrap().cycles(), cycles);
     assert!(visible_text_position(child_outputs.borrow().last().unwrap(), "0030").is_some());
     assert!(visible_text_position(child_outputs.borrow().last().unwrap(), "A5").is_some());
 
@@ -167,7 +167,7 @@ fn graphics_native_viewport_controls_trace_lifecycle_without_changing_machine_st
     let ctx = egui::Context::default();
     ctx.set_embed_viewports(false);
     let mut app = test_app(test_directory("graphics-viewport").join("settings"));
-    let before = app.system.as_ref().unwrap().save_state();
+    let before = app.session.system.as_ref().unwrap().save_state();
     let close = Rc::new(Cell::new(false));
     let send_keys = Rc::new(Cell::new(false));
     let child_outputs = Rc::new(RefCell::new(Vec::new()));
@@ -209,25 +209,25 @@ fn graphics_native_viewport_controls_trace_lifecycle_without_changing_machine_st
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics…");
     assert!(
-        app.system
+        app.session.system
             .as_ref()
             .unwrap()
             .bus()
             .graphics_trace()
             .is_some()
     );
-    assert_eq!(app.system.as_ref().unwrap().save_state(), before);
+    assert_eq!(app.session.system.as_ref().unwrap().save_state(), before);
     assert!(visible_text_position(child_outputs.borrow().last().unwrap(), "VRAM pages").is_some());
     send_keys.set(true);
     ui_frame(&ctx, &mut app, vec![]);
-    assert!(!app.running);
+    assert!(!app.session.running);
     assert_eq!(buttons(&app), 0);
-    assert_eq!(app.system.as_ref().unwrap().save_state(), before);
+    assert_eq!(app.session.system.as_ref().unwrap().save_state(), before);
 
     close.set(true);
     ui_frame(&ctx, &mut app, vec![]);
     assert!(
-        app.system
+        app.session.system
             .as_ref()
             .unwrap()
             .bus()
@@ -239,14 +239,14 @@ fn graphics_native_viewport_controls_trace_lifecycle_without_changing_machine_st
     assert_eq!(child_outputs.borrow().len(), calls_after_close);
     click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics…");
     assert!(
-        app.system
+        app.session.system
             .as_ref()
             .unwrap()
             .bus()
             .graphics_trace()
             .is_some()
     );
-    assert_eq!(app.system.as_ref().unwrap().save_state(), before);
+    assert_eq!(app.session.system.as_ref().unwrap().save_state(), before);
 }
 
 #[test]
@@ -256,17 +256,17 @@ fn colourize_window_opens_for_a_cartridge_and_view_menu_toggles_packs() {
     let mut app = test_app(directory.join("settings"));
     // Without a cartridge or open window nothing is tracked.
     let output = ui_frame(&ctx, &mut app, vec![]);
-    assert!(!app.system.as_ref().unwrap().colour_tracking());
+    assert!(!app.session.system.as_ref().unwrap().colour_tracking());
     click_menu_item(&ctx, &mut app, &output, "Video", "Colour packs");
     assert!(!app.settings.colour_packs);
     let saved = std::fs::read_to_string(app.settings.path.as_ref().unwrap()).unwrap();
     assert!(saved.contains("colour_packs=false"), "{saved}");
 
-    app.system
+    app.session.system
         .as_mut()
         .unwrap()
         .insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
-    let before = app.system.as_ref().unwrap().save_state();
+    let before = app.session.system.as_ref().unwrap().save_state();
     // F7 opens the Colourizer as well as the menu item.
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F7, true)]);
     assert!(app.colourizer.is_open());
@@ -276,8 +276,8 @@ fn colourize_window_opens_for_a_cartridge_and_view_menu_toggles_packs() {
     click_menu_item(&ctx, &mut app, &output, "Tools", "Colourize…");
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Colourize this cartridge").is_some());
-    assert!(app.system.as_ref().unwrap().colour_tracking());
-    assert_eq!(app.system.as_ref().unwrap().save_state(), before);
+    assert!(app.session.system.as_ref().unwrap().colour_tracking());
+    assert_eq!(app.session.system.as_ref().unwrap().save_state(), before);
     let _ = std::fs::remove_dir_all(directory);
 }
 
@@ -285,8 +285,8 @@ fn colourize_window_opens_for_a_cartridge_and_view_menu_toggles_packs() {
 fn graphics_browser_click_opens_memory_and_arrow_keys_do_not_press_game_controls() {
     let ctx = egui::Context::default();
     let mut app = test_app(test_directory("graphics-browser").join("settings"));
-    app.system.as_mut().unwrap().bus_mut().vram_mut()[801] = 0xA5;
-    let before = app.system.as_ref().unwrap().save_state();
+    app.session.system.as_mut().unwrap().bus_mut().vram_mut()[801] = 0xA5;
+    let before = app.session.system.as_ref().unwrap().save_state();
 
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics…");
@@ -328,14 +328,14 @@ fn graphics_browser_click_opens_memory_and_arrow_keys_do_not_press_game_controls
         &mut app,
         vec![egui::Event::PointerMoved(pos), pointer(true)],
     );
-    assert_eq!(app.system.as_ref().unwrap().bus().input().stylus, None);
+    assert_eq!(app.session.system.as_ref().unwrap().bus().input().stylus, None);
     ui_frame(&ctx, &mut app, vec![pointer(false)]);
     assert!(app.debugger.memory.open);
     assert_eq!(app.debugger.memory.region, MemoryRegion::Vram);
     assert_eq!(app.debugger.memory.start, 801);
     assert_eq!(app.debugger.memory.selected_offset, Some(801));
     assert_eq!(app.debugger.memory.edit_value, "A5");
-    assert_eq!(app.system.as_ref().unwrap().save_state(), before);
+    assert_eq!(app.session.system.as_ref().unwrap().save_state(), before);
 
     app.debugger.memory.open = false;
     ui_frame(&ctx, &mut app, vec![]);
@@ -359,7 +359,7 @@ fn graphics_blit_log_freezes_outlines_and_opens_the_source() {
     let mut app = test_app(test_directory("graphics-blits").join("settings"));
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_menu_item(&ctx, &mut app, &output, "Tools", "Graphics…");
-    let system = app.system.as_mut().unwrap();
+    let system = app.session.system.as_mut().unwrap();
     system.bus_mut().vram_mut()[0] = 0x1B;
     for (reg, value) in [
         (gc_core::regs::DMDX, 3),
@@ -379,7 +379,7 @@ fn graphics_blit_log_freezes_outlines_and_opens_the_source() {
     let output = click_text(&ctx, &mut app, &output, "#0  4×1  VRAM 00000 → VRAM 02002");
     click_text(&ctx, &mut app, &output, "Freeze frame");
     assert_eq!(app.debugger.graphics.frozen_vram_byte(0), Some(0x1B));
-    let system = app.system.as_mut().unwrap();
+    let system = app.session.system.as_mut().unwrap();
     assert_eq!(system.run_frame(), StopReason::Done);
     system.bus_mut().vram_mut()[0] = 0xFF;
     let output = ui_frame(&ctx, &mut app, vec![]);
@@ -411,7 +411,7 @@ fn graphics_blit_log_freezes_outlines_and_opens_the_source() {
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_text(&ctx, &mut app, &output, "Freeze frame");
     assert!(app.debugger.graphics.frozen_vram_byte(0).is_some());
-    app.system.as_mut().unwrap().reset();
+    app.session.system.as_mut().unwrap().reset();
     ui_frame(&ctx, &mut app, vec![]);
     assert_eq!(app.debugger.graphics.frozen_vram_byte(0), None);
 }
@@ -423,8 +423,8 @@ fn heatmap_hover_and_click_open_the_correct_hex_byte() {
     app.debugger.memory.open = true;
     app.debugger.memory.region = MemoryRegion::Ram;
     app.debugger.memory.tab = MemoryTab::HeatMap;
-    app.system.as_mut().unwrap().bus_mut().ram_mut()[0xC5] = 0x5A;
-    let cycles = app.system.as_ref().unwrap().cycles();
+    app.session.system.as_mut().unwrap().bus_mut().ram_mut()[0xC5] = 0x5A;
+    let cycles = app.session.system.as_ref().unwrap().cycles();
 
     let output = ui_frame(&ctx, &mut app, vec![]);
     let texture_id = app.debugger.memory.graph_texture.as_ref().unwrap().id();
@@ -465,7 +465,7 @@ fn heatmap_hover_and_click_open_the_correct_hex_byte() {
     assert_eq!(app.debugger.memory.edit_value, "5A");
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Selected 00C5").is_some());
-    assert_eq!(app.system.as_ref().unwrap().cycles(), cycles);
+    assert_eq!(app.session.system.as_ref().unwrap().cycles(), cycles);
 }
 
 #[test]
@@ -475,7 +475,7 @@ fn heatmap_paging_and_value_mode_follow_the_selected_region() {
     app.debugger.memory.open = true;
     app.debugger.memory.region = MemoryRegion::Vram;
     app.debugger.memory.tab = MemoryTab::HeatMap;
-    app.system.as_mut().unwrap().bus_mut().vram_mut()[0x1000] = 0xA5;
+    app.session.system.as_mut().unwrap().bus_mut().vram_mut()[0x1000] = 0xA5;
 
     let output = ui_frame(&ctx, &mut app, vec![]);
     let output = click_text(&ctx, &mut app, &output, "Next page");

@@ -79,8 +79,8 @@ impl DesktopApp {
         self.welcome.open = false;
         // A games folder chosen in the guide may fill the home screen, which
         // then replaces the "no cartridge yet" prompt queued at startup.
-        if self.carts.prompt.as_ref().is_some_and(|prompt| prompt.message.is_none()) {
-            self.carts.prompt = None;
+        if self.session.carts.prompt.as_ref().is_some_and(|prompt| prompt.message.is_none()) {
+            self.session.carts.prompt = None;
             self.open_home_or_prompt();
         }
         if !self.settings.welcome_done {
@@ -177,7 +177,7 @@ impl DesktopApp {
         tokens: &theme::Tokens,
         request: &mut Option<Request>,
     ) {
-        if self.system.is_some() {
+        if self.session.system.is_some() {
             ui.label(
                 egui::RichText::new(format!(
                     "{}  The BIOS is loaded and ready.",

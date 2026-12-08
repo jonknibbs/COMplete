@@ -59,7 +59,7 @@ impl DesktopApp {
         } else {
             format!("Emulation ({})", overclock_label(overclock))
         };
-        let audio_label = if self.audio.error.is_some() {
+        let audio_label = if self.session.audio.error.is_some() {
             "Audio (!)"
         } else {
             "Audio"
@@ -104,7 +104,7 @@ impl DesktopApp {
     fn file_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         if ui
             .add_enabled(
-                self.system.is_some(),
+                self.session.system.is_some(),
                 egui::Button::new(if self.library.open {
                     "Back to game"
                 } else {
@@ -121,7 +121,7 @@ impl DesktopApp {
         }
         if ui
             .add_enabled(
-                self.system.is_some(),
+                self.session.system.is_some(),
                 egui::Button::new("Open cartridge…").shortcut_text(Hotkey::OpenCart.menu_keys()),
             )
             .on_hover_text("Insert a cartridge into slot 1")
@@ -133,7 +133,7 @@ impl DesktopApp {
         }
         if ui
             .add_enabled(
-                self.system.is_some(),
+                self.session.system.is_some(),
                 egui::Button::new("Insert into slot 2…"),
             )
             .on_hover_text("Insert a second cartridge, for games that use both slots")
@@ -149,7 +149,7 @@ impl DesktopApp {
             }
             for (index, cart) in self.settings.recent.iter().enumerate() {
                 if ui
-                    .add_enabled(self.system.is_some(), egui::Button::new(cart.file_name()))
+                    .add_enabled(self.session.system.is_some(), egui::Button::new(cart.file_name()))
                     .on_hover_text(format!(
                         "Insert into slot 1\n{}\nCRC32 {:08X}",
                         cart.path.display(),
@@ -164,7 +164,7 @@ impl DesktopApp {
         });
         for slot in 0..2 {
             let inserted = self
-                .system
+                .session.system
                 .as_ref()
                 .is_some_and(|system| system.bus().carts()[slot].is_some());
             if ui
@@ -226,7 +226,7 @@ impl DesktopApp {
     /// File's save-state items; the slot preview is dropped while the
     /// State slot submenu is closed.
     fn state_items(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        let slot = self.states.slot;
+        let slot = self.session.states.slot;
         if ui
             .add(
                 egui::Button::new(format!("Save state (slot {slot})"))
@@ -250,7 +250,7 @@ impl DesktopApp {
             ui.close_menu();
         }
         if ui
-            .add_enabled(self.system.is_some(), egui::Button::new("Save states…"))
+            .add_enabled(self.session.system.is_some(), egui::Button::new("Save states…"))
             .on_hover_text("Every slot for this game, with pictures and save times")
             .clicked()
         {
@@ -262,7 +262,7 @@ impl DesktopApp {
         ui.menu_button("State slot", |ui| {
             slots_open = true;
             for slot in 1..=STATE_SLOTS {
-                ui.radio_value(&mut self.states.slot, slot, format!("Slot {slot}"))
+                ui.radio_value(&mut self.session.states.slot, slot, format!("Slot {slot}"))
                     .on_hover_text(format!(
                         "Save ({}) and Load ({}) use this slot",
                         Hotkey::SaveState.keys(),
@@ -273,8 +273,8 @@ impl DesktopApp {
             self.show_state_preview(ui);
         });
         if !slots_open {
-            self.states.preview = None;
-            self.states.preview_texture = None;
+            self.session.states.preview = None;
+            self.session.states.preview_texture = None;
         }
         if ui
             .button("Save state as…")
@@ -299,7 +299,7 @@ impl DesktopApp {
     fn emulation_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         if ui
             .add(
-                egui::Button::new(if self.running { "Pause" } else { "Resume" })
+                egui::Button::new(if self.session.running { "Pause" } else { "Resume" })
                     .shortcut_text(Hotkey::RunPause.menu_keys()),
             )
             .on_hover_text("Stop or continue the emulation")
@@ -325,14 +325,14 @@ impl DesktopApp {
             requests.push(ToolbarRequest::Step);
             ui.close_menu();
         }
-        let history = self.system.as_ref().map_or(0.0, |system| {
-            self.states
+        let history = self.session.system.as_ref().map_or(0.0, |system| {
+            self.session.states
                 .rewind
                 .seconds_available(system.frame(), TARGET_FPS)
         });
         if ui
             .add_enabled(
-                self.states.rewind.len() > 0,
+                self.session.states.rewind.len() > 0,
                 egui::Button::new(format!("Rewind ({history:.0} s kept)"))
                     .shortcut_text(Hotkey::Rewind.menu_keys()),
             )
@@ -349,7 +349,7 @@ impl DesktopApp {
         }
         ui.separator();
         let cart_loaded = self
-            .system
+            .session.system
             .as_ref()
             .is_some_and(|system| system.bus().carts()[0].is_some());
         if ui
@@ -401,7 +401,7 @@ impl DesktopApp {
     /// its inspection tools.
     fn tools_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, requests: &mut Requests) {
         let has_cart = self
-            .system
+            .session.system
             .as_ref()
             .is_some_and(|system| system.bus().carts().iter().any(Option::is_some));
         if ui
@@ -417,7 +417,7 @@ impl DesktopApp {
             self.colourizer.open(ctx);
         }
         if ui
-            .add_enabled(self.system.is_some(), egui::Button::new("Web Link PC…"))
+            .add_enabled(self.session.system.is_some(), egui::Button::new("Web Link PC…"))
             .on_hover_text("Play the PC at the other end of the link cable for Tiger Web Link")
             .on_disabled_hover_text("Load a BIOS to use the link cable")
             .clicked()
@@ -428,7 +428,7 @@ impl DesktopApp {
             self.web_link.open = true;
         }
         if ui
-            .add_enabled(self.system.is_some(), egui::Button::new("Modem…"))
+            .add_enabled(self.session.system.is_some(), egui::Button::new("Modem…"))
             .on_hover_text(
                 "Plug a modem into the link port for Game.com Internet; a mock online service answers every number",
             )
@@ -445,7 +445,7 @@ impl DesktopApp {
             return;
         }
         if ui
-            .add_enabled(self.system.is_some(), egui::Button::new("Memory…"))
+            .add_enabled(self.session.system.is_some(), egui::Button::new("Memory…"))
             .on_disabled_hover_text("Load a BIOS to inspect memory")
             .clicked()
         {
@@ -456,7 +456,7 @@ impl DesktopApp {
             self.debugger.memory.open = true;
         }
         if ui
-            .add_enabled(self.system.is_some(), egui::Button::new("Graphics…"))
+            .add_enabled(self.session.system.is_some(), egui::Button::new("Graphics…"))
             .on_disabled_hover_text("Load a BIOS to inspect graphics")
             .clicked()
         {
@@ -464,7 +464,7 @@ impl DesktopApp {
             self.debugger.graphics.open(ctx);
         }
         if ui
-            .add_enabled(self.system.is_some(), egui::Button::new("CPU Profiler…"))
+            .add_enabled(self.session.system.is_some(), egui::Button::new("CPU Profiler…"))
             .on_hover_text("Live view of where the emulated CPU spends its time")
             .on_disabled_hover_text("Load a BIOS to profile the CPU")
             .clicked()
@@ -542,7 +542,7 @@ impl DesktopApp {
     fn audio_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         self.mute_setting(ui, requests);
         self.volume_setting(ui, requests);
-        if let Some(error) = &self.audio.error {
+        if let Some(error) = &self.session.audio.error {
             ui.separator();
             ui.colored_label(ui.visuals().warn_fg_color, error);
             if ui
@@ -584,7 +584,7 @@ impl DesktopApp {
     /// The patches for the inserted cartridges, as checkboxes.
     fn patches_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         let mut available: Vec<&'static Patch> = Vec::new();
-        if let Some(system) = &self.system {
+        if let Some(system) = &self.session.system {
             for cart in system.bus().carts().iter().flatten() {
                 for patch in self.patch_set.available(cart) {
                     if !available.iter().any(|p| p.id == patch.id) {
@@ -631,7 +631,7 @@ impl DesktopApp {
         if let Ok(path) = &self.cheats.path {
             ui.label(format!("Definitions: {}", path.display()));
         }
-        if let Some(system) = &self.system {
+        if let Some(system) = &self.session.system {
             for (slot, cart) in system.bus().carts().iter().enumerate() {
                 if let Some(cart) = cart {
                     ui.label(format!(
@@ -658,7 +658,7 @@ impl DesktopApp {
         ui.separator();
         let mut available = false;
         for (index, cheat) in self.cheats.iter().enumerate() {
-            let matches_cart = self.system.as_ref().is_some_and(|system| {
+            let matches_cart = self.session.system.as_ref().is_some_and(|system| {
                 system.bus().carts().iter().flatten().any(|cart| {
                     cart.original_crc == cheat.definition.cart_crc
                         && cart.file_size == cheat.definition.cart_size
@@ -688,7 +688,7 @@ impl DesktopApp {
     /// Run, step, reset and cartridge launch.
     fn run_controls(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         if ui
-            .button(if self.running { "Pause" } else { "Run" })
+            .button(if self.session.running { "Pause" } else { "Run" })
             .on_hover_text(Hotkey::RunPause.hint("Run or pause the emulation"))
             .clicked()
         {
@@ -709,7 +709,7 @@ impl DesktopApp {
             requests.push(ToolbarRequest::Reset);
         }
         let cart_loaded = self
-            .system
+            .session.system
             .as_ref()
             .is_some_and(|system| system.bus().carts()[0].is_some());
         if ui
@@ -738,8 +738,8 @@ impl DesktopApp {
             egui::Label::new(
                 egui::RichText::new(format!(
                     "Emu {:5.1} FPS ({:3.0}%)  UI {:5.1} FPS",
-                    self.emu_fps.fps,
-                    self.emu_fps.fps / TARGET_FPS * 100.0,
+                    self.session.emu_fps.fps,
+                    self.session.emu_fps.fps / TARGET_FPS * 100.0,
                     self.ui_fps.fps
                 ))
                 .monospace(),
@@ -777,12 +777,12 @@ impl DesktopApp {
             ToolbarRequest::SaveStateDialog => self.save_state_dialog(),
             ToolbarRequest::LoadStateDialog => self.load_state_dialog(),
             ToolbarRequest::LaunchCart => {
-                self.carts.auto_launch = None;
-                self.carts.fast_launch = false;
-                self.cartridge_tap.start();
-                self.running = true;
-                self.next_frame_at = Instant::now();
-                self.status = "Selecting Cartridge on the BIOS menu".to_owned();
+                self.session.carts.auto_launch = None;
+                self.session.carts.fast_launch = false;
+                self.session.cartridge_tap.start();
+                self.session.running = true;
+                self.session.next_frame_at = Instant::now();
+                self.session.status = "Selecting Cartridge on the BIOS menu".to_owned();
             }
             ToolbarRequest::BootIntoGame => self.boot_into_game(),
             ToolbarRequest::PaletteChanged => {
@@ -810,7 +810,7 @@ impl DesktopApp {
             self.debugger.cpu.open = false;
             // Breakpoints and write-watches would otherwise keep stopping the
             // game with no way to see or clear them.
-            if let Some(system) = &mut self.system {
+            if let Some(system) = &mut self.session.system {
                 system.breakpoints_mut().clear();
                 system.set_write_watches(Vec::new());
                 system.set_profiling(false);

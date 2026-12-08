@@ -100,7 +100,7 @@ fn developer_mode_restores_the_tools_and_is_saved() {
     let output = open_menu_at_size(&ctx, &mut app, "Tools", "Graphics…", size);
     click_text(&ctx, &mut app, &output, "Graphics…");
     settle(&ctx, &mut app);
-    let system = app.system.as_ref().unwrap();
+    let system = app.session.system.as_ref().unwrap();
     assert!(
         system.bus().graphics_trace().is_some(),
         "Graphics traces while open"
@@ -108,7 +108,7 @@ fn developer_mode_restores_the_tools_and_is_saved() {
     assert!(app.debugger.cpu.open);
     // A breakpoint, a write-watch and profiling (which otherwise starts with
     // the next emulated frame) armed in Developer mode.
-    let system = app.system.as_mut().unwrap();
+    let system = app.session.system.as_mut().unwrap();
     system.set_profiling(true);
     system.breakpoints_mut().push(0x1234);
     system.set_write_watches(vec![(0x0100, 0x0101)]);
@@ -126,7 +126,7 @@ fn developer_mode_restores_the_tools_and_is_saved() {
     assert!(!app.debugger.memory.open);
     let output = settle(&ctx, &mut app);
     assert!(visible_text_position(&output, "Debugger").is_none());
-    let system = app.system.as_ref().unwrap();
+    let system = app.session.system.as_ref().unwrap();
     assert!(
         system.bus().graphics_trace().is_none(),
         "Graphics tracing stops"
@@ -187,17 +187,17 @@ fn f10_steps_only_in_developer_mode() {
     let (_directory, mut app) = player_app("f10-player");
     let ctx = egui::Context::default();
     ui_frame(&ctx, &mut app, vec![]);
-    let cycles = app.system.as_ref().unwrap().cycles();
+    let cycles = app.session.system.as_ref().unwrap().cycles();
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F10, true)]);
     assert_eq!(
-        app.system.as_ref().unwrap().cycles(),
+        app.session.system.as_ref().unwrap().cycles(),
         cycles,
         "F10 does nothing"
     );
     app.settings.developer_mode = true;
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F10, false)]);
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F10, true)]);
-    assert!(app.system.as_ref().unwrap().cycles() > cycles, "F10 steps");
+    assert!(app.session.system.as_ref().unwrap().cycles() > cycles, "F10 steps");
 }
 
 /// A frame at `time` seconds in which the main window has focus or not,
@@ -238,7 +238,7 @@ fn status_bar_shows_the_cart_title_and_state_icons() {
     let mut app = launch(&directory, Some(cart));
     app.settings.developer_mode = false;
     let ctx = egui::Context::default();
-    app.running = true;
+    app.session.running = true;
     let output = ui_frame(&ctx, &mut app, vec![]);
     let title = format!(
         "{}  Lights Out (USA)",
@@ -251,7 +251,7 @@ fn status_bar_shows_the_cart_title_and_state_icons() {
     let paused = format!("{} Paused", egui_phosphor::regular::PAUSE);
     assert!(!shows(&output, &paused), "no icon while running");
 
-    app.running = false;
+    app.session.running = false;
     app.set_overclock(200);
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(shows(&output, &paused));
@@ -266,17 +266,17 @@ fn status_bar_shows_the_cart_title_and_state_icons() {
 fn paused_overlay_says_how_to_resume_and_leaves_the_frame_alone() {
     let (directory, mut app) = player_app("paused-overlay");
     let ctx = egui::Context::default();
-    app.running = true;
+    app.session.running = true;
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(!shows(&output, "F5 to resume"));
     let frame = app
-        .system
+        .session.system
         .as_ref()
         .unwrap()
         .framebuffer_rgba_with_bios_colour(false);
 
     let output = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
-    assert!(!app.running);
+    assert!(!app.session.running);
     let output = if shows(&output, "F5 to resume") {
         output
     } else {
@@ -285,7 +285,7 @@ fn paused_overlay_says_how_to_resume_and_leaves_the_frame_alone() {
     let hint = visible_text_position(&output, "F5 to resume").expect("overlay shows");
     assert!(app.screen_rect.unwrap().contains(hint), "on the screen");
     assert_eq!(
-        app.system
+        app.session.system
             .as_ref()
             .unwrap()
             .framebuffer_rgba_with_bios_colour(false),
@@ -299,13 +299,13 @@ fn paused_overlay_says_how_to_resume_and_leaves_the_frame_alone() {
 fn pause_in_background_pauses_and_resumes_only_its_own_pause() {
     let (directory, mut app) = player_app("pause-in-background");
     let ctx = egui::Context::default();
-    app.running = true;
+    app.session.running = true;
     ui_frame(&ctx, &mut app, vec![]);
 
     // Off by default: losing focus changes nothing.
     focus_frame(&ctx, &mut app, 1.0, false, false);
     focus_frame(&ctx, &mut app, 2.0, false, false);
-    assert!(app.running);
+    assert!(app.session.running);
     focus_frame(&ctx, &mut app, 3.0, true, false);
 
     let output = open_menu_at_size(
@@ -321,33 +321,33 @@ fn pause_in_background_pauses_and_resumes_only_its_own_pause() {
     assert!(saved.pause_in_background);
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Escape, true)]);
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Escape, false)]);
-    assert!(app.running);
+    assert!(app.session.running);
 
     // A tool window of the app (Colourizer, Memory, Graphics) having focus
     // is not the background, nor is focus briefly passing between windows.
     focus_frame(&ctx, &mut app, 10.0, false, true);
     focus_frame(&ctx, &mut app, 11.0, false, true);
-    assert!(app.running, "a focused tool window keeps the game running");
+    assert!(app.session.running, "a focused tool window keeps the game running");
     focus_frame(&ctx, &mut app, 12.0, false, false);
     focus_frame(&ctx, &mut app, 12.1, true, false);
-    assert!(app.running, "a moment without focus is ignored");
+    assert!(app.session.running, "a moment without focus is ignored");
 
     focus_frame(&ctx, &mut app, 20.0, false, false);
-    assert!(app.running, "waits out the grace period");
+    assert!(app.session.running, "waits out the grace period");
     let output = focus_frame(&ctx, &mut app, 20.5, false, false);
-    assert!(!app.running, "pauses when no window of the app is active");
+    assert!(!app.session.running, "pauses when no window of the app is active");
     assert!(shows(&output, "Resumes when the window is active"));
     focus_frame(&ctx, &mut app, 21.0, true, false);
-    assert!(app.running, "resumes on return");
+    assert!(app.session.running, "resumes on return");
 
     // A pause the player chose stays when focus comes back.
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, true)]);
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, false)]);
-    assert!(!app.running);
+    assert!(!app.session.running);
     focus_frame(&ctx, &mut app, 30.0, false, false);
     focus_frame(&ctx, &mut app, 31.0, false, false);
     focus_frame(&ctx, &mut app, 32.0, true, false);
-    assert!(!app.running, "the player's pause is kept");
+    assert!(!app.session.running, "the player's pause is kept");
 
     // Something else starting emulation while paused in the background
     // (a cartridge dropped on the window) ends the background pause, so a
@@ -357,13 +357,13 @@ fn pause_in_background_pauses_and_resumes_only_its_own_pause() {
     focus_frame(&ctx, &mut app, 40.0, false, false);
     focus_frame(&ctx, &mut app, 41.0, false, false);
     assert!(app.auto_paused);
-    app.running = true;
+    app.session.running = true;
     focus_frame(&ctx, &mut app, 41.1, false, false);
     assert!(!app.auto_paused);
-    app.running = false; // e.g. a breakpoint
+    app.session.running = false; // e.g. a breakpoint
     focus_frame(&ctx, &mut app, 42.0, true, false);
     assert!(
-        !app.running,
+        !app.session.running,
         "a stop that was not the background pause stays"
     );
     let _ = fs::remove_dir_all(directory);

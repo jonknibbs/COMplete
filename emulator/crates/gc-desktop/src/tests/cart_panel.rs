@@ -28,7 +28,7 @@ fn cheats_menu_only_shows_matching_definitions_and_toggles_them() {
             enabled: false,
         },
     ];
-    let system = app.system.as_mut().unwrap();
+    let system = app.session.system.as_mut().unwrap();
     system.insert_cart(0, cart);
     system.insert_cart(1, Cart::from_bytes(&[1; 0x8000]).unwrap());
     system.cpu_mut().pc = 0x2000;
@@ -43,8 +43,8 @@ fn cheats_menu_only_shows_matching_definitions_and_toggles_them() {
     assert!(visible_text_position(&output, "Other game").is_none());
     click_text_at_size(&ctx, &mut app, &output, "Test lives", size);
     assert!(app.cheats[0].enabled);
-    app.system.as_mut().unwrap().step();
-    assert_eq!(app.system.as_ref().unwrap().bus().ext_ram()[0x123], 9);
+    app.session.system.as_mut().unwrap().step();
+    assert_eq!(app.session.system.as_ref().unwrap().bus().ext_ram()[0x123], 9);
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
     click_text_at_size(&ctx, &mut app, &output, "Test lives", size);
     assert!(!app.cheats[0].enabled);
@@ -85,12 +85,12 @@ fn cartridge_panel_tracks_both_slots_and_state_loads() {
 
     // Launch is disabled while slot 1 is empty.
     let _ = click_text(&ctx, &mut app, &output, "Launch cart");
-    assert!(!app.cartridge_tap.active());
+    assert!(!app.session.cartridge_tap.active());
 
     let (alpha, alpha_crc) = write_cart(&directory, "alpha.tgc", b"ALPHA    ", 0x11);
     let (beta, beta_crc) = write_cart(&directory, "beta.tgc", b"BETA     ", 0x22);
     app.insert_cart_file(1, &beta).unwrap();
-    app.running = false;
+    app.session.running = false;
     let output = ui_frame(&ctx, &mut app, vec![]);
     let beta_crc_text = format!("CRC32 {beta_crc:08X}");
     for text in ["BETA", "beta.tgc", "32 KiB", beta_crc_text.as_str()] {
@@ -111,7 +111,7 @@ fn cartridge_panel_tracks_both_slots_and_state_loads() {
     assert_eq!(app.settings.recent[0].crc, beta_crc);
 
     app.insert_cart_file(0, &alpha).unwrap();
-    app.running = false;
+    app.session.running = false;
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "ALPHA").is_some());
     assert!(visible_text_position(&output, "alpha.tgc").is_some());
@@ -136,7 +136,7 @@ fn cartridge_panel_tracks_both_slots_and_state_loads() {
     // The state's layout no longer matches: it is rejected with a warning.
     app.load_state_from(&state, "test state");
     assert!(toast(&app).contains("Could not load"), "{}", toast(&app));
-    let warning = app.carts.warning.clone().expect("a layout warning");
+    let warning = app.session.carts.warning.clone().expect("a layout warning");
     assert!(
         warning.contains(&format!("slot 2 needs CRC32 {beta_crc:08X} but has Empty")),
         "{warning}"
@@ -147,17 +147,17 @@ fn cartridge_panel_tracks_both_slots_and_state_loads() {
 
     // Reinserting the cartridge makes the state load and clears the warning.
     app.insert_cart_file(1, &beta).unwrap();
-    app.running = false;
+    app.session.running = false;
     app.load_state_from(&state, "test state");
-    assert!(app.status.starts_with("Loaded"), "{}", app.status);
-    assert_eq!(app.carts.warning, None);
+    assert!(app.session.status.starts_with("Loaded"), "{}", app.session.status);
+    assert_eq!(app.session.carts.warning, None);
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "ALPHA").is_some());
     assert!(visible_text_position(&output, "BETA").is_some());
 
     // Reloading the BIOS keeps both cartridges and their files.
     app.install_bios(zero_bios(), None, "BIOS reloaded");
-    app.running = false;
+    app.session.running = false;
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "alpha.tgc").is_some());
     assert!(visible_text_position(&output, "beta.tgc").is_some());
@@ -185,7 +185,7 @@ fn cartridge_patch_submenu_still_applies_and_saves_choices() {
     let patch = gc_enhance::patches::find("lights-out/no-flicker").unwrap();
     let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
     cart.original_crc = patch.cart_crc;
-    app.system.as_mut().unwrap().insert_cart(0, cart);
+    app.session.system.as_mut().unwrap().insert_cart(0, cart);
     let ctx = egui::Context::default();
     let size = Vec2::new(800.0, 400.0);
 
@@ -196,7 +196,7 @@ fn cartridge_patch_submenu_still_applies_and_saves_choices() {
     click_text_at_size(&ctx, &mut app, &output, patch.name, size);
     assert!(app.settings.patch_enabled(patch));
     assert!(
-        app.system.as_ref().unwrap().bus().carts()[0]
+        app.session.system.as_ref().unwrap().bus().carts()[0]
             .as_ref()
             .unwrap()
             .has_patch(patch.id)
@@ -222,11 +222,11 @@ fn sibling_patch_file_is_applied_in_memory_only() {
     fs::write(directory.join("game.ips"), &ips).unwrap();
     app.insert_cart_file(0, &cart).unwrap();
     assert!(
-        app.status.contains("applied patch file game.ips"),
+        app.session.status.contains("applied patch file game.ips"),
         "{}",
-        app.status
+        app.session.status
     );
-    let inserted = app.system.as_ref().unwrap().bus().carts()[0]
+    let inserted = app.session.system.as_ref().unwrap().bus().carts()[0]
         .clone()
         .unwrap();
     assert_eq!(inserted.file_bytes()[0x100], 0x99);
@@ -238,7 +238,7 @@ fn sibling_patch_file_is_applied_in_memory_only() {
     // A damaged patch leaves the cartridge unpatched and says why.
     fs::write(directory.join("game.ips"), b"PATCH\x00").unwrap();
     app.insert_cart_file(0, &cart).unwrap();
-    assert!(app.status.contains("not applied"), "{}", app.status);
+    assert!(app.session.status.contains("not applied"), "{}", app.session.status);
     assert_eq!(slot_crc(&app, 0), Some(crc));
 }
 
@@ -331,7 +331,7 @@ fn a_patch_that_cannot_apply_is_left_out_and_not_kept_enabled() {
 
     // Switching it on from the menu fails and leaves it off.
     app.settings.set_patch(file, false);
-    app.system.as_mut().unwrap().insert_cart(0, blank());
+    app.session.system.as_mut().unwrap().insert_cart(0, blank());
     app.set_patch(file, true);
     assert!(!app.settings.patch_enabled(file));
     assert!(toast(&app).contains("Could not apply"), "{}", toast(&app));

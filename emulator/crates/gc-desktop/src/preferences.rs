@@ -564,8 +564,8 @@ impl DesktopApp {
                 s.single_window = d.single_window;
                 s.sibling_patches = d.sibling_patches;
                 if !d.auto_launch {
-                    self.carts.auto_launch = None;
-                    self.carts.fast_launch = false;
+                    self.session.carts.auto_launch = None;
+                    self.session.carts.fast_launch = false;
                 }
             }
             Page::Video => {
@@ -584,8 +584,8 @@ impl DesktopApp {
                 requests.push(ToolbarRequest::PaletteChanged);
             }
             Page::Audio => {
-                self.audio.muted = d.muted;
-                self.audio.volume = f32::from(d.volume) / 100.0;
+                self.session.audio.muted = d.muted;
+                self.session.audio.volume = f32::from(d.volume) / 100.0;
                 self.settings.muted = d.muted;
                 self.settings.volume = d.volume;
                 requests.push(ToolbarRequest::SetSmoothSampleStarts(
@@ -620,7 +620,7 @@ impl DesktopApp {
                 ui.label(format!("External: {}", external.display()));
             }
             None => {
-                let text = if self.system.is_some() {
+                let text = if self.session.system.is_some() {
                     "Loaded"
                 } else {
                     "Not loaded yet"

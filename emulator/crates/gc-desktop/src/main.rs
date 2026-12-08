@@ -50,7 +50,7 @@ use options::*;
 use session::*;
 use ui::*;
 
-use app_state::{AudioState, CartSlots, ConfigFile, ControlsState, Debugger, SaveStates};
+use app_state::{AudioState, CartSlots, ConfigFile, ControlsState, Debugger, SaveStates, Session};
 use menus::ToolbarRequest;
 use toast::ToastKind;
 
@@ -79,8 +79,8 @@ const WINDOW_FILE_NAME: &str = "window.ron";
 const USAGE: &str = "usage: gc-desktop [[--cart] CARTRIDGE.tgc]";
 
 struct DesktopApp {
-    audio: AudioState,
-    system: Option<System>,
+    /// The machine, its cartridges and save states, and running it.
+    session: Session,
     screen: Option<TextureHandle>,
     /// Applies the picture adjustment and filter to each shown frame.
     presenter: presentation::Presenter,
@@ -96,23 +96,15 @@ struct DesktopApp {
     /// Eases the screen into a new layout.
     screen_move: screen_frame::ScreenMove,
     screen_rect: Option<egui::Rect>,
-    running: bool,
-    next_frame_at: Instant,
-    present_clock: PresentClock,
-    status: String,
-    cartridge_tap: CartridgeTap,
-    emu_fps: FpsCounter,
     ui_fps: FpsCounter,
     controls: ControlsState,
     typing: typing::Typing,
-    states: SaveStates,
     settings: ConfigFile<DesktopSettings>,
     cheats: ConfigFile<Vec<DesktopCheat>>,
     /// The built-in patches plus those in `patches/*.toml` beside the settings.
     patch_set: PatchSet,
     /// Why the patch definition files were not loaded.
     patch_files_error: Option<String>,
-    carts: CartSlots,
     debugger: Debugger,
     colourizer: colourizer::Colourizer,
     web_link: web_link_window::WebLinkWindow,
@@ -129,8 +121,6 @@ struct DesktopApp {
     /// The current mouse press must not touch the screen: it began off the
     /// screen, on something drawn over it, or while a menu was open.
     stylus_press_blocked: bool,
-    /// The console's battery-backed RAM file.
-    battery: battery::BatteryRam,
     fullscreen: fullscreen::Fullscreen,
     /// How the menu and status bars are drawn this frame.
     chrome: fullscreen::Chrome,
@@ -158,15 +148,15 @@ struct Startup {
 
 impl DesktopApp {
     fn open_audio(&mut self) {
-        self.audio.output = None;
+        self.session.audio.output = None;
         match audio::AudioOutput::new() {
             Ok(output) => {
-                self.audio.output = Some(output);
-                self.audio.error = None;
+                self.session.audio.output = Some(output);
+                self.session.audio.error = None;
             }
             Err(error) => {
                 eprintln!("{error}");
-                self.audio.error = Some(error);
+                self.session.audio.error = Some(error);
             }
         }
     }
@@ -197,11 +187,11 @@ impl DesktopApp {
         app.gamepads = gamepad::Gamepads::open();
         if let Some(error) = &app.gamepads.error {
             eprintln!("{error}");
-            if app.status.is_empty() {
-                app.status = error.clone();
+            if app.session.status.is_empty() {
+                app.session.status = error.clone();
             }
         }
-        app.carts.command_line = command_line_cart;
+        app.session.carts.command_line = command_line_cart;
         // A new settings file: the welcome guide walks through setting up.
         if !app.settings.welcome_done {
             app.open_welcome();
@@ -303,16 +293,26 @@ impl DesktopApp {
             system.set_lcd_pens(settings.lcd_pens());
         }
         Self {
-            audio: AudioState {
-                muted: settings.muted,
-                volume: f32::from(settings.volume) / 100.0,
-                ..AudioState::default()
+            session: Session {
+                audio: AudioState {
+                    muted: settings.muted,
+                    volume: f32::from(settings.volume) / 100.0,
+                    ..AudioState::default()
+                },
+                carts: CartSlots {
+                    startup_pending: system.is_none(),
+                    ..CartSlots::default()
+                },
+                system,
+                running,
+                next_frame_at: Instant::now(),
+                present_clock: PresentClock::new(),
+                status,
+                cartridge_tap: CartridgeTap::default(),
+                emu_fps: FpsCounter::new(Instant::now()),
+                states: SaveStates::new(states_dir),
+                battery: battery::BatteryRam::new(battery_path),
             },
-            carts: CartSlots {
-                startup_pending: system.is_none(),
-                ..CartSlots::default()
-            },
-            system,
             screen: None,
             presenter: presentation::Presenter::default(),
             gamepads: gamepad::Gamepads::default(),
@@ -321,12 +321,6 @@ impl DesktopApp {
             pad_touching: false,
             screen_move: screen_frame::ScreenMove::default(),
             screen_rect: None,
-            running,
-            next_frame_at: Instant::now(),
-            present_clock: PresentClock::new(),
-            status,
-            cartridge_tap: CartridgeTap::default(),
-            emu_fps: FpsCounter::new(Instant::now()),
             ui_fps: FpsCounter::new(Instant::now()),
             controls: ControlsState {
                 bindings,
@@ -342,7 +336,6 @@ impl DesktopApp {
                 profile: false,
             },
             typing: typing::Typing::default(),
-            states: SaveStates::new(states_dir),
             settings,
             cheats,
             patch_set: Default::default(),
@@ -360,7 +353,6 @@ impl DesktopApp {
             preferences: preferences::Preferences::default(),
             bios_problem: None,
             stylus_press_blocked: false,
-            battery: battery::BatteryRam::new(battery_path),
             fullscreen: fullscreen::Fullscreen::default(),
             chrome: fullscreen::Chrome::Docked,
             auto_paused: false,
@@ -374,9 +366,9 @@ impl DesktopApp {
     /// The memory viewer and the parts of the app it may use.
     fn memory_and_host(&mut self) -> (&mut MemoryViewer, MemoryHost<'_>) {
         let host = MemoryHost {
-            system: &mut self.system,
-            running: self.running,
-            states_dir: &self.states.dir,
+            system: &mut self.session.system,
+            running: self.session.running,
+            states_dir: &self.session.states.dir,
         };
         (&mut self.debugger.memory, host)
     }
@@ -495,8 +487,8 @@ impl eframe::App for DesktopApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if let Some(system) = &self.system {
-            self.battery.save(system);
+        if let Some(system) = &self.session.system {
+            self.session.battery.save(system);
         }
         if self.library.unsaved_frames > 0 {
             self.library.save_log();

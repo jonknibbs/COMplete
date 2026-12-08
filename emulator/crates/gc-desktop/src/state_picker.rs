@@ -77,7 +77,7 @@ impl DesktopApp {
         let mut open = true;
         let mut request = None;
         let title = self.cart_title();
-        let current = self.states.slot;
+        let current = self.session.states.slot;
         if let Ok(paths) = &paths
             && (self.state_picker.stale || *paths != self.state_picker.paths)
         {
@@ -155,13 +155,13 @@ impl DesktopApp {
             });
         self.state_picker.open = open;
         match request {
-            Some(Request::Select(slot)) => self.states.slot = slot,
+            Some(Request::Select(slot)) => self.session.states.slot = slot,
             Some(Request::Save(slot)) => {
-                self.states.slot = slot;
+                self.session.states.slot = slot;
                 self.quick_save();
             }
             Some(Request::Load(slot)) => {
-                self.states.slot = slot;
+                self.session.states.slot = slot;
                 self.quick_load();
             }
             None => {}

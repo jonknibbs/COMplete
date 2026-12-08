@@ -157,7 +157,7 @@ fn lcd_effects_are_chosen_from_the_video_menu_and_fade_while_paused() {
 
     // A change of picture starts a fade; the paused app keeps repainting
     // until it has settled.
-    assert!(!app.running);
+    assert!(!app.session.running);
     app.settings.picture.brightness = 40;
     let output = ui_frame_at_size(&ctx, &mut app, vec![], SIZE);
     assert!(app.presenter.settling());

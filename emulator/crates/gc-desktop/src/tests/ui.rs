@@ -24,7 +24,7 @@ fn text_shapes(output: &egui::FullOutput) -> Vec<(String, egui::Rect)> {
 fn fps_monitor_sits_at_the_right_of_the_status_bar() {
     let directory = test_directory("status-fps");
     let mut app = test_app(directory.join("controls.txt"));
-    app.status = format!("Loaded {}", "a very long cartridge path/".repeat(20));
+    app.session.status = format!("Loaded {}", "a very long cartridge path/".repeat(20));
     let ctx = egui::Context::default();
     let size = Vec2::new(1100.0, 720.0);
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
@@ -85,7 +85,7 @@ fn toolbar_fits_a_small_display(theme_choice: Option<crate::theme::ThemeChoice>)
     let directory = test_directory("small-toolbar");
     let mut app = test_app(directory.join("controls.txt"));
     app.set_overclock(OVERCLOCK_MAX);
-    app.audio.error = Some("Test audio failure".to_owned());
+    app.session.audio.error = Some("Test audio failure".to_owned());
     let ctx = egui::Context::default();
     if let Some(choice) = theme_choice {
         crate::theme::apply(&ctx, choice);
@@ -145,7 +145,7 @@ fn menus_group_settings_and_keep_status_indicators_visible() {
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Emulation (1.5×)").is_some());
     assert!(visible_text_position(&output, "Audio").is_some());
-    app.audio.error = Some("Test audio failure".to_owned());
+    app.session.audio.error = Some("Test audio failure".to_owned());
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Audio (!)").is_some());
     for text in [
@@ -180,7 +180,7 @@ fn menus_group_settings_and_keep_status_indicators_visible() {
     assert!(visible_text_position(&output, "Test audio failure").is_some());
     assert!(visible_text_position(&output, "Restart audio device").is_some());
     click_text(&ctx, &mut app, &output, "Mute");
-    assert!(app.audio.muted);
+    assert!(app.session.audio.muted);
 
     // Emulation holds Speed, labelled with the CPU speed. The first click
     // closes the open Audio menu.
@@ -194,7 +194,7 @@ fn menus_group_settings_and_keep_status_indicators_visible() {
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Speed (1.5×)", size);
     assert!(visible_text_position(&output, "CPU speed").is_some());
     click_text(&ctx, &mut app, &output, "Real-hardware DMA timing");
-    assert!(!app.system.as_ref().unwrap().dma_timing());
+    assert!(!app.session.system.as_ref().unwrap().dma_timing());
     assert!(
         !DesktopSettings::load(&path.with_file_name(settings::FILE_NAME))
             .unwrap()
@@ -226,7 +226,7 @@ fn menus_group_settings_and_keep_status_indicators_visible() {
     ui_frame(&ctx, &mut app, vec![pointer(end, false)]);
     assert!(app.settings.overclock > 150);
     assert_eq!(
-        app.system.as_ref().unwrap().overclock(),
+        app.session.system.as_ref().unwrap().overclock(),
         app.settings.overclock
     );
     assert_eq!(
@@ -248,10 +248,10 @@ fn menus_group_settings_and_keep_status_indicators_visible() {
         "changing the speed indicator must not close the submenu"
     );
     click_text(&ctx, &mut app, &output, "Reset to stock speed (1×)");
-    assert_eq!(app.system.as_ref().unwrap().overclock(), OVERCLOCK_STOCK);
+    assert_eq!(app.session.system.as_ref().unwrap().overclock(), OVERCLOCK_STOCK);
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Emulation").is_some());
-    app.audio.error = None;
+    app.session.audio.error = None;
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Audio").is_some());
     assert!(visible_text_position(&output, "Audio (!)").is_none());
@@ -265,21 +265,21 @@ fn toolbar_quick_actions_still_control_emulation() {
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_text(&ctx, &mut app, &output, "Run");
-    assert!(app.running);
+    assert!(app.session.running);
 
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_text(&ctx, &mut app, &output, "Pause");
-    assert!(!app.running);
-    let cycles = app.system.as_ref().unwrap().cycles();
+    assert!(!app.session.running);
+    let cycles = app.session.system.as_ref().unwrap().cycles();
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_text(&ctx, &mut app, &output, "Step");
-    assert!(app.system.as_ref().unwrap().cycles() > cycles);
+    assert!(app.session.system.as_ref().unwrap().cycles() > cycles);
 
-    app.system.as_mut().unwrap().cpu_mut().pc = 0x4321;
+    app.session.system.as_mut().unwrap().cpu_mut().pc = 0x4321;
     let output = ui_frame(&ctx, &mut app, vec![]);
     click_text(&ctx, &mut app, &output, "Reset");
     assert_eq!(
-        app.system.as_ref().unwrap().cpu().pc,
+        app.session.system.as_ref().unwrap().cpu().pc,
         gc_core::cpu::RESET_PC
     );
 }
@@ -305,7 +305,7 @@ fn nested_menus_remain_usable_on_a_small_display() {
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Speed", size);
     assert!(visible_text_position(&output, "Real-hardware DMA timing").is_some());
     click_text_at_size(&ctx, &mut app, &output, "Real-hardware DMA timing", size);
-    assert!(!app.system.as_ref().unwrap().dma_timing());
+    assert!(!app.session.system.as_ref().unwrap().dma_timing());
 
     let output = open_menu_at_size(&ctx, &mut app, "Emulation", "Patches", size);
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Patches", size);
@@ -329,16 +329,16 @@ fn nested_menus_remain_usable_on_a_small_display() {
 #[test]
 fn tools_menu_requires_a_loaded_bios() {
     let mut app = test_app(test_directory("tools-without-bios").join("controls.txt"));
-    app.system = None;
+    app.session.system = None;
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
     let output = click_menu_item(&ctx, &mut app, &output, "Tools", "Memory…");
     assert!(!app.debugger.memory.open);
     click_text(&ctx, &mut app, &output, "Graphics…");
-    app.system = Some(System::with_registry(zero_bios(), gc_enhance::REGISTRY));
+    app.session.system = Some(System::with_registry(zero_bios(), gc_enhance::REGISTRY));
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(
-        app.system
+        app.session.system
             .as_ref()
             .unwrap()
             .bus()
@@ -452,7 +452,7 @@ fn input_indicator_lights_what_the_console_sees() {
         keys.iter().map(|&key| key_event(key, true)).collect(),
     );
     assert_eq!(
-        app.system.as_ref().unwrap().bus().input().buttons,
+        app.session.system.as_ref().unwrap().bus().input().buttons,
         button::UP | button::A | button::SOUND
     );
     assert_eq!(

@@ -14,7 +14,7 @@ fn focused_frame(ctx: &egui::Context, app: &mut DesktopApp) -> egui::FullOutput 
 }
 
 fn console_buttons(app: &DesktopApp) -> u16 {
-    app.system.as_ref().unwrap().bus().input().buttons
+    app.session.system.as_ref().unwrap().bus().input().buttons
 }
 
 #[test]
@@ -180,7 +180,7 @@ fn the_right_stick_moves_a_stylus_cursor_and_rb_taps() {
     app.gamepads.fake = Some(("Xbox Wireless Controller".to_owned(), vec![]));
     let ctx = egui::Context::default();
     settled(&ctx, &mut app);
-    let stylus = |app: &DesktopApp| app.system.as_ref().unwrap().bus().input().stylus;
+    let stylus = |app: &DesktopApp| app.session.system.as_ref().unwrap().bus().input().stylus;
     let cell = |x: u32, y: u32| {
         let mut input = gc_core::bus::InputState::default();
         input.set_stylus_pixel(x, y);
@@ -235,7 +235,7 @@ fn the_mouse_wins_over_a_pad_tap_and_focus_loss_lifts_it() {
     app.gamepads.fake = pad(vec![]);
     let ctx = egui::Context::default();
     settled(&ctx, &mut app);
-    let stylus = |app: &DesktopApp| app.system.as_ref().unwrap().bus().input().stylus;
+    let stylus = |app: &DesktopApp| app.session.system.as_ref().unwrap().bus().input().stylus;
 
     // A tap while the cursor is hidden only shows it.
     app.gamepads.fake = pad(vec![Button::RightThumb]);

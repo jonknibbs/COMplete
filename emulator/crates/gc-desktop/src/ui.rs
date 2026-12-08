@@ -187,15 +187,15 @@ impl DesktopApp {
             .trim_start_matches("0X");
         match u16::from_str_radix(parsed, 16) {
             Ok(address) => {
-                if let Some(system) = &mut self.system {
+                if let Some(system) = &mut self.session.system {
                     if !system.breakpoints().contains(&address) {
                         system.breakpoints_mut().push(address);
                     }
-                    self.status = format!("Breakpoint set at {address:04X}");
+                    self.session.status = format!("Breakpoint set at {address:04X}");
                     self.debugger.breakpoint_input.clear();
                 }
             }
-            Err(error) => self.status = format!("Invalid breakpoint address: {error}"),
+            Err(error) => self.session.status = format!("Invalid breakpoint address: {error}"),
         }
     }
 
@@ -242,7 +242,7 @@ impl DesktopApp {
         let keyboard_enabled = !controls_were_open
             && !self.controls.open
             && !self.welcome.open
-            && self.carts.prompt.is_none()
+            && self.session.carts.prompt.is_none()
             && !self.library.open
             && !keyboard_was_focused
             && !ctx.wants_keyboard_input();
@@ -263,7 +263,7 @@ impl DesktopApp {
             let keys = Shortcuts::read(input, 0, library_enabled && input.focused, false);
             (keys.library, keys.preferences)
         });
-        if library_key && self.system.is_some() {
+        if library_key && self.session.system.is_some() {
             self.toggle_library();
         }
         if preferences_key {
@@ -273,7 +273,7 @@ impl DesktopApp {
         run.step |= keys.step && self.settings.developer_mode;
         run.reset |= keys.reset;
         self.apply_shortcuts(ctx, &keys);
-        if keys.open_cart && self.system.is_some() {
+        if keys.open_cart && self.session.system.is_some() {
             self.apply_cart_action(CartAction::Insert(0));
         }
 
@@ -287,12 +287,12 @@ impl DesktopApp {
         self.apply_run_requests(ctx, &run);
         if self.library.open {
             // Nothing runs behind the home screen.
-            self.running = false;
+            self.session.running = false;
         }
-        let frame_before = self.system.as_ref().map(System::frame);
-        let counting = !self.carts.fast_launch;
+        let frame_before = self.session.system.as_ref().map(System::frame);
+        let counting = !self.session.carts.fast_launch;
         self.advance_emulation(ctx, run.step);
-        if let (Some(before), Some(system)) = (frame_before, &self.system)
+        if let (Some(before), Some(system)) = (frame_before, &self.session.system)
             && counting
         {
             self.record_play(system.frame().saturating_sub(before));
@@ -301,7 +301,7 @@ impl DesktopApp {
         let now = Instant::now();
         self.ui_fps.record(1);
         self.ui_fps.update(now);
-        self.emu_fps.update(now);
+        self.session.emu_fps.update(now);
 
         self.show_status_bar(ctx);
         if self.settings.developer_mode
@@ -340,21 +340,21 @@ impl DesktopApp {
         if add_breakpoint {
             self.add_breakpoint();
         }
-        if let (Some(address), Some(system)) = (remove_breakpoint, &mut self.system) {
+        if let (Some(address), Some(system)) = (remove_breakpoint, &mut self.session.system) {
             system
                 .breakpoints_mut()
                 .retain(|&breakpoint| breakpoint != address);
         }
-        if let Some(system) = &mut self.system
+        if let Some(system) = &mut self.session.system
             && let Some(jump) = self.debugger.graphics.show(ctx, system)
         {
             self.debugger.memory.jump_to(ctx, jump, system);
         }
         let (memory, mut host) = self.memory_and_host();
         memory.show(ctx, &mut host);
-        self.web_link.show(ctx, self.system.as_ref());
-        self.modem.show(ctx, self.system.as_ref());
-        self.debugger.cpu.show(ctx, self.system.as_ref());
+        self.web_link.show(ctx, self.session.system.as_ref());
+        self.modem.show(ctx, self.session.system.as_ref());
+        self.debugger.cpu.show(ctx, self.session.system.as_ref());
         self.show_palette_editor(ctx);
         self.about.show(ctx);
         self.show_hotkeys(ctx);
@@ -388,7 +388,7 @@ impl DesktopApp {
         if ctx.input(|input| input.viewport().close_requested()) {
             self.colourizer.flush_draft();
         }
-        if let Some(system) = &mut self.system {
+        if let Some(system) = &mut self.session.system {
             let settings_path = self.settings.path.as_ref().ok().cloned();
             self.colourizer
                 .sync(system, &self.settings, settings_path.as_deref());
@@ -397,7 +397,7 @@ impl DesktopApp {
                 system,
                 &mut self.settings,
                 settings_path.as_deref(),
-                self.running,
+                self.session.running,
             );
             if outcome.settings_changed {
                 self.save_settings();
@@ -406,7 +406,7 @@ impl DesktopApp {
                 toggle = true;
             }
             if let Some(status) = outcome.status {
-                self.status = status;
+                self.session.status = status;
             }
         }
         toggle
@@ -421,8 +421,8 @@ impl DesktopApp {
         let news = self.gamepads.poll();
         for message in news.messages {
             // Pad news never hides another message, such as a load error.
-            if self.status.is_empty() || gamepad::is_news(&self.status) {
-                self.status = message;
+            if self.session.status.is_empty() || gamepad::is_news(&self.session.status) {
+                self.session.status = message;
             }
         }
         self.capture_pad_button(ctx, &news.pressed);
@@ -448,7 +448,7 @@ impl DesktopApp {
     /// cartridge; returns whether it is active.
     fn sync_typing(&mut self) -> bool {
         self.typing
-            .sync(self.settings.keyboard_typing, self.system.as_ref());
+            .sync(self.settings.keyboard_typing, self.session.system.as_ref());
         let typing = self.typing.active();
         self.controls.keyboard.typing = typing;
         typing
@@ -466,7 +466,7 @@ impl DesktopApp {
         }
         if keys.colourize
             && self
-                .system
+                .session.system
                 .as_ref()
                 .is_some_and(|system| system.bus().carts().iter().any(Option::is_some))
         {
@@ -480,10 +480,10 @@ impl DesktopApp {
             ctx.request_repaint();
         }
         self.update_rewind_hold(keys.rewind, Instant::now());
-        if self.states.rewind_hold.is_some() {
+        if self.session.states.rewind_hold.is_some() {
             ctx.request_repaint();
         }
-        if let Some(system) = &mut self.system {
+        if let Some(system) = &mut self.session.system {
             system.input_mut().buttons = keys.buttons;
         }
     }
@@ -493,7 +493,7 @@ impl DesktopApp {
     fn route_stylus(&mut self, ctx: &egui::Context, controls_were_open: bool) {
         if controls_were_open
             || self.controls.open
-            || self.carts.prompt.is_some()
+            || self.session.carts.prompt.is_some()
             || self.debugger.graphics.blocks_pointer(ctx)
             || self.colourizer.blocks_pointer(ctx)
             || self.web_link.blocks_pointer(ctx)
@@ -504,7 +504,7 @@ impl DesktopApp {
             || self.welcome.open
         {
             self.pad_touching = false;
-            if let Some(system) = &mut self.system {
+            if let Some(system) = &mut self.session.system {
                 system.input_mut().stylus = None;
             }
         } else {
@@ -515,35 +515,35 @@ impl DesktopApp {
     /// Run/pause, step and reset.
     fn apply_run_requests(&mut self, ctx: &egui::Context, run: &RunRequests) {
         if run.toggle {
-            if let Some(audio) = &self.audio.output {
-                self.audio.error = audio.clear().err();
+            if let Some(audio) = &self.session.audio.output {
+                self.session.audio.error = audio.clear().err();
             }
-            self.running = !self.running;
-            if self.running {
-                self.next_frame_at = Instant::now();
+            self.session.running = !self.session.running;
+            if self.session.running {
+                self.session.next_frame_at = Instant::now();
             }
         }
         if run.step {
-            self.running = false;
+            self.session.running = false;
         }
         if run.reset
-            && let Some(system) = &mut self.system
+            && let Some(system) = &mut self.session.system
         {
             system.reset();
             self.presenter.invalidate();
             // The restarted program knows nothing of a call or link session.
             self.web_link.unplug();
             self.modem.unplug();
-            self.states.rewind.clear();
+            self.session.states.rewind.clear();
             self.debugger.memory.heatmap.reset();
             ctx.request_repaint();
-            if let Some(audio) = &self.audio.output {
-                self.audio.error = audio.clear().err();
+            if let Some(audio) = &self.session.audio.output {
+                self.session.audio.error = audio.clear().err();
             }
-            self.cartridge_tap.cancel(system.input_mut());
-            self.carts.auto_launch = None;
-            self.carts.fast_launch = false;
-            self.status = "Machine reset".to_owned();
+            self.session.cartridge_tap.cancel(system.input_mut());
+            self.session.carts.auto_launch = None;
+            self.session.carts.fast_launch = false;
+            self.session.status = "Machine reset".to_owned();
         }
     }
 
@@ -551,11 +551,11 @@ impl DesktopApp {
     /// feeds the audio device.
     fn advance_emulation(&mut self, ctx: &egui::Context, step: bool) {
         if step {
-            if let Some(system) = &mut self.system {
+            if let Some(system) = &mut self.session.system {
                 system.step();
                 ctx.request_repaint();
             }
-        } else if self.system.is_some() {
+        } else if self.session.system.is_some() {
             if self.fast_launching() {
                 self.run_fast_launch(FAST_LAUNCH_BUDGET);
                 ctx.request_repaint();
@@ -563,9 +563,9 @@ impl DesktopApp {
             self.run_due_frames();
             let now = Instant::now();
             self.submit_audio();
-            if now >= self.next_frame_at {
+            if now >= self.session.next_frame_at {
                 // Too far behind (e.g. window was blocked): drop frames rather than spiral.
-                self.next_frame_at = now;
+                self.session.next_frame_at = now;
             }
         }
     }
@@ -578,21 +578,21 @@ impl DesktopApp {
         // refresh nearest its deadline (up to half a refresh early),
         // judged on the smoothed refresh clock so jitter cannot flip it.
         let period = Duration::from_secs_f64(1.0 / TARGET_FPS);
-        let present = self.present_clock.tick(Instant::now());
+        let present = self.session.present_clock.tick(Instant::now());
         let lead = self
-            .present_clock
+            .session.present_clock
             .interval()
             .map_or(Duration::ZERO, |interval| (interval / 2).min(period / 2));
         let mut frames_run = 0;
-        while self.running
-            && self.carts.sibling.question().is_none()
-            && self.states.rewind_hold.is_none()
+        while self.session.running
+            && self.session.carts.sibling.question().is_none()
+            && self.session.states.rewind_hold.is_none()
             && !self.fast_launching()
             && frames_run < MAX_FRAMES_PER_UPDATE
-            && present + lead >= self.next_frame_at
+            && present + lead >= self.session.next_frame_at
         {
             self.run_one_frame();
-            self.next_frame_at += period;
+            self.session.next_frame_at += period;
             frames_run += 1;
         }
     }
@@ -600,28 +600,28 @@ impl DesktopApp {
     /// Passes the samples made since the last call to the audio device.
     fn submit_audio(&mut self) {
         let fast_launching = self.fast_launching();
-        if let Some(system) = &mut self.system {
+        if let Some(system) = &mut self.session.system {
             let dropped = system.audio_mut().take_dropped_samples();
             if dropped != 0 {
-                self.audio.error = Some(format!(
+                self.session.audio.error = Some(format!(
                     "Audio synthesis overrun: dropped {dropped} samples"
                 ));
             }
-            if let Some(audio) = &self.audio.output {
+            if let Some(audio) = &self.session.audio.output {
                 if let Err(error) = audio.submit(
                     system.audio_mut().drain_speaker_samples(),
-                    self.running
-                        && !self.audio.muted
-                        && self.carts.prompt.is_none()
+                    self.session.running
+                        && !self.session.audio.muted
+                        && self.session.carts.prompt.is_none()
                         && !fast_launching
-                        && self.states.rewind_hold.is_none(),
-                    self.audio.volume,
+                        && self.session.states.rewind_hold.is_none(),
+                    self.session.audio.volume,
                     self.settings.audio_profile,
                 ) {
-                    self.audio.error = Some(error);
+                    self.session.audio.error = Some(error);
                 }
                 if let Some(error) = audio.error() {
-                    self.audio.error = Some(error);
+                    self.session.audio.error = Some(error);
                 }
             } else {
                 system.audio_mut().clear_samples();
@@ -631,7 +631,7 @@ impl DesktopApp {
 
     fn show_status_bar(&mut self, ctx: &egui::Context) {
         if let Some(notice) = self.typing.take_notices().pop() {
-            self.status = format!("Keyboard typing: {notice}");
+            self.session.status = format!("Keyboard typing: {notice}");
         }
         match self.chrome {
             Chrome::Docked => {
@@ -656,7 +656,7 @@ impl DesktopApp {
                 self.fps_readout(ui);
                 ui.separator();
                 let input = self
-                    .system
+                    .session.system
                     .as_ref()
                     .map(|system| *system.bus().input())
                     .unwrap_or_default();
@@ -664,7 +664,7 @@ impl DesktopApp {
                 ui.separator();
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     self.status_badges(ui);
-                    ui.add(egui::Label::new(&self.status).truncate());
+                    ui.add(egui::Label::new(&self.session.status).truncate());
                     self.show_typing_badge(ui);
                 });
             });
@@ -699,7 +699,7 @@ impl DesktopApp {
         }
         let mut panel = egui::CentralPanel::default();
         // Black around the picture; the BIOS panel keeps the theme's colours.
-        if self.fullscreen.on && self.system.is_some() {
+        if self.fullscreen.on && self.session.system.is_some() {
             panel = panel.frame(egui::Frame::NONE.fill(egui::Color32::BLACK));
         }
         panel.show(ctx, |ui| {
@@ -767,7 +767,7 @@ impl DesktopApp {
         ctx: &egui::Context,
         scale: usize,
     ) -> Option<egui::TextureId> {
-        let system = self.system.as_ref()?;
+        let system = self.session.system.as_ref()?;
         if self.screen.is_none() {
             self.presenter.invalidate();
         }
@@ -812,24 +812,24 @@ impl DesktopApp {
         if self.settings.show_touch_grid {
             self.paint_touch_grid(ui.painter(), rect, self.hovered_touch_cell(ui.ctx()));
         }
-        if let (Some(hold), Some(system)) = (&self.states.rewind_hold, &self.system) {
+        if let (Some(hold), Some(system)) = (&self.session.states.rewind_hold, &self.session.system) {
             let frame = system.frame();
             rewind::paint_overlay(
                 ui.painter(),
                 rect,
                 hold.start_frame.saturating_sub(frame) as f64 / TARGET_FPS,
-                self.states.rewind.seconds_available(frame, TARGET_FPS),
+                self.session.states.rewind.seconds_available(frame, TARGET_FPS),
             );
         }
     }
 
     fn request_next_repaint(&self, ctx: &egui::Context) {
-        if self.running {
+        if self.session.running {
             // Repaint every refresh and let vsync pace the loop: egui subtracts
             // a predicted 1/60 s frame time from `request_repaint_after`, so a
             // wait of under one emulated frame would round to zero anyway.
             ctx.request_repaint();
-        } else if self.emu_fps.fps > 0.0 {
+        } else if self.session.emu_fps.fps > 0.0 {
             // Keep repainting until the paused readout has decayed to zero.
             ctx.request_repaint_after(FPS_WINDOW);
         } else if self.gamepads.has_any() {
@@ -852,7 +852,7 @@ impl DesktopApp {
             .default_width(300.0)
             .show(ctx, |ui| {
                 ui.heading("Debugger");
-                if let Some(system) = &self.system {
+                if let Some(system) = &self.session.system {
                     cpu_state(ui, system);
                     ui.separator();
                     breakpoint_requests =
