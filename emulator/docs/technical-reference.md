@@ -685,6 +685,7 @@ crates/
                       probes.rs: host-only watches, logs, traces, undo
       cart.rs         Cartridge validation, normalization, header parsing
       crc32.rs        CRC-32 helper
+      file.rs         Size-capped reads of files the user opens
       cpu/            SM8500 decode, execution, disassembly, tests
       enhance.rs      Enhancement trait, hook context, registry, state sections
       graphics_trace.rs Per-frame DMA and CPU VRAM write trace (debug viewer)
@@ -755,11 +756,45 @@ crates/
       input_indicator.rs  Status bar input indicator
       memory_viewer/  Memory viewer window and heat map
       tests/          App tests per feature
+fuzz/                 Parser fuzzing (own workspace; see "Fuzzing" below)
 docs/
   hardware.md         Concise hardware/map summary
   mame-compat.md      Compatibility choices and known divergences
   technical-reference.md
 ```
+
+### Fuzzing
+
+`fuzz/` fuzzes the parsers of files a user opens: save states
+(`savestate::inspect` and `System::load_state`), IPS and BPS patches
+(`softpatch::apply`), colour packs (`ColourPack::parse`), cheats
+(`cheats::parse`) and patch definition files (`patch_defs::parse`). It is
+its own workspace, so normal builds never compile it; fullcheck builds and
+lints it so it keeps compiling.
+
+Run every target for 5 minutes before each release (and after changing a
+parser), from `emulator/`:
+
+```sh
+cargo build --release --manifest-path fuzz/Cargo.toml
+for t in savestate softpatch colour_pack cheats patch_defs; do
+  fuzz/target/release/gc-fuzz run $t --seconds 300 &
+done; wait
+```
+
+`gc-fuzz` is a mutation fuzzer in stable Rust, so it runs on windows-gnu. It
+starts from seeds built in `fuzz/src/lib.rs` plus any files in
+`fuzz/corpus/<target>/`, and keeps inputs that reach a new outcome. The
+targets also try each input with its CRC32 made right, so mutations get past
+the checksums of save states and BPS patches. Its release profile keeps
+overflow checks and debug assertions, so an overflow counts as a crash. A
+crash writes the input to `fuzz/artifacts/<target>/crash-<crc>.bin`;
+`gc-fuzz repro <target> <file>` runs it again. Turn every crash into a unit
+test beside the parser before fixing it.
+
+Where nightly Rust and libFuzzer work (Linux or macOS), the same targets run
+under cargo-fuzz with coverage guidance:
+`cargo +nightly fuzz run <target> --fuzz-dir fuzz --features libfuzzer`.
 
 See also [hardware.md](hardware.md) for a concise map, and
 [mame-compat.md](mame-compat.md) for compatibility-specific notes.

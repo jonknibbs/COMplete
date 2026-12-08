@@ -299,6 +299,9 @@ impl PartialEq for Paint {
     }
 }
 
+/// Largest pack file read; the biggest real packs are about 11 MB.
+pub const MAX_PACK_FILE: u64 = 64 << 20;
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ColourPack {
     pub name: String,
@@ -676,6 +679,14 @@ impl ColourPack {
             }
         }
         coverage
+    }
+
+    /// Reads and parses a pack file, refusing one over [`MAX_PACK_FILE`].
+    pub fn read_file(path: &std::path::Path) -> Result<Self, gc_core::file::ReadError> {
+        let text = gc_core::file::read_text_capped(path, MAX_PACK_FILE)?;
+        Self::parse(&text).map_err(|e| {
+            gc_core::file::ReadError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+        })
     }
 
     /// Parses the text format; errors name the offending line.

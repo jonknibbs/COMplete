@@ -1147,12 +1147,13 @@ fn flood(width: usize, height: usize, start: usize, allowed: impl Fn(usize) -> b
 /// Reads a pack file for the cart `(crc, size)`: `Ok(None)` when there is no
 /// file, `Err` when it cannot be read, does not parse or is for another cart.
 fn read_pack(path: &Path, crc: u32, size: usize) -> Result<Option<ColourPack>, String> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+    let pack = match ColourPack::read_file(path) {
+        Ok(pack) => pack,
+        Err(gc_core::file::ReadError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(None);
+        }
         Err(error) => return Err(format!("{}: {error}", path.display())),
     };
-    let pack = ColourPack::parse(&text).map_err(|error| format!("{}: {error}", path.display()))?;
     if pack.cart_crc != crc || pack.cart_size != size {
         return Err(format!(
             "{} is for cartridge {:08X} ({:X} bytes), not {crc:08X} ({size:X} bytes); not loaded",

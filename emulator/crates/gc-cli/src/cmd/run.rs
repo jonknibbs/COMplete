@@ -187,8 +187,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         FrameLog::default()
     });
     if let Some(path) = &colour_pack {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let pack = ColourPack::parse(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let pack = ColourPack::read_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
         if !sys
             .bus()
             .carts()

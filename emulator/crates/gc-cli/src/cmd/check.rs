@@ -726,8 +726,7 @@ fn run_one(
             .as_str()
             .ok_or("`colour_pack` must be a path (relative to the scenario file)")?;
         let path = base.join(name);
-        let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let pack = gc_host::colour_pack::ColourPack::parse(&text)
+        let pack = gc_host::colour_pack::ColourPack::read_file(&path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
         gc_host::colour_pack::install(&mut sys, Some(pack));
     }

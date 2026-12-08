@@ -39,5 +39,7 @@ else
   stage tests cargo test --workspace --release -q
 fi
 stage clippy cargo clippy --workspace --all-targets -q -- -D warnings
+# The fuzz crate is its own workspace; lint it so it keeps compiling.
+stage fuzz cargo clippy --manifest-path fuzz/Cargo.toml -q -- -D warnings
 
 exit $failed

@@ -1,0 +1,68 @@
+# Fuzzing for the parsers that read files a user opens. Outside the main
+# workspace (it has its own `[workspace]`), so normal builds never compile it.
+# How to run it: docs/technical-reference.md, "Fuzzing".
+[package]
+name = "gc-fuzz"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+gc-core = { path = "../crates/gc-core" }
+gc-host = { path = "../crates/gc-host" }
+gc-enhance = { path = "../crates/gc-enhance" }
+libfuzzer-sys = { version = "0.4", optional = true }
+
+[features]
+# cargo-fuzz targets (`cargo +nightly fuzz run <target> --features libfuzzer`).
+libfuzzer = ["dep:libfuzzer-sys"]
+
+[[bin]]
+name = "gc-fuzz"
+path = "src/main.rs"
+
+[[bin]]
+name = "savestate"
+path = "fuzz_targets/savestate.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+
+[[bin]]
+name = "softpatch"
+path = "fuzz_targets/softpatch.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+
+[[bin]]
+name = "colour_pack"
+path = "fuzz_targets/colour_pack.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+
+[[bin]]
+name = "cheats"
+path = "fuzz_targets/cheats.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+
+[[bin]]
+name = "patch_defs"
+path = "fuzz_targets/patch_defs.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+
+# Fast, but with the checks a debug build makes: an overflow is a crash.
+[profile.release]
+debug = 1
+debug-assertions = true
+overflow-checks = true

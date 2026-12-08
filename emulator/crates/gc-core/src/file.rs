@@ -51,6 +51,13 @@ pub fn read_capped(path: &Path, limit: u64) -> Result<Vec<u8>, ReadError> {
     Ok(data)
 }
 
+/// Reads all of `path` as UTF-8 text, refusing a file larger than `limit`
+/// bytes.
+pub fn read_text_capped(path: &Path, limit: u64) -> Result<String, ReadError> {
+    String::from_utf8(read_capped(path, limit)?)
+        .map_err(|e| ReadError::Io(io::Error::new(io::ErrorKind::InvalidData, e)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,6 +85,14 @@ mod tests {
             Err(ReadError::TooLarge { len: 17, limit: 16 })
         ));
         assert!(matches!(read_capped(&path, 0), Err(ReadError::TooLarge { .. })));
+    }
+
+    #[test]
+    fn text_must_be_utf8() {
+        let path = temp("text", b"caf\xC3\xA9");
+        assert_eq!(read_text_capped(&path, 16).unwrap(), "caf\u{e9}");
+        let path = temp("not-text", &[0xFF, 0xFE, 0x00]);
+        assert!(matches!(read_text_capped(&path, 16), Err(ReadError::Io(_))));
     }
 
     #[test]
