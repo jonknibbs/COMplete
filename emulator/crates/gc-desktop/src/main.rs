@@ -50,10 +50,7 @@ use options::*;
 use session::*;
 use ui::*;
 
-use app_state::{
-    AudioState, CartSlots, ConfigFile, ControlsState, Debugger, Display, Input, SaveStates,
-    Session,
-};
+use app_state::{ConfigFile, Debugger, Display, Input, Session};
 use menus::ToolbarRequest;
 use toast::ToastKind;
 
@@ -63,7 +60,7 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use controls::{Capture, Control, KeyBindings, KeyboardState};
+use controls::{Capture, Control, KeyBindings};
 use eframe::egui;
 use egui::{TextureHandle, TextureOptions, Vec2};
 use gc_core::bus::{BankSource, GRID_COLUMNS, GRID_ROWS, InputState};
@@ -177,7 +174,6 @@ impl DesktopApp {
         status: String,
         bindings_path: Result<PathBuf, String>,
     ) -> Self {
-        let running = system.is_some();
         let (bindings, pad_bindings) = input_profile::load_bindings(bindings_path.clone());
         let states_dir = match &bindings_path {
             Ok(path) => Ok(path.with_file_name("states")),
@@ -265,62 +261,16 @@ impl DesktopApp {
             system.set_lcd_pens(settings.lcd_pens());
         }
         Self {
-            session: Session {
-                audio: AudioState {
-                    muted: settings.muted,
-                    volume: f32::from(settings.volume) / 100.0,
-                    ..AudioState::default()
-                },
-                carts: CartSlots {
-                    startup_pending: system.is_none(),
-                    ..CartSlots::default()
-                },
+            session: Session::new(
                 system,
-                running,
-                next_frame_at: Instant::now(),
-                present_clock: PresentClock::new(),
                 status,
-                cartridge_tap: CartridgeTap::default(),
-                emu_fps: FpsCounter::new(Instant::now()),
-                states: SaveStates::new(states_dir),
-                battery: battery::BatteryRam::new(battery_path),
+                states_dir,
+                battery::BatteryRam::new(battery_path),
                 cheats,
-                patch_set: Default::default(),
-                patch_files_error: None,
-                bios_problem: None,
-                auto_paused: false,
-                unfocused_since: None,
-            },
-            display: Display {
-                screen: None,
-                presenter: presentation::Presenter::default(),
-                screen_move: screen_frame::ScreenMove::default(),
-                screen_rect: None,
-                ui_fps: FpsCounter::new(Instant::now()),
-                fullscreen: fullscreen::Fullscreen::default(),
-                chrome: fullscreen::Chrome::Docked,
-            },
-            input: Input {
-                gamepads: gamepad::Gamepads::default(),
-                pad_cursor: gamepad::PadCursor::default(),
-                pad_input_allowed: false,
-                pad_touching: false,
-                typing: typing::Typing::default(),
-                stylus_press_blocked: false,
-                controls: ControlsState {
-                    bindings,
-                    pad: pad_bindings,
-                    keyboard: KeyboardState::default(),
-                    open: false,
-                    rebinding: None,
-                    rebinding_pad: None,
-                    pad_wait_from: 0,
-                    notice: String::new(),
-                    global_path: bindings_path.clone(),
-                    cart: None,
-                    profile: false,
-                },
-            },
+                &settings,
+            ),
+            display: Display::new(),
+            input: Input::new(bindings, pad_bindings, bindings_path.clone()),
             settings,
             debugger: Debugger::default(),
             colourizer: colourizer::Colourizer::default(),

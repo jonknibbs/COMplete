@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) const STATE_VERSION: u8 = 2;
 /// Most items a game lists (Sinistar: 80); counts are stored in a byte.
-pub(super) const MAX_ITEMS: usize = 128;
+const MAX_ITEMS: usize = 128;
 
 impl WilliamsHighRefresh {
     /// Layout: version, page, last flip, last extra, tick, period, the gate
@@ -226,7 +226,7 @@ pub(super) fn put_option(w: &mut Vec<u8>, value: Option<u64>) {
     w.extend_from_slice(&value.unwrap_or(0).to_be_bytes());
 }
 
-pub(super) fn put_items(w: &mut Vec<u8>, items: Option<&[Item]>) {
+fn put_items(w: &mut Vec<u8>, items: Option<&[Item]>) {
     let Some(items) = items else {
         w.push(0xFF);
         return;

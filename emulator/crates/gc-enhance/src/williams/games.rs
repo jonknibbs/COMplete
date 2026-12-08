@@ -39,7 +39,7 @@ pub static DEFENDER: Spec = Spec {
 
 /// Camera `$D4:$D5` (world X, wraps at `0x600`), ship `$FB`/`$FC`, and the
 /// enemy shots (15 records of X, Y, active at `02BC`).
-pub(super) fn defender_positions(ram: &[u8], items: &mut Vec<Item>) {
+fn defender_positions(ram: &[u8], items: &mut Vec<Item>) {
     items.push(Item::word(ram, 0x00D4, 0x600));
     items.push(Item::byte(ram, 0x00FB));
     items.push(Item::byte(ram, 0x00FC));
@@ -89,7 +89,7 @@ pub static JOUST: Spec = Spec {
 
 /// Every live object record (7 bytes from `0220` to `02B9`, `FF` = empty):
 /// X at +1, Y at +2. Players are the last two, `02AC` and `02B3`.
-pub(super) fn joust_positions(ram: &[u8], items: &mut Vec<Item>) {
+fn joust_positions(ram: &[u8], items: &mut Vec<Item>) {
     for record in (0x0220..0x02BA).step_by(7) {
         if ram[record] != 0xFF {
             items.push(Item::byte(ram, record as u16 + 1));
@@ -146,7 +146,7 @@ pub static SINISTAR: Spec = Spec {
 /// with X and Y words at +2 and +4; crystals (10 records of 5 bytes at
 /// `0310`, live when the type is not 0, X and Y words at +1 and +3); and
 /// Sinistar's position (`$0365`, `$0367`), which its pieces are drawn from.
-pub(super) fn sinistar_positions(ram: &[u8], items: &mut Vec<Item>) {
+fn sinistar_positions(ram: &[u8], items: &mut Vec<Item>) {
     for star in 0x0345u16..0x0359 {
         items.push(Item::byte(ram, star));
     }
@@ -171,7 +171,7 @@ pub(super) fn sinistar_positions(ram: &[u8], items: &mut Vec<Item>) {
 
 /// Objects, crystals and Sinistar are actors; stars and planetoids (which
 /// only scroll and drift) are background.
-pub(super) fn sinistar_kind(addr: u16) -> (bool, bool) {
+fn sinistar_kind(addr: u16) -> (bool, bool) {
     match addr {
         0x0345..=0x0358 => (false, (addr - 0x0345) % 2 == 1),
         0x0220..=0x0279 => (true, (addr - 0x0220) % 6 == 4),

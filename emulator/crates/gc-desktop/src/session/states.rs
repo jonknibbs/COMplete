@@ -189,7 +189,7 @@ impl DesktopApp {
     }
 
     /// Resets what depends on the running machine after a state is loaded.
-    pub(super) fn state_restored(&mut self) {
+    fn state_restored(&mut self) {
         self.debugger.memory.heatmap.reset();
         self.web_link.unplug();
         self.modem.unplug();

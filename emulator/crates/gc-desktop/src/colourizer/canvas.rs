@@ -56,7 +56,7 @@ impl Colourizer {
         }
     }
 
-    pub(super) fn screen_view(
+    fn screen_view(
         &mut self,
         ui: &mut egui::Ui,
         system: &mut System,
@@ -125,7 +125,7 @@ impl Colourizer {
         ));
     }
 
-    pub(super) fn origin_coloured(&self, origin: Origin) -> bool {
+    fn origin_coloured(&self, origin: Origin) -> bool {
         let Some(pack) = &self.pack else {
             return false;
         };

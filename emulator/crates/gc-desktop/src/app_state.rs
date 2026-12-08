@@ -7,8 +7,11 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, TextureHandle};
 
 use crate::controls::{Control, KeyBindings, KeyboardState};
-use crate::session::{AutoLaunch, CartPrompt};
+use crate::session::{AutoLaunch, CartPrompt, CartridgeTap};
+use crate::ui::{FpsCounter, PresentClock};
 use crate::{audio, rewind, state_preview};
+use crate::{fullscreen, gamepad, presentation, screen_frame, typing};
+use std::time::Instant;
 
 /// A value loaded from (and saved to) a file in the configuration
 /// directory. It derefs to the value. `path` is an error when there is no
@@ -165,8 +168,6 @@ impl SaveStates {
     }
 }
 
-/// Which cartridges are in the slots and how they got there: the startup
-/// choice, prompts, the files they came from and the boot-into-game launch.
 /// The emulated machine and what runs it: the cartridges and where they came
 /// from, save states, battery RAM, audio, the frame clocks and the status line.
 pub(crate) struct Session {
@@ -177,11 +178,11 @@ pub(crate) struct Session {
     /// The console's battery-backed RAM file.
     pub(crate) battery: crate::battery::BatteryRam,
     pub(crate) audio: AudioState,
-    pub(crate) next_frame_at: std::time::Instant,
-    pub(crate) present_clock: crate::ui::PresentClock,
-    pub(crate) emu_fps: crate::ui::FpsCounter,
+    pub(crate) next_frame_at: Instant,
+    pub(crate) present_clock: PresentClock,
+    pub(crate) emu_fps: FpsCounter,
     pub(crate) status: String,
-    pub(crate) cartridge_tap: crate::session::CartridgeTap,
+    pub(crate) cartridge_tap: CartridgeTap,
     pub(crate) cheats: ConfigFile<Vec<crate::DesktopCheat>>,
     /// The built-in patches plus those in `patches/*.toml` beside the settings.
     pub(crate) patch_set: gc_enhance::patches::PatchSet,
@@ -224,12 +225,98 @@ pub(crate) struct Display {
     /// Eases the screen into a new layout.
     pub(crate) screen_move: crate::screen_frame::ScreenMove,
     pub(crate) screen_rect: Option<egui::Rect>,
-    pub(crate) ui_fps: crate::ui::FpsCounter,
+    pub(crate) ui_fps: FpsCounter,
     pub(crate) fullscreen: crate::fullscreen::Fullscreen,
     /// How the menu and status bars are drawn this frame.
     pub(crate) chrome: crate::fullscreen::Chrome,
 }
 
+impl Session {
+    pub(crate) fn new(
+        system: Option<gc_core::System>,
+        status: String,
+        states_dir: Result<PathBuf, String>,
+        battery: crate::battery::BatteryRam,
+        cheats: ConfigFile<Vec<crate::DesktopCheat>>,
+        settings: &crate::settings::DesktopSettings,
+    ) -> Self {
+        let running = system.is_some();
+        Self {
+            audio: AudioState {
+                muted: settings.muted,
+                volume: f32::from(settings.volume) / 100.0,
+                ..AudioState::default()
+            },
+            carts: CartSlots {
+                startup_pending: system.is_none(),
+                ..CartSlots::default()
+            },
+            system,
+            running,
+            next_frame_at: Instant::now(),
+            present_clock: PresentClock::new(),
+            status,
+            cartridge_tap: CartridgeTap::default(),
+            emu_fps: FpsCounter::new(Instant::now()),
+            states: SaveStates::new(states_dir),
+            battery,
+            cheats,
+            patch_set: Default::default(),
+            patch_files_error: None,
+            bios_problem: None,
+            auto_paused: false,
+            unfocused_since: None,
+        }
+    }
+}
+
+impl Display {
+    pub(crate) fn new() -> Self {
+        Self {
+            screen: None,
+            presenter: presentation::Presenter::default(),
+            screen_move: screen_frame::ScreenMove::default(),
+            screen_rect: None,
+            ui_fps: FpsCounter::new(Instant::now()),
+            fullscreen: fullscreen::Fullscreen::default(),
+            chrome: fullscreen::Chrome::Docked,
+        }
+    }
+}
+
+impl Input {
+    pub(crate) fn new(
+        bindings: ConfigFile<KeyBindings>,
+        pad: ConfigFile<crate::gamepad::PadBindings>,
+        global_path: Result<PathBuf, String>,
+    ) -> Self {
+        let bindings_path = global_path;
+        Self {
+            gamepads: gamepad::Gamepads::default(),
+            pad_cursor: gamepad::PadCursor::default(),
+            pad_input_allowed: false,
+            pad_touching: false,
+            typing: typing::Typing::default(),
+            stylus_press_blocked: false,
+            controls: ControlsState {
+                bindings,
+                pad,
+                keyboard: KeyboardState::default(),
+                open: false,
+                rebinding: None,
+                rebinding_pad: None,
+                pad_wait_from: 0,
+                notice: String::new(),
+                global_path: bindings_path,
+                cart: None,
+                profile: false,
+            },
+        }
+    }
+}
+
+/// Which cartridges are in the slots and how they got there: the startup
+/// choice, prompts, the files they came from and the boot-into-game launch.
 #[derive(Default)]
 pub(crate) struct CartSlots {
     /// The startup cartridge has not been chosen yet; happens once a BIOS is available.
