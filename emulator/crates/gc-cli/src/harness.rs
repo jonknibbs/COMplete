@@ -30,6 +30,68 @@ pub fn start_system(
     start_system_with_carts(dir, [cart.clone(), None], state)
 }
 
+/// Loads the cartridge at `path`, with the soft-patch `files` applied in turn.
+fn load_cart(path: &Path, files: &[PathBuf]) -> AnyResult<Cart> {
+    if files.is_empty() {
+        return Ok(Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?);
+    }
+    let mut data = Cart::load(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .file_bytes()
+        .to_vec();
+    for file in files {
+        data = gc_host::softpatch::apply_file(file, &data)?;
+        note!("patch file {} applied to {}", file.display(), path.display());
+    }
+    Ok(Cart::from_bytes(&data).map_err(|e| format!("{} (patched): {e}", path.display()))?)
+}
+
+/// Notes a CPU speed other than stock, and the compatibility warnings for
+/// the inserted cartridges at that speed.
+fn note_overclock(sys: &System) {
+    if sys.patch_overclock().is_some() {
+        note!(
+            "CPU overclock {}% (set by an enabled patch)",
+            sys.overclock()
+        );
+    } else if sys.overclock() != gc_core::system::OVERCLOCK_STOCK {
+        note!("CPU overclock {}%", sys.overclock());
+        for cart in sys.bus().carts().iter().flatten() {
+            if let Some(warning) = gc_enhance::compat::for_cart(cart).and_then(|e| e.overclock_warning(sys.overclock())) {
+                note!("warning: {warning}");
+            }
+        }
+    }
+}
+
+/// Turns on the cheats named in `ids`, each for an inserted cartridge.
+fn install_cheats(sys: &mut System, ids: &[String]) -> AnyResult<()> {
+    let cheats = gc_host::cheats::resolve(ids)?;
+    for cheat in &cheats {
+        if !sys
+            .bus()
+            .carts()
+            .iter()
+            .flatten()
+            .any(|cart| cart.original_crc == cheat.cart_crc && cart.file_size == cheat.cart_size)
+        {
+            return Err(format!(
+                "cheat '{}' is for CRC32 {:08X}, which is not inserted",
+                cheat.id, cheat.cart_crc
+            )
+            .into());
+        }
+        note!(
+            "cheat {} enabled (freeze {:04X} at {:02X})",
+            cheat.id,
+            cheat.address,
+            cheat.value
+        );
+    }
+    sys.set_cheats(cheats)?;
+    Ok(())
+}
+
 pub fn start_system_with_carts(
     dir: &Option<PathBuf>,
     carts: [Option<PathBuf>; 2],
@@ -76,19 +138,8 @@ pub fn start_system_with_carts(
     let mut used = Vec::new();
     for (slot, path) in carts.iter().enumerate() {
         if let Some(path) = path {
-            let mut cart = if slot == 0 && !state.patches.files.is_empty() {
-                let mut data = Cart::load(path)
-                    .map_err(|e| format!("{}: {e}", path.display()))?
-                    .file_bytes()
-                    .to_vec();
-                for file in &state.patches.files {
-                    data = gc_host::softpatch::apply_file(file, &data)?;
-                    note!("patch file {} applied to {}", file.display(), path.display());
-                }
-                Cart::from_bytes(&data).map_err(|e| format!("{} (patched): {e}", path.display()))?
-            } else {
-                Cart::load(path).map_err(|e| format!("{}: {e}", path.display()))?
-            };
+            let patch_files: &[PathBuf] = if slot == 0 { &state.patches.files } else { &[] };
+            let mut cart = load_cart(path, patch_files)?;
             let chosen: Vec<_> = patch_set.available(&cart)
                 .filter(|p| {
                     (p.default_enabled || enable.iter().any(|e| e.id == p.id))
@@ -116,42 +167,8 @@ pub fn start_system_with_carts(
             .into());
         }
     }
-    if sys.patch_overclock().is_some() {
-        note!(
-            "CPU overclock {}% (set by an enabled patch)",
-            sys.overclock()
-        );
-    } else if sys.overclock() != gc_core::system::OVERCLOCK_STOCK {
-        note!("CPU overclock {}%", sys.overclock());
-        for cart in sys.bus().carts().iter().flatten() {
-            if let Some(warning) = gc_enhance::compat::for_cart(cart).and_then(|e| e.overclock_warning(sys.overclock())) {
-                note!("warning: {warning}");
-            }
-        }
-    }
-    let cheats = gc_host::cheats::resolve(&state.cheats)?;
-    for cheat in &cheats {
-        if !sys
-            .bus()
-            .carts()
-            .iter()
-            .flatten()
-            .any(|cart| cart.original_crc == cheat.cart_crc && cart.file_size == cheat.cart_size)
-        {
-            return Err(format!(
-                "cheat '{}' is for CRC32 {:08X}, which is not inserted",
-                cheat.id, cheat.cart_crc
-            )
-            .into());
-        }
-        note!(
-            "cheat {} enabled (freeze {:04X} at {:02X})",
-            cheat.id,
-            cheat.address,
-            cheat.value
-        );
-    }
-    sys.set_cheats(cheats)?;
+    note_overclock(&sys);
+    install_cheats(&mut sys, &state.cheats)?;
     if let Some(path) = &state.load_state {
         let data = savestate::read_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
         sys.load_state(&data)

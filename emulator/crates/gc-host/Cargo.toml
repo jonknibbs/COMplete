@@ -11,3 +11,6 @@ toml_edit = "0.25.21"
 
 [dev-dependencies]
 gc-core = { path = "../gc-core", features = ["test-support"] }
+
+[lints]
+workspace = true

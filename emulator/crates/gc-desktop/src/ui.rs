@@ -205,6 +205,55 @@ impl DesktopApp {
         }
     }
 
+    /// Keys typed outside any text field: fullscreen, library, preferences and
+    /// the emulator shortcuts.
+    fn keyboard_shortcuts(
+        &mut self,
+        ctx: &egui::Context,
+        controls_were_open: bool,
+        keyboard_was_focused: bool,
+        menu_open: bool,
+        run: &mut RunRequests,
+    ) {
+        let keyboard_enabled = !controls_were_open
+            && !self.input.controls.open
+            && !self.welcome.open
+            && self.session.carts.prompt.is_none()
+            && !self.library.open
+            && !keyboard_was_focused
+            && !ctx.wants_keyboard_input();
+        if keyboard_enabled {
+            match fullscreen::take_key(ctx, self.display.fullscreen.on, menu_open) {
+                Some(fullscreen::FullscreenKey::Toggle) => {
+                    self.display.fullscreen.set(ctx, !self.display.fullscreen.on);
+                }
+                Some(fullscreen::FullscreenKey::Leave) => self.display.fullscreen.set(ctx, false),
+                None => {}
+            }
+        }
+        let keys = self.read_keyboard(ctx, keyboard_enabled);
+        // Ctrl+L and Ctrl+, work on the home screen too, unless typing in a field.
+        let library_enabled = keyboard_enabled
+            || (self.library.open && !self.welcome.open && !ctx.wants_keyboard_input());
+        let (library_key, preferences_key) = ctx.input(|input| {
+            let keys = Shortcuts::read(input, 0, library_enabled && input.focused, false);
+            (keys.library, keys.preferences)
+        });
+        if library_key && self.session.system.is_some() {
+            self.toggle_library();
+        }
+        if preferences_key {
+            self.open_preferences(None);
+        }
+        run.toggle |= keys.toggle;
+        run.step |= keys.step && self.settings.developer_mode;
+        run.reset |= keys.reset;
+        self.apply_shortcuts(ctx, &keys);
+        if keys.open_cart && self.session.system.is_some() {
+            self.apply_cart_action(CartAction::Insert(0));
+        }
+    }
+
     pub(crate) fn update_ui(&mut self, ctx: &egui::Context) {
         let controls_were_open = self.input.controls.open;
         let keyboard_was_focused = ctx.wants_keyboard_input();
@@ -246,43 +295,13 @@ impl DesktopApp {
         }
         run.toggle |= self.show_tool_windows(ctx);
 
-        let keyboard_enabled = !controls_were_open
-            && !self.input.controls.open
-            && !self.welcome.open
-            && self.session.carts.prompt.is_none()
-            && !self.library.open
-            && !keyboard_was_focused
-            && !ctx.wants_keyboard_input();
-        if keyboard_enabled {
-            match fullscreen::take_key(ctx, self.display.fullscreen.on, menu_open) {
-                Some(fullscreen::FullscreenKey::Toggle) => {
-                    self.display.fullscreen.set(ctx, !self.display.fullscreen.on);
-                }
-                Some(fullscreen::FullscreenKey::Leave) => self.display.fullscreen.set(ctx, false),
-                None => {}
-            }
-        }
-        let keys = self.read_keyboard(ctx, keyboard_enabled);
-        // Ctrl+L and Ctrl+, work on the home screen too, unless typing in a field.
-        let library_enabled = keyboard_enabled
-            || (self.library.open && !self.welcome.open && !ctx.wants_keyboard_input());
-        let (library_key, preferences_key) = ctx.input(|input| {
-            let keys = Shortcuts::read(input, 0, library_enabled && input.focused, false);
-            (keys.library, keys.preferences)
-        });
-        if library_key && self.session.system.is_some() {
-            self.toggle_library();
-        }
-        if preferences_key {
-            self.open_preferences(None);
-        }
-        run.toggle |= keys.toggle;
-        run.step |= keys.step && self.settings.developer_mode;
-        run.reset |= keys.reset;
-        self.apply_shortcuts(ctx, &keys);
-        if keys.open_cart && self.session.system.is_some() {
-            self.apply_cart_action(CartAction::Insert(0));
-        }
+        self.keyboard_shortcuts(
+            ctx,
+            controls_were_open,
+            keyboard_was_focused,
+            menu_open,
+            &mut run,
+        );
 
         if self.library.open {
             // The game waits behind the home screen.

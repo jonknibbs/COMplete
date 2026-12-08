@@ -311,17 +311,7 @@ impl MockService {
                 "0" | "bye" | "off" | "q" => self.log_off(),
                 _ => self.text("Choose 0-4: "),
             },
-            State::MailList => match choice.as_str() {
-                "s" => {
-                    self.state = State::ComposeTo;
-                    self.text("To: ");
-                }
-                "m" | "" => self.main_menu(),
-                _ => match choice.parse::<usize>() {
-                    Ok(n) if (1..=self.mail.len()).contains(&n) => self.read_mail(n - 1),
-                    _ => self.text("Number, S or M: "),
-                },
-            },
+            State::MailList => self.mail_list_choice(&choice),
             State::MailRead(i) => match choice.as_str() {
                 "r" => {
                     self.draft_to = self.mail[i].from.clone();
@@ -364,42 +354,66 @@ impl MockService {
                     self.main_menu();
                 }
             }
-            State::Web(page) => match choice.as_str() {
-                "m" => self.main_menu(),
-                "b" => match self.history.pop() {
-                    Some(previous) => self.web(previous),
-                    None => self.web(page),
-                },
-                "g" => {
-                    self.state = State::WebAddress(page);
-                    self.text("Address: ");
-                }
-                _ => match choice.parse::<usize>() {
-                    Ok(n) if (1..=PAGES[page].links.len()).contains(&n) => {
-                        let target = PAGES[page].links[n - 1].1;
-                        self.go(page, target);
-                    }
-                    _ => self.text("Link #, B, G or M: "),
-                },
-            },
-            State::WebAddress(page) => {
-                let address = choice
-                    .trim_start_matches("http://")
-                    .trim_start_matches("www.")
-                    .trim_end_matches('/')
-                    .to_owned();
-                if address.is_empty() {
-                    self.web(page);
-                } else {
-                    self.go(page, &address);
-                }
-            }
+            State::Web(page) => self.web_choice(page, &choice),
+            State::WebAddress(page) => self.web_address(page, &choice),
             State::News => match choice.parse::<usize>() {
                 Ok(n) if (1..=NEWS.len()).contains(&n) => self.news_story(n - 1),
                 _ if choice == "m" || choice.is_empty() => self.main_menu(),
                 _ => self.text("Story # or M: "),
             },
             State::NewsStory => self.news(),
+        }
+    }
+
+    /// A choice on the mail list: a message number, S to send or M for the menu.
+    fn mail_list_choice(&mut self, choice: &str) {
+        match choice {
+            "s" => {
+                self.state = State::ComposeTo;
+                self.text("To: ");
+            }
+            "m" | "" => self.main_menu(),
+            _ => match choice.parse::<usize>() {
+                Ok(n) if (1..=self.mail.len()).contains(&n) => self.read_mail(n - 1),
+                _ => self.text("Number, S or M: "),
+            },
+        }
+    }
+
+    /// A choice on web `page`: a link number, B for back, G to go to an
+    /// address or M for the menu.
+    fn web_choice(&mut self, page: usize, choice: &str) {
+        match choice {
+            "m" => self.main_menu(),
+            "b" => match self.history.pop() {
+                Some(previous) => self.web(previous),
+                None => self.web(page),
+            },
+            "g" => {
+                self.state = State::WebAddress(page);
+                self.text("Address: ");
+            }
+            _ => match choice.parse::<usize>() {
+                Ok(n) if (1..=PAGES[page].links.len()).contains(&n) => {
+                    let target = PAGES[page].links[n - 1].1;
+                    self.go(page, target);
+                }
+                _ => self.text("Link #, B, G or M: "),
+            },
+        }
+    }
+
+    /// An address typed on web `page`; a blank one shows the page again.
+    fn web_address(&mut self, page: usize, choice: &str) {
+        let address = choice
+            .trim_start_matches("http://")
+            .trim_start_matches("www.")
+            .trim_end_matches('/')
+            .to_owned();
+        if address.is_empty() {
+            self.web(page);
+        } else {
+            self.go(page, &address);
         }
     }
 

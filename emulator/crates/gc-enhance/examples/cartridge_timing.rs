@@ -9,26 +9,7 @@ use gc_core::{Bios, Cart, System, button, regs};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<_> = std::env::args().collect();
-    if args.len() < 5 {
-        return Err(
-            "usage: cartridge_timing ROM_DIR CART STATE idle|right [OVERCLOCK_PERCENT [PATCH_ID...]]"
-                .into(),
-        );
-    }
-
-    let mut system = System::new(Bios::find_in_dir(Path::new(&args[1]))?);
-    if let Some(percent) = args.get(5) {
-        system.set_overclock(percent.parse()?);
-    }
-    let patches = gc_enhance::patches::resolve(args.get(6..).unwrap_or_default())?;
-    system.insert_cart(0, Cart::load(Path::new(&args[2]))?.with_patches(&patches)?);
-    system.load_state(&std::fs::read(&args[3])?)?;
-    system.input_mut().buttons = match args[4].as_str() {
-        "idle" => 0,
-        "right" => button::RIGHT,
-        _ => return Err("input must be idle or right".into()),
-    };
-    system.input_mut().stylus = None;
+    let mut system = start(&args)?;
     system.set_graphics_tracing(true);
 
     let start_frame = system.frame();
@@ -98,6 +79,41 @@ fn main() -> Result<(), Box<dyn Error>> {
         changed_windows.iter().sum::<u64>()
     );
     println!("100-vblank windows: flips {flip_windows:?}, changed {changed_windows:?}");
+    print_flip_gaps(&flips, cycles);
+    println!(
+        "interrupt vectors {irq:?}; DMA blits {blits}, requested pixels {pixels}, frames with blits {frames_with_blits}"
+    );
+    Ok(())
+}
+
+/// The machine from the command line: BIOS, cartridge with its patches,
+/// the save state, the overclock and the button held.
+fn start(args: &[String]) -> Result<System, Box<dyn Error>> {
+    if args.len() < 5 {
+        return Err(
+            "usage: cartridge_timing ROM_DIR CART STATE idle|right [OVERCLOCK_PERCENT [PATCH_ID...]]"
+                .into(),
+        );
+    }
+
+    let mut system = System::new(Bios::find_in_dir(Path::new(&args[1]))?);
+    if let Some(percent) = args.get(5) {
+        system.set_overclock(percent.parse()?);
+    }
+    let patches = gc_enhance::patches::resolve(args.get(6..).unwrap_or_default())?;
+    system.insert_cart(0, Cart::load(Path::new(&args[2]))?.with_patches(&patches)?);
+    system.load_state(&std::fs::read(&args[3])?)?;
+    system.input_mut().buttons = match args[4].as_str() {
+        "idle" => 0,
+        "right" => button::RIGHT,
+        _ => return Err("input must be idle or right".into()),
+    };
+    system.input_mut().stylus = None;
+    Ok(system)
+}
+
+/// The spacing of the page flips `flips` (cycle, vblank) over `cycles`.
+fn print_flip_gaps(flips: &[(u64, u64)], cycles: u64) {
     if flips.len() >= 2 {
         let mut frame_gaps = BTreeMap::new();
         let mut min_cycles = u64::MAX;
@@ -117,8 +133,4 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
         println!("cycle gaps {min_cycles}..{max_cycles}; vblank gaps {frame_gaps:?}");
     }
-    println!(
-        "interrupt vectors {irq:?}; DMA blits {blits}, requested pixels {pixels}, frames with blits {frames_with_blits}"
-    );
-    Ok(())
 }

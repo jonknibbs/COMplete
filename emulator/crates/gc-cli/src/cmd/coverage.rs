@@ -68,6 +68,59 @@ struct Edge {
     sources: BTreeMap<String, u64>,
 }
 
+impl Edge {
+    /// Counts one more occurrence at `frame`; returns whether it was the first.
+    fn count_at(&mut self, frame: u64) -> bool {
+        let first = self.count == 0;
+        if first {
+            self.first_frame = frame;
+        }
+        self.count += 1;
+        first
+    }
+
+    /// Counts one more occurrence from `source`.
+    fn add_source(&mut self, source: String) {
+        *self.sources.entry(source).or_default() += 1;
+    }
+
+    /// The sources as `name` x count, comma-separated.
+    fn source_list(&self) -> String {
+        let src: Vec<String> = self.sources.iter().map(|(s, n)| format!("{s}x{n}")).collect();
+        src.join(",")
+    }
+}
+
+/// What a run records, step by step.
+struct Coverage {
+    /// The vblank the run started at.
+    start: u64,
+    /// Kernel offsets whose registers are logged.
+    watch: Vec<u32>,
+    executed: Vec<u8>,
+    /// Kernel entries from non-BIOS code, keyed by (CPU address, kernel offset).
+    entries: BTreeMap<(u16, u32), Edge>,
+    /// Kernel exits into non-BIOS code, keyed by target.
+    exits: BTreeMap<String, Edge>,
+    irq_targets: BTreeMap<String, Edge>,
+    /// Previous instruction: where it lived, its address and the banks then.
+    prev: Option<(Loc, u16, [Bank; 4])>,
+    steps_in: [u64; 4],
+    /// System calls by number: count, first frame, callers by kind.
+    syscalls: BTreeMap<u8, Edge>,
+    prints: BTreeMap<u8, Footprint>,
+    /// The syscall in progress and the interrupt depth it was made at.
+    current: Option<(u8, u32)>,
+    irq_depth: u32,
+    data_reads: Vec<u8>,
+    /// (offset, registers) -> count, first frame.
+    watched: BTreeMap<(u32, [u8; 16]), Edge>,
+    /// Kernel ROM rectangles read by DMA: (16 KiB sheet, x, y, w, h) -> context.
+    blits: BTreeMap<(usize, u8, u8, u16, u16), Edge>,
+    /// Steps a kernel bank was mapped while code ran from elsewhere: (bank, context).
+    mapped: BTreeMap<(u8, Ctx), u64>,
+}
+
 pub fn run(roms: &Option<PathBuf>, args: CoverageArgs) -> AnyResult<()> {
     let CoverageArgs {
         cart,
@@ -82,35 +135,69 @@ pub fn run(roms: &Option<PathBuf>, args: CoverageArgs) -> AnyResult<()> {
         state,
     } = args;
     let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
-    let mut executed = vec![0u8; KERNEL_SIZE];
-    // Kernel entries from non-BIOS code, keyed by (CPU address, kernel offset).
-    let mut entries: BTreeMap<(u16, u32), Edge> = BTreeMap::new();
-    // Kernel exits into non-BIOS code, keyed by target.
-    let mut exits: BTreeMap<String, Edge> = BTreeMap::new();
-    let mut irq_targets: BTreeMap<String, Edge> = BTreeMap::new();
-    // Previous instruction: where it lived, its address and the banks then.
-    let mut prev: Option<(Loc, u16, [Bank; 4])> = None;
-    let mut steps_in = [0u64; 4];
-    // System calls by number: count, first frame, callers by kind.
-    let mut syscalls: BTreeMap<u8, Edge> = BTreeMap::new();
-    let mut prints: BTreeMap<u8, Footprint> = BTreeMap::new();
-    // The syscall in progress and the interrupt depth it was made at.
-    let mut current: Option<(u8, u32)> = None;
-    let mut irq_depth = 0u32;
     sys.set_write_watches(vec![(0, 0xFFFF)]);
     sys.set_write_log(true);
     sys.set_colour_tracking(true);
     sys.set_source_blit_log(true);
     sys.set_kernel_read_log(true);
-    let mut data_reads = vec![0u8; KERNEL_SIZE];
-    // (offset, registers) -> count, first frame.
-    let mut watched: BTreeMap<(u32, [u8; 16]), Edge> = BTreeMap::new();
-    // Kernel ROM rectangles read by DMA: (16 KiB sheet, x, y, w, h) -> context.
-    let mut blits: BTreeMap<(usize, u8, u8, u16, u16), Edge> = BTreeMap::new();
-    // Steps a kernel bank was mapped while code ran from elsewhere: (bank, context).
-    let mut mapped: BTreeMap<(u8, Ctx), u64> = BTreeMap::new();
+    let mut coverage = Coverage::new(start, watch);
     while sys.frame() - start < frames {
         apply_input(&mut sys, start, &press, &tap);
+        coverage.step(&mut sys);
+    }
+
+    let mut w: Box<dyn Write> = match &out {
+        Some(p) => Box::new(BufWriter::new(fs::File::create(p)?)),
+        None => Box::new(BufWriter::new(io::stdout().lock())),
+    };
+    coverage.report(&mut w)?;
+    w.flush()?;
+    drop(w);
+
+    if let Some(path) = data_map {
+        merge_map(&path, &coverage.data_reads)?;
+    }
+    if let Some(path) = map {
+        merge_map(&path, &coverage.executed)?;
+    }
+    finish_state(&sys, &state)?;
+    Ok(())
+}
+
+/// ORs `bytes` into the kernel-sized map at `path`, creating it if needed.
+fn merge_map(path: &std::path::Path, bytes: &[u8]) -> io::Result<()> {
+    let mut merged = fs::read(path).unwrap_or_default();
+    merged.resize(KERNEL_SIZE, 0);
+    for (m, e) in merged.iter_mut().zip(bytes) {
+        *m |= e;
+    }
+    fs::write(path, &merged)
+}
+
+impl Coverage {
+    fn new(start: u64, watch: Vec<u32>) -> Self {
+        Coverage {
+            start,
+            watch,
+            executed: vec![0; KERNEL_SIZE],
+            entries: BTreeMap::new(),
+            exits: BTreeMap::new(),
+            irq_targets: BTreeMap::new(),
+            prev: None,
+            steps_in: [0; 4],
+            syscalls: BTreeMap::new(),
+            prints: BTreeMap::new(),
+            current: None,
+            irq_depth: 0,
+            data_reads: vec![0; KERNEL_SIZE],
+            watched: BTreeMap::new(),
+            blits: BTreeMap::new(),
+            mapped: BTreeMap::new(),
+        }
+    }
+
+    /// Runs one instruction and records what it did.
+    fn step(&mut self, sys: &mut System) {
         // The instruction executes under the banks in force before the step
         // (an interrupt entry does not remap).
         let banks = *sys.bus().banks();
@@ -118,55 +205,98 @@ pub fn run(roms: &Option<PathBuf>, args: CoverageArgs) -> AnyResult<()> {
         let _ = sys.take_watch_hit();
         let writes = sys.take_write_log();
         if info.took_interrupt.is_some() {
-            irq_depth += 1;
+            self.irq_depth += 1;
         }
         if info.halted {
-            if let Some((n, d)) = current
-                && d == irq_depth
+            if let Some((n, d)) = self.current
+                && d == self.irq_depth
             {
-                prints.entry(n).or_default().halts += 1;
+                self.prints.entry(n).or_default().halts += 1;
             }
-            continue;
+            return;
         }
         let at = sys.cpu().last_pc;
         let loc = Loc::of(&banks, at);
-        let ctx = match current {
-            Some((n, d)) if d == irq_depth => Ctx::Syscall(n),
-            _ if irq_depth > 0 => Ctx::Irq,
+        let ctx = match self.current {
+            Some((n, d)) if d == self.irq_depth => Ctx::Syscall(n),
+            _ if self.irq_depth > 0 => Ctx::Irq,
             _ if loc.is_bios() => Ctx::Bios,
             _ => Ctx::Cart,
         };
+        let frame = sys.frame() - self.start;
+        self.note_blits(sys, ctx, frame);
+        self.note_kernel_reads(sys, loc, at, banks, ctx);
+        self.note_mapped_banks(loc, &banks, ctx);
+        let opcode = sys.with_banks(banks, |s| s.cpu().peek_byte(s.bus(), at));
+        if let Some((n, d)) = self.current {
+            if !loc.is_bios() && d == self.irq_depth {
+                self.current = None;
+            } else if d == self.irq_depth {
+                let fp = self.prints.entry(n).or_default();
+                fp.steps += 1;
+                for hit in &writes {
+                    fp.record(hit.addr);
+                }
+            }
+        }
+        if opcode == 0xF9 {
+            self.irq_depth = self.irq_depth.saturating_sub(1);
+        }
+        self.steps_in[match loc {
+            Loc::Ram(_) => 0,
+            Loc::Internal(_) => 1,
+            Loc::Kernel(_) => 2,
+            Loc::Cart(..) => 3,
+        }] += 1;
+        if let Loc::Kernel(o) = loc {
+            self.note_kernel_step(sys, o, ctx, frame);
+        }
+        if let Some(v) = info.took_interrupt {
+            self.irq_targets.entry(format!("vec {v:04X}")).or_default().count += 1;
+        }
+        self.note_crossing(sys, loc, at, frame);
+        self.prev = Some((loc, at, banks));
+    }
+
+    /// DMA blits that read kernel ROM.
+    fn note_blits(&mut self, sys: &mut System, ctx: Ctx, frame: u64) {
         for blit in sys.take_source_blits() {
             if blit.source != gc_core::provenance::TagSource::Kernel {
                 continue;
             }
             let key = (blit.bank_base >> 14, blit.x, blit.y, blit.width, blit.height);
-            let e = blits.entry(key).or_default();
-            if e.count == 0 {
-                e.first_frame = sys.frame() - start;
-            }
-            e.count += 1;
-            *e.sources.entry(ctx.to_string()).or_default() += 1;
+            let e = self.blits.entry(key).or_default();
+            e.count_at(frame);
+            e.add_source(ctx.to_string());
         }
+    }
+
+    /// Kernel ROM bytes read as data, by the kind of code reading them.
+    fn note_kernel_reads(&mut self, sys: &mut System, loc: Loc, at: u16, banks: [Bank; 4], ctx: Ctx) {
         let reads = sys.take_kernel_reads();
-        if !reads.is_empty() {
-            // Skip the executing instruction's own bytes.
-            let own = match loc {
-                Loc::Kernel(o) => o..o + sys.decode_with_banks(at, banks).len as u32,
-                _ => 0..0,
-            };
-            let bit = match ctx {
-                Ctx::Bios => 1,
-                Ctx::Irq => 2,
-                Ctx::Syscall(_) => 4,
-                Ctx::Cart => 8,
-            };
-            for off in reads {
-                if !own.contains(&off) {
-                    data_reads[off as usize] |= bit;
-                }
+        if reads.is_empty() {
+            return;
+        }
+        // Skip the executing instruction's own bytes.
+        let own = match loc {
+            Loc::Kernel(o) => o..o + sys.decode_with_banks(at, banks).len as u32,
+            _ => 0..0,
+        };
+        let bit = match ctx {
+            Ctx::Bios => 1,
+            Ctx::Irq => 2,
+            Ctx::Syscall(_) => 4,
+            Ctx::Cart => 8,
+        };
+        for off in reads {
+            if !own.contains(&off) {
+                self.data_reads[off as usize] |= bit;
             }
         }
+    }
+
+    /// Kernel banks mapped as data (not the code's own bank or banks 1-5).
+    fn note_mapped_banks(&mut self, loc: Loc, banks: &[Bank; 4], ctx: Ctx) {
         let code_bank = match loc {
             Loc::Kernel(o) => Some((o >> 13) as u8),
             _ => None,
@@ -175,192 +305,159 @@ pub fn run(roms: &Option<PathBuf>, args: CoverageArgs) -> AnyResult<()> {
             if bank.source == BankSource::Kernel {
                 let b = (bank.offset >> 13) as u8;
                 if Some(b) != code_bank && !(1..=5).contains(&b) {
-                    *mapped.entry((b, ctx)).or_default() += 1;
+                    *self.mapped.entry((b, ctx)).or_default() += 1;
                 }
             }
         }
-        let opcode = sys.with_banks(banks, |s| s.cpu().peek_byte(s.bus(), at));
-        if let Some((n, d)) = current {
-            if !loc.is_bios() && d == irq_depth {
-                current = None;
-            } else if d == irq_depth {
-                let fp = prints.entry(n).or_default();
-                fp.steps += 1;
-                for hit in &writes {
-                    fp.record(hit.addr);
-                }
-            }
-        }
-        if opcode == 0xF9 {
-            irq_depth = irq_depth.saturating_sub(1);
-        }
-        steps_in[match loc {
-            Loc::Ram(_) => 0,
-            Loc::Internal(_) => 1,
-            Loc::Kernel(_) => 2,
-            Loc::Cart(..) => 3,
-        }] += 1;
-        let frame = sys.frame() - start;
-        if let Loc::Kernel(o) = loc {
-            executed[o as usize] = 1;
-            if watch.contains(&o) {
-                // Registers as they were on reaching the instruction: the
-                // watched offset should be a routine's first instruction,
-                // which normally leaves r8-r15 alone.
-                let regs: [u8; 16] = std::array::from_fn(|i| sys.cpu().r(i as u8));
-                let e = watched.entry((o, regs)).or_default();
-                if e.count == 0 {
-                    e.first_frame = sys.frame() - start;
-                }
-                e.count += 1;
-                *e.sources.entry(ctx.to_string()).or_default() += 1;
-            }
-            if o == SYSCALL_GATE {
-                let n = sys.cpu().r(7);
-                current = Some((n, irq_depth));
-                prints.entry(n).or_default().calls += 1;
-                let e = syscalls.entry(n).or_default();
-                if e.count == 0 {
-                    e.first_frame = frame;
-                }
-                e.count += 1;
-                if let Some((ploc, ..)) = prev {
-                    *e.sources.entry(source_name(ploc)).or_default() += 1;
-                }
-            }
-        }
-        if let Some(v) = info.took_interrupt {
-            irq_targets.entry(format!("vec {v:04X}")).or_default().count += 1;
-        }
-        if let Some((ploc, pat, pbanks)) = prev {
-            let entering = loc.is_kernel() && !ploc.is_bios();
-            let leaving = !loc.is_bios() && ploc.is_kernel();
-            if entering || leaving {
-                let e = if let (true, Loc::Kernel(o)) = (entering, loc) {
-                    entries.entry((at, o)).or_default()
-                } else {
-                    exits.entry(format!("{} ({at:04X})", loc.label())).or_default()
-                };
-                if e.count == 0 {
-                    e.first_frame = frame;
-                    e.via = format!("{} {}", ploc.label(), describe(&mut sys, pat, pbanks));
-                }
-                e.count += 1;
-                *e.sources.entry(source_name(ploc)).or_default() += 1;
-            }
-        }
-        prev = Some((loc, at, banks));
     }
 
-    let mut w: Box<dyn Write> = match &out {
-        Some(p) => Box::new(BufWriter::new(fs::File::create(p)?)),
-        None => Box::new(BufWriter::new(io::stdout().lock())),
-    };
-    let total: u64 = steps_in.iter().sum();
-    let pct = |n: u64| 100.0 * n as f64 / total.max(1) as f64;
-    writeln!(
-        w,
-        "# steps {total}: ram {:.1}%  internal {:.1}%  kernel {:.1}%  cart {:.1}%",
-        pct(steps_in[0]),
-        pct(steps_in[1]),
-        pct(steps_in[2]),
-        pct(steps_in[3])
-    )?;
-    writeln!(w, "# kernel instruction starts executed by bank (8 KiB):")?;
-    let per_bank: Vec<String> = executed
-        .chunks(0x2000)
-        .enumerate()
-        .filter_map(|(b, c)| {
-            let n = c.iter().filter(|&&x| x != 0).count();
-            (n > 0).then(|| format!("{b:02X}:{n}"))
-        })
-        .collect();
-    writeln!(w, "#   {}", per_bank.join(" "))?;
-    writeln!(w, "# interrupts taken: {}", {
-        let v: Vec<String> = irq_targets
+    /// An instruction at kernel offset `o`: executed, watched, or the
+    /// system call gate.
+    fn note_kernel_step(&mut self, sys: &System, o: u32, ctx: Ctx, frame: u64) {
+        self.executed[o as usize] = 1;
+        if self.watch.contains(&o) {
+            // Registers as they were on reaching the instruction: the
+            // watched offset should be a routine's first instruction,
+            // which normally leaves r8-r15 alone.
+            let regs: [u8; 16] = std::array::from_fn(|i| sys.cpu().r(i as u8));
+            let e = self.watched.entry((o, regs)).or_default();
+            e.count_at(frame);
+            e.add_source(ctx.to_string());
+        }
+        if o == SYSCALL_GATE {
+            let n = sys.cpu().r(7);
+            self.current = Some((n, self.irq_depth));
+            self.prints.entry(n).or_default().calls += 1;
+            let e = self.syscalls.entry(n).or_default();
+            e.count_at(frame);
+            if let Some((ploc, ..)) = self.prev {
+                e.add_source(source_name(ploc));
+            }
+        }
+    }
+
+    /// Entering the kernel from outside the BIOS, or leaving it for
+    /// cartridge or RAM code.
+    fn note_crossing(&mut self, sys: &mut System, loc: Loc, at: u16, frame: u64) {
+        let Some((ploc, pat, pbanks)) = self.prev else {
+            return;
+        };
+        let entering = loc.is_kernel() && !ploc.is_bios();
+        let leaving = !loc.is_bios() && ploc.is_kernel();
+        if !entering && !leaving {
+            return;
+        }
+        let e = if let (true, Loc::Kernel(o)) = (entering, loc) {
+            self.entries.entry((at, o)).or_default()
+        } else {
+            self.exits.entry(format!("{} ({at:04X})", loc.label())).or_default()
+        };
+        if e.count_at(frame) {
+            e.via = format!("{} {}", ploc.label(), describe(sys, pat, pbanks));
+        }
+        e.add_source(source_name(ploc));
+    }
+
+    fn report(&self, w: &mut dyn Write) -> io::Result<()> {
+        self.report_summary(w)?;
+        self.report_syscalls(w)?;
+        self.report_kernel_use(w)
+    }
+
+    /// Where steps ran, the kernel banks executed and the interrupts taken.
+    fn report_summary(&self, w: &mut dyn Write) -> io::Result<()> {
+        let steps_in = self.steps_in;
+        let total: u64 = steps_in.iter().sum();
+        let pct = |n: u64| 100.0 * n as f64 / total.max(1) as f64;
+        writeln!(
+            w,
+            "# steps {total}: ram {:.1}%  internal {:.1}%  kernel {:.1}%  cart {:.1}%",
+            pct(steps_in[0]),
+            pct(steps_in[1]),
+            pct(steps_in[2]),
+            pct(steps_in[3])
+        )?;
+        writeln!(w, "# kernel instruction starts executed by bank (8 KiB):")?;
+        let per_bank: Vec<String> = self
+            .executed
+            .chunks(0x2000)
+            .enumerate()
+            .filter_map(|(b, c)| {
+                let n = c.iter().filter(|&&x| x != 0).count();
+                (n > 0).then(|| format!("{b:02X}:{n}"))
+            })
+            .collect();
+        writeln!(w, "#   {}", per_bank.join(" "))?;
+        let irqs: Vec<String> = self
+            .irq_targets
             .iter()
             .map(|(k, e)| format!("{k} x{}", e.count))
             .collect();
-        v.join(", ")
-    })?;
-    writeln!(w, "\n[syscalls]  number count first-frame from")?;
-    for (n, e) in &syscalls {
-        let src: Vec<String> = e.sources.iter().map(|(s, n)| format!("{s}x{n}")).collect();
-        writeln!(w, "sys{n:02X} {:>9} {:>6} {}", e.count, e.first_frame, src.join(","))?;
+        writeln!(w, "# interrupts taken: {}", irqs.join(", "))
     }
-    writeln!(w, "
-[footprint]  number avg-steps halts  hw-regs | ram-writes")?;
-    for (n, f) in &prints {
-        let regs: Vec<String> = f.regs.iter().map(|&r| reg_name(r)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-        writeln!(
-            w,
-            "sys{n:02X} {:>7} {:>6}  {} | {}{}{}",
-            f.steps / f.calls.max(1),
-            f.halts,
-            regs.join(","),
-            ranges(&f.ram),
-            if f.vram > 0 { format!(" vram:{}", f.vram) } else { String::new() },
-            if f.ext > 0 { format!(" ext:{}", f.ext) } else { String::new() },
-        )?;
-    }
-    writeln!(w, "\n[blits]  sheet x y w h count first-frame contexts")?;
-    for ((sheet, x, y, bw, bh), e) in &blits {
-        let src: Vec<String> = e.sources.iter().map(|(s, n)| format!("{s}x{n}")).collect();
-        writeln!(
-            w,
-            "{sheet:X} {x:3} {y:3} {bw:3} {bh:3} {:>7} {:>6} {}",
-            e.count,
-            e.first_frame,
-            src.join(",")
-        )?;
-    }
-    writeln!(w, "\n[data-banks]  bank context steps-mapped (MMU2-4, excluding code banks 1-5)")?;
-    for ((b, c), n) in &mapped {
-        writeln!(w, "{b:02X} {c} {n}")?;
-    }
-    writeln!(w, "\n[watch]  offset r0..r15 count first-frame contexts")?;
-    for ((o, regs), e) in &watched {
-        let r: String = regs.iter().map(|b| format!("{b:02X}")).collect();
-        let src: Vec<String> = e.sources.iter().map(|(s, n)| format!("{s}x{n}")).collect();
-        writeln!(w, "{o:05X} {r} {:>6} {:>6} {}", e.count, e.first_frame, src.join(","))?;
-    }
-    writeln!(w, "\n[entries]  cpu-addr kernel-off count first-frame from  (first via)")?;
-    for ((addr, off), e) in &entries {
-        let src: Vec<String> = e.sources.iter().map(|(s, n)| format!("{s}x{n}")).collect();
-        writeln!(
-            w,
-            "{addr:04X} k:{off:05X} {:>8} {:>6} {:<14} ({})",
-            e.count,
-            e.first_frame,
-            src.join(","),
-            e.via
-        )?;
-    }
-    writeln!(w, "\n[exits]  target count first-frame  (first via)")?;
-    for (k, e) in &exits {
-        writeln!(w, "{k:<24} {:>8} {:>6}  ({})", e.count, e.first_frame, e.via)?;
-    }
-    w.flush()?;
-    drop(w);
 
-    if let Some(path) = data_map {
-        let mut merged = fs::read(&path).unwrap_or_default();
-        merged.resize(KERNEL_SIZE, 0);
-        for (m, e) in merged.iter_mut().zip(&data_reads) {
-            *m |= e;
+    /// Each system call: how often, from where, and what it touched.
+    fn report_syscalls(&self, w: &mut dyn Write) -> io::Result<()> {
+        writeln!(w, "\n[syscalls]  number count first-frame from")?;
+        for (n, e) in &self.syscalls {
+            writeln!(w, "sys{n:02X} {:>9} {:>6} {}", e.count, e.first_frame, e.source_list())?;
         }
-        fs::write(&path, &merged)?;
-    }
-    if let Some(path) = map {
-        let mut merged = fs::read(&path).unwrap_or_default();
-        merged.resize(KERNEL_SIZE, 0);
-        for (m, e) in merged.iter_mut().zip(&executed) {
-            *m |= e;
+        writeln!(w, "\n[footprint]  number avg-steps halts  hw-regs | ram-writes")?;
+        for (n, f) in &self.prints {
+            let regs: Vec<String> = f.regs.iter().map(|&r| reg_name(r)).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+            writeln!(
+                w,
+                "sys{n:02X} {:>7} {:>6}  {} | {}{}{}",
+                f.steps / f.calls.max(1),
+                f.halts,
+                regs.join(","),
+                ranges(&f.ram),
+                if f.vram > 0 { format!(" vram:{}", f.vram) } else { String::new() },
+                if f.ext > 0 { format!(" ext:{}", f.ext) } else { String::new() },
+            )?;
         }
-        fs::write(&path, &merged)?;
+        Ok(())
     }
-    finish_state(&sys, &state)?;
-    Ok(())
+
+    /// Kernel graphics blitted, data banks mapped, watched calls, and the
+    /// ways into and out of the kernel.
+    fn report_kernel_use(&self, w: &mut dyn Write) -> io::Result<()> {
+        writeln!(w, "\n[blits]  sheet x y w h count first-frame contexts")?;
+        for ((sheet, x, y, bw, bh), e) in &self.blits {
+            writeln!(
+                w,
+                "{sheet:X} {x:3} {y:3} {bw:3} {bh:3} {:>7} {:>6} {}",
+                e.count,
+                e.first_frame,
+                e.source_list()
+            )?;
+        }
+        writeln!(w, "\n[data-banks]  bank context steps-mapped (MMU2-4, excluding code banks 1-5)")?;
+        for ((b, c), n) in &self.mapped {
+            writeln!(w, "{b:02X} {c} {n}")?;
+        }
+        writeln!(w, "\n[watch]  offset r0..r15 count first-frame contexts")?;
+        for ((o, regs), e) in &self.watched {
+            let r: String = regs.iter().map(|b| format!("{b:02X}")).collect();
+            writeln!(w, "{o:05X} {r} {:>6} {:>6} {}", e.count, e.first_frame, e.source_list())?;
+        }
+        writeln!(w, "\n[entries]  cpu-addr kernel-off count first-frame from  (first via)")?;
+        for ((addr, off), e) in &self.entries {
+            writeln!(
+                w,
+                "{addr:04X} k:{off:05X} {:>8} {:>6} {:<14} ({})",
+                e.count,
+                e.first_frame,
+                e.source_list(),
+                e.via
+            )?;
+        }
+        writeln!(w, "\n[exits]  target count first-frame  (first via)")?;
+        for (k, e) in &self.exits {
+            writeln!(w, "{k:<24} {:>8} {:>6}  ({})", e.count, e.first_frame, e.via)?;
+        }
+        Ok(())
+    }
 }
 
 /// Disassembles the instruction at `at` as it was mapped under `banks`.

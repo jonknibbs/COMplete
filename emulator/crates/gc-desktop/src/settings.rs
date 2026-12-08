@@ -19,6 +19,8 @@ use crate::sibling_patch::SiblingPatchMode;
 use crate::theme::ThemeChoice;
 use crate::ui::ScreenScaling;
 
+mod parse;
+
 pub(crate) const FILE_NAME: &str = "desktop.txt";
 pub(crate) const MAX_RECENT: usize = 8;
 
@@ -342,258 +344,9 @@ impl DesktopSettings {
         }
     }
 
-    /// Reads a settings file line by line, so one bad line costs only its
-    /// own setting: it is skipped (and described in the list returned) and
-    /// the rest still apply. Keys this build does not know are kept in
-    /// `unknown_lines`. Only a missing or unknown version fails the file.
-    fn read(contents: &str) -> Result<(Self, Vec<String>), String> {
-        let mut settings = Self {
-            welcome_done: true,
-            ..Self::default()
-        };
-        let mut skipped = Vec::new();
-        let mut seen_version = false;
-        let mut internal = None;
-        let mut external = None;
-        for (index, line) in contents.lines().enumerate() {
-            let line_no = index + 1;
-            if line.trim().is_empty() || line.trim_start().starts_with('#') {
-                continue;
-            }
-            let Some((name, value)) = line.split_once('=') else {
-                skipped.push(format!("line {line_no} must contain '='"));
-                continue;
-            };
-            if name.trim() == "version" {
-                if seen_version || value.trim() != "1" {
-                    return Err(format!("line {line_no} has an invalid version"));
-                }
-                seen_version = true;
-                continue;
-            }
-            if let Err(error) = settings.read_line(
-                line,
-                name.trim(),
-                value,
-                line_no,
-                &mut internal,
-                &mut external,
-            ) {
-                skipped.push(error);
-            }
-        }
-        if !seen_version {
-            return Err("missing settings version".to_owned());
-        }
-        settings.bios = match (internal, external) {
-            (Some(internal), Some(external)) => Some((internal, external)),
-            (None, None) => None,
-            _ => {
-                skipped.push("both BIOS paths must be given".to_owned());
-                None
-            }
-        };
-        Ok((settings, skipped))
-    }
-
-    /// Applies one `name=value` line (other than the version).
-    fn read_line(
-        &mut self,
-        line: &str,
-        name: &str,
-        value: &str,
-        line_no: usize,
-        internal: &mut Option<PathBuf>,
-        external: &mut Option<PathBuf>,
-    ) -> Result<(), String> {
-        let settings = self;
-        let flag = |value: &str| match value.trim() {
-            "true" => Ok(true),
-            "false" => Ok(false),
-            _ => Err(format!("line {line_no} must be true or false")),
-        };
-        let path = |value: &str| {
-            if value.is_empty() {
-                Err(format!("line {line_no} has an empty path"))
-            } else {
-                Ok(PathBuf::from(value))
-            }
-        };
-        match name {
-            "auto_load" => settings.auto_load = flag(value)?,
-            "auto_launch" => settings.auto_launch = flag(value)?,
-            "show_touch_grid" => settings.show_touch_grid = flag(value)?,
-            "keyboard_typing" => settings.keyboard_typing = flag(value)?,
-            // `bios_color` is the spelling settings files used before 2026-12-05.
-            "bios_colour" | "bios_color" => settings.bios_colour = flag(value)?,
-            "disable_auto_power_off" => settings.disable_auto_power_off = flag(value)?,
-            "dma_timing" => settings.dma_timing = flag(value)?,
-            "smooth_sample_starts" => settings.smooth_sample_starts = flag(value)?,
-            "muted" => settings.muted = flag(value)?,
-            "developer_mode" => settings.developer_mode = flag(value)?,
-            "pause_in_background" => settings.pause_in_background = flag(value)?,
-            "single_window" => settings.single_window = flag(value)?,
-            "library_folder" => settings.library_folder = Some(path(value)?),
-            "scaling" => {
-                settings.scaling = ScreenScaling::from_id(value.trim()).ok_or_else(|| {
-                    format!("line {line_no} scaling must be fit, integer or stretch")
-                })?;
-            }
-            "screen_filter" => {
-                settings.screen_filter = ScreenFilter::from_id(value.trim()).ok_or_else(|| {
-                    format!(
-                        "line {line_no} screen_filter must be pixels, sharp-bilinear, \
-                             soft or smooth-edges"
-                    )
-                })?;
-            }
-            "lcd_grid" => settings.lcd_grid = flag(value)?,
-            "device_frame" => settings.device_frame = flag(value)?,
-            "transitions" => settings.transitions = flag(value)?,
-            "welcome_done" => settings.welcome_done = flag(value)?,
-            "lcd_ghosting" => {
-                settings.lcd_ghosting = Ghosting::from_id(value.trim()).ok_or_else(|| {
-                    format!("line {line_no} lcd_ghosting must be off, subtle or hardware")
-                })?;
-            }
-            "brightness" => {
-                settings.picture.brightness = value
-                    .trim()
-                    .parse::<i8>()
-                    .ok()
-                    .filter(|v| PictureAdjust::BRIGHTNESS.contains(v))
-                    .ok_or_else(|| format!("line {line_no} brightness must be -50 to 50"))?;
-            }
-            "contrast" => {
-                settings.picture.contrast = value
-                    .trim()
-                    .parse::<u8>()
-                    .ok()
-                    .filter(|v| PictureAdjust::CONTRAST.contains(v))
-                    .ok_or_else(|| format!("line {line_no} contrast must be 50 to 150"))?;
-            }
-            "gamma" => {
-                settings.picture.gamma = value
-                    .trim()
-                    .parse::<u8>()
-                    .ok()
-                    .filter(|v| PictureAdjust::GAMMA.contains(v))
-                    .ok_or_else(|| format!("line {line_no} gamma must be 50 to 200"))?;
-            }
-            "sibling_patches" => {
-                settings.sibling_patches = SiblingPatchMode::from_id(value.trim()).ok_or_else(
-                    || format!("line {line_no} sibling_patches must be apply, ask or ignore"),
-                )?;
-            }
-            "theme" => {
-                settings.theme = ThemeChoice::from_id(value.trim())
-                    .ok_or_else(|| format!("line {line_no} theme must be system, dark or light"))?;
-            }
-            "volume" => {
-                settings.volume = value
-                    .trim()
-                    .parse::<u8>()
-                    .ok()
-                    .filter(|&v| v <= 100)
-                    .ok_or_else(|| format!("line {line_no} volume must be 0 to 100"))?;
-            }
-            "audio_profile" => {
-                settings.audio_profile = OutputProfile::parse(value.trim())
-                    .ok_or_else(|| format!("line {line_no} must be accurate, speaker or clean"))?;
-            }
-            "colour_packs" => settings.colour_packs = flag(value)?,
-            "palette" => {
-                let name = value.trim();
-                if name.is_empty() {
-                    return Err(format!("line {line_no} has an empty palette name"));
-                }
-                settings.palette = name.to_owned();
-            }
-            "custom_palette" => {
-                let palette =
-                    Palette::parse(value).map_err(|error| format!("line {line_no} {error}"))?;
-                if palettes::BUILT_IN
-                    .iter()
-                    .any(|(name, _)| *name == palette.name)
-                    || settings
-                        .custom_palettes
-                        .iter()
-                        .any(|p| p.name == palette.name)
-                {
-                    return Err(format!(
-                        "line {line_no} reuses the palette name '{}'",
-                        palette.name
-                    ));
-                }
-                settings.custom_palettes.push(palette);
-            }
-            "colour_pack" => {
-                let (crc, choice) = value
-                    .trim()
-                    .split_once(' ')
-                    .ok_or_else(|| format!("line {line_no} must be '<CRC32> off|<path>'"))?;
-                let crc = u32::from_str_radix(crc, 16)
-                    .ok()
-                    .filter(|_| crc.len() == 8)
-                    .ok_or_else(|| format!("line {line_no} has an invalid CRC32 '{crc}'"))?;
-                let choice = match choice.trim() {
-                    "off" => PackChoice {
-                        off: true,
-                        path: None,
-                    },
-                    other => match other.strip_prefix("off ") {
-                        Some(path) => PackChoice {
-                            off: true,
-                            path: Some(path_value(path.trim(), line_no)?),
-                        },
-                        None => PackChoice {
-                            off: false,
-                            path: Some(path_value(other, line_no)?),
-                        },
-                    },
-                };
-                settings.colour_pack_choices.insert(crc, choice);
-            }
-            "patch" => {
-                let (id, on) = value
-                    .trim()
-                    .split_once(' ')
-                    .filter(|(id, _)| !id.is_empty())
-                    .ok_or_else(|| format!("line {line_no} must be '<patch id> true|false'"))?;
-                settings.patches.insert(id.to_owned(), flag(on)?);
-            }
-            "overclock" => {
-                settings.overclock = value
-                    .trim()
-                    .parse()
-                    .ok()
-                    .filter(|p| (OVERCLOCK_MIN..=OVERCLOCK_MAX).contains(p))
-                    .ok_or_else(|| {
-                        format!(
-                            "line {line_no} must be a percentage from {OVERCLOCK_MIN} to {OVERCLOCK_MAX}"
-                        )
-                    })?;
-            }
-            "bios_internal" => *internal = Some(path(value)?),
-            "bios_external" => *external = Some(path(value)?),
-            "cart" => settings.cart = Some(parse_cart(value, line_no)?),
-            "cart2" => settings.cart2 = Some(parse_cart(value, line_no)?),
-            "recent" => {
-                let cart = parse_cart(value, line_no)?;
-                if settings.recent.len() < MAX_RECENT
-                    && !settings.recent.iter().any(|entry| entry.path == cart.path)
-                {
-                    settings.recent.push(cart);
-                }
-            }
-            _ => settings.unknown_lines.push(line.to_owned()),
-        }
-        Ok(())
-    }
-
-    /// Paths that cannot be stored on one line of UTF-8 are left out.
-    fn serialize(&self) -> String {
-        let mut out = String::from("# Game.com desktop settings\nversion=1\n");
+    /// The plain options: flags, choices and the picture adjustment, each
+    /// written only when it differs from its default (a few always).
+    fn serialize_options(&self, out: &mut String) {
         out.push_str(&format!("auto_load={}\n", self.auto_load));
         out.push_str(&format!("auto_launch={}\n", self.auto_launch));
         out.push_str(&format!("show_touch_grid={}\n", self.show_touch_grid));
@@ -673,6 +426,12 @@ impl DesktopSettings {
         if self.sibling_patches != SiblingPatchMode::Apply {
             out.push_str(&format!("sibling_patches={}\n", self.sibling_patches.id()));
         }
+    }
+
+    /// Paths that cannot be stored on one line of UTF-8 are left out.
+    fn serialize(&self) -> String {
+        let mut out = String::from("# Game.com desktop settings\nversion=1\n");
+        self.serialize_options(&mut out);
         if self.palette != palettes::DEFAULT_NAME {
             out.push_str(&format!("palette={}\n", one_line(&self.palette)));
         }
@@ -727,14 +486,6 @@ impl DesktopSettings {
     }
 }
 
-fn path_value(value: &str, line_no: usize) -> Result<PathBuf, String> {
-    if value.is_empty() {
-        Err(format!("line {line_no} has an empty path"))
-    } else {
-        Ok(PathBuf::from(value))
-    }
-}
-
 /// `text` with line breaks replaced, so it fits on one settings line.
 fn one_line(text: &str) -> String {
     text.replace(['\n', '\r'], " ")
@@ -743,23 +494,6 @@ fn one_line(text: &str) -> String {
 fn storable(path: &Path) -> Option<&str> {
     path.to_str()
         .filter(|path| !path.is_empty() && !path.contains(['\n', '\r']))
-}
-
-fn parse_cart(value: &str, line_no: usize) -> Result<RememberedCart, String> {
-    let (crc, path) = value
-        .split_once(' ')
-        .ok_or_else(|| format!("line {line_no} must be '<CRC32> <path>'"))?;
-    let crc = u32::from_str_radix(crc, 16)
-        .ok()
-        .filter(|_| crc.len() == 8)
-        .ok_or_else(|| format!("line {line_no} has an invalid CRC32 '{crc}'"))?;
-    if path.is_empty() {
-        return Err(format!("line {line_no} has an empty path"));
-    }
-    Ok(RememberedCart {
-        path: PathBuf::from(path),
-        crc,
-    })
 }
 
 /// Writes through a temporary file in the same directory and renames it, so a

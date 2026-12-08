@@ -128,6 +128,9 @@ pub struct RunArgs {
     pub state: StateArgs,
 }
 
+/// Most frames a contact sheet holds.
+const MAX_SHEET_TILES: usize = 64;
+
 pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
     let RunArgs {
         cart,
@@ -160,25 +163,8 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         state,
     } = args;
     let mut modem = modem.then(ModemHost::default);
-    const MAX_SHEET_TILES: usize = 64;
-    let every = every.unwrap_or(frames / 16).max(1);
-    let mut sheet_tiles: Vec<(u64, Vec<u8>)> = Vec::new();
     let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
-    let mut blit_log = blit_log
-        .as_ref()
-        .map(|path| {
-            File::create(path)
-                .map(BufWriter::new)
-                .map_err(|e| format!("{}: {e}", path.display()))
-        })
-        .transpose()?;
-    if let Some(log) = &mut blit_log {
-        sys.set_graphics_tracing(true);
-        writeln!(
-            log,
-            "frame	source	offset	pixel	width	height	transparent	dest_x	dest_y	reverse_x	reverse_y"
-        )?;
-    }
+    let blit_log = open_blit_log(blit_log.as_deref(), &mut sys)?;
     if tags.is_some() || !origin_at.is_empty() || !sprite_frames.is_empty() {
         sys.set_colour_tracking(true);
     }
@@ -186,55 +172,22 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         sys.set_source_blit_log(true);
         FrameLog::default()
     });
-    if let Some(path) = &colour_pack {
-        let pack = ColourPack::read_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        if !sys
-            .bus()
-            .carts()
-            .iter()
-            .flatten()
-            .any(|c| pack.matches_cart(c))
-        {
-            eprintln!(
-                "colour pack {} is for cartridge CRC32 {:08X}; no inserted cartridge matches",
-                path.display(),
-                pack.cart_crc
-            );
-        }
-        gc_host::colour_pack::install(&mut sys, Some(pack));
-    }
-    if bios_colour && !sys.bios_colour_supported() {
-        eprintln!(
-            "BIOS colour unavailable for internal/external BIOS CRC32 {:08X}/{:08X}; using the LCD palette",
-            sys.bus().bios().info().internal_crc,
-            sys.bus().bios().info().kernel_crc
-        );
-    }
-    let mut frame_dump = dump_frames
-        .as_ref()
-        .map(|path| File::create(path).map(BufWriter::new))
-        .transpose()?;
-    let mut video = record
-        .as_ref()
-        .map(|path| File::create(path).map(BufWriter::new))
-        .transpose()?;
-    let mut recording = audio
-        .as_ref()
-        .map(|path| {
-            hound::WavWriter::create(
-                path,
-                hound::WavSpec {
-                    channels: 1,
-                    sample_rate: gc_core::audio::SAMPLE_RATE,
-                    bits_per_sample: 16,
-                    sample_format: hound::SampleFormat::Int,
-                },
-            )
-        })
-        .transpose()?;
-    sys.audio_mut().set_capture(recording.is_some());
+    set_up_colour(&mut sys, colour_pack.as_deref(), bios_colour)?;
+    let mut out = Outputs {
+        blit_log,
+        frame_dump: create(dump_frames.as_deref())?,
+        video: create(record.as_deref())?,
+        recording: open_wav(audio.as_deref())?,
+        output_stage: gc_host::audio_output::OutputStage::new(audio_output),
+        sheet_tiles: Vec::new(),
+        sheet: sheet.is_some(),
+        every: every.unwrap_or(frames / 16).max(1),
+        dump_from,
+        bios_colour,
+        audio_speaker,
+    };
+    sys.audio_mut().set_capture(out.recording.is_some());
     sys.audio_mut().set_smooth_sample_starts(!hard_sample_starts);
-    let mut output_stage = gc_host::audio_output::OutputStage::new(audio_output);
     sys.set_breakpoints(breakpoints.iter().map(|&b| b as u16).collect());
     let mut typing = ScriptedTyping::new(&sys, type_text)?;
     let mut reason = StopReason::Done;
@@ -252,31 +205,78 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
                 log.record(&blit, &probe, sys.bus().carts());
             }
         }
-        if let Some(log) = &mut blit_log {
-            write_blits(&sys, sys.frame() - start, log)?;
+        let n = sys.frame() - start;
+        out.after_frame(&mut sys, n)?;
+        if reason != StopReason::Done {
+            break;
         }
-        if let Some(writer) = &mut frame_dump
-            && sys.frame() - start > dump_from
+    }
+    println!("stopped: {reason:?}");
+    out.finish_audio(audio.as_deref())?;
+    print_end(&sys, &probe, modem.as_ref(), &link_send);
+    out.finish_dumps(record.as_deref(), dump_frames.as_deref())?;
+    if let Some(path) = screenshot {
+        write_screenshot(&sys, &path, bios_colour)?;
+    }
+    if let Some(path) = tags {
+        write_tags(&sys, &path)?;
+    }
+    print_origins(&sys, &origin_at);
+    if let Some(log) = &frame_log {
+        print_sprite_frames(&sys, log, &sprite_frames);
+    }
+    if let Some(path) = sheet {
+        out.write_sheet(&sys, sys.frame() - start, &path, cols)?;
+    }
+    finish_state(&sys, &state)?;
+    Ok(())
+}
+
+/// What a run writes as it goes, and the frames kept for the contact sheet.
+struct Outputs {
+    blit_log: Option<BufWriter<File>>,
+    frame_dump: Option<BufWriter<File>>,
+    video: Option<BufWriter<File>>,
+    recording: Option<hound::WavWriter<std::io::BufWriter<File>>>,
+    output_stage: gc_host::audio_output::OutputStage,
+    sheet_tiles: Vec<(u64, Vec<u8>)>,
+    /// Whether a contact sheet is wanted, and every how many frames.
+    sheet: bool,
+    every: u64,
+    /// Frames are dumped and recorded after this one.
+    dump_from: u64,
+    bios_colour: bool,
+    /// Record what the speaker plays, not the raw mix.
+    audio_speaker: bool,
+}
+
+impl Outputs {
+    /// Writes what frame `n` adds to each output.
+    fn after_frame(&mut self, sys: &mut System, n: u64) -> AnyResult<()> {
+        if let Some(log) = &mut self.blit_log {
+            write_blits(sys, n, log)?;
+        }
+        if let Some(writer) = &mut self.frame_dump
+            && n > self.dump_from
         {
             writer.write_all(&sys.framebuffer()[..])?;
         }
-        if let Some(writer) = &mut video
-            && sys.frame() - start > dump_from
+        if let Some(writer) = &mut self.video
+            && n > self.dump_from
         {
-            writer.write_all(&sys.framebuffer_rgba_with_bios_colour(bios_colour))?;
+            writer.write_all(&sys.framebuffer_rgba_with_bios_colour(self.bios_colour))?;
         }
-        let n = sys.frame() - start;
-        if sheet.is_some() && n % every == 0 && sheet_tiles.len() < MAX_SHEET_TILES {
-            sheet_tiles.push((n, sys.framebuffer_rgba_with_bios_colour(bios_colour)));
+        if self.sheet && n.is_multiple_of(self.every) && self.sheet_tiles.len() < MAX_SHEET_TILES {
+            self.sheet_tiles.push((n, sys.framebuffer_rgba_with_bios_colour(self.bios_colour)));
         }
-        if let Some(writer) = &mut recording {
+        if let Some(writer) = &mut self.recording {
             let dropped = sys.audio_mut().take_dropped_samples();
             if dropped != 0 {
                 return Err(format!("Audio capture overrun: dropped {dropped} samples").into());
             }
-            if audio_speaker {
+            if self.audio_speaker {
                 for sample in sys.audio_mut().drain_speaker_samples() {
-                    writer.write_sample(output_stage.process_i16(sample))?;
+                    writer.write_sample(self.output_stage.process_i16(sample))?;
                 }
             } else {
                 for sample in sys.audio_mut().drain_samples() {
@@ -284,15 +284,131 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
                 }
             }
         }
-        if reason != StopReason::Done {
-            break;
+        Ok(())
+    }
+
+    /// Finishes the audio recording, written to `path`.
+    fn finish_audio(&mut self, path: Option<&Path>) -> AnyResult<()> {
+        if let (Some(writer), Some(path)) = (self.recording.take(), path) {
+            writer.finalize()?;
+            println!("wrote audio {}", path.display());
         }
+        Ok(())
     }
-    println!("stopped: {reason:?}");
-    if let Some(writer) = recording {
-        writer.finalize()?;
-        println!("wrote audio {}", audio.as_ref().unwrap().display());
+
+    /// Finishes the video (`record`) and the raw frame dump (`frames`).
+    fn finish_dumps(&mut self, record: Option<&Path>, frames: Option<&Path>) -> AnyResult<()> {
+        if let (Some(mut writer), Some(path)) = (self.video.take(), record) {
+            writer.flush()?;
+            println!("wrote video {}", path.display());
+        }
+        if let (Some(mut writer), Some(path)) = (self.frame_dump.take(), frames) {
+            writer.flush()?;
+            println!("wrote frames {}", path.display());
+        }
+        Ok(())
     }
+
+    /// Writes the contact sheet to `path`, ending with frame `n`.
+    fn write_sheet(&mut self, sys: &System, n: u64, path: &Path, cols: usize) -> AnyResult<()> {
+        let sheet_tiles = &mut self.sheet_tiles;
+        if sheet_tiles.last().is_none_or(|(f, _)| *f != n) {
+            if sheet_tiles.len() == MAX_SHEET_TILES {
+                sheet_tiles.pop();
+            }
+            sheet_tiles.push((n, sys.framebuffer_rgba_with_bios_colour(self.bios_colour)));
+        }
+        let tiles: Vec<&[u8]> = sheet_tiles.iter().map(|(_, t)| &t[..]).collect();
+        let (w, h, rgba) =
+            png::contact_sheet(SCREEN_WIDTH, SCREEN_HEIGHT, cols, &tiles, [255, 0, 255]);
+        std::fs::write(path, png::encode_rgba(w, h, &rgba))?;
+        let list: Vec<String> = sheet_tiles.iter().map(|(f, _)| f.to_string()).collect();
+        println!(
+            "wrote {} ({w}x{h}, {} cols) frames {}",
+            path.display(),
+            cols.clamp(1, tiles.len()),
+            list.join(",")
+        );
+        Ok(())
+    }
+}
+
+/// Creates the file at `path`, if one is given.
+fn create(path: Option<&Path>) -> std::io::Result<Option<BufWriter<File>>> {
+    path.map(|path| File::create(path).map(BufWriter::new)).transpose()
+}
+
+/// Opens the blit log at `path`, if one is given, with its header, and
+/// turns on the graphics trace it reads.
+fn open_blit_log(path: Option<&Path>, sys: &mut System) -> AnyResult<Option<BufWriter<File>>> {
+    let Some(path) = path else {
+        return Ok(None);
+    };
+    let mut log =
+        File::create(path).map(BufWriter::new).map_err(|e| format!("{}: {e}", path.display()))?;
+    sys.set_graphics_tracing(true);
+    writeln!(
+        log,
+        "frame	source	offset	pixel	width	height	transparent	dest_x	dest_y	reverse_x	reverse_y"
+    )?;
+    Ok(Some(log))
+}
+
+/// Opens a 16-bit mono WAV file at `path` for the audio, if one is given.
+fn open_wav(path: Option<&Path>) -> AnyResult<Option<hound::WavWriter<std::io::BufWriter<File>>>> {
+    Ok(path
+        .map(|path| {
+            hound::WavWriter::create(
+                path,
+                hound::WavSpec {
+                    channels: 1,
+                    sample_rate: gc_core::audio::SAMPLE_RATE,
+                    bits_per_sample: 16,
+                    sample_format: hound::SampleFormat::Int,
+                },
+            )
+        })
+        .transpose()?)
+}
+
+/// Installs the colour pack at `path`, if any, warning when it is for
+/// another cartridge, and warns when BIOS colour is asked for but unknown.
+fn set_up_colour(sys: &mut System, path: Option<&Path>, bios_colour: bool) -> AnyResult<()> {
+    if let Some(path) = path {
+        let pack = ColourPack::read_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if !sys
+            .bus()
+            .carts()
+            .iter()
+            .flatten()
+            .any(|c| pack.matches_cart(c))
+        {
+            eprintln!(
+                "colour pack {} is for cartridge CRC32 {:08X}; no inserted cartridge matches",
+                path.display(),
+                pack.cart_crc
+            );
+        }
+        gc_host::colour_pack::install(sys, Some(pack));
+    }
+    if bios_colour && !sys.bios_colour_supported() {
+        eprintln!(
+            "BIOS colour unavailable for internal/external BIOS CRC32 {:08X}/{:08X}; using the LCD palette",
+            sys.bus().bios().info().internal_crc,
+            sys.bus().bios().info().kernel_crc
+        );
+    }
+    Ok(())
+}
+
+/// The machine's end state, the probed regions, and what the console sent
+/// over the link or the modem.
+fn print_end(
+    sys: &System,
+    probe: &[(u8, u8, u8, u8)],
+    modem: Option<&ModemHost>,
+    link_send: &[LinkSend],
+) {
     println!(
         "frames {}  cycles {}  pc {:04X}",
         sys.frame(),
@@ -300,11 +416,11 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         sys.cpu().pc
     );
     println!("framebuffer crc32 {:08X}", crc32(&sys.framebuffer()[..]));
-    for (x, y, w, h) in probe {
+    for &(x, y, w, h) in probe {
         let crc = gc_host::typing::region_crc(&sys.framebuffer()[..], x, y, w, h).unwrap_or(0);
         println!("probe {x},{y},{w},{h} crc32 {crc:08X}");
     }
-    if let Some(modem) = &modem {
+    if let Some(modem) = modem {
         println!("{}", modem.summary());
         println!(
             "modem: console sent {} bytes: {}",
@@ -317,51 +433,17 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
             println!("link: console sent {} bytes: {}", sent.len(), gc_core::hex::spaced(sent));
         }
     }
-    if let Some(mut writer) = video {
-        writer.flush()?;
-        println!("wrote video {}", record.as_ref().unwrap().display());
+}
+
+/// Writes the final frame to `path`: PNG if it ends in `.png`, else PPM.
+fn write_screenshot(sys: &System, path: &Path, bios_colour: bool) -> AnyResult<()> {
+    if is_png(path) {
+        let rgba = sys.framebuffer_rgba_with_bios_colour(bios_colour);
+        std::fs::write(path, png::encode_rgba(SCREEN_WIDTH, SCREEN_HEIGHT, &rgba))?;
+    } else {
+        write_ppm(path, sys, bios_colour)?;
     }
-    if let Some(mut writer) = frame_dump {
-        writer.flush()?;
-        println!("wrote frames {}", dump_frames.as_ref().unwrap().display());
-    }
-    if let Some(path) = screenshot {
-        if is_png(&path) {
-            let rgba = sys.framebuffer_rgba_with_bios_colour(bios_colour);
-            std::fs::write(&path, png::encode_rgba(SCREEN_WIDTH, SCREEN_HEIGHT, &rgba))?;
-        } else {
-            write_ppm(&path, &sys, bios_colour)?;
-        }
-        println!("wrote {}", path.display());
-    }
-    if let Some(path) = tags {
-        write_tags(&sys, &path)?;
-    }
-    print_origins(&sys, &origin_at);
-    if let Some(log) = &frame_log {
-        print_sprite_frames(&sys, log, &sprite_frames);
-    }
-    if let Some(path) = sheet {
-        let n = sys.frame() - start;
-        if sheet_tiles.last().is_none_or(|(f, _)| *f != n) {
-            if sheet_tiles.len() == MAX_SHEET_TILES {
-                sheet_tiles.pop();
-            }
-            sheet_tiles.push((n, sys.framebuffer_rgba_with_bios_colour(bios_colour)));
-        }
-        let tiles: Vec<&[u8]> = sheet_tiles.iter().map(|(_, t)| &t[..]).collect();
-        let (w, h, rgba) =
-            png::contact_sheet(SCREEN_WIDTH, SCREEN_HEIGHT, cols, &tiles, [255, 0, 255]);
-        std::fs::write(&path, png::encode_rgba(w, h, &rgba))?;
-        let list: Vec<String> = sheet_tiles.iter().map(|(f, _)| f.to_string()).collect();
-        println!(
-            "wrote {} ({w}x{h}, {} cols) frames {}",
-            path.display(),
-            cols.clamp(1, tiles.len()),
-            list.join(",")
-        );
-    }
-    finish_state(&sys, &state)?;
+    println!("wrote {}", path.display());
     Ok(())
 }
 

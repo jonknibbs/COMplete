@@ -186,3 +186,137 @@ impl Browser {
         }
     }
 }
+
+impl Browser {
+    /// The region, bank, start, size, layout, stride and wrap controls.
+    pub(super) fn show_controls(&mut self, ui: &mut egui::Ui, system: &System) {
+        const REGIONS: [MemoryRegion; 5] = [
+            MemoryRegion::Vram,
+            MemoryRegion::ExtendedRam,
+            MemoryRegion::KernelBios,
+            MemoryRegion::Cart1,
+            MemoryRegion::Cart2,
+        ];
+        let old_region = self.region;
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Region");
+            egui::ComboBox::from_id_salt("graphics-region")
+                .selected_text(self.region.label())
+                .show_ui(ui, |ui| {
+                    for region in REGIONS {
+                        ui.add_enabled_ui(region.len(system) > 0, |ui| {
+                            ui.selectable_value(&mut self.region, region, region.label());
+                        });
+                    }
+                });
+            if self.region != old_region {
+                self.change_region(self.region);
+            }
+            let banks = self.region.len(system).div_ceil(self.bank_size());
+            ui.label(format!("Bank ({} KiB)", self.bank_size() / 1024));
+            let old_bank = self.bank;
+            ui.add_enabled(
+                banks > 0,
+                egui::DragValue::new(&mut self.bank).range(0..=banks.saturating_sub(1)),
+            );
+            if self.bank != old_bank {
+                self.wrap_mask = self.bank_size() - 1;
+            }
+            ui.label("Start offset (hex)");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.start)
+                    .desired_width(70.0)
+                    .font(egui::TextStyle::Monospace),
+            );
+            if ui.button("Address -").clicked() {
+                self.step_address(system, -1);
+            }
+            if ui.button("Address +").clicked() {
+                self.step_address(system, 1);
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.add(
+                egui::DragValue::new(&mut self.width)
+                    .range(1..=MAX_DIMENSION)
+                    .prefix("Width "),
+            );
+            ui.add(
+                egui::DragValue::new(&mut self.height)
+                    .range(1..=MAX_DIMENSION)
+                    .prefix("Height "),
+            );
+            if ui.button("Width -").clicked() {
+                self.step_width(-1);
+            }
+            if ui.button("Width +").clicked() {
+                self.step_width(1);
+            }
+            ui.selectable_value(
+                &mut self.layout,
+                Layout::ColumnMajor,
+                "Column-major",
+            );
+            ui.selectable_value(&mut self.layout, Layout::RowMajor, "Row-major");
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.auto_stride, "Automatic stride");
+            self.update_stride();
+            ui.add_enabled(
+                !self.auto_stride,
+                egui::DragValue::new(&mut self.stride)
+                    .range(1..=ROM_BANK_SIZE)
+                    .prefix("Stride bytes "),
+            );
+            ui.add(
+                egui::DragValue::new(&mut self.pixel_offset)
+                    .range(0..=3)
+                    .prefix("First pixel "),
+            );
+            ui.checkbox(&mut self.reverse_x, "Reverse X");
+            ui.checkbox(&mut self.reverse_y, "Reverse Y");
+            ui.checkbox(&mut self.wrap, "Wrap at bank");
+            if self.wrap {
+                ui.label(format!("Wrap: {:X} bytes", self.wrap_mask + 1));
+            }
+        });
+    }
+
+    /// With the image `id` focused, Left/Right step the address and Up/Down
+    /// change the width.
+    pub(super) fn handle_keys(&mut self, ui: &mut egui::Ui, id: egui::Id, system: &System) {
+        ui.memory_mut(|memory| {
+            memory.set_focus_lock_filter(
+                id,
+                egui::EventFilter {
+                    horizontal_arrows: true,
+                    vertical_arrows: true,
+                    ..Default::default()
+                },
+            );
+        });
+        let (left, right, up, down) = ui.input_mut(|input| {
+            (
+                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+            )
+        });
+        if left {
+            self.step_address(system, -1);
+        }
+        if right {
+            self.step_address(system, 1);
+        }
+        if up {
+            self.step_width(1);
+        }
+        if down {
+            self.step_width(-1);
+        }
+        if left || right || up || down {
+            ui.ctx().request_repaint();
+        }
+    }
+}

@@ -97,7 +97,9 @@ large `DesktopApp`, because each feature added a few fields to it. These rules s
   touches into the owning struct.
 - **Size limits.** Keep source files under ~1,000 lines and functions under ~100. A change that pushes a
   file or function past either limit splits it in the same change; don't make an already oversized one
-  bigger. Splits follow responsibilities (a struct per concern), not just line counts.
+  bigger. Splits follow responsibilities (a struct per concern), not just line counts. Clippy's
+  `too_many_lines` is a workspace lint, so fullcheck fails on a function over 100 lines; a long
+  dispatch table that reads best whole takes `#[expect(clippy::too_many_lines, reason = "...")]`.
 - **Core rules stay.** `gc-core` names no game and takes no third-party crate. `GameComBus` gets no `pub`
   fields. Frontends don't use `bus_mut()`/`cpu_mut()` outside tests; add a narrow `System` method instead.
 - **One way to do a thing.** Before adding a helper, look for an existing one and reuse or extend it. When

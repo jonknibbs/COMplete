@@ -190,46 +190,7 @@ impl DesktopApp {
                     .to_owned(),
             ),
         };
-        let mut skipped = Vec::new();
-        let mut settings = ConfigFile::load(
-            settings_path,
-            |path| {
-                let (settings, lines) = DesktopSettings::load_reporting(path)
-                    .map_err(|error| format!("{error}; using defaults."))?;
-                skipped = lines;
-                Ok(settings)
-            },
-            DesktopSettings::default,
-        );
-        if let (Some(first), Ok(path)) = (skipped.first(), &settings.path) {
-            let more = match skipped.len() - 1 {
-                0 => String::new(),
-                1 => " (and 1 more line)".to_owned(),
-                n => format!(" (and {n} more lines)"),
-            };
-            let message = format!(
-                "Some desktop settings in {} could not be read and were left at their \
-                 defaults: {first}{more}.",
-                path.display()
-            );
-            settings.loaded_in_part(message);
-        } else if !settings.unknown_lines.is_empty() && settings.error.is_none() {
-            // Kept for a newer build, but a typo would otherwise go unnoticed.
-            // Shown until the next save, which keeps the lines.
-            let names: Vec<&str> = settings
-                .unknown_lines
-                .iter()
-                .filter_map(|line| line.split_once('=').map(|(name, _)| name.trim()))
-                .collect();
-            settings.error = Some(format!(
-                "Kept settings this version does not know (from a newer version?): {}.",
-                names.join(", ")
-            ));
-        }
-        if settings.path.is_err() {
-            // Without a configuration directory, settings just last for the session.
-            settings.error = None;
-        }
+        let settings = ConfigFile::<DesktopSettings>::load_desktop(settings_path);
         let battery_path = bindings_path
             .as_ref()
             .map(|path| path.with_file_name(battery::FILE_NAME))

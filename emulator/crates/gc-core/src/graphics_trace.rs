@@ -475,121 +475,50 @@ mod tests {
         assert_eq!(frame.omitted_previews, 0);
     }
 
+    /// The running graphics trace of `system`.
+    fn trace(system: &System) -> &GraphicsTrace {
+        system.machine.bus.graphics_trace().unwrap()
+    }
+
     #[test]
     fn trace_lifecycle_does_not_enter_save_states_and_clears_on_restore_and_reset() {
         let (mut system, _) = program_system();
         let before = system.save_state();
         system.step();
         system.set_graphics_tracing(true);
-        assert!(
-            system
-                .machine
-                .bus
-                .graphics_trace()
-                .unwrap()
-                .current()
-                .partial
-        );
+        assert!(trace(&system).current().partial);
         assert_eq!(system.save_state(), {
             let (mut untraced, _) = program_system();
             untraced.step();
             untraced.save_state()
         });
         system.set_graphics_tracing(true);
-        assert!(
-            system
-                .machine
-                .bus
-                .graphics_trace()
-                .unwrap()
-                .current()
-                .partial
-        );
+        assert!(trace(&system).current().partial);
 
         for _ in 0..11 {
             system.step();
         }
-        assert_eq!(
-            system
-                .machine
-                .bus
-                .graphics_trace()
-                .unwrap()
-                .current()
-                .blits
-                .len(),
-            1
-        );
-        let revision = system.machine.bus.graphics_trace().unwrap().revision();
+        assert_eq!(trace(&system).current().blits.len(), 1);
+        let revision = trace(&system).revision();
         let mut corrupt = before.clone();
         corrupt[0] ^= 0xFF;
         let running_state = system.save_state();
         assert!(system.load_state(&corrupt).is_err());
         assert_eq!(system.save_state(), running_state);
-        assert_eq!(
-            system.machine.bus.graphics_trace().unwrap().revision(),
-            revision
-        );
-        assert_eq!(
-            system
-                .machine
-                .bus
-                .graphics_trace()
-                .unwrap()
-                .current()
-                .blits
-                .len(),
-            1
-        );
+        assert_eq!(trace(&system).revision(), revision);
+        assert_eq!(trace(&system).current().blits.len(), 1);
         system.load_state(&before).unwrap();
-        assert_ne!(
-            system.machine.bus.graphics_trace().unwrap().revision(),
-            revision
-        );
-        assert!(
-            system
-                .machine
-                .bus
-                .graphics_trace()
-                .unwrap()
-                .current()
-                .blits
-                .is_empty()
-        );
-        assert!(
-            system
-                .machine
-                .bus
-                .graphics_trace()
-                .unwrap()
-                .completed()
-                .is_none()
-        );
+        assert_ne!(trace(&system).revision(), revision);
+        assert!(trace(&system).current().blits.is_empty());
+        assert!(trace(&system).completed().is_none());
         assert_eq!(system.save_state(), before);
         system.reset();
         assert!(system.machine.bus.graphics_trace().is_some());
         system.power_on();
-        assert!(
-            !system
-                .machine
-                .bus
-                .graphics_trace()
-                .unwrap()
-                .current()
-                .partial
-        );
+        assert!(!trace(&system).current().partial);
         system.set_graphics_tracing(false);
         assert!(system.machine.bus.graphics_trace().is_none());
         system.set_graphics_tracing(true);
-        assert!(
-            system
-                .machine
-                .bus
-                .graphics_trace()
-                .unwrap()
-                .current()
-                .blits
-                .is_empty()
-        );
+        assert!(trace(&system).current().blits.is_empty());
     }
 }

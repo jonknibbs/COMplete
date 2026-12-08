@@ -90,24 +90,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("usage: routine_profile ROM_DIR CART STATE FRAMES OVERCLOCK_PERCENT DMA(0|1) BUTTONS BANK:PC[,BANK:PC...] [PATCH_ID...]".into());
     }
     let frames: u64 = args[4].parse()?;
-    let entries: Vec<(u8, u16)> = args[8]
-        .split(',')
-        .map(|item| {
-            let (bank, pc) = item.split_once(':').ok_or("entry must be BANK:PC")?;
-            Ok((u8::from_str_radix(bank, 16)?, u16::from_str_radix(pc, 16)?))
-        })
-        .collect::<Result<_, Box<dyn Error>>>()?;
-
-    let mut system = System::new(Bios::find_in_dir(Path::new(&args[1]))?);
-    let patches = gc_enhance::patches::resolve(args.get(9..).unwrap_or_default())?;
-    system.insert_cart(0, Cart::load(Path::new(&args[2]))?.with_patches(&patches)?);
-    system.load_state(&std::fs::read(&args[3])?)?;
-    system.set_overclock(args[5].parse()?);
-    system.set_dma_timing(args[6] == "1");
-    system.input_mut().buttons = parse_buttons(&args[7])?;
-    system.input_mut().stylus = None;
-    system.set_write_watches(vec![(0x0000, 0xFFFF)]);
-    system.set_write_log(true);
+    let entries = parse_entries(&args[8])?;
+    let mut system = start(&args)?;
 
     let mut stats: Vec<Stats> = entries.iter().map(|_| Stats::default()).collect();
     let mut stack: Vec<Active> = Vec::new();
@@ -199,4 +183,31 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
     }
     Ok(())
+}
+
+/// Routine entries written `BANK:PC[,BANK:PC...]`, in hex.
+fn parse_entries(text: &str) -> Result<Vec<(u8, u16)>, Box<dyn Error>> {
+    text.split(',')
+        .map(|item| {
+            let (bank, pc) = item.split_once(':').ok_or("entry must be BANK:PC")?;
+            Ok((u8::from_str_radix(bank, 16)?, u16::from_str_radix(pc, 16)?))
+        })
+        .collect::<Result<_, Box<dyn Error>>>()
+}
+
+/// The machine from the command line: BIOS, cartridge with its patches,
+/// the save state, the CPU speed, DMA timing and the buttons held, with
+/// every write logged.
+fn start(args: &[String]) -> Result<System, Box<dyn Error>> {
+    let mut system = System::new(Bios::find_in_dir(Path::new(&args[1]))?);
+    let patches = gc_enhance::patches::resolve(args.get(9..).unwrap_or_default())?;
+    system.insert_cart(0, Cart::load(Path::new(&args[2]))?.with_patches(&patches)?);
+    system.load_state(&std::fs::read(&args[3])?)?;
+    system.set_overclock(args[5].parse()?);
+    system.set_dma_timing(args[6] == "1");
+    system.input_mut().buttons = parse_buttons(&args[7])?;
+    system.input_mut().stylus = None;
+    system.set_write_watches(vec![(0x0000, 0xFFFF)]);
+    system.set_write_log(true);
+    Ok(system)
 }

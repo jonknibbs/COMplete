@@ -15,3 +15,6 @@ gc-core = { path = ".", features = ["test-support"] }
 # `System::bus_mut`, `cpu_mut` and `parts_mut`, for other crates' tests only:
 # enable it under [dev-dependencies], never [dependencies].
 test-support = []
+
+[lints]
+workspace = true

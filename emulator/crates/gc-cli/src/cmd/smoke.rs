@@ -154,13 +154,8 @@ fn run_cart(roms: &Option<PathBuf>, name: &str, path: &Path, o: &Options) -> Row
     }
 }
 
-pub fn run(roms: &Option<PathBuf>, o: Options) -> AnyResult<()> {
-    QUIET.store(true, Ordering::Relaxed);
-    let t = Instant::now();
-    let list = carts(rom_dir(roms)?)?;
-    if list.is_empty() {
-        return Err("no cartridges found".into());
-    }
+/// Runs every cart in `list` on `o.jobs` threads; rows keep the list's order.
+fn run_all(roms: &Option<PathBuf>, list: &[(String, PathBuf)], o: &Options) -> AnyResult<Vec<Row>> {
     let jobs = o
         .jobs
         .unwrap_or_else(|| std::thread::available_parallelism().map_or(4, |n| n.get()))
@@ -175,13 +170,54 @@ pub fn run(roms: &Option<PathBuf>, o: Options) -> AnyResult<()> {
                     let Some((name, path)) = list.get(i) else {
                         break;
                     };
-                    let row = run_cart(roms, name, path, &o);
+                    let row = run_cart(roms, name, path, o);
                     rows.lock().unwrap()[i] = Some(row);
                 }
             });
         }
     });
-    let rows: Vec<Row> = rows.into_inner()?.into_iter().flatten().collect();
+    Ok(rows.into_inner()?.into_iter().flatten().collect())
+}
+
+/// Prints the rows that differ from `baseline` (every row with `all`, or
+/// when not comparing); returns how many differ.
+fn print_rows(rows: &[Row], baseline: &BTreeMap<String, String>, compare: bool, all: bool) -> usize {
+    let mut changed = 0;
+    let mut printed_header = false;
+    for r in rows {
+        let was = baseline.get(&r.name);
+        let differs = compare && was != Some(&r.key());
+        changed += usize::from(differs);
+        if all || !compare || differs {
+            if !printed_header {
+                println!(
+                    "{:<14} {:>8} {:>6} {:>8}  cart",
+                    "status", "distinct", "last", "hash"
+                );
+                printed_header = true;
+            }
+            let note = match (differs, was) {
+                (true, Some(w)) => format!("  (was {})", w.replace('\t', " ")),
+                (true, None) => "  (new)".into(),
+                _ => String::new(),
+            };
+            println!(
+                "{:<14} {:>8} {:>6} {:08X}  {}{note}",
+                r.status, r.distinct, r.last_change, r.hash, r.name
+            );
+        }
+    }
+    changed
+}
+
+pub fn run(roms: &Option<PathBuf>, o: Options) -> AnyResult<()> {
+    QUIET.store(true, Ordering::Relaxed);
+    let t = Instant::now();
+    let list = carts(rom_dir(roms)?)?;
+    if list.is_empty() {
+        return Err("no cartridges found".into());
+    }
+    let rows = run_all(roms, &list, &o)?;
 
     // First line of the baseline records the run settings it is valid for.
     let settings = format!(
@@ -201,31 +237,7 @@ pub fn run(roms: &Option<PathBuf>, o: Options) -> AnyResult<()> {
     }
     let compare = !baseline.is_empty() && same_settings && !o.bless;
 
-    let mut changed = 0;
-    let mut printed_header = false;
-    for r in &rows {
-        let was = baseline.get(&r.name);
-        let differs = compare && was != Some(&r.key());
-        changed += usize::from(differs);
-        if o.all || !compare || differs {
-            if !printed_header {
-                println!(
-                    "{:<14} {:>8} {:>6} {:>8}  cart",
-                    "status", "distinct", "last", "hash"
-                );
-                printed_header = true;
-            }
-            let note = match (differs, was) {
-                (true, Some(w)) => format!("  (was {})", w.replace('\t', " ")),
-                (true, None) => "  (new)".into(),
-                _ => String::new(),
-            };
-            println!(
-                "{:<14} {:>8} {:>6} {:08X}  {}{note}",
-                r.status, r.distinct, r.last_change, r.hash, r.name
-            );
-        }
-    }
+    let mut changed = print_rows(&rows, &baseline, compare, o.all);
     // A baseline cart with no row this run stopped loading (or its ROM went):
     // that is a change too, not a pass.
     if compare {

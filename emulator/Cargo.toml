@@ -7,6 +7,11 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+# Functions stay under ~100 lines (CLAUDE.md); a long dispatch table that
+# reads best whole carries an `#[expect(clippy::too_many_lines, reason = ...)]`.
+[workspace.lints.clippy]
+too_many_lines = "warn"
+
 [profile.dev.package."*"]
 opt-level = 2
 

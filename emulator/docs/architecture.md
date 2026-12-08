@@ -390,7 +390,7 @@ back is replaced.
 | Module | Id | Hooks used | What it does |
 |---|---|---|---|
 | `bios_colour/` (`mod.rs`, `solitaire.rs`) | `bios/colour` (always on) | `present`, `finish` | Colours the intro, logo, main menu, built-in apps (Solitaire felt and cards included) and the Exit dialog when the host option is on. `finish` carries coloured BIOS columns across the first frames after a cartridge launch. |
-| `sonic_jam/` (`mod.rs`, `sonic_physics.rs`, `state.rs`) | `sonic-jam/physics`, `sonic-jam/high-refresh` | all CPU hooks, `overclock`, `reset`, state | Fixed-point momentum physics through ROM hooks. High refresh adds machine-time substeps at 8x CPU, native-cadence logic, extra draw-only renders (dispatcher writes undone, enemy motion smoothed with blit shifts) and a substepped death arc. Physics-only mode paces gameplay to at least 5 vblanks per loop. |
+| `sonic_jam/` (`mod.rs`, `hooks.rs`, `sonic_physics.rs`, `state.rs`) | `sonic-jam/physics`, `sonic-jam/high-refresh` | all CPU hooks, `overclock`, `reset`, state | Fixed-point momentum physics through ROM hooks. High refresh adds machine-time substeps at 8x CPU, native-cadence logic, extra draw-only renders (dispatcher writes undone, enemy motion smoothed with blit shifts) and a substepped death arc. Physics-only mode paces gameplay to at least 5 vblanks per loop. |
 | `batman.rs` | `batman-and-robin/high-refresh` | `before_step`, `after_step`, `overclock`, state | Extra renders between the game's ~21 Hz updates at 6x CPU, with every RAM write undone except the page state, and the camera, Batman and objects drawn part-way between updates. Its run history is saved in states, and the core saves the undo log of a render in progress. |
 | `williams.rs` | `williams-arcade-classics/{defender,joust,sinistar}-high-refresh` | `before_step`, `after_step`, `overclock`, `save_state`, `check_state`, `load_state` | One `Spec` per game, in `williams/games.rs` (hook, render block, overlays, flip call, skipped calls, timer slot, positions); the state section is in `williams/state.rs`. Extra renders between the game's ~11–20 Hz updates at 4x (Defender, Defender II), 3x (Joust) and 5x (Sinistar) CPU, with RAM writes undone apart from the page flip. Sinistar's renders are placed within its two-update motion. The specs are in `williams/games.rs` and the state codec in `williams/state.rs`; each game has its own state section. The Robotron walk patch is a ROM edit with no engine code. |
 | `robotron.rs` | `williams-arcade-classics/robotron-high-refresh`, `williams-arcade-classics/robotron-hud-skip` | `before_step`, `after_step`, `overclock`, `reset`, `save_state`, `check_state`, `load_state`, `state_tag`, `detach`, `reattach` | Robotron's sprite draws (`85:717F`) take their pixel position from a per-sprite glide: a one-cell move is chased at 9/8 of a cell per step interval, and the offset goes into `r8`/`r9` for the draw only. While anything slides, an extra playfield render (`7189` to `71B6`) runs once a vblank at the end of a gameplay pass, with its RAM writes undone. The HUD skip (`85:71F5`) jumps over the HUD text redraw while its inputs match the last full draw, drawing only the lives icons; a full draw runs at least every 30 vblanks. The player steps on shot ticks, as the walk patch does. High refresh is 4x CPU; the HUD skip alone has no overclock. Its state is one section: `williams-robotron` (version 2, glide and HUD cache) in high refresh, `williams-robotron-hud` for the HUD skip alone. |
@@ -546,7 +546,8 @@ toast.rs           toast notifications: results of player actions, bottom-right,
 explain.rs         plain-language BIOS, cartridge and save-state errors, with a next step
 welcome.rs         first-run welcome guide (BIOS, games folder, controls)
 state_picker.rs    File > Save states window: slot cards with thumbnails and save times
-settings.rs        settings file, read line by line (a bad line costs only itself)
+settings.rs        settings file; settings/parse.rs reads it line by line (a bad
+                   line costs only itself)
 preferences.rs     File > Preferences: seven pages, search, Restore defaults
 setting_widgets.rs one widget per setting, shared by the menus and Preferences
 sibling_patch.rs   patch files beside a cartridge: apply, ask or ignore; the status-bar badge
@@ -554,11 +555,12 @@ app_log.rs         release builds: stderr goes to logs/gc-desktop.log
 crash.rs           panic reports in crashes/, and the offer to open that folder
 instance.rs        one window: a second launch hands its cartridge to the running one
 memory_viewer/     MemoryViewer (own state), heatmap.rs, tabs.rs (heat map,
-                   VRAM, search tabs)
+                   VRAM, search tabs), pending.rs (edits, watches, searches)
 graphics_viewer.rs, audio.rs, state_preview.rs
 colourizer.rs      Tools > Colourizer: edits colour packs directly
 colourizer/        frames.rs (sprite-frame brush), sheet.rs (artwork sheets),
-                   canvas.rs (screen canvas and paint tools)
+                   canvas.rs (screen canvas and paint tools), pack_file.rs
+                   (Save, Revert, Save As, Open)
 graphics_viewer/   browser.rs (memory decoded as pixels)
 palettes.rs        Video > Palette: LCD shade colours, built-in and user palettes
 presentation.rs    Output stage from the frame to the screen texture: Video > Filter,

@@ -34,165 +34,15 @@ impl ColourPack {
             let words: Vec<&str> = rest.split_whitespace().collect();
             match keyword {
                 "cart" => {
-                    let [crc, size] = words[..] else {
-                        return Err(err("expected 'cart <crc> <size>'"));
-                    };
-                    pack.cart_crc =
-                        u32::from_str_radix(crc, 16).map_err(|_| err("bad cartridge CRC"))?;
-                    pack.cart_size = usize::from_str_radix(size, 16)
-                        .ok()
-                        .filter(|size| gc_core::cart::VALID_SIZES.contains(size))
-                        .ok_or_else(|| err("bad cartridge size"))?;
+                    pack.parse_cart(&words, err)?;
                     seen_cart = true;
                 }
                 "name" => pack.name = rest.trim().to_owned(),
-                "ramp" => {
-                    let [index, name, colours @ ..] = &words[..] else {
-                        return Err(err("expected 'ramp <index> <name> <5 colours>'"));
-                    };
-                    let index = single_char(index)
-                        .and_then(ramp_index)
-                        .ok_or_else(|| err("ramp index must be one of 1-9, A-Z, a-z"))?;
-                    if colours.len() != 5 {
-                        return Err(err("a ramp needs exactly 5 colours"));
-                    }
-                    let mut ramp = Ramp {
-                        name: (*name).to_owned(),
-                        colours: [[0; 3]; 5],
-                    };
-                    for (slot, text) in ramp.colours.iter_mut().zip(colours) {
-                        *slot = parse_rgb(text).ok_or_else(|| err("colours are 'r,g,b' 0-255"))?;
-                    }
-                    pack.ramps.insert(index, ramp);
-                }
-                "region" => {
-                    let [source, start, stride, width, height] = words[..] else {
-                        return Err(err(
-                            "expected 'region <source> <offset[.pixel]> <stride> <width> <height>'",
-                        ));
-                    };
-                    let source = PackSource::parse(source)
-                        .filter(|&s| s != PackSource::Internal)
-                        .ok_or_else(|| err("region source must be cart or kernel"))?;
-                    let (offset, first) = match start.split_once('.') {
-                        Some((o, p)) => (o, p.parse::<usize>().ok().filter(|&p| p < 4)),
-                        None => (start, Some(0)),
-                    };
-                    let offset =
-                        usize::from_str_radix(offset, 16).map_err(|_| err("bad offset"))?;
-                    let first = first.ok_or_else(|| err("pixel after '.' must be 0-3"))?;
-                    let number = |text: &str| text.parse::<usize>().map_err(|_| err("bad number"));
-                    let (stride, width, height) =
-                        (number(stride)?, number(width)?, number(height)?);
-                    let limit = pack.source_size(source);
-                    if offset >= limit {
-                        return Err(err(&format!("offset outside the {}", source.name())));
-                    }
-                    let start_pixel = offset * 4 + first;
-                    for y in 0..height {
-                        let (row_no, row) = lines
-                            .next()
-                            .ok_or_else(|| err(&format!("region needs {height} rows")))?;
-                        let row = row.trim();
-                        if row.chars().count() > width {
-                            return Err(format!("line {row_no}: row is wider than {width}"));
-                        }
-                        for (x, c) in row.chars().enumerate() {
-                            if c == '.' {
-                                continue;
-                            }
-                            let ramp = ramp_index(c).ok_or_else(|| {
-                                format!("line {row_no}: '{c}' is not '.' or a ramp index")
-                            })?;
-                            let p = y
-                                .checked_mul(stride)
-                                .and_then(|row| row.checked_mul(4))
-                                .and_then(|row| row.checked_add(start_pixel + x))
-                                .unwrap_or(usize::MAX);
-                            if p / 4 >= limit {
-                                return Err(format!(
-                                    "line {row_no}: pixel outside the {}",
-                                    source.name()
-                                ));
-                            }
-                            // Later regions win where they overlap.
-                            let size = pack.source_size(source);
-                            pack.pixels.set(source, p, Some(ramp), size);
-                        }
-                    }
-                }
-                "group" => {
-                    let [name, shades] = words[..] else {
-                        return Err(err("expected 'group <name> <4 shades>'"));
-                    };
-                    if shades.chars().count() != 4 {
-                        return Err(err("group shades are 4 characters, '.' or a ramp index"));
-                    }
-                    let mut group = Group {
-                        name: name.to_owned(),
-                        ..Group::default()
-                    };
-                    for (slot, c) in group.shades.iter_mut().zip(shades.chars()) {
-                        if c != '.' {
-                            *slot = Some(ramp_index(c).ok_or_else(|| {
-                                err(&format!("'{c}' is not '.' or a ramp index"))
-                            })?);
-                        }
-                    }
-                    pack.groups.push(group);
-                }
-                "cel" => {
-                    let [source, start, width, height] = words[..] else {
-                        return Err(err(
-                            "expected 'cel <source> <offset[.pixel]> <width> <height>'",
-                        ));
-                    };
-                    let source = PackSource::parse(source)
-                        .filter(|&s| s != PackSource::Internal)
-                        .ok_or_else(|| err("cel source must be cart or kernel"))?;
-                    let (offset, first) = match start.split_once('.') {
-                        Some((o, p)) => (o, p.parse::<usize>().ok().filter(|&p| p < 4)),
-                        None => (start, Some(0)),
-                    };
-                    let offset =
-                        usize::from_str_radix(offset, 16).map_err(|_| err("bad offset"))?;
-                    let first = first.ok_or_else(|| err("pixel after '.' must be 0-3"))?;
-                    if offset >= pack.source_size(source) {
-                        return Err(err(&format!("offset outside the {}", source.name())));
-                    }
-                    let number = |text: &str| text.parse::<u16>().map_err(|_| err("bad number"));
-                    let cel = Cel {
-                        source,
-                        start: offset * 4 + first,
-                        width: number(width)?,
-                        height: number(height)?,
-                    };
-                    if !cel.fits(pack.source_size(source)) {
-                        return Err(err(
-                            "cel must be non-empty, inside the source and within one sheet row",
-                        ));
-                    }
-                    pack.groups
-                        .last_mut()
-                        .ok_or_else(|| err("'cel' must follow a 'group' line"))?
-                        .cels
-                        .push(cel);
-                }
-                "writer" => {
-                    let [source, offset, ramp] = words[..] else {
-                        return Err(err("expected 'writer <source> <offset> <ramp>'"));
-                    };
-                    let source = PackSource::parse(source)
-                        .ok_or_else(|| err("writer source must be cart, kernel or internal"))?;
-                    let offset = usize::from_str_radix(offset, 16)
-                        .ok()
-                        .filter(|&offset| offset < pack.source_size(source))
-                        .ok_or_else(|| err("bad offset"))?;
-                    let ramp = single_char(ramp)
-                        .and_then(ramp_index)
-                        .ok_or_else(|| err("bad ramp index"))?;
-                    pack.writers.insert(writer_key(source, offset), ramp);
-                }
+                "ramp" => pack.parse_ramp(&words, err)?,
+                "region" => pack.parse_region(&words, &mut lines, err)?,
+                "group" => pack.parse_group(&words, err)?,
+                "cel" => pack.parse_cel(&words, err)?,
+                "writer" => pack.parse_writer(&words, err)?,
                 _ => return Err(err(&format!("unknown keyword '{keyword}'"))),
             }
         }
@@ -216,6 +66,174 @@ impl ColourPack {
             return Err(format!("ramp '{}' is used but not defined", ramp_char(r)));
         }
         Ok(pack)
+    }
+
+    /// `cart <crc> <size>`.
+    fn parse_cart(&mut self, words: &[&str], err: impl Fn(&str) -> String) -> Result<(), String> {
+        let [crc, size] = words[..] else {
+            return Err(err("expected 'cart <crc> <size>'"));
+        };
+        self.cart_crc = u32::from_str_radix(crc, 16).map_err(|_| err("bad cartridge CRC"))?;
+        self.cart_size = usize::from_str_radix(size, 16)
+            .ok()
+            .filter(|size| gc_core::cart::VALID_SIZES.contains(size))
+            .ok_or_else(|| err("bad cartridge size"))?;
+        Ok(())
+    }
+
+    /// `ramp <index> <name> <5 colours>`.
+    fn parse_ramp(&mut self, words: &[&str], err: impl Fn(&str) -> String) -> Result<(), String> {
+        let [index, name, colours @ ..] = words else {
+            return Err(err("expected 'ramp <index> <name> <5 colours>'"));
+        };
+        let index = single_char(index)
+            .and_then(ramp_index)
+            .ok_or_else(|| err("ramp index must be one of 1-9, A-Z, a-z"))?;
+        if colours.len() != 5 {
+            return Err(err("a ramp needs exactly 5 colours"));
+        }
+        let mut ramp = Ramp {
+            name: (*name).to_owned(),
+            colours: [[0; 3]; 5],
+        };
+        for (slot, text) in ramp.colours.iter_mut().zip(colours) {
+            *slot = parse_rgb(text).ok_or_else(|| err("colours are 'r,g,b' 0-255"))?;
+        }
+        self.ramps.insert(index, ramp);
+        Ok(())
+    }
+
+    /// `region <source> <offset[.pixel]> <stride> <width> <height>`, then
+    /// its rows, taken from `rows`.
+    fn parse_region<'a>(
+        &mut self,
+        words: &[&str],
+        rows: &mut impl Iterator<Item = (usize, &'a str)>,
+        err: impl Fn(&str) -> String,
+    ) -> Result<(), String> {
+        let [source, start, stride, width, height] = words[..] else {
+            return Err(err(
+                "expected 'region <source> <offset[.pixel]> <stride> <width> <height>'",
+            ));
+        };
+        let source = PackSource::parse(source)
+            .filter(|&s| s != PackSource::Internal)
+            .ok_or_else(|| err("region source must be cart or kernel"))?;
+        let (offset, first) = start_pixel(start, &err)?;
+        let number = |text: &str| text.parse::<usize>().map_err(|_| err("bad number"));
+        let (stride, width, height) = (number(stride)?, number(width)?, number(height)?);
+        let limit = self.source_size(source);
+        if offset >= limit {
+            return Err(err(&format!("offset outside the {}", source.name())));
+        }
+        let start_pixel = offset * 4 + first;
+        for y in 0..height {
+            let (row_no, row) = rows
+                .next()
+                .ok_or_else(|| err(&format!("region needs {height} rows")))?;
+            let row = row.trim();
+            if row.chars().count() > width {
+                return Err(format!("line {row_no}: row is wider than {width}"));
+            }
+            for (x, c) in row.chars().enumerate() {
+                if c == '.' {
+                    continue;
+                }
+                let ramp = ramp_index(c)
+                    .ok_or_else(|| format!("line {row_no}: '{c}' is not '.' or a ramp index"))?;
+                let p = y
+                    .checked_mul(stride)
+                    .and_then(|row| row.checked_mul(4))
+                    .and_then(|row| row.checked_add(start_pixel + x))
+                    .unwrap_or(usize::MAX);
+                if p / 4 >= limit {
+                    return Err(format!(
+                        "line {row_no}: pixel outside the {}",
+                        source.name()
+                    ));
+                }
+                // Later regions win where they overlap.
+                let size = self.source_size(source);
+                self.pixels.set(source, p, Some(ramp), size);
+            }
+        }
+        Ok(())
+    }
+
+    /// `group <name> <4 shades>`.
+    fn parse_group(&mut self, words: &[&str], err: impl Fn(&str) -> String) -> Result<(), String> {
+        let [name, shades] = words[..] else {
+            return Err(err("expected 'group <name> <4 shades>'"));
+        };
+        if shades.chars().count() != 4 {
+            return Err(err("group shades are 4 characters, '.' or a ramp index"));
+        }
+        let mut group = Group {
+            name: name.to_owned(),
+            ..Group::default()
+        };
+        for (slot, c) in group.shades.iter_mut().zip(shades.chars()) {
+            if c != '.' {
+                *slot = Some(
+                    ramp_index(c)
+                        .ok_or_else(|| err(&format!("'{c}' is not '.' or a ramp index")))?,
+                );
+            }
+        }
+        self.groups.push(group);
+        Ok(())
+    }
+
+    /// `cel <source> <offset[.pixel]> <width> <height>`, added to the last group.
+    fn parse_cel(&mut self, words: &[&str], err: impl Fn(&str) -> String) -> Result<(), String> {
+        let [source, start, width, height] = words[..] else {
+            return Err(err(
+                "expected 'cel <source> <offset[.pixel]> <width> <height>'",
+            ));
+        };
+        let source = PackSource::parse(source)
+            .filter(|&s| s != PackSource::Internal)
+            .ok_or_else(|| err("cel source must be cart or kernel"))?;
+        let (offset, first) = start_pixel(start, &err)?;
+        if offset >= self.source_size(source) {
+            return Err(err(&format!("offset outside the {}", source.name())));
+        }
+        let number = |text: &str| text.parse::<u16>().map_err(|_| err("bad number"));
+        let cel = Cel {
+            source,
+            start: offset * 4 + first,
+            width: number(width)?,
+            height: number(height)?,
+        };
+        if !cel.fits(self.source_size(source)) {
+            return Err(err(
+                "cel must be non-empty, inside the source and within one sheet row",
+            ));
+        }
+        self.groups
+            .last_mut()
+            .ok_or_else(|| err("'cel' must follow a 'group' line"))?
+            .cels
+            .push(cel);
+        Ok(())
+    }
+
+    /// `writer <source> <offset> <ramp>`.
+    fn parse_writer(&mut self, words: &[&str], err: impl Fn(&str) -> String) -> Result<(), String> {
+        let [source, offset, ramp] = words[..] else {
+            return Err(err("expected 'writer <source> <offset> <ramp>'"));
+        };
+        let source = PackSource::parse(source)
+            .ok_or_else(|| err("writer source must be cart, kernel or internal"))?;
+        let offset = usize::from_str_radix(offset, 16)
+            .ok()
+            .filter(|&offset| offset < self.source_size(source))
+            .ok_or_else(|| err("bad offset"))?;
+        let ramp = single_char(ramp)
+            .and_then(ramp_index)
+            .ok_or_else(|| err("bad ramp index"))?;
+        self.writers.insert(writer_key(source, offset), ramp);
+        Ok(())
     }
 
     /// Bytes in `source` for this pack's cartridge.
@@ -317,4 +335,16 @@ impl ColourPack {
         }
         out
     }
+}
+
+/// A start written `offset[.pixel]`: the hex byte offset and the pixel
+/// (0-3) within that byte.
+fn start_pixel(start: &str, err: impl Fn(&str) -> String) -> Result<(usize, usize), String> {
+    let (offset, first) = match start.split_once('.') {
+        Some((o, p)) => (o, p.parse::<usize>().ok().filter(|&p| p < 4)),
+        None => (start, Some(0)),
+    };
+    let offset = usize::from_str_radix(offset, 16).map_err(|_| err("bad offset"))?;
+    let first = first.ok_or_else(|| err("pixel after '.' must be 0-3"))?;
+    Ok((offset, first))
 }

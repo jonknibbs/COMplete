@@ -166,6 +166,13 @@ impl WilliamsHighRefresh {
         if !r.flag()? {
             return Some(restored);
         }
+        restored.render = Some(self.decode_render(r)?);
+        Some(restored)
+    }
+
+    /// The render in progress: the draw-only call, the items it draws from
+    /// and has drawn, and the extra render if one is running.
+    fn decode_render(&self, r: &mut Reader) -> Option<Render> {
         let call = DrawOnlyCall {
             entry_sp: r.u16()?,
             start_frame: r.u64()?,
@@ -208,7 +215,7 @@ impl WilliamsHighRefresh {
         } else {
             None
         };
-        restored.render = Some(Render {
+        Some(Render {
             call: DrawOnlyCall {
                 draw_only: extra.is_some(),
                 ..call
@@ -216,8 +223,7 @@ impl WilliamsHighRefresh {
             truth,
             drawn,
             extra,
-        });
-        Some(restored)
+        })
     }
 }
 

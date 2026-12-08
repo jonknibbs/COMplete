@@ -89,6 +89,10 @@ fn target(i: &Instr) -> String {
 }
 
 /// Returns the disassembly text (mnemonic and operands) for an instruction.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the mnemonic table: one arm per opcode group, in opcode order"
+)]
 pub fn disasm(i: &Instr) -> String {
     let op = i.opcode();
     let [_, b1, b2, b3] = i.bytes;

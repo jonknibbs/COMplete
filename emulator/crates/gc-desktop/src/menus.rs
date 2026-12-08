@@ -130,111 +130,22 @@ impl DesktopApp {
 
     /// File: cartridges, save states and the BIOS.
     fn file_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        if ui
-            .add_enabled(
-                self.session.system.is_some(),
-                egui::Button::new(if self.library.open {
-                    "Back to game"
-                } else {
-                    "Game library"
-                })
-                .shortcut_text(Hotkey::Library.menu_keys()),
-            )
-            .on_hover_text("Your cartridges: search, favourites and play times")
-            .on_disabled_hover_text("Load a BIOS first")
-            .clicked()
-        {
-            requests.push(ToolbarRequest::ToggleLibrary);
-            ui.close_menu();
-        }
-        if ui
-            .add_enabled(
-                self.session.system.is_some(),
-                egui::Button::new("Open cartridge…").shortcut_text(Hotkey::OpenCart.menu_keys()),
-            )
-            .on_hover_text("Insert a cartridge into slot 1")
-            .on_disabled_hover_text("Load a BIOS first")
-            .clicked()
-        {
-            requests.push(ToolbarRequest::Cart(CartAction::Insert(0)));
-            ui.close_menu();
-        }
-        if ui
-            .add_enabled(
-                self.session.system.is_some(),
-                egui::Button::new("Insert into slot 2…"),
-            )
-            .on_hover_text("Insert a second cartridge, for games that use both slots")
-            .on_disabled_hover_text("Load a BIOS first")
-            .clicked()
-        {
-            requests.push(ToolbarRequest::Cart(CartAction::Insert(1)));
-            ui.close_menu();
-        }
-        ui.menu_button("Recent cartridges", |ui| {
-            if self.settings.recent.is_empty() {
-                ui.label("No recent cartridges");
-            }
-            for (index, cart) in self.settings.recent.iter().enumerate() {
-                if ui
-                    .add_enabled(
-                        self.session.system.is_some(),
-                        egui::Button::new(cart.file_name()),
-                    )
-                    .on_hover_text(format!(
-                        "Insert into slot 1\n{}\nCRC32 {:08X}",
-                        cart.path.display(),
-                        cart.crc
-                    ))
-                    .clicked()
-                {
-                    requests.push(ToolbarRequest::Cart(CartAction::InsertRecent(index)));
-                    ui.close_menu();
-                }
-            }
-        });
-        for slot in 0..2 {
-            let inserted = self
-                .session
-                .system
-                .as_ref()
-                .is_some_and(|system| system.bus().carts()[slot].is_some());
-            if ui
-                .add_enabled(
-                    inserted,
-                    egui::Button::new(format!("Eject slot {}", slot + 1)),
-                )
-                .on_hover_text("Take the cartridge out of this slot")
-                .on_disabled_hover_text("No cartridge in this slot")
-                .clicked()
-            {
-                requests.push(ToolbarRequest::Cart(CartAction::Eject(slot)));
-                ui.close_menu();
-            }
-        }
+        let system = self.session.system.as_ref();
+        let inserted = [0, 1].map(|slot| system.is_some_and(|system| system.bus().carts()[slot].is_some()));
+        cart_items(
+            ui,
+            CartMenu {
+                has_system: system.is_some(),
+                library_open: self.library.open,
+                recent: &self.settings.recent,
+                inserted,
+            },
+            requests,
+        );
         ui.separator();
         self.state_items(ui, requests);
         ui.separator();
-        ui.menu_button("BIOS", |ui| {
-            if ui
-                .button("Load BIOS…")
-                .on_hover_text("Choose the BIOS files: the internal one, then the external one")
-                .clicked()
-            {
-                ui.close_menu();
-                requests.push(ToolbarRequest::LoadBiosDialog);
-            }
-            if ui
-                .button("GC_ROM_DIR")
-                .on_hover_text(
-                    "Load BIOS images from the GC_ROM_DIR directory, or the repository's Roms folder",
-                )
-                .clicked()
-            {
-                ui.close_menu();
-                requests.push(ToolbarRequest::LoadBiosFromEnv);
-            }
-        });
+        bios_menu(ui, requests);
         ui.separator();
         if ui
             .add(egui::Button::new("Preferences…").shortcut_text(Hotkey::Preferences.menu_keys()))
@@ -839,4 +750,125 @@ impl DesktopApp {
             ui.close_menu();
         }
     }
+}
+
+/// What File's cartridge items show.
+struct CartMenu<'a> {
+    has_system: bool,
+    library_open: bool,
+    recent: &'a [settings::RememberedCart],
+    /// Whether each slot holds a cartridge.
+    inserted: [bool; 2],
+}
+
+/// File's cartridge items: the library, inserting, recent carts and ejecting.
+fn cart_items(ui: &mut egui::Ui, menu: CartMenu<'_>, requests: &mut Requests) {
+    let CartMenu {
+        has_system,
+        library_open,
+        recent,
+        inserted,
+    } = menu;
+    if ui
+        .add_enabled(
+            has_system,
+            egui::Button::new(if library_open {
+                "Back to game"
+            } else {
+                "Game library"
+            })
+            .shortcut_text(Hotkey::Library.menu_keys()),
+        )
+        .on_hover_text("Your cartridges: search, favourites and play times")
+        .on_disabled_hover_text("Load a BIOS first")
+        .clicked()
+    {
+        requests.push(ToolbarRequest::ToggleLibrary);
+        ui.close_menu();
+    }
+    if ui
+        .add_enabled(
+            has_system,
+            egui::Button::new("Open cartridge…").shortcut_text(Hotkey::OpenCart.menu_keys()),
+        )
+        .on_hover_text("Insert a cartridge into slot 1")
+        .on_disabled_hover_text("Load a BIOS first")
+        .clicked()
+    {
+        requests.push(ToolbarRequest::Cart(CartAction::Insert(0)));
+        ui.close_menu();
+    }
+    if ui
+        .add_enabled(
+            has_system,
+            egui::Button::new("Insert into slot 2…"),
+        )
+        .on_hover_text("Insert a second cartridge, for games that use both slots")
+        .on_disabled_hover_text("Load a BIOS first")
+        .clicked()
+    {
+        requests.push(ToolbarRequest::Cart(CartAction::Insert(1)));
+        ui.close_menu();
+    }
+    ui.menu_button("Recent cartridges", |ui| {
+        if recent.is_empty() {
+            ui.label("No recent cartridges");
+        }
+        for (index, cart) in recent.iter().enumerate() {
+            if ui
+                .add_enabled(
+                    has_system,
+                    egui::Button::new(cart.file_name()),
+                )
+                .on_hover_text(format!(
+                    "Insert into slot 1\n{}\nCRC32 {:08X}",
+                    cart.path.display(),
+                    cart.crc
+                ))
+                .clicked()
+            {
+                requests.push(ToolbarRequest::Cart(CartAction::InsertRecent(index)));
+                ui.close_menu();
+            }
+        }
+    });
+    for slot in 0..inserted.len() {
+        let inserted = inserted[slot];
+        if ui
+            .add_enabled(
+                inserted,
+                egui::Button::new(format!("Eject slot {}", slot + 1)),
+            )
+            .on_hover_text("Take the cartridge out of this slot")
+            .on_disabled_hover_text("No cartridge in this slot")
+            .clicked()
+        {
+            requests.push(ToolbarRequest::Cart(CartAction::Eject(slot)));
+            ui.close_menu();
+        }
+    }
+}
+
+/// File's BIOS submenu.
+fn bios_menu(ui: &mut egui::Ui, requests: &mut Requests) {
+    ui.menu_button("BIOS", |ui| {
+        if ui
+            .button("Load BIOS…")
+            .on_hover_text("Choose the BIOS files: the internal one, then the external one")
+            .clicked()
+        {
+            ui.close_menu();
+            requests.push(ToolbarRequest::LoadBiosDialog);
+        }
+        if ui
+            .button("GC_ROM_DIR")
+            .on_hover_text(
+                "Load BIOS images from the GC_ROM_DIR directory, or the repository's Roms folder",
+            )
+            .clicked()
+        {
+            ui.close_menu();
+            requests.push(ToolbarRequest::LoadBiosFromEnv);
+        }
+    });
 }

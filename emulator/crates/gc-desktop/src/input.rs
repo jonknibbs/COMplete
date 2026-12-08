@@ -1,6 +1,7 @@
 //! The Controls window: key and controller bindings and capturing them.
 
 use super::*;
+use crate::app_state::ControlsState;
 
 impl DesktopApp {
     pub(crate) fn set_controls_open(&mut self, open: bool, ctx: &egui::Context) {
@@ -174,94 +175,12 @@ impl DesktopApp {
             .show(ctx, |ui| {
                 let tokens = crate::theme::tokens(ui);
                 ui.set_max_width(460.0);
-                ui.label(CONTROLS_HELP);
-                ui.label(match pads.first() {
-                    Some(name) => format!(
-                        "Controller: {name} (the left stick also moves). Controls light up \
-                         while held; close this window to play."
-                    ),
-                    None => "No controller connected. Controls light up while held; close \
-                             this window to play."
-                        .to_owned(),
-                });
-                if let Some((_, title)) = &self.input.controls.cart
-                    && self.input.controls.global_path.is_ok()
-                {
-                    let mut own = self.input.controls.profile;
-                    let name = if title.is_empty() { "this game" } else { title };
-                    if ui
-                        .checkbox(&mut own, format!("Separate controls for {name}"))
-                        .on_hover_text(
-                            "Keep these bindings for this cartridge only; other games use the \
-                             usual ones. Turning it off deletes this game's bindings.",
-                        )
-                        .changed()
-                    {
-                        profile_requested = Some(own);
-                    }
-                }
+                profile_requested = controls_header(ui, &self.input.controls, &pads);
                 ui.separator();
-                egui::Grid::new("keyboard_bindings")
-                    .num_columns(3)
-                    .spacing([16.0, 4.0])
-                    .show(ui, |ui| {
-                        ui.strong("Control");
-                        ui.strong("Key");
-                        ui.strong("Controller");
-                        ui.end_row();
-                        for control in Control::ALL {
-                            let name = egui::RichText::new(control.label());
-                            if held & control.mask() != 0 {
-                                ui.label(name.strong().color(tokens.accent))
-                                    .on_hover_text("Held now");
-                            } else {
-                                ui.label(name);
-                            }
-                            let label = if self.input.controls.rebinding == Some(control) {
-                                "Press a key..."
-                            } else {
-                                self.input.controls.bindings.key(control).name()
-                            };
-                            if ui
-                                .add(egui::Button::new(label).min_size(Vec2::new(120.0, 0.0)))
-                                .on_hover_text("Click, then press a key")
-                                .clicked()
-                            {
-                                selected = Some(control);
-                            }
-                            let label = if self.input.controls.rebinding_pad == Some(control) {
-                                "Press a button..."
-                            } else {
-                                self.input
-                                    .controls
-                                    .pad
-                                    .button(control)
-                                    .map_or("None", |button| family.label(button))
-                            };
-                            if ui
-                                .add(egui::Button::new(label).min_size(Vec2::new(120.0, 0.0)))
-                                .on_hover_text("Click, then press a button on the controller")
-                                .clicked()
-                            {
-                                selected_pad = Some(control);
-                            }
-                            ui.end_row();
-                        }
-                    });
-                if !self.input.controls.notice.is_empty() {
-                    ui.label(&self.input.controls.notice);
-                }
-                // Both files share a folder, so a bad path is reported once.
-                let pad_error =
-                    self.input.controls.pad.error.as_ref().filter(|error| {
-                        self.input.controls.bindings.error.as_ref() != Some(*error)
-                    });
-                for error in [self.input.controls.bindings.error.as_ref(), pad_error]
-                    .into_iter()
-                    .flatten()
-                {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
-                }
+                let (key, pad) = bindings_grid(ui, &self.input.controls, held, family, tokens);
+                selected = key;
+                selected_pad = pad;
+                controls_messages(ui, &self.input.controls);
                 ui.horizontal(|ui| {
                     if ui.button("Restore defaults").clicked() {
                         restore_requested = true;
@@ -334,6 +253,116 @@ impl DesktopApp {
         {
             ctx.request_repaint();
         }
+    }
+}
+
+/// The Controls window's instructions, the controller connected, and the
+/// "Separate controls" switch; returns the switch's new state if changed.
+fn controls_header(ui: &mut egui::Ui, controls: &ControlsState, pads: &[String]) -> Option<bool> {
+    let mut requested = None;
+    ui.label(CONTROLS_HELP);
+    ui.label(match pads.first() {
+        Some(name) => format!(
+            "Controller: {name} (the left stick also moves). Controls light up \
+             while held; close this window to play."
+        ),
+        None => "No controller connected. Controls light up while held; close \
+                 this window to play."
+            .to_owned(),
+    });
+    if let Some((_, title)) = &controls.cart
+        && controls.global_path.is_ok()
+    {
+        let mut own = controls.profile;
+        let name = if title.is_empty() { "this game" } else { title };
+        if ui
+            .checkbox(&mut own, format!("Separate controls for {name}"))
+            .on_hover_text(
+                "Keep these bindings for this cartridge only; other games use the \
+                 usual ones. Turning it off deletes this game's bindings.",
+            )
+            .changed()
+        {
+            requested = Some(own);
+        }
+    }
+    requested
+}
+
+/// The table of controls with their key and controller button, lighting
+/// up those `held`; returns the control whose key or button was clicked.
+fn bindings_grid(
+    ui: &mut egui::Ui,
+    controls: &ControlsState,
+    held: u16,
+    family: crate::gamepad::PadFamily,
+    tokens: &crate::theme::Tokens,
+) -> (Option<Control>, Option<Control>) {
+    let (mut key, mut pad) = (None, None);
+    egui::Grid::new("keyboard_bindings")
+        .num_columns(3)
+        .spacing([16.0, 4.0])
+        .show(ui, |ui| {
+            ui.strong("Control");
+            ui.strong("Key");
+            ui.strong("Controller");
+            ui.end_row();
+            for control in Control::ALL {
+                let name = egui::RichText::new(control.label());
+                if held & control.mask() != 0 {
+                    ui.label(name.strong().color(tokens.accent))
+                        .on_hover_text("Held now");
+                } else {
+                    ui.label(name);
+                }
+                let label = if controls.rebinding == Some(control) {
+                    "Press a key..."
+                } else {
+                    controls.bindings.key(control).name()
+                };
+                if ui
+                    .add(egui::Button::new(label).min_size(Vec2::new(120.0, 0.0)))
+                    .on_hover_text("Click, then press a key")
+                    .clicked()
+                {
+                    key = Some(control);
+                }
+                let label = if controls.rebinding_pad == Some(control) {
+                    "Press a button..."
+                } else {
+                    controls
+                        .pad
+                        .button(control)
+                        .map_or("None", |button| family.label(button))
+                };
+                if ui
+                    .add(egui::Button::new(label).min_size(Vec2::new(120.0, 0.0)))
+                    .on_hover_text("Click, then press a button on the controller")
+                    .clicked()
+                {
+                    pad = Some(control);
+                }
+                ui.end_row();
+            }
+        });
+    (key, pad)
+}
+
+/// The notice and any bindings file errors.
+fn controls_messages(ui: &mut egui::Ui, controls: &ControlsState) {
+    if !controls.notice.is_empty() {
+        ui.label(&controls.notice);
+    }
+    // Both files share a folder, so a bad path is reported once.
+    let pad_error =
+        controls.pad.error.as_ref().filter(|error| {
+            controls.bindings.error.as_ref() != Some(*error)
+        });
+    for error in [controls.bindings.error.as_ref(), pad_error]
+        .into_iter()
+        .flatten()
+    {
+        ui.colored_label(ui.visuals().error_fg_color, error);
     }
 }
 

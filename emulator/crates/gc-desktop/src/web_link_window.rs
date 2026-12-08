@@ -139,6 +139,31 @@ impl WebLinkWindow {
         }
         ui.separator();
 
+        self.connection_ui(ui);
+        ui.separator();
+        ui.strong("Text message");
+        let message = egui::TextEdit::singleline(&mut self.message)
+            .char_limit(MAX_TEXT)
+            .hint_text("Shown at the top of the Game.com screen")
+            .desired_width(f32::INFINITY);
+        let response = ui.add(message);
+        ui.horizontal(|ui| {
+            let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui.button("Send message").clicked() || submitted) && !self.message.is_empty() {
+                self.send(Command::Text(to_game_text(&self.message)));
+            }
+            ui.weak(format!("{}/{MAX_TEXT}", self.message.chars().count()));
+        });
+
+        ui.separator();
+        self.records_ui(ui);
+        ui.separator();
+        self.log_ui(ui);
+    }
+
+    /// Whether the link is up, what is being sent, the last outcome, and
+    /// Connect and Hang up.
+    fn connection_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let (dot, text) = if self.pc.connected() {
                 (crate::theme::tokens(ui).ok, "Connected")
@@ -172,22 +197,11 @@ impl WebLinkWindow {
             }
         });
 
-        ui.separator();
-        ui.strong("Text message");
-        let message = egui::TextEdit::singleline(&mut self.message)
-            .char_limit(MAX_TEXT)
-            .hint_text("Shown at the top of the Game.com screen")
-            .desired_width(f32::INFINITY);
-        let response = ui.add(message);
-        ui.horizontal(|ui| {
-            let submitted = response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (ui.button("Send message").clicked() || submitted) && !self.message.is_empty() {
-                self.send(Command::Text(to_game_text(&self.message)));
-            }
-            ui.weak(format!("{}/{MAX_TEXT}", self.message.chars().count()));
-        });
+    }
 
-        ui.separator();
+    /// The high-score records: the list, saving one, overwriting one from
+    /// a file and getting one by name.
+    fn records_ui(&mut self, ui: &mut egui::Ui) {
         ui.strong("High-score records");
         ui.weak(
             "The BIOS keeps one record per game played, in battery-backed RAM the emulator \
@@ -242,7 +256,10 @@ impl WebLinkWindow {
             });
         }
 
-        ui.separator();
+    }
+
+    /// Every message sent and received, and what came of each command.
+    fn log_ui(&mut self, ui: &mut egui::Ui) {
         egui::CollapsingHeader::new("Traffic log").show(ui, |ui| {
             if ui.small_button("Clear").clicked() {
                 self.pc.clear_log();

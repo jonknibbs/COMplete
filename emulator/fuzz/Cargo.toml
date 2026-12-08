@@ -66,3 +66,7 @@ doc = false
 debug = 1
 debug-assertions = true
 overflow-checks = true
+
+# As in the main workspace: functions stay under ~100 lines.
+[lints.clippy]
+too_many_lines = "warn"

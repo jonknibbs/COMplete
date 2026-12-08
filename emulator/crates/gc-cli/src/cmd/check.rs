@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use gc_core::crc32::crc32;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
-use gc_core::StopReason;
+use gc_core::{StopReason, System};
 use gc_host::png;
 use toml_edit::{DocumentMut, Item, Table};
 
@@ -671,6 +671,105 @@ pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> A
     })
 }
 
+/// Installs the scenario's `colour_pack`, a path relative to the scenario
+/// file in `base`, if it names one.
+fn install_colour_pack(top: &Table, base: &Path, sys: &mut System) -> AnyResult<()> {
+    if let Some(item) = top.get("colour_pack") {
+        let name = item
+            .as_str()
+            .ok_or("`colour_pack` must be a path (relative to the scenario file)")?;
+        let path = base.join(name);
+        let pack = gc_host::colour_pack::ColourPack::read_file(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        gc_host::colour_pack::install(sys, Some(pack));
+    }
+    Ok(())
+}
+
+/// What check `ck` finds wrong with the frame, whose framebuffer and RGBA
+/// hashes are `c` and `rc`, after the screen stayed the same for `static_for`
+/// frames. While blessing, a hash that differs is not wrong.
+fn check_errors(
+    ck: &Check,
+    sys: &System,
+    modem: Option<&ModemHost>,
+    (c, rc): (u32, u32),
+    bless: bool,
+    static_for: u64,
+) -> Vec<String> {
+    let fb = &sys.framebuffer()[..];
+    let mut errs = Vec::new();
+    if let Some(h) = ck.hash
+        && h != c
+        && !bless
+    {
+        errs.push(format!("hash {c:08X} != {h:08X}"));
+    }
+    if let Some(h) = ck.rgba_hash
+        && h != rc
+        && !bless
+    {
+        errs.push(format!("rgba_hash {rc:08X} != {h:08X}"));
+    }
+    for &(a, v) in &ck.ram {
+        let got = sys.peek(a);
+        if got != v {
+            errs.push(format!("[{a:04X}]={got:02X} want {v:02X}"));
+        }
+    }
+    if let Some(want) = &ck.link_sent {
+        let sent = match modem {
+            Some(modem) => modem.sent(),
+            None => sys.bus().uart().sent(),
+        };
+        if sent != &want[..] {
+            errs.push(format!(
+                "link sent [{}] want [{}]",
+                gc_core::hex::spaced(sent),
+                gc_core::hex::spaced(want)
+            ));
+        }
+    }
+    if ck.not_blank && fb.iter().all(|&p| p == fb[0]) {
+        errs.push("blank screen".into());
+    }
+    if !bless && !ck.asserts_anything() {
+        errs.push("checks nothing; run --bless to record its hash".into());
+    }
+    if let Some(n) = ck.moving
+        && static_for >= n
+    {
+        errs.push(format!("screen static for {static_for} frames"));
+    }
+    errs
+}
+
+/// Records each reached check's `hashes` in its table of `doc`, keeping
+/// `rgba_hash` only where the check already has one. Returns whether any
+/// value changed.
+fn bless_hashes(doc: &mut DocumentMut, hashes: &[Option<(u32, u32)>]) -> bool {
+    let mut blessed = false;
+    let Some(tables) = doc.get_mut("check").and_then(Item::as_array_of_tables_mut) else {
+        return false;
+    };
+    for (t, h) in tables.iter_mut().zip(hashes) {
+        let Some((h, rh)) = h else { continue };
+        let has_rgba = t.contains_key("rgba_hash");
+        let mut set = |key: &str, value: u32| {
+            let new = format!("{value:08X}");
+            if t.get(key).and_then(Item::as_str) != Some(new.as_str()) {
+                t[key] = toml_edit::value(new);
+                blessed = true;
+            }
+        };
+        set("hash", *h);
+        if has_rgba {
+            set("rgba_hash", *rh);
+        }
+    }
+    blessed
+}
+
 fn run_one(
     roms: &Option<PathBuf>,
     path: &Path,
@@ -721,15 +820,7 @@ fn run_one(
     let mut modem = flag(top, "modem")?.then(ModemHost::default);
 
     let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
-    if let Some(item) = top.get("colour_pack") {
-        let name = item
-            .as_str()
-            .ok_or("`colour_pack` must be a path (relative to the scenario file)")?;
-        let path = base.join(name);
-        let pack = gc_host::colour_pack::ColourPack::read_file(&path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
-        gc_host::colour_pack::install(&mut sys, Some(pack));
-    }
+    install_colour_pack(top, base, &mut sys)?;
     let mut typing = ScriptedTyping::new(&sys, typing)?;
     let mut last_crc = crc32(&sys.framebuffer()[..]);
     let mut last_change = 0u64;
@@ -758,49 +849,7 @@ fn run_one(
             let rgba = sys.framebuffer_rgba_with_bios_colour(bios_colour);
             let rc = crc32(&rgba);
             hashes[i] = Some((c, rc));
-            let mut errs = Vec::new();
-            if let Some(h) = ck.hash
-                && h != c
-                && !bless
-            {
-                errs.push(format!("hash {c:08X} != {h:08X}"));
-            }
-            if let Some(h) = ck.rgba_hash
-                && h != rc
-                && !bless
-            {
-                errs.push(format!("rgba_hash {rc:08X} != {h:08X}"));
-            }
-            for &(a, v) in &ck.ram {
-                let got = sys.peek(a);
-                if got != v {
-                    errs.push(format!("[{a:04X}]={got:02X} want {v:02X}"));
-                }
-            }
-            if let Some(want) = &ck.link_sent {
-                let sent = match &modem {
-                    Some(modem) => modem.sent(),
-                    None => sys.bus().uart().sent(),
-                };
-                if sent != &want[..] {
-                    errs.push(format!(
-                        "link sent [{}] want [{}]",
-                        gc_core::hex::spaced(sent),
-                        gc_core::hex::spaced(want)
-                    ));
-                }
-            }
-            if ck.not_blank && fb.iter().all(|&p| p == fb[0]) {
-                errs.push("blank screen".into());
-            }
-            if !bless && !ck.asserts_anything() {
-                errs.push("checks nothing; run --bless to record its hash".into());
-            }
-            if let Some(n) = ck.moving
-                && f - last_change >= n
-            {
-                errs.push(format!("screen static for {} frames", f - last_change));
-            }
+            let errs = check_errors(ck, &sys, modem.as_ref(), (c, rc), bless, f - last_change);
             if !errs.is_empty() {
                 fs::create_dir_all(out)?;
                 let shot = out.join(format!("{name}_{f}.png"));
@@ -821,24 +870,8 @@ fn run_one(
     // as the expected one.
     if bless && !failures.is_empty() {
         failures.push("not blessed: fix the failures above first".into());
-    } else if bless
-        && let Some(tables) = doc.get_mut("check").and_then(Item::as_array_of_tables_mut)
-    {
-        for (t, h) in tables.iter_mut().zip(&hashes) {
-            let Some((h, rh)) = h else { continue };
-            let has_rgba = t.contains_key("rgba_hash");
-            let mut set = |key: &str, value: u32| {
-                let new = format!("{value:08X}");
-                if t.get(key).and_then(Item::as_str) != Some(new.as_str()) {
-                    t[key] = toml_edit::value(new);
-                    blessed = true;
-                }
-            };
-            set("hash", *h);
-            if has_rgba {
-                set("rgba_hash", *rh);
-            }
-        }
+    } else if bless {
+        blessed = bless_hashes(&mut doc, &hashes);
         if blessed {
             fs::write(path, doc.to_string())?;
         }

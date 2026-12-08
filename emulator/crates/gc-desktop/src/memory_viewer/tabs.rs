@@ -6,7 +6,26 @@ impl MemoryViewer {
     /// Bytes as coloured cells: values or recent changes.
     pub(super) fn heatmap_tab(&mut self, ui: &mut egui::Ui, system: &System) {
         let region = self.region;
-        let size = region.len(system);
+        let start = self.heatmap_pager(ui, region.len(system));
+        self.heatmap.sample(system, region, start);
+        let byte_count = self.heatmap.len();
+        let rows = byte_count.div_ceil(heatmap::COLUMNS);
+        ui.label(format!(
+            "{:04X}–{:04X}  ·  64 bytes per row  ·  {} recently changed",
+            region.base_address() + start,
+            region.base_address() + start + byte_count - 1,
+            self.heatmap.active_count()
+        ));
+        heatmap_legend(ui, self.heatmap_mode, self.heatmap.active_count());
+        if region == MemoryRegion::Cpu && start < 0xE000 && start + byte_count > 0xA000 {
+            ui.label("CPU reads return 00 for write-only VRAM; select the VRAM region to inspect its contents.");
+        }
+        self.heatmap_image(ui, start, byte_count, rows);
+    }
+
+    /// The page buttons and the mode switch; returns the page's start offset.
+    fn heatmap_pager(&mut self, ui: &mut egui::Ui, size: usize) -> usize {
+        let region = self.region;
         let mut start = self.start / heatmap::PAGE_BYTES * heatmap::PAGE_BYTES;
         ui.horizontal_wrapped(|ui| {
             if ui
@@ -39,38 +58,12 @@ impl MemoryViewer {
                 "Byte values",
             );
         });
-        self.heatmap.sample(system, region, start);
-        let byte_count = self.heatmap.len();
-        let rows = byte_count.div_ceil(heatmap::COLUMNS);
-        ui.label(format!(
-            "{:04X}–{:04X}  ·  64 bytes per row  ·  {} recently changed",
-            region.base_address() + start,
-            region.base_address() + start + byte_count - 1,
-            self.heatmap.active_count()
-        ));
-        ui.horizontal_wrapped(|ui| match self.heatmap_mode {
-            heatmap::HeatMapMode::Changes => {
-                ui.label("Changes between samples:");
-                ui.colored_label(egui::Color32::from_rgb(39, 81, 137), "older");
-                ui.colored_label(egui::Color32::from_rgb(141, 75, 156), "→");
-                ui.colored_label(egui::Color32::from_rgb(236, 112, 62), "→");
-                ui.colored_label(egui::Color32::from_rgb(255, 239, 140), "newer");
-                ui.label("(not a write trace)");
-            }
-            heatmap::HeatMapMode::Values => {
-                ui.label("Byte value: black 00 → white FF");
-            }
-        });
-        if self.heatmap_mode == heatmap::HeatMapMode::Changes {
-            if self.heatmap.active_count() == 0 {
-                ui.label("No changes yet. Run or step the emulator to compare snapshots.");
-            } else {
-                ui.label("Colours fade as emulation advances; they stay visible while paused.");
-            }
-        }
-        if region == MemoryRegion::Cpu && start < 0xE000 && start + byte_count > 0xA000 {
-            ui.label("CPU reads return 00 for write-only VRAM; select the VRAM region to inspect its contents.");
-        }
+        start
+    }
+
+    /// The map itself with its address column; a click opens the byte in Hex.
+    fn heatmap_image(&mut self, ui: &mut egui::Ui, start: usize, byte_count: usize, rows: usize) {
+        let region = self.region;
         let image = self.heatmap.image(self.heatmap_mode);
         let texture = self.graph_texture.get_or_insert_with(|| {
             ui.ctx()
@@ -268,5 +261,29 @@ impl MemoryViewer {
                 }
             }
         });
+    }
+}
+
+/// The colour key and a note on what the current mode shows.
+fn heatmap_legend(ui: &mut egui::Ui, mode: heatmap::HeatMapMode, active_count: usize) {
+    ui.horizontal_wrapped(|ui| match mode {
+        heatmap::HeatMapMode::Changes => {
+            ui.label("Changes between samples:");
+            ui.colored_label(egui::Color32::from_rgb(39, 81, 137), "older");
+            ui.colored_label(egui::Color32::from_rgb(141, 75, 156), "→");
+            ui.colored_label(egui::Color32::from_rgb(236, 112, 62), "→");
+            ui.colored_label(egui::Color32::from_rgb(255, 239, 140), "newer");
+            ui.label("(not a write trace)");
+        }
+        heatmap::HeatMapMode::Values => {
+            ui.label("Byte value: black 00 → white FF");
+        }
+    });
+    if mode == heatmap::HeatMapMode::Changes {
+        if active_count == 0 {
+            ui.label("No changes yet. Run or step the emulator to compare snapshots.");
+        } else {
+            ui.label("Colours fade as emulation advances; they stay visible while paused.");
+        }
     }
 }

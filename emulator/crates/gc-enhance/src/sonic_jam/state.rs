@@ -136,7 +136,34 @@ pub(super) fn decode(section: &StateSection, frame: u64, cycles: u64) -> Result<
         data: &section.data,
         pos: 0,
     };
-    let (sonic_physics, last_paced_frame) = if version >= 7 {
+    let (sonic_physics, last_paced_frame) = decode_physics(&mut r, version, frame)?;
+    let sonic_timing = decode_timing(&mut r, version, frame, cycles)?;
+    let render = if version >= 12 {
+        decode_render(&mut r, frame, cycles)?
+    } else {
+        Render::default()
+    };
+    if r.pos != r.data.len() {
+        return Err(format!(
+            "{} unexpected bytes after the Sonic Jam state",
+            r.data.len() - r.pos
+        ));
+    }
+    Ok(Saved {
+        physics: sonic_physics,
+        last_paced_frame,
+        timing: sonic_timing,
+        render,
+    })
+}
+
+/// The fixed-point physics and the pacing phase (layout 7 on).
+fn decode_physics(
+    r: &mut Reader<'_>,
+    version: u32,
+    frame: u64,
+) -> Result<(sonic_physics::State, Option<u64>), String> {
+    Ok(if version >= 7 {
         let mut physics = sonic_physics::State {
             horizontal_initialized: r.flag("Sonic horizontal physics")?,
             horizontal_velocity: r.i32()?,
@@ -192,8 +219,17 @@ pub(super) fn decode(section: &StateSection, frame: u64, cycles: u64) -> Result<
         (physics, last_paced_frame)
     } else {
         (sonic_physics::State::default(), None)
-    };
-    let sonic_timing = if version >= 10 {
+    })
+}
+
+/// The substep timing (layout 10 on).
+fn decode_timing(
+    r: &mut Reader<'_>,
+    version: u32,
+    frame: u64,
+    cycles: u64,
+) -> Result<sonic_physics::Timing, String> {
+    Ok(if version >= 10 {
         let has_update = r.flag("Sonic substep clock")?;
         let last_update = r.u64()?;
         let timestep = r.i32()?;
@@ -228,23 +264,6 @@ pub(super) fn decode(section: &StateSection, frame: u64, cycles: u64) -> Result<
         }
     } else {
         sonic_physics::Timing::default()
-    };
-    let render = if version >= 12 {
-        decode_render(&mut r, frame, cycles)?
-    } else {
-        Render::default()
-    };
-    if r.pos != r.data.len() {
-        return Err(format!(
-            "{} unexpected bytes after the Sonic Jam state",
-            r.data.len() - r.pos
-        ));
-    }
-    Ok(Saved {
-        physics: sonic_physics,
-        last_paced_frame,
-        timing: sonic_timing,
-        render,
     })
 }
 
@@ -487,7 +506,10 @@ mod tests {
         assert_eq!(data.len(), SECTION_LEN + RENDER_LEN);
         assert_eq!(decode_at(&tagged(data.clone())).unwrap(), sample());
         let layout_11 = data[..SECTION_LEN].to_vec();
-        assert_eq!(decode_at(&tagged_layout_11(layout_11.clone())).unwrap(), sample());
+        assert_eq!(
+            decode_at(&tagged_layout_11(layout_11.clone())).unwrap(),
+            sample()
+        );
         assert_eq!(decode_at(&legacy(11, layout_11)).unwrap(), sample());
         assert!(decode_at(&tagged_layout_11(data)).is_err());
     }
@@ -646,7 +668,12 @@ mod tests {
     /// Replaces the state's Sonic section body (the last section) and reseals it.
     fn with_section(state: &[u8], data: &[u8]) -> Vec<u8> {
         let end = state.len() - 4;
-        let mut out = [&state[..end - SECTION_LEN - RENDER_LEN], data, &state[end..]].concat();
+        let mut out = [
+            &state[..end - SECTION_LEN - RENDER_LEN],
+            data,
+            &state[end..],
+        ]
+        .concat();
         let body = out.len() - 4;
         let crc = crc32(&out[..body]);
         out[body..].copy_from_slice(&crc.to_le_bytes());

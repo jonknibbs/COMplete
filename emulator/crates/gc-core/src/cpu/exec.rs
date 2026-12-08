@@ -492,6 +492,10 @@ impl Cpu {
     }
 
     /// Executes `op` (already fetched). Returns the cycle count.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the opcode table: one arm per opcode, read side by side with the data sheet"
+    )]
     pub(super) fn execute<Bs: Bus>(&mut self, bus: &mut Bs, op: u8) -> u32 {
         match op {
             0x00..=0x0D => {

@@ -212,7 +212,9 @@ impl Colourizer {
         (image, drawn, painted)
     }
 
-    pub(super) fn sheet_view(&mut self, ui: &mut egui::Ui, system: &mut System) {
+    /// Rebuilds the sheet's texture when anything it shows has changed; returns
+    /// the bank's drawn and coloured pixel counts.
+    fn sheet_texture(&mut self, ui: &egui::Ui, system: &System) -> (usize, usize) {
         let key = (
             self.sheet.source,
             self.sheet.bank,
@@ -223,7 +225,7 @@ impl Colourizer {
             lcd_palette(system.bus().reg(regs::LCDC)),
             self.sheet.on_screen.then(|| system.frame()),
         );
-        let (drawn, painted) = match self.sheet.built {
+        match self.sheet.built {
             Some((built, drawn, painted)) if built == key && self.sheet.texture.is_some() => {
                 (drawn, painted)
             }
@@ -242,7 +244,11 @@ impl Colourizer {
                 self.sheet.built = Some((key, drawn, painted));
                 (drawn, painted)
             }
-        };
+        }
+    }
+
+    pub(super) fn sheet_view(&mut self, ui: &mut egui::Ui, system: &mut System) {
+        let (drawn, painted) = self.sheet_texture(ui, system);
         if drawn > 0 {
             ui.label(format!(
                 "This bank: {:.0}% of drawn pixels coloured",

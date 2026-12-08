@@ -281,11 +281,35 @@ impl GraphicsViewer {
             self.blit_palette = palette;
             self.blit_textures.clear();
         }
+        self.show_frame_header(ui, frame, frozen.is_some(), using_current);
+        ui.separator();
+        match self.tab {
+            Tab::Pages => {
+                self.show_pages(ui, vram, lcdc, frame);
+                None
+            }
+            Tab::Browser => self.show_browser(ui, system),
+            Tab::Blits => {
+                self.show_blits(ui, lcdc, frame);
+                None
+            }
+        }
+    }
+
+    /// The frame shown (`frozen`, or the one in progress when
+    /// `using_current`), its transfers, and any notice or error.
+    fn show_frame_header(
+        &self,
+        ui: &mut egui::Ui,
+        frame: &GraphicsFrame,
+        frozen: bool,
+        using_current: bool,
+    ) {
         ui.label(format!(
             "Frame {}{}{}{} · {} DMA transfers",
             frame.number,
-            if frozen.is_some() { " (frozen)" } else { "" },
-            if using_current && frozen.is_none() {
+            if frozen { " (frozen)" } else { "" },
+            if using_current && !frozen {
                 " (in progress)"
             } else {
                 ""
@@ -306,7 +330,7 @@ impl GraphicsViewer {
                 ),
             );
         }
-        if frozen.is_some() {
+        if frozen {
             ui.weak(
                 "VRAM is shown as captured when frozen; the graphics browser reads live memory.",
             );
@@ -316,18 +340,6 @@ impl GraphicsViewer {
         }
         if let Some(error) = &self.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
-        }
-        ui.separator();
-        match self.tab {
-            Tab::Pages => {
-                self.show_pages(ui, vram, lcdc, frame);
-                None
-            }
-            Tab::Browser => self.show_browser(ui, system),
-            Tab::Blits => {
-                self.show_blits(ui, lcdc, frame);
-                None
-            }
         }
     }
 
@@ -411,100 +423,7 @@ impl GraphicsViewer {
     }
 
     fn show_browser(&mut self, ui: &mut egui::Ui, system: &System) -> Option<MemoryJump> {
-        const REGIONS: [MemoryRegion; 5] = [
-            MemoryRegion::Vram,
-            MemoryRegion::ExtendedRam,
-            MemoryRegion::KernelBios,
-            MemoryRegion::Cart1,
-            MemoryRegion::Cart2,
-        ];
-        let old_region = self.browser.region;
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Region");
-            egui::ComboBox::from_id_salt("graphics-region")
-                .selected_text(self.browser.region.label())
-                .show_ui(ui, |ui| {
-                    for region in REGIONS {
-                        ui.add_enabled_ui(region.len(system) > 0, |ui| {
-                            ui.selectable_value(&mut self.browser.region, region, region.label());
-                        });
-                    }
-                });
-            if self.browser.region != old_region {
-                self.browser.change_region(self.browser.region);
-            }
-            let banks = self
-                .browser
-                .region
-                .len(system)
-                .div_ceil(self.browser.bank_size());
-            ui.label(format!("Bank ({} KiB)", self.browser.bank_size() / 1024));
-            let old_bank = self.browser.bank;
-            ui.add_enabled(
-                banks > 0,
-                egui::DragValue::new(&mut self.browser.bank).range(0..=banks.saturating_sub(1)),
-            );
-            if self.browser.bank != old_bank {
-                self.browser.wrap_mask = self.browser.bank_size() - 1;
-            }
-            ui.label("Start offset (hex)");
-            ui.add(
-                egui::TextEdit::singleline(&mut self.browser.start)
-                    .desired_width(70.0)
-                    .font(egui::TextStyle::Monospace),
-            );
-            if ui.button("Address -").clicked() {
-                self.browser.step_address(system, -1);
-            }
-            if ui.button("Address +").clicked() {
-                self.browser.step_address(system, 1);
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.add(
-                egui::DragValue::new(&mut self.browser.width)
-                    .range(1..=MAX_DIMENSION)
-                    .prefix("Width "),
-            );
-            ui.add(
-                egui::DragValue::new(&mut self.browser.height)
-                    .range(1..=MAX_DIMENSION)
-                    .prefix("Height "),
-            );
-            if ui.button("Width -").clicked() {
-                self.browser.step_width(-1);
-            }
-            if ui.button("Width +").clicked() {
-                self.browser.step_width(1);
-            }
-            ui.selectable_value(
-                &mut self.browser.layout,
-                Layout::ColumnMajor,
-                "Column-major",
-            );
-            ui.selectable_value(&mut self.browser.layout, Layout::RowMajor, "Row-major");
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut self.browser.auto_stride, "Automatic stride");
-            self.browser.update_stride();
-            ui.add_enabled(
-                !self.browser.auto_stride,
-                egui::DragValue::new(&mut self.browser.stride)
-                    .range(1..=ROM_BANK_SIZE)
-                    .prefix("Stride bytes "),
-            );
-            ui.add(
-                egui::DragValue::new(&mut self.browser.pixel_offset)
-                    .range(0..=3)
-                    .prefix("First pixel "),
-            );
-            ui.checkbox(&mut self.browser.reverse_x, "Reverse X");
-            ui.checkbox(&mut self.browser.reverse_y, "Reverse Y");
-            ui.checkbox(&mut self.browser.wrap, "Wrap at bank");
-            if self.browser.wrap {
-                ui.label(format!("Wrap: {:X} bytes", self.browser.wrap_mask + 1));
-            }
-        });
+        self.browser.show_controls(ui, system);
         let focus_image = ui.button("Focus image keys").clicked();
         ui.weak(
             "Click the image to inspect a byte in Memory. With the image focused, Left/Right step the address and Up/Down change width.",
@@ -566,39 +485,7 @@ impl GraphicsViewer {
                 }
             }
             if response.has_focus() {
-                ui.memory_mut(|memory| {
-                    memory.set_focus_lock_filter(
-                        response.id,
-                        egui::EventFilter {
-                            horizontal_arrows: true,
-                            vertical_arrows: true,
-                            ..Default::default()
-                        },
-                    );
-                });
-                let (left, right, up, down) = ui.input_mut(|input| {
-                    (
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft),
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight),
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                        input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-                    )
-                });
-                if left {
-                    self.browser.step_address(system, -1);
-                }
-                if right {
-                    self.browser.step_address(system, 1);
-                }
-                if up {
-                    self.browser.step_width(1);
-                }
-                if down {
-                    self.browser.step_width(-1);
-                }
-                if left || right || up || down {
-                    ui.ctx().request_repaint();
-                }
+                self.browser.handle_keys(ui, response.id, system);
             }
         });
         jump
@@ -672,59 +559,10 @@ impl GraphicsViewer {
                     } else {
                         ui.label("No preview");
                     }
-                    ui.vertical(|ui| {
-                        if ui
-                            .selectable_label(
-                                self.selected_blit == Some(index),
-                                format!(
-                                    "#{index}  {}×{}  {} → {}",
-                                    blit.width,
-                                    blit.height,
-                                    surface_label(blit.source),
-                                    surface_label(blit.destination)
-                                ),
-                            )
-                            .clicked()
-                        {
-                            self.selected_blit = Some(index);
-                        }
-                        ui.monospace(format!(
-                            "PC {}  stride {}/{}  palette {:02X} [0..3→{}{}{}{}]  {}",
-                            blit.start_pc.map_or_else(
-                                || "not captured".to_owned(),
-                                |pc| format!("{pc:04X}")
-                            ),
-                            blit.source.stride,
-                            blit.destination.stride,
-                            blit.palette,
-                            blit.palette & 3,
-                            (blit.palette >> 2) & 3,
-                            (blit.palette >> 4) & 3,
-                            (blit.palette >> 6) & 3,
-                            if blit.transparent_zero {
-                                "zero transparent"
-                            } else {
-                                "opaque"
-                            }
-                        ));
-                        ui.monospace(format!(
-                            "source ({}, {}) → destination ({}, {}){}{}",
-                            blit.source_x,
-                            blit.source_y,
-                            blit.destination_x,
-                            blit.destination_y,
-                            if blit.reverse_source_x {
-                                "  reverse X"
-                            } else {
-                                ""
-                            },
-                            if blit.reverse_source_y {
-                                "  reverse Y"
-                            } else {
-                                ""
-                            }
-                        ));
-                    });
+                    let selected = self.selected_blit == Some(index);
+                    if ui.vertical(|ui| blit_details(ui, blit, index, selected)).inner {
+                        self.selected_blit = Some(index);
+                    }
                 });
             }
         });
@@ -753,6 +591,64 @@ impl GraphicsViewer {
             }
         }
     }
+}
+
+/// Blit `index`'s line in the log, `selected` or not, and its details;
+/// returns whether its line was clicked.
+fn blit_details(ui: &mut egui::Ui, blit: &DmaBlit, index: usize, selected: bool) -> bool {
+    let mut clicked = false;
+    if ui
+        .selectable_label(
+            selected,
+            format!(
+                "#{index}  {}×{}  {} → {}",
+                blit.width,
+                blit.height,
+                surface_label(blit.source),
+                surface_label(blit.destination)
+            ),
+        )
+        .clicked()
+    {
+        clicked = true;
+    }
+    ui.monospace(format!(
+        "PC {}  stride {}/{}  palette {:02X} [0..3→{}{}{}{}]  {}",
+        blit.start_pc.map_or_else(
+            || "not captured".to_owned(),
+            |pc| format!("{pc:04X}")
+        ),
+        blit.source.stride,
+        blit.destination.stride,
+        blit.palette,
+        blit.palette & 3,
+        (blit.palette >> 2) & 3,
+        (blit.palette >> 4) & 3,
+        (blit.palette >> 6) & 3,
+        if blit.transparent_zero {
+            "zero transparent"
+        } else {
+            "opaque"
+        }
+    ));
+    ui.monospace(format!(
+        "source ({}, {}) → destination ({}, {}){}{}",
+        blit.source_x,
+        blit.source_y,
+        blit.destination_x,
+        blit.destination_y,
+        if blit.reverse_source_x {
+            "  reverse X"
+        } else {
+            ""
+        },
+        if blit.reverse_source_y {
+            "  reverse Y"
+        } else {
+            ""
+        }
+    ));
+    clicked
 }
 
 fn surface_label(surface: gc_core::graphics_trace::DmaSurface) -> String {

@@ -693,19 +693,21 @@ crates/
       patches.rs      Patch type (ROM edits, display holds, enhancement id) and applying it
       presentation.rs Frame ownership, BIOS menu signature, LCD palette
       regs.rs         On-chip register addresses and names
-      savestate.rs    Versioned state serialization and validation
+      savestate.rs    Versioned state serialization
+      savestate/      parse.rs (reading and validating a state)
       system.rs       System (host layer) over Machine; stepping, timing, rendering
       system/         access.rs (accessors, debugging hooks), diagnostics.rs (tracing, profiler)
   gc-enhance/
     src/
       bios_colour/    BIOS colour scenes, palettes, Solitaire table
-      sonic_jam/      Sonic Jam physics, high refresh, state section
+      sonic_jam/      Sonic Jam physics, high refresh, ROM hooks (hooks.rs), state section
       detect.rs       Shared frame-recognition helpers
       batman.rs       Batman & Robin high refresh
       high_refresh.rs Shared high-refresh technique (draw-only renders, tick clock, GateTimer)
       williams.rs     Williams Arcade Classics high refresh (Defender, Joust, Sinistar)
       williams/       games.rs (per-game specs), state.rs (save-state section)
       robotron.rs     Robotron 60 fps presentation (sprite glide, extra playfield render) and the HUD-skip patch
+      robotron/       state.rs (save-state section)
       patches.rs      Built-in per-cartridge patches (ROM edits, display holds, enhancement ids)
       compat.rs       Per-cartridge compatibility database
   gc-host/

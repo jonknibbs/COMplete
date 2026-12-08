@@ -11,3 +11,6 @@ gc-core = { version = "0.1.0", path = "../gc-core" }
 [dev-dependencies]
 # Integration tests set up arbitrary state through the escape hatch.
 gc-core = { path = "../gc-core", features = ["test-support"] }
+
+[lints]
+workspace = true

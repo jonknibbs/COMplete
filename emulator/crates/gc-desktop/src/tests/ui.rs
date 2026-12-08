@@ -134,6 +134,45 @@ fn toolbar_fits_a_small_display(theme_choice: Option<crate::theme::ThemeChoice>)
     }
 }
 
+/// Drags the open Speed submenu's CPU speed slider up from 1.5× and checks the
+/// new speed reaches the machine and the settings file.
+fn drag_cpu_speed_slider(ctx: &egui::Context, app: &mut DesktopApp, settings_file: &Path) {
+    let output = ui_frame(ctx, app, vec![]);
+    let reset_rect = output
+        .shapes
+        .iter()
+        .find_map(|shape| text_rect(&shape.shape, "Reset to stock speed (1×)"))
+        .unwrap();
+    let slider_y = visible_text_position(&output, "CPU speed").unwrap().y;
+    let slider_width = ctx.style().spacing.slider_width;
+    let start = egui::pos2(reset_rect.left() + slider_width / 6.0, slider_y);
+    let end = egui::pos2(reset_rect.left() + slider_width * 0.75, slider_y);
+    let pointer = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    ui_frame(
+        ctx,
+        app,
+        vec![egui::Event::PointerMoved(start), pointer(start, true)],
+    );
+    ui_frame(ctx, app, vec![egui::Event::PointerMoved(end)]);
+    ui_frame(ctx, app, vec![pointer(end, false)]);
+    assert!(app.settings.overclock > 150);
+    assert_eq!(
+        app.session.system.as_ref().unwrap().overclock(),
+        app.settings.overclock
+    );
+    assert_eq!(
+        DesktopSettings::load(settings_file)
+            .unwrap()
+            .overclock,
+        app.settings.overclock
+    );
+}
+
 #[test]
 fn menus_group_settings_and_keep_status_indicators_visible() {
     let directory = test_directory("menu-groups");
@@ -201,40 +240,7 @@ fn menus_group_settings_and_keep_status_indicators_visible() {
             .dma_timing
     );
 
-    let output = ui_frame(&ctx, &mut app, vec![]);
-    let reset_rect = output
-        .shapes
-        .iter()
-        .find_map(|shape| text_rect(&shape.shape, "Reset to stock speed (1×)"))
-        .unwrap();
-    let slider_y = visible_text_position(&output, "CPU speed").unwrap().y;
-    let slider_width = ctx.style().spacing.slider_width;
-    let start = egui::pos2(reset_rect.left() + slider_width / 6.0, slider_y);
-    let end = egui::pos2(reset_rect.left() + slider_width * 0.75, slider_y);
-    let pointer = |pos, pressed| egui::Event::PointerButton {
-        pos,
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: egui::Modifiers::NONE,
-    };
-    ui_frame(
-        &ctx,
-        &mut app,
-        vec![egui::Event::PointerMoved(start), pointer(start, true)],
-    );
-    ui_frame(&ctx, &mut app, vec![egui::Event::PointerMoved(end)]);
-    ui_frame(&ctx, &mut app, vec![pointer(end, false)]);
-    assert!(app.settings.overclock > 150);
-    assert_eq!(
-        app.session.system.as_ref().unwrap().overclock(),
-        app.settings.overclock
-    );
-    assert_eq!(
-        DesktopSettings::load(&path.with_file_name(settings::FILE_NAME))
-            .unwrap()
-            .overclock,
-        app.settings.overclock
-    );
+    drag_cpu_speed_slider(&ctx, &mut app, &path.with_file_name(settings::FILE_NAME));
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(
         visible_text_position(
