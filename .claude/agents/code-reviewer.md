@@ -40,7 +40,14 @@ never run `--bless`, never commit, stash or check out.
 6. **Project rules** (from `CLAUDE.md`): `gc_core::cpu::{decode, disasm, format_instr}` stay
    public (the homebrew studio depends on them); no throwaway `examples/*_tmp.rs`; game
    behaviour tested through `tests/scenarios/*.toml`; colour is spelled `colour` in new
-   identifiers.
+   identifiers. The "Keep the code clean as you go" rules: no new fields on `DesktopApp` (a new
+   feature gets its own state struct); no new `impl DesktopApp` reaching into other features'
+   fields; a file pushed past ~1,000 lines or a function past ~100 without being split; new `pub`
+   fields on `GameComBus`, third-party crates in `gc-core`, or `bus_mut()`/`cpu_mut()` in frontend
+   code outside tests; a duplicated helper where one exists; a parser of user files that reads
+   before checking the size, uses unchecked arithmetic on file values, panics on bad input, or lacks
+   a corrupt-input test; code, comments or docs the change left dead or wrong. Report these as
+   `rule`, despite the skip list below.
 7. **Tests**: a behaviour change with no scenario, unit test or smoke coverage; tests that can't
    fail; ignored tests.
 

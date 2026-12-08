@@ -84,6 +84,35 @@ runs is real. `smoke` says *which* carts changed; a profile says *why*. Use it a
 - **Changes to the profiler, or to `System::step`**: run `cargo test -p gc-core --test profiler`.
   It checks that profiling leaves emulation byte-identical and that every cycle is charged to a routine.
 
+## Keep the code clean as you go
+
+Clean-up is part of each change, not a later project. The design review
+(`emulator/docs/design-security-review.md`) found the desktop had grown to 47% of the code around one
+large `DesktopApp`, because each feature added a few fields to it. These rules stop that recurring:
+
+- **No new fields on `DesktopApp`.** A new window or feature gets its own state struct in its own module,
+  and `DesktopApp` holds one field for it. The feature's code is methods on that struct, taking what it
+  needs from the app (`&mut System`, the settings) as arguments. Don't add `impl DesktopApp` blocks that
+  reach into other features' fields. When a change touches code that already does this, move what it
+  touches into the owning struct.
+- **Size limits.** Keep source files under ~1,000 lines and functions under ~100. A change that pushes a
+  file or function past either limit splits it in the same change; don't make an already oversized one
+  bigger. Splits follow responsibilities (a struct per concern), not just line counts.
+- **Core rules stay.** `gc-core` names no game and takes no third-party crate. `GameComBus` gets no `pub`
+  fields. Frontends don't use `bus_mut()`/`cpu_mut()` outside tests; add a narrow `System` method instead.
+- **One way to do a thing.** Before adding a helper, look for an existing one and reuse or extend it. When
+  two features need the same technique, share it rather than copy it.
+- **Untrusted input.** Code that reads a file the user opens (carts, states, patches, packs, cheats,
+  images) checks the size before reading the whole file. It uses checked arithmetic on offsets and lengths
+  from the file, returns an error rather than panicking, and has a unit test with truncated and corrupt
+  input.
+- **Leave it tidy.** Remove dead code, stale comments and unused settings in the same change that makes
+  them dead. When a change makes a doc in `emulator/docs/` wrong, fix the doc in that change.
+
+The code-reviewer agent checks these rules. Run it on the pending diff before every large commit (a new
+feature, a core change, a refactor, or more than a few files), not only at the end of a PLAN item. Fix each
+broken rule it reports before committing, or say why it stays.
+
 ## When to use agents
 
 Use these project agents (`.claude/agents/`) without being asked in these cases:
