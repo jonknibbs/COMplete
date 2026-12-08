@@ -130,4 +130,61 @@ mod tests {
             }
         }
     }
+
+    /// Every enhancement keeps the save-state contract in
+    /// [`Enhancement::check_state`] and [`Enhancement::load_state`]: a
+    /// damaged section is rejected, and loading anything never panics.
+    #[test]
+    fn damaged_state_sections_are_rejected_and_never_panic() {
+        use gc_core::enhance::StateSection;
+        use gc_core::savestate::{MIN_VERSION, VERSION};
+
+        let mut seed = 0x1234_5678u32;
+        let mut random = |len: usize| -> Vec<u8> {
+            (0..len)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    seed as u8
+                })
+                .collect()
+        };
+        for &id in IDS {
+            let request = |id| Request { id, slot: Some(0), requested: &[] };
+            let build = || create(&Request { requested: &[id], ..request(id) }).unwrap();
+            let Some((tag, good)) = build().save_state() else {
+                continue;
+            };
+            let section = |data: Vec<u8>, version| {
+                vec![StateSection { tag: tag.to_owned(), state_version: version, data }]
+            };
+            assert_eq!(
+                build().check_state(&section(good.clone(), VERSION), 0, 0),
+                Ok(()),
+                "{id}: its own section"
+            );
+            let mut damaged: Vec<Vec<u8>> = (0..good.len()).map(|n| good[..n].to_vec()).collect();
+            for len in [1, 7, good.len(), good.len() + 1, 4096] {
+                damaged.push(random(len));
+            }
+            let mut longer = good.clone();
+            longer.push(0);
+            damaged.push(longer);
+            for version in [MIN_VERSION, 11, 13, VERSION] {
+                for (n, data) in damaged.iter().enumerate() {
+                    let sections = section(data.clone(), version);
+                    let checked = build().check_state(&sections, 0, 0);
+                    // Truncations (the first `good.len()` cases) must be
+                    // refused; random bytes may happen to decode.
+                    if n < good.len() && version == VERSION {
+                        assert!(checked.is_err(), "{id}: truncated to {n} bytes was accepted");
+                    }
+                    let mut enhancement = build();
+                    enhancement.load_state(&sections, 0, 0);
+                    enhancement.load_state(&sections, u64::MAX, u64::MAX);
+                }
+            }
+        }
+    }
 }

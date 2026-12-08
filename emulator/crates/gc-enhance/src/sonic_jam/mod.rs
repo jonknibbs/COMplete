@@ -868,8 +868,9 @@ impl Enhancement for SonicJam {
     }
 
     fn load_state(&mut self, sections: &[StateSection], frame: u64, cycles: u64) {
+        // A section check_state would reject starts fresh, as with none.
         let saved = state::find(sections, STATE_TAG)
-            .map(|section| state::decode(section, frame, cycles).expect("checked by check_state"))
+            .and_then(|section| state::decode(section, frame, cycles).ok())
             .unwrap_or_default();
         self.sonic_physics = saved.physics;
         self.sonic_timing = saved.timing;

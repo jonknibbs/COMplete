@@ -206,6 +206,10 @@ pub trait Enhancement: Send {
 
     /// Validates the sections of a state about to be loaded (`frame` and
     /// `cycles` are the state's). An error leaves the machine untouched.
+    ///
+    /// Contract: it rejects any section of its own that [`Self::load_state`]
+    /// could not use (empty, truncated, corrupt or from an unknown version),
+    /// so a state that loads always restores the enhancement exactly.
     fn check_state(
         &self,
         _sections: &[StateSection],
@@ -217,6 +221,10 @@ pub trait Enhancement: Send {
 
     /// Restores from a state that [`Self::check_state`] accepted; without a
     /// section of its own the enhancement starts fresh.
+    ///
+    /// Contract: it never panics, whatever the sections hold. A section that
+    /// `check_state` would reject is treated as missing (start fresh), never
+    /// unwrapped or partly applied.
     fn load_state(&mut self, _sections: &[StateSection], _frame: u64, _cycles: u64) {}
 
     /// After [`Self::load_state`]: whether a draw-only call resumed from the

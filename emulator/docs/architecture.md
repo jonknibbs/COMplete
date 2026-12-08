@@ -298,7 +298,11 @@ u32 CRC-32 of everything before
   4. Only then change the machine, and call `load_state` on each
      enhancement.
 
-  A bad section leaves the machine untouched.
+  A bad section leaves the machine untouched. The contract every
+  enhancement keeps: `check_state` rejects any section of its own that
+  `load_state` could not use, and `load_state` never panics; it treats an
+  unusable section as missing and starts fresh. A test in `gc-enhance`
+  feeds every registered enhancement truncated and random sections.
 - **Unknown tags** are ignored, so a state from a build with more
   enhancements still loads.
 - **Older versions.** Versions 2–14 still load. Versions 7–11 stored Sonic
@@ -413,7 +417,8 @@ colour enhancements use them.
 3. Add or extend a `Patch` in `gc-enhance/src/patches.rs` with
    `enhancement: Some("<id>")`, and `runtime: true` if it changes gameplay.
 4. If it keeps state, return a tagged section from `save_state` and
-   validate it in `check_state`. No core format change is needed. Also
+   validate it in `check_state`, which must reject anything `load_state`
+   cannot use; `load_state` must never panic. No core format change is needed. Also
    override `state_tag` to return the same tag as a constant: the core
    asks for it on every load, and the default encodes the whole state to
    find it.
