@@ -1,0 +1,114 @@
+# Builds the desktop app for Windows, Linux and macOS with tools/package.sh.
+# Pushing a tag v<version> (it must match Cargo.toml) puts the three packages
+# on a draft GitHub release, made if the tag has none yet: check them, then
+# publish it by hand. Run by hand (Actions > Release > Run workflow), it only
+# keeps the packages as workflow artifacts, for trying a build before tagging.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+    working-directory: emulator
+
+jobs:
+  package:
+    name: Package (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows runners have no GPU, and their software OpenGL is too old
+          # for the app: start the Windows zip once by hand before publishing.
+          - platform: windows
+            os: windows-latest
+            args: --no-start-check
+          # The oldest supported Ubuntu, so the binary needs only an old glibc.
+          - platform: linux
+            os: ubuntu-22.04
+            args: ""
+          - platform: macos
+            os: macos-latest
+            args: ""
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          [ "${GITHUB_REF_NAME#v}" = "$version" ] || {
+            echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version"; exit 1; }
+      # The GNU toolchain, as for local builds: its exe keeps function names
+      # for crash backtraces, and build.rs embeds the icon with windres.
+      - name: Rust (Windows, GNU)
+        if: matrix.platform == 'windows'
+        run: |
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+          rustup default stable-x86_64-pc-windows-gnu
+          command -v windres strip
+      - name: Rust (Linux)
+        if: matrix.platform == 'linux'
+        uses: dtolnay/rust-toolchain@stable
+      - name: Rust (macOS, both architectures)
+        if: matrix.platform == 'macos'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Linux packages (build, and a virtual display for the start check)
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libudev-dev libasound2-dev pkg-config \
+            xvfb libgl1-mesa-dri libegl1 libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6
+      # No build cache: release builds start clean.
+      - name: Package
+        run: bash tools/package.sh ${{ matrix.args }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.platform }}
+          path: |
+            emulator/target/package/*.zip
+            emulator/target/package/*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    needs: package
+    # Only a tag push: a manual run on a tag must not change its release.
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: .
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      - name: Attach the packages
+        run: |
+          ls -l dist
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag \
+              --title "COMplete ${GITHUB_REF_NAME#v}" --generate-notes
+          fi

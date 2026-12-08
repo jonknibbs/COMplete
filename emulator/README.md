@@ -976,13 +976,30 @@ turns that off from the next start.
 ### Packaging
 
 `tools/package.sh` builds the app with the `dist` profile (release without the
-debug info that windows-gnu builds embed in the exe) and writes
-`target/package/COMplete-<version>-windows-x64.zip`, a portable zip with
-the exe, `README.txt`, `portable.txt`, `licences/COMplete-MIT.txt` and the third-party licences (fonts, icons and the MAME-derived code in `THIRD-PARTY-NOTICES.md`). The zip is
-the only release format; there is no installer. The script then starts the packaged app once with
-`--exit-after-start`, which quits after the first frame, and prints the
-cold-start time from its log (about 0.4 s to the first frame on the
-development machine). A window that does not fit its screen at startup (a
+debug info that windows-gnu builds embed in the exe) and packages it for the
+platform it runs on, in `target/package/`:
+
+| Platform | File | Contents |
+|---|---|---|
+| Windows | `COMplete-<version>-windows-x64.zip` | `COMplete.exe`, portable |
+| Linux | `COMplete-<version>-linux-x64.tar.gz` | `COMplete`, portable |
+| macOS | `COMplete-<version>-macos-universal.zip` | `COMplete.app` (Apple Silicon and Intel, ad-hoc signed) |
+
+Each also holds `README.txt`, `licences/COMplete-MIT.txt` and the third-party licences
+(fonts, icons and the MAME-derived code in `THIRD-PARTY-NOTICES.md`); the Windows and Linux
+packages hold `portable.txt`, so settings stay beside the app. The macOS app keeps them in
+`~/Library/Application Support/COMplete`; it is not notarized, so on first launch players
+allow it under System Settings > Privacy & Security > Open Anyway (before macOS 15,
+right-click > Open also works). There is no installer. The script then starts the packaged
+app once with `--exit-after-start`, which quits after the first frame, and prints the
+cold-start time from its log (from stderr on Linux and macOS, where release builds write no
+log file; about 0.4 s to the first frame on the development machine). On Linux without a display it runs the check under `xvfb-run`.
+
+Releases are built by `.github/workflows/release.yml`: pushing a tag `v<version>` (matching
+`Cargo.toml`) runs `package.sh` on Windows (GNU toolchain), Ubuntu 22.04 and macOS and puts
+the three packages on a draft release to check and publish by hand. The Windows runner skips
+the start check (no usable OpenGL), so start that zip once before publishing. Running the
+workflow by hand builds the packages as artifacts only. A window that does not fit its screen at startup (a
 small or high-DPI one) is maximised; fullscreen uses the monitor the window is
 on.
 
