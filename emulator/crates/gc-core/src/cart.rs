@@ -167,7 +167,12 @@ impl Cart {
     }
 
     pub fn load(path: &Path) -> Result<Self, CartError> {
-        let data = std::fs::read(path).map_err(CartError::Io)?;
+        let data = crate::file::read_capped(path, CART_SPACE as u64).map_err(|e| match e {
+            crate::file::ReadError::Io(e) => CartError::Io(e),
+            crate::file::ReadError::TooLarge { len, .. } => {
+                CartError::BadSize(usize::try_from(len).unwrap_or(usize::MAX))
+            }
+        })?;
         Self::from_bytes(&data)
     }
 
@@ -235,6 +240,15 @@ mod tests {
             Cart::from_bytes(&[0; 1234]),
             Err(CartError::BadSize(1234))
         ));
+    }
+
+    #[test]
+    fn load_refuses_a_file_larger_than_the_cart_space() {
+        let path = std::env::temp_dir().join(format!("gc-core-cart-big-{}.tgc", std::process::id()));
+        std::fs::write(&path, vec![0u8; CART_SPACE + 1]).unwrap();
+        let result = Cart::load(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(result, Err(CartError::BadSize(n)) if n == CART_SPACE + 1));
     }
 
     #[test]

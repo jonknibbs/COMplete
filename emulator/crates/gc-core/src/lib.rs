@@ -13,6 +13,7 @@ pub mod cheats;
 pub mod cpu;
 pub mod crc32;
 pub mod enhance;
+pub mod file;
 pub mod graphics_trace;
 pub mod hex;
 pub mod lcd;

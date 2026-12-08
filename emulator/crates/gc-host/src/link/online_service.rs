@@ -15,6 +15,10 @@ pub const WIDTH: usize = 32;
 /// Longest line the service accepts.
 const INPUT_LIMIT: usize = 60;
 const NAME_LIMIT: usize = 16;
+/// Most lines one message may hold.
+const BODY_LINE_LIMIT: usize = 40;
+/// Most messages the mailbox keeps.
+const MAILBOX_LIMIT: usize = 50;
 
 const CLEAR: &str = "\x1b[2J\x1b[H";
 const INVERSE: &str = "\x1b[7m";
@@ -346,8 +350,11 @@ impl MockService {
             State::ComposeBody => {
                 if line == "." {
                     self.send_mail();
-                } else {
+                } else if self.draft_body.len() < BODY_LINE_LIMIT {
                     self.draft_body.push(line.to_owned());
+                } else {
+                    self.line("The message is full. End it");
+                    self.line("with a full stop.");
                 }
             }
             State::MailSent | State::Help => {
@@ -471,7 +478,10 @@ impl MockService {
         let body = std::mem::take(&mut self.draft_body).join(" ");
         self.state = State::MailSent;
         self.line("");
-        if to.eq_ignore_ascii_case(&self.user) {
+        if self.mail.len() >= MAILBOX_LIMIT {
+            self.line("Not sent: your mailbox is full.");
+            self.line("Delete some mail first.");
+        } else if to.eq_ignore_ascii_case(&self.user) {
             self.mail
                 .push(Mail::new(&self.user.clone(), &subject, &body));
             self.line("Sent. It is in your mailbox.");
@@ -762,5 +772,30 @@ mod tests {
     fn wraps_words() {
         assert_eq!(wrap("aa bb cc", 5), vec!["aa bb", "cc"]);
         assert_eq!(wrap("abcdefgh", 3), vec!["abc", "def", "gh"]);
+    }
+
+    #[test]
+    fn drafts_and_the_mailbox_are_capped() {
+        let mut service = session();
+        send(&mut service, "ann\rpw\r1\r");
+        let start = service.mail().len();
+        // A long message keeps only the first lines and says so.
+        send(&mut service, "s\rbob\rlong\r");
+        let mut said_full = false;
+        for _ in 0..BODY_LINE_LIMIT + 5 {
+            said_full |= plain(&send(&mut service, "x\r")).contains("message is full");
+        }
+        assert!(said_full);
+        send(&mut service, ".\r\r");
+        assert_eq!(service.mail().len(), start + 1);
+        let words = service.mail().last().unwrap().body.matches(" x").count();
+        assert!(words <= BODY_LINE_LIMIT, "{words}");
+        // Fill the mailbox, then one more is refused.
+        while service.mail().len() < MAILBOX_LIMIT {
+            send(&mut service, "s\rbob\rhi\rhello\r.\r\r");
+        }
+        let refused = plain(&send(&mut service, "s\rbob\rhi\rhello\r.\r"));
+        assert!(refused.contains("mailbox is full"), "{refused}");
+        assert_eq!(service.mail().len(), MAILBOX_LIMIT);
     }
 }

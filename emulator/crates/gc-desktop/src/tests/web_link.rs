@@ -83,5 +83,8 @@ fn web_link_text_and_record_files() {
     let short = directory.join("short.bin");
     fs::write(&short, [0; 10]).unwrap();
     assert!(read_record(&short).unwrap_err().contains("10 bytes"));
+    let long = directory.join("long.bin");
+    fs::write(&long, vec![0; RECORD_SIZE + 1]).unwrap();
+    assert!(read_record(&long).unwrap_err().contains("larger than a record"));
     let _ = std::fs::remove_dir_all(directory);
 }

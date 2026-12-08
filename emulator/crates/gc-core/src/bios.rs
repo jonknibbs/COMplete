@@ -116,8 +116,8 @@ impl Bios {
     }
 
     pub fn load(internal: &Path, kernel: &Path) -> Result<Self, BiosError> {
-        let i = std::fs::read(internal).map_err(|e| BiosError::Io(internal.to_owned(), e))?;
-        let k = std::fs::read(kernel).map_err(|e| BiosError::Io(kernel.to_owned(), e))?;
+        let i = read_part(internal, "internal", INTERNAL_SIZE)?;
+        let k = read_part(kernel, "external", KERNEL_SIZE)?;
         Self::from_bytes(&i, &k)
     }
 
@@ -149,7 +149,7 @@ impl Bios {
             if is_cart || (len != INTERNAL_SIZE && len != KERNEL_SIZE) {
                 continue;
             }
-            let Ok(data) = std::fs::read(&path) else {
+            let Ok(data) = crate::file::read_capped(&path, len as u64) else {
                 continue;
             };
             let crc = crc32(&data);
@@ -181,5 +181,38 @@ impl Bios {
             internal_crc: crc32(&self.internal[..]),
             kernel_crc: crc32(&self.kernel[..]),
         }
+    }
+}
+
+/// Reads one BIOS file, refusing anything larger than its `size`.
+fn read_part(path: &Path, what: &'static str, size: usize) -> Result<Vec<u8>, BiosError> {
+    crate::file::read_capped(path, size as u64).map_err(|e| match e {
+        crate::file::ReadError::Io(e) => BiosError::Io(path.to_owned(), e),
+        crate::file::ReadError::TooLarge { len, .. } => BiosError::BadSize {
+            what,
+            expected: size,
+            actual: usize::try_from(len).unwrap_or(usize::MAX),
+        },
+    })
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn load_refuses_an_oversized_file_without_reading_it_all() {
+        let dir = std::env::temp_dir().join(format!("gc-core-bios-big-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (internal, kernel) = (dir.join("internal.bin"), dir.join("external.bin"));
+        std::fs::write(&internal, vec![0u8; INTERNAL_SIZE + 1]).unwrap();
+        std::fs::write(&kernel, vec![0u8; KERNEL_SIZE]).unwrap();
+        let result = Bios::load(&internal, &kernel);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(
+            result,
+            Err(BiosError::BadSize { what: "internal", actual, .. }) if actual == INTERNAL_SIZE + 1
+        ));
     }
 }

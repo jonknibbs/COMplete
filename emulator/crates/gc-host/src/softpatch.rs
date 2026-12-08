@@ -20,6 +20,10 @@ use gc_core::crc32::crc32;
 /// Largest image a patch may produce (the 2 MiB cartridge space).
 const MAX_TARGET: usize = 0x20_0000;
 
+/// Largest patch file read: room for a whole replacement image plus its
+/// records, with plenty to spare.
+pub const MAX_PATCH_FILE: u64 = 4 * MAX_TARGET as u64;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Ips,
@@ -94,7 +98,8 @@ pub fn apply(patch: &[u8], source: &[u8]) -> Result<Vec<u8>, SoftPatchError> {
 
 /// Reads `path` and applies it to `source`.
 pub fn apply_file(path: &Path, source: &[u8]) -> Result<Vec<u8>, String> {
-    let patch = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let patch = gc_core::file::read_capped(path, MAX_PATCH_FILE)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     apply(&patch, source).map_err(|e| format!("{}: {e}", path.display()))
 }
 
@@ -147,7 +152,7 @@ fn apply_ips(patch: &[u8], source: &[u8]) -> Result<Vec<u8>, SoftPatchError> {
     let mut r = Reader { data: patch, pos: 5 };
     let mut out = source.to_vec();
     let write = |out: &mut Vec<u8>, offset: usize, data: &[u8]| {
-        let end = offset + data.len();
+        let end = offset.checked_add(data.len()).ok_or(SoftPatchError::TooLarge(usize::MAX))?;
         if end > MAX_TARGET {
             return Err(SoftPatchError::TooLarge(end));
         }
@@ -223,29 +228,30 @@ fn apply_bps(patch: &[u8], source: &[u8]) -> Result<Vec<u8>, SoftPatchError> {
         let at = r.pos;
         let data = r.number()?;
         let len = (data >> 2) + 1;
-        if out.len() + len > target_size {
+        let bad = || SoftPatchError::BadAction(at);
+        if out.len().checked_add(len).is_none_or(|end| end > target_size) {
             return Err(SoftPatchError::BadAction(at));
         }
         match data & 3 {
             0 => {
                 let start = out.len();
-                let bytes = source.get(start..start + len).ok_or(SoftPatchError::BadAction(at))?;
+                let end = start.checked_add(len).ok_or_else(bad)?;
+                let bytes = source.get(start..end).ok_or_else(bad)?;
                 out.extend_from_slice(bytes);
             }
             1 => out.extend_from_slice(r.bytes(len)?),
             2 => {
                 source_rel = offset(source_rel, &mut r, at)?;
-                let bytes = source
-                    .get(source_rel..source_rel + len)
-                    .ok_or(SoftPatchError::BadAction(at))?;
+                let end = source_rel.checked_add(len).ok_or_else(bad)?;
+                let bytes = source.get(source_rel..end).ok_or_else(bad)?;
                 out.extend_from_slice(bytes);
-                source_rel += len;
+                source_rel = end;
             }
             _ => {
                 target_rel = offset(target_rel, &mut r, at)?;
                 // May overlap the bytes being written: copy one at a time.
                 for _ in 0..len {
-                    let b = *out.get(target_rel).ok_or(SoftPatchError::BadAction(at))?;
+                    let b = *out.get(target_rel).ok_or_else(bad)?;
                     out.push(b);
                     target_rel += 1;
                 }
@@ -338,5 +344,39 @@ mod tests {
         damaged[6] ^= 1;
         assert!(matches!(apply(&damaged, &source), Err(SoftPatchError::PatchCrc { .. })));
         assert_eq!(apply(b"nope", &source), Err(SoftPatchError::UnknownFormat));
+    }
+
+    #[test]
+    fn bps_offsets_near_the_top_of_memory_are_rejected() {
+        let source: Vec<u8> = (0..8).collect();
+        let target = source[..4].to_vec();
+        for delta in [usize::MAX >> 2, (usize::MAX >> 1) - 1, usize::MAX >> 1] {
+            for action in [2, 3] {
+                let mut a = Vec::new();
+                number(((4 - 1) << 2) | action, &mut a); // copy 4
+                number(delta << 1, &mut a); // forward by `delta`
+                let p = bps(&source, &target, &a);
+                assert!(apply(&p, &source).is_err(), "delta {delta:#x} action {action}");
+            }
+        }
+        // A forward step, then a second huge step: the sum must not wrap.
+        let mut a = Vec::new();
+        number(2, &mut a); // SourceCopy 1
+        number((usize::MAX >> 1) << 1, &mut a);
+        number(2, &mut a); // SourceCopy 1
+        number((usize::MAX >> 1) << 1, &mut a);
+        let p = bps(&source, &target, &a);
+        assert!(apply(&p, &source).is_err());
+    }
+
+    #[test]
+    fn apply_file_refuses_an_oversized_patch() {
+        let path = std::env::temp_dir().join(format!("gc-host-big-{}.ips", std::process::id()));
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(MAX_PATCH_FILE + 1).unwrap();
+        drop(file);
+        let result = apply_file(&path, &[0; 16]);
+        std::fs::remove_file(&path).unwrap();
+        assert!(result.unwrap_err().contains("limit"));
     }
 }

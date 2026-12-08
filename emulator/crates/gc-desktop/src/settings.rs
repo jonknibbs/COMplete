@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use gc_core::Cart;
+use gc_core::cart::CartError;
 use gc_core::patches::Patch;
 use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK};
 use gc_host::audio_output::OutputProfile;
@@ -45,20 +46,22 @@ impl RememberedCart {
     /// Loads the file, requiring it to still have the remembered CRC32.
     pub(crate) fn load_verified(&self) -> Result<Cart, String> {
         let path = self.path.display();
-        let data = match fs::read(&self.path) {
-            Ok(data) => data,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+        let cart = match Cart::load(&self.path) {
+            Ok(cart) => cart,
+            Err(CartError::Io(error)) if error.kind() == io::ErrorKind::NotFound => {
                 return Err(format!("The remembered cartridge {path} was not found."));
             }
-            Err(error) => {
+            Err(CartError::Io(error)) => {
                 return Err(format!(
                     "The remembered cartridge {path} could not be read: {error}."
                 ));
             }
+            Err(error) => {
+                return Err(format!(
+                    "The remembered cartridge {path} is not a valid cartridge: {error}."
+                ));
+            }
         };
-        let cart = Cart::from_bytes(&data).map_err(|error| {
-            format!("The remembered cartridge {path} is not a valid cartridge: {error}.")
-        })?;
         if cart.file_crc != self.crc {
             return Err(format!(
                 "The remembered cartridge {path} has changed (CRC32 {:08X}, expected {:08X}).",
@@ -1121,6 +1124,11 @@ mod tests {
         assert!(error.contains("has changed"), "{error}");
 
         fs::write(&path, [0u8; 10]).unwrap();
+        let error = remembered.load_verified().err().unwrap();
+        assert!(error.contains("not a valid cartridge"), "{error}");
+
+        // Larger than any cartridge: refused without reading it all.
+        fs::File::create(&path).unwrap().set_len(64 << 20).unwrap();
         let error = remembered.load_verified().err().unwrap();
         assert!(error.contains("not a valid cartridge"), "{error}");
 

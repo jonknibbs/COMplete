@@ -22,8 +22,8 @@
 //! | 16 + n | 4 | CRC-32 of all preceding bytes |
 
 use std::fmt;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -950,17 +950,10 @@ fn owner_code(owner: FrameOwner) -> u8 {
 
 /// Reads a state file, refusing anything larger than [`MAX_STATE_SIZE`].
 pub fn read_file(path: &Path) -> Result<Vec<u8>, StateError> {
-    let file = File::open(path)?;
-    let len = file.metadata()?.len();
-    if len > MAX_STATE_SIZE {
-        return Err(StateError::TooLarge(len));
-    }
-    let mut data = Vec::with_capacity(len as usize);
-    file.take(MAX_STATE_SIZE + 1).read_to_end(&mut data)?;
-    if data.len() as u64 > MAX_STATE_SIZE {
-        return Err(StateError::TooLarge(data.len() as u64));
-    }
-    Ok(data)
+    crate::file::read_capped(path, MAX_STATE_SIZE).map_err(|e| match e {
+        crate::file::ReadError::Io(e) => StateError::Io(e),
+        crate::file::ReadError::TooLarge { len, .. } => StateError::TooLarge(len),
+    })
 }
 
 /// Writes `data` through a temporary file in the same directory and renames

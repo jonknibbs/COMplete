@@ -342,8 +342,12 @@ pub(crate) fn to_game_text(text: &str) -> Vec<u8> {
 }
 
 pub(crate) fn read_record(path: &Path) -> Result<Record, String> {
-    let bytes =
-        std::fs::read(path).map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+    let bytes = gc_core::file::read_capped(path, RECORD_SIZE as u64).map_err(|e| match e {
+        gc_core::file::ReadError::TooLarge { .. } => {
+            format!("{} is larger than a record ({RECORD_SIZE} bytes)", path.display())
+        }
+        gc_core::file::ReadError::Io(e) => format!("Could not read {}: {e}", path.display()),
+    })?;
     let bytes: [u8; RECORD_SIZE] = bytes.try_into().map_err(|b: Vec<u8>| {
         format!(
             "{} is {} bytes; a record is {RECORD_SIZE}",

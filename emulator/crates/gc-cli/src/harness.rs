@@ -77,7 +77,10 @@ pub fn start_system_with_carts(
     for (slot, path) in carts.iter().enumerate() {
         if let Some(path) = path {
             let mut cart = if slot == 0 && !state.patches.files.is_empty() {
-                let mut data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+                let mut data = Cart::load(path)
+                    .map_err(|e| format!("{}: {e}", path.display()))?
+                    .file_bytes()
+                    .to_vec();
                 for file in &state.patches.files {
                     data = gc_host::softpatch::apply_file(file, &data)?;
                     note!("patch file {} applied to {}", file.display(), path.display());
