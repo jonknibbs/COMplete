@@ -89,11 +89,6 @@ struct DesktopApp {
     /// Keyboard, controllers and stylus: bindings and what is held.
     input: Input,
     settings: ConfigFile<DesktopSettings>,
-    cheats: ConfigFile<Vec<DesktopCheat>>,
-    /// The built-in patches plus those in `patches/*.toml` beside the settings.
-    patch_set: PatchSet,
-    /// Why the patch definition files were not loaded.
-    patch_files_error: Option<String>,
     debugger: Debugger,
     colourizer: colourizer::Colourizer,
     web_link: web_link_window::WebLinkWindow,
@@ -105,12 +100,6 @@ struct DesktopApp {
     state_picker: state_picker::StatePicker,
     welcome: welcome::Welcome,
     preferences: preferences::Preferences,
-    /// Why there is no BIOS yet, for the BIOS panel.
-    bios_problem: Option<String>,
-    /// Emulation was paused because the window lost focus.
-    auto_paused: bool,
-    /// Since when (egui input time) none of the app's windows has had focus.
-    unfocused_since: Option<f64>,
     /// The game library and its home screen.
     library: library::Library,
     /// This window's claim to be the only one; none in tests, or when
@@ -163,7 +152,7 @@ impl DesktopApp {
         theme::apply(&cc.egui_ctx, app.settings.theme);
         // Before any cartridge goes in, so its file patches are offered.
         if let Ok(path) = &settings_path {
-            (app.patch_set, app.patch_files_error) =
+            (app.session.patch_set, app.session.patch_files_error) =
                 cart_panel::load_patch_files(&path.with_file_name("patches"));
         }
         app.open_audio();
@@ -295,6 +284,12 @@ impl DesktopApp {
                 emu_fps: FpsCounter::new(Instant::now()),
                 states: SaveStates::new(states_dir),
                 battery: battery::BatteryRam::new(battery_path),
+                cheats,
+                patch_set: Default::default(),
+                patch_files_error: None,
+                bios_problem: None,
+                auto_paused: false,
+                unfocused_since: None,
             },
             display: Display {
                 screen: None,
@@ -327,9 +322,6 @@ impl DesktopApp {
                 },
             },
             settings,
-            cheats,
-            patch_set: Default::default(),
-            patch_files_error: None,
             debugger: Debugger::default(),
             colourizer: colourizer::Colourizer::default(),
             web_link: web_link_window::WebLinkWindow::default(),
@@ -341,9 +333,6 @@ impl DesktopApp {
             state_picker: state_picker::StatePicker::default(),
             welcome: welcome::Welcome::default(),
             preferences: preferences::Preferences::default(),
-            bios_problem: None,
-            auto_paused: false,
-            unfocused_since: None,
             library: library::Library::new(library_path),
             instance: None,
             startup: Startup::default(),

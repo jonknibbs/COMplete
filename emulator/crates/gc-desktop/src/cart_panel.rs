@@ -73,7 +73,7 @@ impl DesktopApp {
     }
 
     pub(crate) fn set_cheat(&mut self, index: usize, enabled: bool) {
-        let Some(cheat) = self.cheats.get(index) else {
+        let Some(cheat) = self.session.cheats.get(index) else {
             self.notify(
                 ToastKind::Error,
                 "Could not change cheat: definition no longer exists",
@@ -82,7 +82,7 @@ impl DesktopApp {
         };
         let name = cheat.definition.name.clone();
         let selected = self
-            .cheats
+            .session.cheats
             .iter()
             .enumerate()
             .filter(|(i, cheat)| if *i == index { enabled } else { cheat.enabled })
@@ -94,7 +94,7 @@ impl DesktopApp {
         };
         match system.set_cheats(selected) {
             Ok(()) => {
-                self.cheats[index].enabled = enabled;
+                self.session.cheats[index].enabled = enabled;
                 self.notify(
                     ToastKind::Ok,
                     format!(
@@ -109,7 +109,7 @@ impl DesktopApp {
 
     pub(crate) fn reload_cheats(&mut self) {
         let result = self
-            .cheats
+            .session.cheats
             .path
             .as_ref()
             .map_err(Clone::clone)
@@ -121,8 +121,8 @@ impl DesktopApp {
                         .set_cheats(Vec::new())
                         .expect("empty cheat list is valid");
                 }
-                *self.cheats = cheats;
-                self.cheats.error = None;
+                *self.session.cheats = cheats;
+                self.session.cheats.error = None;
                 self.notify(ToastKind::Ok, "Cheats reloaded; all cheats are disabled");
             }
             Err(error) => {
@@ -130,7 +130,7 @@ impl DesktopApp {
                     ToastKind::Error,
                     format!("Could not reload cheats; previous cheats remain active: {error}"),
                 );
-                self.cheats.error = Some(error);
+                self.session.cheats.error = Some(error);
             }
         }
     }
@@ -149,11 +149,11 @@ impl DesktopApp {
             let Some(cart) = &system.bus().carts()[slot] else {
                 continue;
             };
-            if !self.patch_set.available(cart).any(|p| p.id == patch.id) {
+            if !self.session.patch_set.available(cart).any(|p| p.id == patch.id) {
                 continue;
             }
             let chosen: Vec<_> = self
-                .patch_set
+                .session.patch_set
                 .available(cart)
                 .filter(|p| self.settings.patch_enabled(p))
                 .collect();
@@ -198,7 +198,7 @@ impl DesktopApp {
         let mut kept: Vec<&'static Patch> = Vec::new();
         let mut refused = Vec::new();
         for patch in self
-            .patch_set
+            .session.patch_set
             .available(&cart)
             .filter(|p| self.settings.patch_enabled(p))
         {

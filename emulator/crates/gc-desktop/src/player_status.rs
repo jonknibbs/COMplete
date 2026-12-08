@@ -54,7 +54,7 @@ impl DesktopApp {
             && !self.session.running
             && self.session.carts.prompt.is_none()
             && self.session.states.rewind_hold.is_none())
-        .then_some(if self.auto_paused {
+        .then_some(if self.session.auto_paused {
             PauseReason::Background
         } else {
             PauseReason::Player
@@ -218,25 +218,25 @@ impl DesktopApp {
             (input.focused || any_window, input.time)
         });
         if focused {
-            self.unfocused_since = None;
+            self.session.unfocused_since = None;
         } else {
-            self.unfocused_since.get_or_insert(now);
+            self.session.unfocused_since.get_or_insert(now);
         }
-        if player_toggled || (self.auto_paused && self.session.running) {
-            self.auto_paused = false;
+        if player_toggled || (self.session.auto_paused && self.session.running) {
+            self.session.auto_paused = false;
             return false;
         }
         if self.session.system.is_none() {
             return false;
         }
         if focused {
-            let resume = self.auto_paused;
-            self.auto_paused = false;
+            let resume = self.session.auto_paused;
+            self.session.auto_paused = false;
             resume
-        } else if self.settings.pause_in_background && self.session.running && !self.auto_paused {
-            let since = self.unfocused_since.unwrap_or(now);
+        } else if self.settings.pause_in_background && self.session.running && !self.session.auto_paused {
+            let since = self.session.unfocused_since.unwrap_or(now);
             if now - since >= FOCUS_GRACE {
-                self.auto_paused = true;
+                self.session.auto_paused = true;
                 true
             } else {
                 ctx.request_repaint_after(Duration::from_secs_f64(FOCUS_GRACE - (now - since)));

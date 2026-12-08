@@ -202,7 +202,7 @@ impl DesktopApp {
              Choose the two BIOS files from your console (the 4 KiB internal ROM and the \
              256 KiB external ROM), or a folder that holds both.",
         );
-        if let Some(problem) = &self.bios_problem
+        if let Some(problem) = &self.session.bios_problem
             && problem != crate::session::NO_BIOS
         {
             ui.add_space(space::S);

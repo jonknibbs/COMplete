@@ -869,7 +869,7 @@ fn without_a_bios_the_window_says_what_to_do() {
     fs::create_dir_all(&directory).unwrap();
     let mut app =
         DesktopApp::with_settings(None, String::new(), Ok(directory.join("controls.txt")));
-    app.bios_problem = Some(session::NO_BIOS.to_owned());
+    app.session.bios_problem = Some(session::NO_BIOS.to_owned());
     let ctx = egui::Context::default();
     let output = ui_frame(&ctx, &mut app, vec![]);
     for text in ["BIOS needed", "Choose BIOS files…", "Choose a folder…"] {
@@ -878,7 +878,7 @@ fn without_a_bios_the_window_says_what_to_do() {
 
     // A folder without the files: the panel and a toast say which is missing.
     app.load_bios_folder(&directory);
-    let problem = app.bios_problem.clone().unwrap();
+    let problem = app.session.bios_problem.clone().unwrap();
     assert!(
         problem.starts_with("Could not load the BIOS: there is no 4 KiB internal BIOS file in"),
         "{problem}"
@@ -893,7 +893,7 @@ fn without_a_bios_the_window_says_what_to_do() {
     fs::write(directory.join("external.bin"), vec![0u8; KERNEL_SIZE]).unwrap();
     app.load_bios_folder(&directory);
     assert!(app.session.system.is_some());
-    assert_eq!(app.bios_problem, None);
+    assert_eq!(app.session.bios_problem, None);
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "BIOS needed").is_none());
     let _ = fs::remove_dir_all(directory);

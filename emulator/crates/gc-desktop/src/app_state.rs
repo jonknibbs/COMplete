@@ -182,6 +182,17 @@ pub(crate) struct Session {
     pub(crate) emu_fps: crate::ui::FpsCounter,
     pub(crate) status: String,
     pub(crate) cartridge_tap: crate::session::CartridgeTap,
+    pub(crate) cheats: ConfigFile<Vec<crate::DesktopCheat>>,
+    /// The built-in patches plus those in `patches/*.toml` beside the settings.
+    pub(crate) patch_set: gc_enhance::patches::PatchSet,
+    /// Why the patch definition files were not loaded.
+    pub(crate) patch_files_error: Option<String>,
+    /// Why there is no BIOS yet, for the BIOS panel.
+    pub(crate) bios_problem: Option<String>,
+    /// Emulation was paused because the window lost focus.
+    pub(crate) auto_paused: bool,
+    /// Since when (egui input time) none of the app's windows has had focus.
+    pub(crate) unfocused_since: Option<f64>,
 }
 
 /// Keyboard, controllers and stylus: the bindings, what is held, and where

@@ -586,7 +586,7 @@ impl DesktopApp {
         let mut available: Vec<&'static Patch> = Vec::new();
         if let Some(system) = &self.session.system {
             for cart in system.bus().carts().iter().flatten() {
-                for patch in self.patch_set.available(cart) {
+                for patch in self.session.patch_set.available(cart) {
                     if !available.iter().any(|p| p.id == patch.id) {
                         available.push(patch);
                     }
@@ -596,7 +596,7 @@ impl DesktopApp {
         if available.is_empty() {
             ui.label("No patches for the inserted cartridges");
         }
-        if let Some(error) = &self.patch_files_error {
+        if let Some(error) = &self.session.patch_files_error {
             ui.colored_label(ui.visuals().warn_fg_color, error);
         }
         for patch in available {
@@ -628,7 +628,7 @@ impl DesktopApp {
 
     /// The cheats for the inserted cartridges, as checkboxes.
     fn cheats_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        if let Ok(path) = &self.cheats.path {
+        if let Ok(path) = &self.session.cheats.path {
             ui.label(format!("Definitions: {}", path.display()));
         }
         if let Some(system) = &self.session.system {
@@ -644,7 +644,7 @@ impl DesktopApp {
             }
         }
         ui.label("Cheats are off by default and apply only while cartridge code runs.");
-        if let Some(error) = &self.cheats.error {
+        if let Some(error) = &self.session.cheats.error {
             ui.colored_label(ui.visuals().warn_fg_color, error);
         }
         if ui
@@ -657,7 +657,7 @@ impl DesktopApp {
         }
         ui.separator();
         let mut available = false;
-        for (index, cheat) in self.cheats.iter().enumerate() {
+        for (index, cheat) in self.session.cheats.iter().enumerate() {
             let matches_cart = self.session.system.as_ref().is_some_and(|system| {
                 system.bus().carts().iter().flatten().any(|cart| {
                     cart.original_crc == cheat.definition.cart_crc

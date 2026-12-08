@@ -356,10 +356,10 @@ fn pause_in_background_pauses_and_resumes_only_its_own_pause() {
     ui_frame(&ctx, &mut app, vec![key_event(egui::Key::F5, false)]);
     focus_frame(&ctx, &mut app, 40.0, false, false);
     focus_frame(&ctx, &mut app, 41.0, false, false);
-    assert!(app.auto_paused);
+    assert!(app.session.auto_paused);
     app.session.running = true;
     focus_frame(&ctx, &mut app, 41.1, false, false);
-    assert!(!app.auto_paused);
+    assert!(!app.session.auto_paused);
     app.session.running = false; // e.g. a breakpoint
     focus_frame(&ctx, &mut app, 42.0, true, false);
     assert!(

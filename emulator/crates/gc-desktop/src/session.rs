@@ -292,7 +292,7 @@ impl DesktopApp {
             None => None,
         };
         self.session.status = startup_bios_message(env_error, remembered_error);
-        self.bios_problem = Some(self.session.status.clone());
+        self.session.bios_problem = Some(self.session.status.clone());
     }
 
     /// Slot files live in a per-game folder so slot numbers are not shared
@@ -590,7 +590,7 @@ impl DesktopApp {
         paths: Option<(PathBuf, PathBuf)>,
         status: &str,
     ) {
-        self.bios_problem = None;
+        self.session.bios_problem = None;
         let carts = self
             .session.system
             .as_ref()
@@ -614,14 +614,14 @@ impl DesktopApp {
         system.set_auto_power_off_disabled(self.settings.disable_auto_power_off);
         system.set_lcd_pens(self.settings.lcd_pens());
         let cheats = self
-            .cheats
+            .session.cheats
             .iter()
             .filter(|cheat| cheat.enabled)
             .map(|cheat| cheat.definition.clone())
             .collect();
         if let Err(error) = system.set_cheats(cheats) {
-            self.cheats.error = Some(error);
-            for cheat in self.cheats.iter_mut() {
+            self.session.cheats.error = Some(error);
+            for cheat in self.session.cheats.iter_mut() {
                 cheat.enabled = false;
             }
         }
@@ -1108,7 +1108,7 @@ impl DesktopApp {
     /// panel shows why too.
     fn bios_failed(&mut self, message: String) {
         if self.session.system.is_none() {
-            self.bios_problem = Some(message.clone());
+            self.session.bios_problem = Some(message.clone());
         }
         self.notify(ToastKind::Error, message);
     }
@@ -1130,7 +1130,7 @@ impl DesktopApp {
                  emulator. Choose the two BIOS files from your console (the 4 KiB internal \
                  ROM and the 256 KiB external ROM), or a folder that holds both.",
             );
-            if let Some(problem) = &self.bios_problem
+            if let Some(problem) = &self.session.bios_problem
                 && problem != NO_BIOS
             {
                 ui.add_space(space::S);

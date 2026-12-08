@@ -18,7 +18,7 @@ fn cheats_menu_only_shows_matching_definitions_and_toggles_them() {
     other.id = "other/lives".into();
     other.name = "Other game".into();
     other.cart_crc ^= 1;
-    *app.cheats = vec![
+    *app.session.cheats = vec![
         DesktopCheat {
             definition: cheat,
             enabled: false,
@@ -42,12 +42,12 @@ fn cheats_menu_only_shows_matching_definitions_and_toggles_them() {
     let output = hover_submenu_at_size(&ctx, &mut app, &output, "Cheats", size);
     assert!(visible_text_position(&output, "Other game").is_none());
     click_text_at_size(&ctx, &mut app, &output, "Test lives", size);
-    assert!(app.cheats[0].enabled);
+    assert!(app.session.cheats[0].enabled);
     app.session.system.as_mut().unwrap().step();
     assert_eq!(app.session.system.as_ref().unwrap().bus().ext_ram()[0x123], 9);
     let output = ui_frame_at_size(&ctx, &mut app, vec![], size);
     click_text_at_size(&ctx, &mut app, &output, "Test lives", size);
-    assert!(!app.cheats[0].enabled);
+    assert!(!app.session.cheats[0].enabled);
 }
 
 #[test]
@@ -59,17 +59,17 @@ fn reload_cheats_rejects_bad_files_without_disabling_existing_cheats() {
     let user = gc_host::cheats::builtin().len();
     fs::write(&path, "test|12345678|8000|E123|09|Test\n").unwrap();
     app.reload_cheats();
-    assert_eq!(app.cheats.len(), user + 1);
+    assert_eq!(app.session.cheats.len(), user + 1);
     app.set_cheat(user, true);
     fs::write(&path, "bad definition").unwrap();
     app.reload_cheats();
-    assert!(app.cheats[user].enabled);
-    assert!(app.cheats.error.as_ref().unwrap().contains("line 1"));
+    assert!(app.session.cheats[user].enabled);
+    assert!(app.session.cheats.error.as_ref().unwrap().contains("line 1"));
     fs::write(&path, "test|12345678|8000|E123|05|Test\n").unwrap();
     app.reload_cheats();
-    assert!(!app.cheats[user].enabled);
-    assert_eq!(app.cheats[user].definition.value, 5);
-    assert!(app.cheats.error.is_none());
+    assert!(!app.session.cheats[user].enabled);
+    assert_eq!(app.session.cheats[user].definition.value, 5);
+    assert!(app.session.cheats.error.is_none());
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
 }
@@ -294,7 +294,7 @@ fn a_patch_that_cannot_apply_is_left_out_and_not_kept_enabled() {
     let mut app = test_app(directory.join("controls.txt"));
     let hold = gc_enhance::patches::find("lights-out/no-flicker").unwrap();
     let file = app
-        .patch_set
+        .session.patch_set
         .register(vec![Patch {
             id: "desktop-test/wrong-bytes",
             game: "Lights Out",
