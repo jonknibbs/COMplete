@@ -3,16 +3,19 @@
 COMplete is MIT-licensed (see [LICENSE](LICENSE)). It also contains the
 following third-party material, under its own licence.
 
-## MAME: SM8500 decimal adjust
+## MAME: SM8500 CPU core and Game.com driver
 
-The `DA` (decimal adjust) logic in `emulator/crates/gc-core/src/cpu/exec.rs`
-(`da8`) follows MAME's SM8500 CPU core. Elsewhere MAME is used only as a
-behavioural reference: the emulator is compared against it, but no other code
-is taken from it.
+The CPU interpreter in `emulator/crates/gc-core/src/cpu/` is an independent
+Rust implementation, but its instruction semantics, flag handling and cycle
+counts follow MAME's SM8500 core (`sm85ops.h`), and the `DA` (decimal adjust)
+logic (`da8` in `exec.rs`) follows MAME's closely. The bus, blitter and timers
+in `emulator/crates/gc-core/src/bus/` use MAME's Game.com driver as their
+reference model. Portions may therefore be derived from MAME, so its notice is
+reproduced here:
 
 ```
 license:BSD-3-Clause
-copyright-holders:Wilbert Pol
+copyright-holders:Wilbert Pol (SM8500 core); Wilbert Pol, Robbbert (Game.com driver)
 
 Redistribution and use in source and binary forms, with or without
 modification, are permitted provided that the following conditions are met:
