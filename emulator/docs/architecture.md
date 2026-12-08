@@ -624,7 +624,7 @@ tests/             egui harness (mod.rs) + one file per feature
 
 | Check | Command | Covers |
 |---|---|---|
-| Scenarios | `gc-cli check` (75 scenario files, 86 fixtures) | Among them: BIOS boot and colour (intro, menu, Solitaire, launch carry-over), every cart colour pack in use, Sonic Jam and Batman high refresh, on-screen typing, the modem and Web Link, patch definition files |
+| Scenarios | `gc-cli check` (75 scenario files, 86 fixtures) | Among them: BIOS boot and colour (intro, menu, Solitaire, launch carry-over), every cart colour pack in use (skipped when the pack repository is absent; `rectangles.gcpack` covers the path), Sonic Jam and Batman high refresh, on-screen typing, the modem and Web Link, patch definition files |
 | Fixtures | `gc-cli check --fixtures` | Builds and restores every fixture, including ones no scenario uses, and checks each end state against the fixture's `[end]` table (about 7 min cold) |
 | Smoke | `gc-cli smoke` | All 23 carts against `tests/smoke-baseline.tsv` |
 | Unit and integration tests | `cargo nextest run --workspace --release` (or `cargo test`) | `#[test]` functions: core 131, enhance 97, CLI 21, desktop 231, host 63. A test running past 60 s is killed (`.config/nextest.toml`) |
@@ -656,8 +656,8 @@ unchanged. Each enhancement got a scenario before it moved.
 - **Desktop panels.** Many panels are still `impl DesktopApp` blocks. Since
   PLAN item 41, each one outside main.rs and ui.rs touches only one sub-state
   (session, input or display), and settings reach them through `SettingsContext`.
-- **Colour plans.** The per-game colour plans remain separate documents
-  from `colour-pack-plan.md`.
+- **Colour plans.** The per-game colour plans live in the pack repository
+  (**Game.com colour packs**, `docs/`), separate from `colour-pack-plan.md`.
 
 ## 9. History
 

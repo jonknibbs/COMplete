@@ -719,7 +719,7 @@ crates/
       png.rs          PNG encoder
       cheats.rs       Cheat definitions, file format and built-in list
       colour_pack.rs  Colour packs (a Colouriser applied through provenance tags)
-      colour_pack/    text.rs (the pack text format: read, parse, write)
+      colour_pack/    text.rs (the pack text format: read, parse, write), tests.rs
       sprite_frames.rs Sprite-frame sheets for colour pack editing
   gc-cli/
     src/
