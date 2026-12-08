@@ -639,8 +639,8 @@ fn install_colour_pack(top: &Table, sys: &mut System) -> AnyResult<()> {
             .as_str()
             .ok_or("`colour_pack` must be a file name in the colour packs folder")?;
         let dir = gc_host::colour_pack::default_pack_dir().ok_or(
-            "no colour packs folder: check out the pack repository beside this one \
-             (../Game.com colour packs) or set GC_COLOUR_PACKS",
+            "no colour packs folder: clone https://github.com/jonknibbs/COMplete-colour-packs \
+             beside this repository or set GC_COLOUR_PACKS",
         )?;
         let path = dir.join(name);
         let pack = gc_host::colour_pack::ColourPack::read_file(&path)

@@ -61,7 +61,8 @@ link_sent = "02 FD"   # every byte the console has sent on the link port so far 
 
 The shipped colour packs live in their own repository. A `colour_pack` names a
 file in its `packs` folder: `$GC_COLOUR_PACKS` if set, otherwise
-`../Game.com colour packs/packs` beside this repository. Without that folder,
+the `packs` folder of [COMplete-colour-packs](https://github.com/jonknibbs/COMplete-colour-packs) cloned beside this
+repository (as `COMplete-colour-packs` or `Game.com colour packs`). Without that folder,
 `check` skips every scenario that names a pack and says how many it skipped; a
 pack scenario named on the command line fails with the reason instead.
 

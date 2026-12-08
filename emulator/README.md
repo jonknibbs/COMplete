@@ -58,7 +58,7 @@ cargo run -p gc-cli -- dump --region vram --offset 0 --count 8192 --out vram.bin
 cargo run -p gc-cli -- dump --region cpu --offset 2A40 --count 64 --frames 1200
 cargo run -p gc-cli -- patches
 cargo run -p gc-cli -- run --cart "../Roms/Lights Out (1997) (71-735).tgc" --frames 2000 --patch lights-out/no-flicker
-cargo run -p gc-cli -- run --cart "../Roms/Lights Out (1997) (71-735).tgc" --frames 3000 --colour-pack "../../Game.com colour packs/packs/lights-out.gcpack" --tap 1200:30:40:60 --tap 1900:100:103:60 --tap 2501:180:151:20 --tap 2621:18:18:25 --tap 2696:68:18:25 --tap 2771:118:18:25 --screenshot lights-out.ppm
+cargo run -p gc-cli -- run --cart "../Roms/Lights Out (1997) (71-735).tgc" --frames 3000 --colour-pack "../../COMplete-colour-packs/packs/lights-out.gcpack" --tap 1200:30:40:60 --tap 1900:100:103:60 --tap 2501:180:151:20 --tap 2621:18:18:25 --tap 2696:68:18:25 --tap 2771:118:18:25 --screenshot lights-out.ppm
 cargo run -p gc-cli -- run --frames 1200 --bios-colour --screenshot bios-menu.ppm
 cargo run -p gc-cli -- cheats
 cargo run -p gc-cli -- run --cart "../Roms/Batman and Robin (1997) (71-709).tgc" --load-state batman.gcs --frames 3000 --cheat batman-and-robin/no-damage
@@ -466,16 +466,19 @@ Saving and reuse:
   window or app closes. They are recovered the next time.
 
 Ready-made packs for every cartridge are kept in their own repository,
-**Game.com colour packs** (packs, screenshots and the `colourize` tool that
-builds packs from specs). Their maps follow each game's artwork, so they are
-not part of the emulator, which works fully without them. To use one, load it
-with **Open...** in the Colourizer, or copy it into the `colour-packs` folder
-next to the desktop settings named `<CRC>.gcpack`, the CRC on the pack's `cart`
-line (that repository's README lists them), so it loads whenever the cartridge
-is inserted. `gc-cli run
+[COMplete-colour-packs](https://github.com/jonknibbs/COMplete-colour-packs)
+(packs, screenshots and the `colourize` tool that builds packs from specs).
+Their maps follow each game's artwork, so they are not part of the emulator,
+which works fully without them. To use them, download the zip from that
+repository's
+[releases](https://github.com/jonknibbs/COMplete-colour-packs/releases) and
+unzip it into the `colour-packs` folder next to the desktop settings: each pack
+is named `<CRC>.gcpack` and loads whenever its cartridge is inserted. A single
+pack can also be loaded with **Open...** in the Colourizer. `gc-cli run
 --blit-log FILE` and `--origin-at X,Y` help when colouring a game.
 
-Packs store only ROM offsets and colours, not ROM data. The format is described
+Packs contain no ROM data: they hold colours, ROM offsets and per-pixel maps
+of which ramp colours each pixel of the artwork. The format is described
 in [docs/colour-pack-plan.md](docs/colour-pack-plan.md). The CLI applies a pack
 with `run --colour-pack FILE --screenshot shot.png`. `run --tags tags.png`
 writes the frame's colour provenance as a false-colour image and prints

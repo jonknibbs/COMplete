@@ -28,7 +28,10 @@ stage() {
 
 # The colour packs are another repository (tests/scenarios/README.md); without
 # it the *-colour scenarios and the shipped-pack test skip themselves.
-if [ ! -d "${GC_COLOUR_PACKS:-../../Game.com colour packs/packs}" ]; then
+if [ -n "${GC_COLOUR_PACKS:-}" ]; then packs_dir="$GC_COLOUR_PACKS"
+elif [ -d ../../COMplete-colour-packs/packs ]; then packs_dir=../../COMplete-colour-packs/packs
+else packs_dir="../../Game.com colour packs/packs"; fi
+if [ ! -d "$packs_dir" ]; then
   echo "note  no colour packs folder: the *-colour scenarios and shipped-pack test are skipped"
 fi
 # With no ROM folder configured only the open-BIOS demo scenario runs, smoke

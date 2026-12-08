@@ -656,7 +656,7 @@ unchanged. Each enhancement got a scenario before it moved.
   the desktop split, each one outside main.rs and ui.rs touches only one sub-state
   (session, input or display), and settings reach them through `SettingsContext`.
 - **Colour plans.** The per-game colour plans live in the pack repository
-  (**Game.com colour packs**, `docs/`), separate from `colour-pack-plan.md`.
+  ([COMplete-colour-packs](https://github.com/jonknibbs/COMplete-colour-packs), `docs/`), separate from `colour-pack-plan.md`.
 
 ## 9. History
 

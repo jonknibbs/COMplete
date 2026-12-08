@@ -21,17 +21,29 @@ const SAVE_STRIDE: usize = 64;
 /// Environment variable naming the folder of shipped colour packs.
 pub const PACK_DIR_ENV: &str = "GC_COLOUR_PACKS";
 
+/// Folder names the colour packs repository may be checked out under, beside
+/// this one: a plain `git clone` of it, then the older local name.
+pub const PACK_REPO_DIRS: [&str; 2] = ["COMplete-colour-packs", "Game.com colour packs"];
+
 /// The folder of shipped colour packs (`<name>.gcpack`), which live in their
 /// own repository: `$GC_COLOUR_PACKS` if set, otherwise that repository's
-/// `packs` folder checked out beside this one (`../Game.com colour packs`).
+/// `packs` folder checked out beside this one (see [`PACK_REPO_DIRS`]).
 /// `None` when that folder does not exist: scenarios and tests that need packs
 /// skip without it. A relative `$GC_COLOUR_PACKS` depends on the working directory.
 pub fn default_pack_dir() -> Option<std::path::PathBuf> {
-    let dir: std::path::PathBuf = match std::env::var_os(PACK_DIR_ENV) {
-        Some(dir) if !dir.is_empty() => dir.into(),
-        _ => gc_core::bios::dev_checkout_root()?.join("../Game.com colour packs/packs"),
-    };
-    dir.is_dir().then_some(dir)
+    match std::env::var_os(PACK_DIR_ENV) {
+        Some(dir) if !dir.is_empty() => {
+            let dir = std::path::PathBuf::from(dir);
+            dir.is_dir().then_some(dir)
+        }
+        _ => {
+            let root = gc_core::bios::dev_checkout_root()?;
+            PACK_REPO_DIRS
+                .iter()
+                .map(|name| root.join("..").join(name).join("packs"))
+                .find(|dir| dir.is_dir())
+        }
+    }
 }
 
 pub type Rgb = [u8; 3];
