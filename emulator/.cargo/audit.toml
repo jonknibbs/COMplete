@@ -1,0 +1,11 @@
+# cargo audit settings (CI runs it from this folder).
+
+[advisories]
+ignore = [
+    # quick-xml 0.30 (DoS on hostile XML). It comes in only through
+    # eframe 0.31 -> accesskit_unix -> zbus_xml, which parses D-Bus
+    # introspection data from the local session bus on Linux, never a file
+    # or network data the user opens. Drop both when eframe is upgraded.
+    "RUSTSEC-2026-0194",
+    "RUSTSEC-2026-0195",
+]
