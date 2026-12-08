@@ -360,6 +360,14 @@ settings.
 choice is saved as `theme=` in `desktop.txt`. **Help → About** shows the
 version, the build commit, and the licences of the bundled fonts and icons.
 
+An IPS or BPS file next to a cartridge with the same name (`Game.ips` beside
+`Game.tgc`) is a soft patch: a translation, hack or fix applied in memory; the
+cartridge file is not changed. **Preferences → General → Patch files** decides
+what happens to it: Apply (the default), Ask first (shows the file's name and
+CRC32 and waits for an answer, remembered until the app closes) or Ignore. It
+is saved as `sibling_patches=`. While a patched cartridge is inserted, the
+status bar names the patch file.
+
 The screen's look is set under **Video**; none of these change screenshots,
 recordings or save-state previews, which stay exact:
 

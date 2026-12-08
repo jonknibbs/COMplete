@@ -720,7 +720,11 @@ impl DesktopApp {
     /// normal pacing resumes from now with a clean audio buffer.
     pub(crate) fn run_fast_launch(&mut self, budget: Duration) {
         let started = Instant::now();
-        while self.running && self.fast_launching() && started.elapsed() < budget {
+        while self.running
+            && self.carts.sibling.question().is_none()
+            && self.fast_launching()
+            && started.elapsed() < budget
+        {
             self.run_one_frame();
         }
         if self.carts.fast_launch && !self.fast_launching() {
@@ -896,12 +900,13 @@ impl DesktopApp {
     }
 
     /// Inserts `cart`, loaded from `path`, after applying a patch file found
-    /// next to it (see [`soft_patch`]) and the enabled patches. Returns a
+    /// next to it (see [`crate::sibling_patch`]) and the enabled patches. Returns a
     /// note about the patch file, or about enabled patches left out.
     pub(crate) fn put_cart(&mut self, slot: usize, cart: Cart, path: &Path) -> Option<String> {
         // The library keys play time by the file as it is on disk.
         let file_crc = cart.file_crc;
-        let (cart, note) = soft_patch(cart, path);
+        let mode = self.settings.sibling_patches;
+        let (cart, note) = self.carts.sibling.apply(mode, slot, cart, path);
         let (cart, patch_note) = self.with_enabled_patches(cart);
         let note = match (note, patch_note) {
             (Some(a), Some(b)) => Some(format!("{a}; {b}")),
@@ -977,6 +982,7 @@ impl DesktopApp {
             return;
         }
         self.carts.files[slot] = None;
+        self.carts.sibling.clear(slot);
         self.carts.warning = None;
         if slot == 0 {
             self.library.playing = None;
@@ -1148,29 +1154,5 @@ impl DesktopApp {
         if choose_folder {
             self.load_bios_folder_dialog();
         }
-    }
-}
-
-/// Applies `<cart>.bps` or `<cart>.ips`, when one sits next to the cartridge
-/// file, to the image in memory. The file on disk is not changed. On failure
-/// the unpatched cartridge is kept and the note says why.
-pub(crate) fn soft_patch(cart: Cart, path: &Path) -> (Cart, Option<String>) {
-    let Some(file) = gc_host::softpatch::sibling(path) else {
-        return (cart, None);
-    };
-    let name = file
-        .file_name()
-        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    let patched = gc_host::softpatch::apply_file(&file, cart.file_bytes())
-        .and_then(|data| Cart::from_bytes(&data).map_err(|e| e.to_string()));
-    match patched {
-        Ok(patched) => {
-            let note = format!("applied patch file {name} (CRC32 {:08X})", patched.file_crc);
-            (patched, Some(note))
-        }
-        Err(error) => (
-            cart,
-            Some(format!("patch file {name} not applied: {error}")),
-        ),
     }
 }

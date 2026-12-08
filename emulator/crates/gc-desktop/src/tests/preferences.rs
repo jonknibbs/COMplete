@@ -255,6 +255,7 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         palette: "Mine".to_owned(),
         custom_palettes: vec![palette],
         theme: crate::theme::ThemeChoice::Light,
+        sibling_patches: crate::sibling_patch::SiblingPatchMode::Ask,
         developer_mode: true,
         scaling: crate::ScreenScaling::Stretch,
         screen_filter: crate::ScreenFilter::Soft,

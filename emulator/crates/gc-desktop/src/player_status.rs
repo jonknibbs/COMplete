@@ -73,6 +73,21 @@ impl DesktopApp {
             ui.label(egui::RichText::new(text).color(colour).strong())
                 .on_hover_text(hint);
         };
+        for slot in 0..2 {
+            if let Some(patch) = self.carts.sibling.applied(slot) {
+                badge(
+                    ui,
+                    format!("{} {}", icon::BANDAIDS, patch.name),
+                    tokens.warn,
+                    &format!(
+                        "Slot {} runs with the patch file {} applied in memory \
+                         (Preferences > General > Patch files)",
+                        slot + 1,
+                        patch.path.display()
+                    ),
+                );
+            }
+        }
         match self.pause_reason() {
             Some(PauseReason::Player) => badge(
                 ui,

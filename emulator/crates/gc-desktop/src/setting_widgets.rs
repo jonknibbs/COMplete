@@ -5,6 +5,7 @@
 use super::*;
 use crate::hotkeys::Hotkey;
 use crate::menus::{Requests, ToolbarRequest};
+use crate::sibling_patch::SiblingPatchMode;
 
 /// A checkbox for a plain stored flag: saved when changed.
 fn flag(
@@ -53,6 +54,22 @@ impl DesktopApp {
             requests.push(ToolbarRequest::SetTheme(choice));
         }
         chosen.is_some()
+    }
+
+    pub(crate) fn sibling_patches_setting(
+        &mut self,
+        ui: &mut egui::Ui,
+        requests: &mut Requests,
+    ) -> bool {
+        ui.label("A .bps or .ips file next to a cartridge, with the same name:");
+        choice(
+            ui,
+            &mut self.settings.sibling_patches,
+            &SiblingPatchMode::ALL,
+            SiblingPatchMode::label,
+            SiblingPatchMode::hint,
+            requests,
+        )
     }
 
     pub(crate) fn pause_in_background_setting(

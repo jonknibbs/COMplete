@@ -121,6 +121,14 @@ pub(crate) const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::General,
+        "Patch files",
+        "sibling patch files bps ips beside next to cartridge same name apply ask first ignore hack translation",
+        |app, ui, r| {
+            app.sibling_patches_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::General,
         "Window",
         "pause in background inactive focus",
         |app, ui, r| {
@@ -509,6 +517,7 @@ impl DesktopApp {
                     && s.auto_launch == d.auto_launch
                     && s.pause_in_background == d.pause_in_background
                     && s.single_window == d.single_window
+                    && s.sibling_patches == d.sibling_patches
             }
             Page::Video => {
                 s.scaling == d.scaling
@@ -553,6 +562,7 @@ impl DesktopApp {
                 s.auto_launch = d.auto_launch;
                 s.pause_in_background = d.pause_in_background;
                 s.single_window = d.single_window;
+                s.sibling_patches = d.sibling_patches;
                 if !d.auto_launch {
                     self.carts.auto_launch = None;
                     self.carts.fast_launch = false;

@@ -35,6 +35,7 @@ mod screen_frame;
 mod session;
 mod setting_widgets;
 mod settings;
+mod sibling_patch;
 mod state_picker;
 mod state_preview;
 mod theme;

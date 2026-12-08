@@ -180,6 +180,8 @@ pub(crate) struct CartSlots {
     /// Boot into game: run the BIOS boot and auto-launch unthrottled and
     /// silent while `auto_launch` is armed.
     pub(crate) fast_launch: bool,
+    /// Patch files found beside the inserted cartridges.
+    pub(crate) sibling: crate::sibling_patch::SiblingPatches,
 }
 
 /// Keyboard and controller bindings, the keys held and the Controls window.

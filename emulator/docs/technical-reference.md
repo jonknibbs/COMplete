@@ -728,6 +728,7 @@ crates/
       app_state.rs    DesktopApp sub-states, ConfigFile
       preferences.rs  File > Preferences window: seven pages, search, Restore defaults
       setting_widgets.rs One widget per setting, shared by the menus and Preferences
+      sibling_patch.rs   Patch files beside a cartridge: apply, ask or ignore
       app_log.rs      Release builds: stderr goes to logs/gc-desktop.log
       crash.rs        Panic reports in crashes/, and the offer to open that folder
       instance.rs     One window: a second launch hands its cartridge over

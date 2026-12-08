@@ -15,6 +15,7 @@ use gc_host::audio_output::OutputProfile;
 
 use crate::palettes::{self, Palette};
 use crate::presentation::{Ghosting, PictureAdjust, ScreenFilter};
+use crate::sibling_patch::SiblingPatchMode;
 use crate::theme::ThemeChoice;
 use crate::ui::ScreenScaling;
 
@@ -120,6 +121,8 @@ pub(crate) struct DesktopSettings {
     pub custom_palettes: Vec<Palette>,
     /// View -> Theme.
     pub theme: ThemeChoice,
+    /// Preferences > General: patch files found beside a cartridge.
+    pub sibling_patches: SiblingPatchMode,
     /// Tools -> Developer mode: the debugger panel, cartridge slots, run
     /// controls and inspection tools.
     pub developer_mode: bool,
@@ -188,6 +191,7 @@ impl Default for DesktopSettings {
             palette: palettes::DEFAULT_NAME.to_owned(),
             custom_palettes: Vec::new(),
             theme: ThemeChoice::System,
+            sibling_patches: SiblingPatchMode::Apply,
             developer_mode: false,
             scaling: ScreenScaling::Fit,
             screen_filter: ScreenFilter::Pixels,
@@ -465,6 +469,11 @@ impl DesktopSettings {
                     .filter(|v| PictureAdjust::GAMMA.contains(v))
                     .ok_or_else(|| format!("line {line_no} gamma must be 50 to 200"))?;
             }
+            "sibling_patches" => {
+                settings.sibling_patches = SiblingPatchMode::from_id(value.trim()).ok_or_else(
+                    || format!("line {line_no} sibling_patches must be apply, ask or ignore"),
+                )?;
+            }
             "theme" => {
                 settings.theme = ThemeChoice::from_id(value.trim())
                     .ok_or_else(|| format!("line {line_no} theme must be system, dark or light"))?;
@@ -649,6 +658,9 @@ impl DesktopSettings {
         }
         if self.theme != ThemeChoice::System {
             out.push_str(&format!("theme={}\n", self.theme.id()));
+        }
+        if self.sibling_patches != SiblingPatchMode::Apply {
+            out.push_str(&format!("sibling_patches={}\n", self.sibling_patches.id()));
         }
         if self.palette != palettes::DEFAULT_NAME {
             out.push_str(&format!("palette={}\n", one_line(&self.palette)));

@@ -13,6 +13,7 @@ mod player;
 mod preferences;
 mod screen_picture;
 mod session;
+mod sibling_patch;
 mod theme;
 mod ui;
 mod viewers;

@@ -323,6 +323,8 @@ impl DesktopApp {
         } else if let Some(choice) = self.show_cart_prompt(ctx) {
             self.resolve_cart_prompt(choice);
             ctx.request_repaint();
+        } else {
+            self.show_sibling_patch_question(ctx);
         }
         self.request_next_repaint(ctx);
     }
@@ -583,6 +585,7 @@ impl DesktopApp {
             .map_or(Duration::ZERO, |interval| (interval / 2).min(period / 2));
         let mut frames_run = 0;
         while self.running
+            && self.carts.sibling.question().is_none()
             && self.states.rewind_hold.is_none()
             && !self.fast_launching()
             && frames_run < MAX_FRAMES_PER_UPDATE
