@@ -79,10 +79,10 @@ impl DesktopApp {
     }
 
     pub(crate) fn set_controls_open(&mut self, open: bool, ctx: &egui::Context) {
-        if self.controls.open != open {
-            self.controls.open = open;
-            self.controls.rebinding = None;
-            self.controls.rebinding_pad = None;
+        if self.input.controls.open != open {
+            self.input.controls.open = open;
+            self.input.controls.rebinding = None;
+            self.input.controls.rebinding_pad = None;
             if let Some(id) = ctx.memory(|memory| memory.focused()) {
                 ctx.memory_mut(|memory| memory.surrender_focus(id));
             }
@@ -91,7 +91,7 @@ impl DesktopApp {
     }
 
     pub(crate) fn save_controls(&mut self) {
-        self.controls.bindings.store(KeyBindings::save, |path, error| {
+        self.input.controls.bindings.store(KeyBindings::save, |path, error| {
             format!(
                 "Could not save keyboard settings to {}: {error}; changes last only for this session.",
                 path.display()
@@ -100,7 +100,7 @@ impl DesktopApp {
     }
 
     pub(crate) fn capture_controls(&mut self, ctx: &egui::Context) {
-        let Some(control) = self.controls.rebinding else {
+        let Some(control) = self.input.controls.rebinding else {
             return;
         };
         let captured = ctx.input_mut(|input| {
@@ -125,16 +125,16 @@ impl DesktopApp {
         });
         match captured {
             Some(Capture::Cancel) => {
-                self.controls.rebinding = None;
-                self.controls.notice = "Remapping cancelled.".to_owned();
+                self.input.controls.rebinding = None;
+                self.input.controls.notice = "Remapping cancelled.".to_owned();
             }
-            Some(Capture::Rejected(reason)) => self.controls.notice = reason.to_owned(),
+            Some(Capture::Rejected(reason)) => self.input.controls.notice = reason.to_owned(),
             Some(Capture::Key(key)) => {
-                let previous = self.controls.bindings.key(control);
-                match self.controls.bindings.bind(control, key) {
+                let previous = self.input.controls.bindings.key(control);
+                match self.input.controls.bindings.bind(control, key) {
                     Ok(swapped) => {
-                        self.controls.rebinding = None;
-                        self.controls.notice = match swapped {
+                        self.input.controls.rebinding = None;
+                        self.input.controls.notice = match swapped {
                             Some(other) => format!(
                                 "{} is {}; {} was moved to {}.",
                                 control.label(),
@@ -146,7 +146,7 @@ impl DesktopApp {
                         };
                         self.save_controls();
                     }
-                    Err(reason) => self.controls.notice = reason.to_owned(),
+                    Err(reason) => self.input.controls.notice = reason.to_owned(),
                 }
             }
             None => {}
@@ -154,7 +154,7 @@ impl DesktopApp {
     }
 
     pub(crate) fn save_pad_bindings(&mut self) {
-        self.controls
+        self.input.controls
             .pad
             .store(crate::gamepad::PadBindings::save, |path, error| {
                 format!(
@@ -169,22 +169,22 @@ impl DesktopApp {
     /// the frame after the wait began, so a press made just before the click,
     /// or in another app, does not bind.
     pub(crate) fn capture_pad_button(&mut self, ctx: &egui::Context, pressed: &[gilrs::Button]) {
-        let Some(control) = self.controls.rebinding_pad else {
+        let Some(control) = self.input.controls.rebinding_pad else {
             return;
         };
         let pass = ctx.cumulative_pass_nr();
         let focused = ctx.input(|input| input.focused);
         let Some(&button) = pressed
             .first()
-            .filter(|_| focused && pass > self.controls.pad_wait_from)
+            .filter(|_| focused && pass > self.input.controls.pad_wait_from)
         else {
             return;
         };
-        let family = self.gamepads.family();
-        let previous = self.controls.pad.button(control);
-        let swapped = self.controls.pad.bind(control, button);
-        self.controls.rebinding_pad = None;
-        self.controls.notice = match (swapped, previous) {
+        let family = self.input.gamepads.family();
+        let previous = self.input.controls.pad.button(control);
+        let swapped = self.input.controls.pad.bind(control, button);
+        self.input.controls.rebinding_pad = None;
+        self.input.controls.notice = match (swapped, previous) {
             (Some(other), Some(previous)) => format!(
                 "{} is {}; {} was moved to {}.",
                 control.label(),
@@ -213,20 +213,20 @@ impl DesktopApp {
                 .filter(|&control| {
                     input
                         .keys_down
-                        .contains(&self.controls.bindings.key(control))
+                        .contains(&self.input.controls.bindings.key(control))
                 })
                 .fold(0, |held, control| held | control.mask());
             (input.focused, keys)
         });
         if focused {
-            keys | self.gamepads.buttons(&self.controls.pad)
+            keys | self.input.gamepads.buttons(&self.input.controls.pad)
         } else {
             0
         }
     }
 
     pub(crate) fn show_controls(&mut self, ctx: &egui::Context) {
-        let mut open = self.controls.open;
+        let mut open = self.input.controls.open;
         let mut close_requested = false;
         let mut restore_requested = false;
         let mut cancel_requested = false;
@@ -234,14 +234,14 @@ impl DesktopApp {
         let mut selected = None;
         let mut selected_pad = None;
         let mut profile_requested = None;
-        if self.controls.rebinding_pad.is_some()
+        if self.input.controls.rebinding_pad.is_some()
             && ctx.input(|input| input.key_pressed(egui::Key::Escape))
         {
             cancel_requested = true;
         }
         let held = self.held_controls(ctx);
-        let family = self.gamepads.family();
-        let pads = self.gamepads.connected();
+        let family = self.input.gamepads.family();
+        let pads = self.input.gamepads.connected();
         egui::Window::new("Controls")
             .open(&mut open)
             .resizable(false)
@@ -259,10 +259,10 @@ impl DesktopApp {
                              this window to play."
                         .to_owned(),
                 });
-                if let Some((_, title)) = &self.controls.cart
-                    && self.controls.global_path.is_ok()
+                if let Some((_, title)) = &self.input.controls.cart
+                    && self.input.controls.global_path.is_ok()
                 {
-                    let mut own = self.controls.profile;
+                    let mut own = self.input.controls.profile;
                     let name = if title.is_empty() { "this game" } else { title };
                     if ui
                         .checkbox(&mut own, format!("Separate controls for {name}"))
@@ -292,10 +292,10 @@ impl DesktopApp {
                             } else {
                                 ui.label(name);
                             }
-                            let label = if self.controls.rebinding == Some(control) {
+                            let label = if self.input.controls.rebinding == Some(control) {
                                 "Press a key..."
                             } else {
-                                self.controls.bindings.key(control).name()
+                                self.input.controls.bindings.key(control).name()
                             };
                             if ui
                                 .add(egui::Button::new(label).min_size(Vec2::new(120.0, 0.0)))
@@ -304,10 +304,10 @@ impl DesktopApp {
                             {
                                 selected = Some(control);
                             }
-                            let label = if self.controls.rebinding_pad == Some(control) {
+                            let label = if self.input.controls.rebinding_pad == Some(control) {
                                 "Press a button..."
                             } else {
-                                self.controls
+                                self.input.controls
                                     .pad
                                     .button(control)
                                     .map_or("None", |button| family.label(button))
@@ -322,17 +322,17 @@ impl DesktopApp {
                             ui.end_row();
                         }
                     });
-                if !self.controls.notice.is_empty() {
-                    ui.label(&self.controls.notice);
+                if !self.input.controls.notice.is_empty() {
+                    ui.label(&self.input.controls.notice);
                 }
                 // Both files share a folder, so a bad path is reported once.
                 let pad_error = self
-                    .controls
+                    .input.controls
                     .pad
                     .error
                     .as_ref()
-                    .filter(|error| self.controls.bindings.error.as_ref() != Some(*error));
-                for error in [self.controls.bindings.error.as_ref(), pad_error]
+                    .filter(|error| self.input.controls.bindings.error.as_ref() != Some(*error));
+                for error in [self.input.controls.bindings.error.as_ref(), pad_error]
                     .into_iter()
                     .flatten()
                 {
@@ -342,7 +342,7 @@ impl DesktopApp {
                     if ui.button("Restore defaults").clicked() {
                         restore_requested = true;
                     }
-                    if self.controls.rebinding_pad.is_some()
+                    if self.input.controls.rebinding_pad.is_some()
                         && ui
                             .button("Unassign")
                             .on_hover_text("No controller button for this control")
@@ -350,7 +350,7 @@ impl DesktopApp {
                     {
                         unassign_requested = true;
                     }
-                    if (self.controls.rebinding.is_some() || self.controls.rebinding_pad.is_some())
+                    if (self.input.controls.rebinding.is_some() || self.input.controls.rebinding_pad.is_some())
                         && ui.button("Cancel").clicked()
                     {
                         cancel_requested = true;
@@ -367,31 +367,31 @@ impl DesktopApp {
         if !open || close_requested {
             self.set_controls_open(false, ctx);
         } else if restore_requested {
-            *self.controls.bindings = KeyBindings::default();
-            *self.controls.pad = crate::gamepad::PadBindings::default();
-            self.controls.rebinding = None;
-            self.controls.rebinding_pad = None;
-            self.controls.notice = "Default keyboard and controller controls restored.".to_owned();
+            *self.input.controls.bindings = KeyBindings::default();
+            *self.input.controls.pad = crate::gamepad::PadBindings::default();
+            self.input.controls.rebinding = None;
+            self.input.controls.rebinding_pad = None;
+            self.input.controls.notice = "Default keyboard and controller controls restored.".to_owned();
             self.save_controls();
             self.save_pad_bindings();
-        } else if unassign_requested && let Some(control) = self.controls.rebinding_pad {
-            self.controls.pad.unassign(control);
-            self.controls.rebinding_pad = None;
-            self.controls.notice = format!("{} has no controller button.", control.label());
+        } else if unassign_requested && let Some(control) = self.input.controls.rebinding_pad {
+            self.input.controls.pad.unassign(control);
+            self.input.controls.rebinding_pad = None;
+            self.input.controls.notice = format!("{} has no controller button.", control.label());
             self.save_pad_bindings();
         } else if cancel_requested {
-            self.controls.rebinding = None;
-            self.controls.rebinding_pad = None;
-            self.controls.notice = "Remapping cancelled.".to_owned();
+            self.input.controls.rebinding = None;
+            self.input.controls.rebinding_pad = None;
+            self.input.controls.notice = "Remapping cancelled.".to_owned();
         } else if let Some(control) = selected {
-            self.controls.rebinding = Some(control);
-            self.controls.rebinding_pad = None;
-            self.controls.notice = format!("Press a key for {}.", control.label());
+            self.input.controls.rebinding = Some(control);
+            self.input.controls.rebinding_pad = None;
+            self.input.controls.notice = format!("Press a key for {}.", control.label());
         } else if let Some(control) = selected_pad {
-            self.controls.rebinding_pad = Some(control);
-            self.controls.pad_wait_from = ctx.cumulative_pass_nr();
-            self.controls.rebinding = None;
-            self.controls.notice = if pads.is_empty() {
+            self.input.controls.rebinding_pad = Some(control);
+            self.input.controls.pad_wait_from = ctx.cumulative_pass_nr();
+            self.input.controls.rebinding = None;
+            self.input.controls.notice = if pads.is_empty() {
                 format!(
                     "Plug in a controller, then press a button for {}.",
                     control.label()
@@ -411,7 +411,7 @@ impl DesktopApp {
     }
 
     pub(crate) fn update_stylus(&mut self, ctx: &egui::Context) {
-        self.pad_touching = false;
+        self.input.pad_touching = false;
         let Some(rect) = self.screen_rect else {
             return;
         };
@@ -427,10 +427,10 @@ impl DesktopApp {
         // itself rather than a menu or window drawn over it, and no menu was
         // open (so a click that dismisses a menu is not a tap).
         if pressed {
-            self.stylus_press_blocked =
+            self.input.stylus_press_blocked =
                 menu_open(ctx) || !origin.is_some_and(|origin| screen_on_top(ctx, rect, origin));
         }
-        let stylus = if down && !self.stylus_press_blocked {
+        let stylus = if down && !self.input.stylus_press_blocked {
             pos.filter(|pos| screen_on_top(ctx, rect, *pos)).map(|pos| {
                 let x = ((pos.x - rect.left()) * SCREEN_WIDTH as f32 / rect.width()) as u32;
                 let y = ((pos.y - rect.top()) * SCREEN_HEIGHT as f32 / rect.height()) as u32;
@@ -446,7 +446,7 @@ impl DesktopApp {
         // right-stick cursor.
         let pad = self.pad_stylus(ctx);
         let pad = pad.filter(|&(x, y)| screen_on_top(ctx, rect, pixel_centre(rect, x, y)));
-        self.pad_touching = stylus.is_none() && pad.is_some();
+        self.input.pad_touching = stylus.is_none() && pad.is_some();
         let stylus = stylus.or(pad);
         if let Some((x, y)) = stylus {
             if let Some(system) = &mut self.session.system {
@@ -465,31 +465,31 @@ impl DesktopApp {
     /// keyboard).
     fn pad_stylus(&mut self, ctx: &egui::Context) -> Option<(u32, u32)> {
         let (now, dt) = ctx.input(|input| (input.time, input.stable_dt));
-        if !self.pad_input_allowed || menu_open(ctx) {
-            self.pad_cursor.update((0.0, 0.0), false, dt, now);
+        if !self.input.pad_input_allowed || menu_open(ctx) {
+            self.input.pad_cursor.update((0.0, 0.0), false, dt, now);
             return None;
         }
-        let tapping = self.gamepads.tapping(&self.controls.pad);
-        let stick = self.gamepads.right_stick();
-        if self.pad_cursor.update(stick, tapping, dt, now) {
+        let tapping = self.input.gamepads.tapping(&self.input.controls.pad);
+        let stick = self.input.gamepads.right_stick();
+        if self.input.pad_cursor.update(stick, tapping, dt, now) {
             ctx.request_repaint();
-        } else if let Some(seconds) = self.pad_cursor.hides_in(now) {
+        } else if let Some(seconds) = self.input.pad_cursor.hides_in(now) {
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(seconds.max(0.0)));
         }
-        self.pad_cursor.touch()
+        self.input.pad_cursor.touch()
     }
 
     /// The right-stick cursor over the screen in `rect`, while in use.
     pub(crate) fn paint_pad_cursor(&self, ui: &egui::Ui, rect: egui::Rect) {
         let now = ui.ctx().input(|input| input.time);
-        let Some((x, y)) = self.pad_cursor.visible(now) else {
+        let Some((x, y)) = self.input.pad_cursor.visible(now) else {
             return;
         };
         let pixel = rect.size() / Vec2::new(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32);
         let centre = pixel_centre(rect, x, y);
         let radius = (pixel.min_elem() * 2.5).max(5.0);
         let painter = ui.painter();
-        if self.pad_touching {
+        if self.input.pad_touching {
             painter.circle_filled(centre, radius, egui::Color32::from_white_alpha(140));
         }
         painter.circle_stroke(

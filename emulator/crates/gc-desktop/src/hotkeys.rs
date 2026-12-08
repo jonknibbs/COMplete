@@ -278,9 +278,9 @@ impl DesktopApp {
             return;
         }
         let sections = reference(
-            &self.controls.bindings,
-            &self.controls.pad,
-            self.gamepads.family(),
+            &self.input.controls.bindings,
+            &self.input.controls.pad,
+            self.input.gamepads.family(),
         );
         let mut open = true;
         let mut save = false;

@@ -588,14 +588,14 @@ fn save_failure_is_visible_and_keeps_session_binding() {
     let blocked = directory.join("not-a-directory");
     fs::write(&blocked, "not a directory").unwrap();
     let mut app = test_app(blocked.join("controls.txt"));
-    assert!(app.controls.bindings.error.is_some());
-    app.controls.open = true;
-    app.controls.rebinding = Some(Control::A);
+    assert!(app.input.controls.bindings.error.is_some());
+    app.input.controls.open = true;
+    app.input.controls.rebinding = Some(Control::A);
     let ctx = egui::Context::default();
     let _ = ui_frame(&ctx, &mut app, vec![key_event(egui::Key::Q, true)]);
-    assert_eq!(app.controls.bindings.key(Control::A), egui::Key::Q);
+    assert_eq!(app.input.controls.bindings.key(Control::A), egui::Key::Q);
     assert!(
-        app.controls
+        app.input.controls
             .bindings
             .error
             .as_deref()
@@ -1084,7 +1084,7 @@ fn the_cartridge_prompt_waits_for_the_controls_window_the_guide_opens() {
     let output = ui_frame(&ctx, &mut app, vec![]);
     let label = "Change controls\u{2026}";
     click_text(&ctx, &mut app, &output, label);
-    assert!(app.controls.open);
+    assert!(app.input.controls.open);
     assert!(app.session.carts.prompt.is_some(), "no games folder: the prompt stays");
     ui_frame(&ctx, &mut app, vec![]);
     let output = ui_frame(&ctx, &mut app, vec![]);

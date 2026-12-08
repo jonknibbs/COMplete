@@ -49,11 +49,11 @@ impl DesktopApp {
             .as_ref()
             .and_then(|system| system.bus().carts().iter().flatten().next())
             .map(|cart| (cart.original_crc, cart.title().trim().to_owned()));
-        if cart.as_ref().map(|(crc, _)| *crc) == self.controls.cart.as_ref().map(|(crc, _)| *crc) {
+        if cart.as_ref().map(|(crc, _)| *crc) == self.input.controls.cart.as_ref().map(|(crc, _)| *crc) {
             return;
         }
-        let was_profile = self.controls.profile;
-        self.controls.cart = cart;
+        let was_profile = self.input.controls.profile;
+        self.input.controls.cart = cart;
         let profile = self.profile_dir().filter(|dir| dir.is_dir());
         if profile.is_some() || was_profile {
             self.use_bindings(profile);
@@ -63,8 +63,8 @@ impl DesktopApp {
     /// The profile folder for the inserted cartridge, if there is one and a
     /// configuration folder.
     pub(crate) fn profile_dir(&self) -> Option<PathBuf> {
-        let (crc, _) = self.controls.cart.as_ref()?;
-        let global = self.controls.global_path.as_ref().ok()?;
+        let (crc, _) = self.input.controls.cart.as_ref()?;
+        let global = self.input.controls.global_path.as_ref().ok()?;
         Some(profile_dir(global, *crc))
     }
 
@@ -72,15 +72,15 @@ impl DesktopApp {
     fn use_bindings(&mut self, profile: Option<PathBuf>) {
         let path = match &profile {
             Some(dir) => Ok(dir.join("controls.txt")),
-            None => self.controls.global_path.clone(),
+            None => self.input.controls.global_path.clone(),
         };
         let (keys, pad) = load_bindings(path);
-        self.controls.bindings = keys;
-        self.controls.pad = pad;
-        self.controls.profile = profile.is_some();
-        self.controls.rebinding = None;
-        self.controls.rebinding_pad = None;
-        self.controls.notice.clear();
+        self.input.controls.bindings = keys;
+        self.input.controls.pad = pad;
+        self.input.controls.profile = profile.is_some();
+        self.input.controls.rebinding = None;
+        self.input.controls.rebinding_pad = None;
+        self.input.controls.notice.clear();
     }
 
     /// Gives the inserted cartridge its own bindings, starting from the
@@ -89,7 +89,7 @@ impl DesktopApp {
         let Some(dir) = self.profile_dir() else {
             return;
         };
-        if on == self.controls.profile {
+        if on == self.input.controls.profile {
             return;
         }
         if !on {
@@ -97,7 +97,7 @@ impl DesktopApp {
             if let Err(error) = std::fs::remove_dir_all(&dir)
                 && error.kind() != std::io::ErrorKind::NotFound
             {
-                self.controls.notice =
+                self.input.controls.notice =
                     format!("Could not delete the profile at {}: {error}", dir.display());
                 return;
             }
@@ -105,18 +105,18 @@ impl DesktopApp {
             return;
         }
         if let Err(error) = std::fs::create_dir_all(&dir) {
-            self.controls.notice =
+            self.input.controls.notice =
                 format!("Could not create the profile at {}: {error}", dir.display());
             return;
         }
-        let keys = (*self.controls.bindings).clone();
-        let pad = (*self.controls.pad).clone();
+        let keys = (*self.input.controls.bindings).clone();
+        let pad = (*self.input.controls.pad).clone();
         let (mut new_keys, mut new_pad) = load_bindings(Ok(dir.join("controls.txt")));
         *new_keys = keys;
         *new_pad = pad;
-        self.controls.bindings = new_keys;
-        self.controls.pad = new_pad;
-        self.controls.profile = true;
+        self.input.controls.bindings = new_keys;
+        self.input.controls.pad = new_pad;
+        self.input.controls.profile = true;
         self.save_controls();
         self.save_pad_bindings();
     }

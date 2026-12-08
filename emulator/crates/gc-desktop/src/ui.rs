@@ -200,7 +200,7 @@ impl DesktopApp {
     }
 
     pub(crate) fn update_ui(&mut self, ctx: &egui::Context) {
-        let controls_were_open = self.controls.open;
+        let controls_were_open = self.input.controls.open;
         let keyboard_was_focused = ctx.wants_keyboard_input();
         if controls_were_open {
             self.capture_controls(ctx);
@@ -231,7 +231,7 @@ impl DesktopApp {
             }
         }
         self.sync_input_profile();
-        if self.controls.open {
+        if self.input.controls.open {
             self.show_controls(ctx);
         }
         if let Some(action) = cart_action.take() {
@@ -240,7 +240,7 @@ impl DesktopApp {
         run.toggle |= self.show_tool_windows(ctx);
 
         let keyboard_enabled = !controls_were_open
-            && !self.controls.open
+            && !self.input.controls.open
             && !self.welcome.open
             && self.session.carts.prompt.is_none()
             && !self.library.open
@@ -318,7 +318,7 @@ impl DesktopApp {
         // guide closes, and until the windows the guide hands over to close.
         if self.welcome.open {
             self.show_welcome(ctx);
-        } else if self.controls.open || self.hotkeys.open {
+        } else if self.input.controls.open || self.hotkeys.open {
             // The prompt waits.
         } else if let Some(choice) = self.show_cart_prompt(ctx) {
             self.resolve_cart_prompt(choice);
@@ -418,7 +418,7 @@ impl DesktopApp {
     /// behind another app or the Controls window.
     fn read_keyboard(&mut self, ctx: &egui::Context, keyboard_enabled: bool) -> Shortcuts {
         let typing = self.sync_typing();
-        let news = self.gamepads.poll();
+        let news = self.input.gamepads.poll();
         for message in news.messages {
             // Pad news never hides another message, such as a load error.
             if self.session.status.is_empty() || gamepad::is_news(&self.session.status) {
@@ -426,17 +426,17 @@ impl DesktopApp {
             }
         }
         self.capture_pad_button(ctx, &news.pressed);
-        let pad_buttons = self.gamepads.buttons(&self.controls.pad);
+        let pad_buttons = self.input.gamepads.buttons(&self.input.controls.pad);
         ctx.input(|input| {
             let shortcuts_enabled = keyboard_enabled && input.focused;
-            self.pad_input_allowed = shortcuts_enabled;
+            self.input.pad_input_allowed = shortcuts_enabled;
             if shortcuts_enabled {
-                self.typing.collect(input);
+                self.input.typing.collect(input);
             }
             let mut buttons =
-                self.controls
+                self.input.controls
                     .keyboard
-                    .update(input, keyboard_enabled, &self.controls.bindings);
+                    .update(input, keyboard_enabled, &self.input.controls.bindings);
             if shortcuts_enabled {
                 buttons |= pad_buttons;
             }
@@ -447,10 +447,10 @@ impl DesktopApp {
     /// Turns keyboard typing on or off to match the setting and the
     /// cartridge; returns whether it is active.
     fn sync_typing(&mut self) -> bool {
-        self.typing
+        self.input.typing
             .sync(self.settings.keyboard_typing, self.session.system.as_ref());
-        let typing = self.typing.active();
-        self.controls.keyboard.typing = typing;
+        let typing = self.input.typing.active();
+        self.input.controls.keyboard.typing = typing;
         typing
     }
 
@@ -492,7 +492,7 @@ impl DesktopApp {
     /// over the screen is using it.
     fn route_stylus(&mut self, ctx: &egui::Context, controls_were_open: bool) {
         if controls_were_open
-            || self.controls.open
+            || self.input.controls.open
             || self.session.carts.prompt.is_some()
             || self.debugger.graphics.blocks_pointer(ctx)
             || self.colourizer.blocks_pointer(ctx)
@@ -503,7 +503,7 @@ impl DesktopApp {
             || self.library.open
             || self.welcome.open
         {
-            self.pad_touching = false;
+            self.input.pad_touching = false;
             if let Some(system) = &mut self.session.system {
                 system.input_mut().stylus = None;
             }
@@ -630,7 +630,7 @@ impl DesktopApp {
     }
 
     fn show_status_bar(&mut self, ctx: &egui::Context) {
-        if let Some(notice) = self.typing.take_notices().pop() {
+        if let Some(notice) = self.input.typing.take_notices().pop() {
             self.session.status = format!("Keyboard typing: {notice}");
         }
         match self.chrome {
@@ -669,7 +669,7 @@ impl DesktopApp {
                 });
             });
         });
-        for error in [&self.controls.bindings.error, &self.settings.error]
+        for error in [&self.input.controls.bindings.error, &self.settings.error]
             .into_iter()
             .flatten()
         {
@@ -832,12 +832,12 @@ impl DesktopApp {
         } else if self.session.emu_fps.fps > 0.0 {
             // Keep repainting until the paused readout has decayed to zero.
             ctx.request_repaint_after(FPS_WINDOW);
-        } else if self.gamepads.has_any() {
+        } else if self.input.gamepads.has_any() {
             // Keep reading the pads, so their events do not pile up and
             // plugging or unplugging one shows.
             ctx.request_repaint_after(gamepad::IDLE_POLL);
         }
-        if self.controls.open && self.gamepads.has_any() {
+        if self.input.controls.open && self.input.gamepads.has_any() {
             // The Controls window's live preview and button capture.
             ctx.request_repaint_after(gamepad::PREVIEW_POLL);
         }

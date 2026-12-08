@@ -281,7 +281,7 @@ impl DesktopApp {
                     ui.label(name);
                     let keys: Vec<&str> = controls
                         .iter()
-                        .map(|&control| self.controls.bindings.key(control).name())
+                        .map(|&control| self.input.controls.bindings.key(control).name())
                         .collect();
                     ui.monospace(keys.join("  "));
                     ui.end_row();
@@ -289,7 +289,7 @@ impl DesktopApp {
             });
         ui.add_space(space::M);
         ui.label("Click or drag on the game screen to use its touch screen.");
-        let pads = self.gamepads.connected();
+        let pads = self.input.gamepads.connected();
         ui.label(
             egui::RichText::new(match pads.first() {
                 Some(name) => format!(

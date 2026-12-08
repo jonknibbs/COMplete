@@ -761,7 +761,7 @@ impl DesktopApp {
             ToolbarRequest::SaveSettings => self.save_settings(),
             ToolbarRequest::LoadBiosDialog => self.load_bios_dialog(),
             ToolbarRequest::LoadBiosFromEnv => self.load_bios_from_env(),
-            ToolbarRequest::ToggleControls => self.set_controls_open(!self.controls.open, ctx),
+            ToolbarRequest::ToggleControls => self.set_controls_open(!self.input.controls.open, ctx),
             ToolbarRequest::SetAutoPowerOffDisabled(disabled) => {
                 self.set_auto_power_off_disabled(disabled)
             }

@@ -170,8 +170,8 @@ fn menus_group_settings_and_keep_status_indicators_visible() {
 
     // Input holds the controls.
     click_menu_item(&ctx, &mut app, &output, "Input", "Controls…");
-    assert!(app.controls.open);
-    app.controls.open = false;
+    assert!(app.input.controls.open);
+    app.input.controls.open = false;
 
     // Audio is its own menu and shows the device error.
     let output = ui_frame(&ctx, &mut app, vec![]);

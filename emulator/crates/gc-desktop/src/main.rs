@@ -50,7 +50,9 @@ use options::*;
 use session::*;
 use ui::*;
 
-use app_state::{AudioState, CartSlots, ConfigFile, ControlsState, Debugger, SaveStates, Session};
+use app_state::{
+    AudioState, CartSlots, ConfigFile, ControlsState, Debugger, Input, SaveStates, Session,
+};
 use menus::ToolbarRequest;
 use toast::ToastKind;
 
@@ -84,21 +86,12 @@ struct DesktopApp {
     screen: Option<TextureHandle>,
     /// Applies the picture adjustment and filter to each shown frame.
     presenter: presentation::Presenter,
-    /// Game controllers; none in tests.
-    gamepads: gamepad::Gamepads,
-    /// The stylus cursor the right stick moves.
-    pad_cursor: gamepad::PadCursor,
-    /// Whether pad input reaches the console this frame (set while reading
-    /// the keyboard).
-    pad_input_allowed: bool,
-    /// Whether the console's stylus is down from a pad tap, not the mouse.
-    pad_touching: bool,
+    /// Keyboard, controllers and stylus: bindings and what is held.
+    input: Input,
     /// Eases the screen into a new layout.
     screen_move: screen_frame::ScreenMove,
     screen_rect: Option<egui::Rect>,
     ui_fps: FpsCounter,
-    controls: ControlsState,
-    typing: typing::Typing,
     settings: ConfigFile<DesktopSettings>,
     cheats: ConfigFile<Vec<DesktopCheat>>,
     /// The built-in patches plus those in `patches/*.toml` beside the settings.
@@ -118,9 +111,6 @@ struct DesktopApp {
     preferences: preferences::Preferences,
     /// Why there is no BIOS yet, for the BIOS panel.
     bios_problem: Option<String>,
-    /// The current mouse press must not touch the screen: it began off the
-    /// screen, on something drawn over it, or while a menu was open.
-    stylus_press_blocked: bool,
     fullscreen: fullscreen::Fullscreen,
     /// How the menu and status bars are drawn this frame.
     chrome: fullscreen::Chrome,
@@ -184,8 +174,8 @@ impl DesktopApp {
                 cart_panel::load_patch_files(&path.with_file_name("patches"));
         }
         app.open_audio();
-        app.gamepads = gamepad::Gamepads::open();
-        if let Some(error) = &app.gamepads.error {
+        app.input.gamepads = gamepad::Gamepads::open();
+        if let Some(error) = &app.input.gamepads.error {
             eprintln!("{error}");
             if app.session.status.is_empty() {
                 app.session.status = error.clone();
@@ -315,27 +305,30 @@ impl DesktopApp {
             },
             screen: None,
             presenter: presentation::Presenter::default(),
-            gamepads: gamepad::Gamepads::default(),
-            pad_cursor: gamepad::PadCursor::default(),
-            pad_input_allowed: false,
-            pad_touching: false,
             screen_move: screen_frame::ScreenMove::default(),
             screen_rect: None,
             ui_fps: FpsCounter::new(Instant::now()),
-            controls: ControlsState {
-                bindings,
-                pad: pad_bindings,
-                keyboard: KeyboardState::default(),
-                open: false,
-                rebinding: None,
-                rebinding_pad: None,
-                pad_wait_from: 0,
-                notice: String::new(),
-                global_path: bindings_path.clone(),
-                cart: None,
-                profile: false,
+            input: Input {
+                gamepads: gamepad::Gamepads::default(),
+                pad_cursor: gamepad::PadCursor::default(),
+                pad_input_allowed: false,
+                pad_touching: false,
+                typing: typing::Typing::default(),
+                stylus_press_blocked: false,
+                controls: ControlsState {
+                    bindings,
+                    pad: pad_bindings,
+                    keyboard: KeyboardState::default(),
+                    open: false,
+                    rebinding: None,
+                    rebinding_pad: None,
+                    pad_wait_from: 0,
+                    notice: String::new(),
+                    global_path: bindings_path.clone(),
+                    cart: None,
+                    profile: false,
+                },
             },
-            typing: typing::Typing::default(),
             settings,
             cheats,
             patch_set: Default::default(),
@@ -352,7 +345,6 @@ impl DesktopApp {
             welcome: welcome::Welcome::default(),
             preferences: preferences::Preferences::default(),
             bios_problem: None,
-            stylus_press_blocked: false,
             fullscreen: fullscreen::Fullscreen::default(),
             chrome: fullscreen::Chrome::Docked,
             auto_paused: false,

@@ -754,7 +754,7 @@ impl DesktopApp {
             let frame = system.frame();
             auto.apply(frame, system.input_mut());
         }
-        let user_stylus = self.typing.before_frame(system);
+        let user_stylus = self.input.typing.before_frame(system);
         let previous_frame = system.frame();
         let reason = system.run_frame();
         // The typist's key is held one frame at a time; the user's own

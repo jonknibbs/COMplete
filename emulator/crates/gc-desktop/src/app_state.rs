@@ -184,6 +184,26 @@ pub(crate) struct Session {
     pub(crate) cartridge_tap: crate::session::CartridgeTap,
 }
 
+/// Keyboard, controllers and stylus: the bindings, what is held, and where
+/// input goes.
+pub(crate) struct Input {
+    pub(crate) controls: ControlsState,
+    /// Game controllers; none in tests.
+    pub(crate) gamepads: crate::gamepad::Gamepads,
+    /// The stylus cursor the right stick moves.
+    pub(crate) pad_cursor: crate::gamepad::PadCursor,
+    /// Whether pad input reaches the console this frame (set while reading
+    /// the keyboard).
+    pub(crate) pad_input_allowed: bool,
+    /// Whether the console's stylus is down from a pad tap, not the mouse.
+    pub(crate) pad_touching: bool,
+    /// Text typed into the cartridge's on-screen keyboard.
+    pub(crate) typing: crate::typing::Typing,
+    /// The current mouse press must not touch the screen: it began off the
+    /// screen, on something drawn over it, or while a menu was open.
+    pub(crate) stylus_press_blocked: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct CartSlots {
     /// The startup cartridge has not been chosen yet; happens once a BIOS is available.

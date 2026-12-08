@@ -128,7 +128,7 @@ impl DesktopApp {
                 "The CPU runs faster than stock (Emulation > Speed)",
             );
         }
-        let pads = self.gamepads.connected();
+        let pads = self.input.gamepads.connected();
         if let Some(first) = pads.first() {
             let text = match pads.len() {
                 1 => format!("{} {first}", icon::JOYSTICK),

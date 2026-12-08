@@ -110,7 +110,7 @@ impl crate::DesktopApp {
         self.settings.keyboard_typing = !self.settings.keyboard_typing;
         self.save_settings();
         let profile = self
-            .typing
+            .input.typing
             .sync(self.settings.keyboard_typing, self.session.system.as_ref());
         self.session.status = match (self.settings.keyboard_typing, profile) {
             (false, _) => "Keyboard typing off".to_owned(),
@@ -132,8 +132,8 @@ impl crate::DesktopApp {
             return;
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if self.typing.active() {
-                let pending = self.typing.pending();
+            if self.input.typing.active() {
+                let pending = self.input.typing.pending();
                 let text = if pending > 0 {
                     format!("⌨ Typing ({pending} queued)")
                 } else {
