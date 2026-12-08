@@ -1,6 +1,6 @@
 description = "Mortal Kombat Trilogy colour pack on the sewer stage: gold Cyrax against Jade (blue, she shares the female ninja sprites, win pose included), green walls, and the wall behind FIGHT! restored in sewer green."
 fixture = "mkt-sewer"
-colour_pack = "../../colour-packs/mortal-kombat-trilogy.gcpack"
+colour_pack = "mortal-kombat-trilogy.gcpack"
 
 [[check]]
 frame = 400  # JADE WINS

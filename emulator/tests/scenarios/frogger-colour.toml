@@ -1,6 +1,6 @@
 description = "Frogger colour pack from boot: game.com splash and Konami copyright on navy, the title frog after the Parker Brothers box art, the main menu, both credits screens, the level screen, and play in the 1981 arcade look (black road, navy river, purple verges, green home hedges)."
 cart = "Frogger (1999) (71-756).tgc"
-colour_pack = "../../colour-packs/frogger.gcpack"
+colour_pack = "frogger.gcpack"
 tap = ["700:30:40:30"]
 # Up three times from PLAY GAME to CREDITS, then A through the credits into a game.
 press = ["1400:a:5", "1800:a:5", "2200:up:6:60:3", "2450:a:6", "3000:a:6", "3500:a:6", "4000:a:6"]

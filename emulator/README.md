@@ -49,7 +49,7 @@ cargo run -p gc-cli -- dump --region vram --offset 0 --count 8192 --out vram.bin
 cargo run -p gc-cli -- dump --region cpu --offset 2A40 --count 64 --frames 1200
 cargo run -p gc-cli -- patches
 cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 2000 --patch lights-out/no-flicker
-cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 3000 --colour-pack colour-packs/lights-out.gcpack --tap 1200:30:40:60 --tap 1900:100:103:60 --tap 2501:180:151:20 --tap 2621:18:18:25 --tap 2696:68:18:25 --tap 2771:118:18:25 --screenshot lights-out.ppm
+cargo run -p gc-cli -- run --cart "..\Roms\Lights Out (1997) (71-735).tgc" --frames 3000 --colour-pack "../../Game.com colour packs/packs/lights-out.gcpack" --tap 1200:30:40:60 --tap 1900:100:103:60 --tap 2501:180:151:20 --tap 2621:18:18:25 --tap 2696:68:18:25 --tap 2771:118:18:25 --screenshot lights-out.ppm
 cargo run -p gc-cli -- run --frames 1200 --bios-colour --screenshot bios-menu.ppm
 cargo run -p gc-cli -- cheats
 cargo run -p gc-cli -- run --cart "..\Roms\Batman and Robin (1997) (71-709).tgc" --load-state batman.gcs --frames 3000 --cheat batman-and-robin/no-damage
@@ -86,8 +86,8 @@ patched = "78 00 04"
 
 Patch ids must not reuse a built-in id. Files hold offsets and bytes only:
 share patches, never ROMs.
-Games are coloured by colour packs (`colour-packs/*.gcpack`, `--colour-pack`
-or the desktop Colourizer), Lights Out included.
+Games are coloured by colour packs (`.gcpack` files, through `--colour-pack`
+or the desktop Colourizer), Lights Out included; see Colourizing cartridges below.
 `cheats [CART]` lists the built-in RAM-freeze cheats; `--cheat ID`
 (repeatable) enables one for the run. Cheats are not stored in save states.
 Enable Sonic Jam's experimental `sonic-jam/high-refresh-movement` patch with
@@ -451,49 +451,15 @@ Saving and reuse:
 - Unsaved edits are kept in a `.draft` file every 30 seconds and when the
   window or app closes. They are recovered the next time.
 
-Ready-made packs are in [colour-packs/](colour-packs/). Load one with
-**Open...** in the Colourizer. `sonic-jam.gcpack` colours Sonic Jam's own
-screens and the first level of each game:
-
-- the title, Game Select and Character Select screens;
-- Angel Island (Sonic 3), Emerald Hill (Sonic 2) and Mushroom Hill
-  (Sonic & Knuckles).
-
-`frogger.gcpack` gives Frogger's gameplay the 1981 arcade look, with a black
-road, navy river, purple verges and green home hedges. Its menus, credits and
-level screens have navy backgrounds, and the title is coloured after the Parker
-Brothers box art.
-
-These packs are first passes:
-
-- `centipede.gcpack` gives both the CLASSIC and UPDATED graphics modes the
-  colours of the arcade's first wave: a black field, green mushrooms with red
-  trim, a green centipede with red eyes, and red score text. The menus are
-  black with a blue frame.
-- `wheel-of-fortune.gcpack` and `wheel-of-fortune-2.gcpack` follow the late-1990s
-  TV set. They have a purple stage, green and white puzzle-board tiles, a
-  coloured wheel, and wedges in their own colours (black BANKRUPT, white
-  LOSE A TURN).
-- `jeopardy.gcpack` has royal-blue monitors with gold dollar values and white
-  clue text, a navy backdrop and a blue-and-white logo.
-- `quiz-wiz.gcpack` has a purple "cyber" look, with the book collage in
-  pop-art colours.
-
-Screenshots with each ready-made pack (native 200x160):
-
-|   |   |   |   |
-|---|---|---|---|
-| <img src="docs/images/colour-packs/batman-and-robin.png" width="200" alt="Batman & Robin"><br>Batman & Robin | <img src="docs/images/colour-packs/castlevania-sotn-proto.png" width="200" alt="Castlevania SotN (prototype)"><br>Castlevania SotN (prototype) | <img src="docs/images/colour-packs/centipede.png" width="200" alt="Centipede"><br>Centipede | <img src="docs/images/colour-packs/duke-nukem-3d.png" width="200" alt="Duke Nukem 3D"><br>Duke Nukem 3D |
-| <img src="docs/images/colour-packs/fighters-megamix.png" width="200" alt="Fighters MegaMix"><br>Fighters MegaMix | <img src="docs/images/colour-packs/frogger.png" width="200" alt="Frogger"><br>Frogger | <img src="docs/images/colour-packs/internet.png" width="200" alt="Game.com Internet"><br>Game.com Internet | <img src="docs/images/colour-packs/henry.png" width="200" alt="Henry"><br>Henry |
-| <img src="docs/images/colour-packs/indy-500.png" width="200" alt="Indy 500"><br>Indy 500 | <img src="docs/images/colour-packs/jeopardy.png" width="200" alt="Jeopardy!"><br>Jeopardy! | <img src="docs/images/colour-packs/lights-out.png" width="200" alt="Lights Out"><br>Lights Out | <img src="docs/images/colour-packs/lost-world.png" width="200" alt="The Lost World"><br>The Lost World |
-| <img src="docs/images/colour-packs/monopoly.png" width="200" alt="Monopoly"><br>Monopoly | <img src="docs/images/colour-packs/mortal-kombat-trilogy.png" width="200" alt="Mortal Kombat Trilogy"><br>Mortal Kombat Trilogy | <img src="docs/images/colour-packs/quiz-wiz.png" width="200" alt="Quiz Wiz"><br>Quiz Wiz | <img src="docs/images/colour-packs/resident-evil-2.png" width="200" alt="Resident Evil 2"><br>Resident Evil 2 |
-| <img src="docs/images/colour-packs/scrabble.png" width="200" alt="Scrabble"><br>Scrabble | <img src="docs/images/colour-packs/sonic-jam.png" width="200" alt="Sonic Jam"><br>Sonic Jam | <img src="docs/images/colour-packs/tiger-casino.png" width="200" alt="Tiger Casino"><br>Tiger Casino | <img src="docs/images/colour-packs/tiger-web-link.png" width="200" alt="Tiger Web Link"><br>Tiger Web Link |
-| <img src="docs/images/colour-packs/wheel-of-fortune.png" width="200" alt="Wheel of Fortune"><br>Wheel of Fortune | <img src="docs/images/colour-packs/wheel-of-fortune-2.png" width="200" alt="Wheel of Fortune 2"><br>Wheel of Fortune 2 | <img src="docs/images/colour-packs/williams-arcade-classics.png" width="200" alt="Williams Arcade Classics"><br>Williams Arcade Classics |    |
-
-Packs are generated from `.spec` files with
-[tools/colourize](tools/colourize/README.md), which also explains how to
-colour more of a game. `gc-cli run --blit-log FILE` and `--origin-at X,Y`
-support that workflow.
+Ready-made packs for every cartridge are kept in their own repository,
+**Game.com colour packs** (packs, screenshots and the `colourize` tool that
+builds packs from specs). Their maps follow each game's artwork, so they are
+not part of the emulator, which works fully without them. To use one, load it
+with **Open...** in the Colourizer, or copy it into the `colour-packs` folder
+next to the desktop settings named `<CRC>.gcpack`, the CRC on the pack's `cart`
+line (that repository's README lists them), so it loads whenever the cartridge
+is inserted. `gc-cli run
+--blit-log FILE` and `--origin-at X,Y` help when colouring a game.
 
 Packs store only ROM offsets and colours, not ROM data. The format is described
 in [docs/colour-pack-plan.md](docs/colour-pack-plan.md). The CLI applies a pack

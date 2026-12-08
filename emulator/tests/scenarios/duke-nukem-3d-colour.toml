@@ -1,6 +1,6 @@
 description = "Duke Nukem 3D colour pack: title, menus, episode intro and L.A. Meltdown gameplay are coloured; the BIOS boot keeps its own BIOS colours."
 cart = "Duke Nukem 3D (1997) (71-712).tgc"
-colour_pack = "../../colour-packs/duke-nukem-3d.gcpack"
+colour_pack = "duke-nukem-3d.gcpack"
 bios_colour = true
 tap = ["1200:30:40:60"]
 press = ["1800:a:5", "2200:a:5", "2600:a:5", "3000:a:5", "3300:a:5", "3600:a:5", "3900:a:5", "4160:a:3:12:20"]

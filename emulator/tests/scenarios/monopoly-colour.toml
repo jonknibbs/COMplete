@@ -1,6 +1,6 @@
 description = "Monopoly colour pack from boot: red MONOPOLY title with Mr. Monopoly, player setup and name entry on board green, and token select with the pewter tokens."
 cart = "Monopoly (1999) (71-752) [!].tgc"
-colour_pack = "../../colour-packs/monopoly.gcpack"
+colour_pack = "monopoly.gcpack"
 tap = ["700:30:40:30", "2620:105:115:6", "4100:97:88:6", "4400:40:36:6", "4600:97:88:6"]
 press = ["2800:a:6:250:5", "5000:a:6", "5250:right:6"]
 

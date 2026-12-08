@@ -1,6 +1,6 @@
 description = "Resident Evil 2 colour pack from boot: dark red logo over the reptile eye, the story stills (zombie, T-virus, S.T.A.R.S. badge, RPD officers, helicopter, Umbrella logo) and the title menu."
 cart = "Resident Evil 2 (1998) (71-745).tgc"
-colour_pack = "../../colour-packs/resident-evil-2.gcpack"
+colour_pack = "resident-evil-2.gcpack"
 tap = ["1200:30:40:60"]
 
 [[check]]

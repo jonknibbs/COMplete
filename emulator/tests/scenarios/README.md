@@ -23,7 +23,7 @@ fixture = "sonic-jam-level1"           # start from tests/fixtures/<name>.toml (
 cart = "Sonic Jam (1998) (71-734).tgc"  # in the ROM dir; omit for BIOS only
 cart2 = "Quiz Wiz - Cyber Trivia (1997) (71-524).tgc"  # slot 2 (optional)
 load_state = "states/x.gcs"            # relative to this file (optional)
-colour_pack = "../../colour-packs/x.gcpack"  # colour cartridge frames with a pack (optional)
+colour_pack = "x.gcpack"               # colour cartridge frames with a pack from the colour packs folder (optional)
 frames = 3400                          # default: the last check's frame
 press = ["2150:a:10"]                  # FRAME:BUTTON[:FRAMES[:EVERY:COUNT]], as `run --press`
                                        # (EVERY:COUNT repeats it COUNT times, EVERY frames apart)
@@ -54,6 +54,14 @@ not_blank = true      # screen is not a single pen
 moving = 10           # screen changed within the last 10 frames
 link_sent = "02 FD"   # every byte the console has sent on the link port so far ("" = none)
 ```
+
+### Colour packs
+
+The shipped colour packs live in their own repository. A `colour_pack` names a
+file in its `packs` folder: `$GC_COLOUR_PACKS` if set, otherwise
+`../Game.com colour packs/packs` beside this repository. Without that folder,
+`check` skips every scenario that names a pack and says how many it skipped; a
+pack scenario named on the command line fails with the reason instead.
 
 ## Fixtures
 

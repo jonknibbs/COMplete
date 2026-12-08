@@ -1,6 +1,6 @@
 description = "Fighters MegaMix colour pack from boot: copyright on navy, the attract roll (each fighter in their own colours with a crimson name banner), the orange logo on sky blue."
 cart = "Fighters MegaMix (1998) (71-739).tgc"
-colour_pack = "../../colour-packs/fighters-megamix.gcpack"
+colour_pack = "fighters-megamix.gcpack"
 tap = ["1200:30:40:60"]
 
 [[check]]

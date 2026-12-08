@@ -1,6 +1,6 @@
 description = "Castlevania SotN prototype colour pack from boot: game.com splash and Konami copyright on night navy, the crimson logo, the moon-and-castle menu, the Richter vs Dracula prologue, the story cinematics and the forest before the castle."
 cart = "CastleVania - Symphony of the Night (Prototype).tgc"
-colour_pack = "../../colour-packs/castlevania-sotn-proto.gcpack"
+colour_pack = "castlevania-sotn-proto.gcpack"
 tap = ["1200:30:40:60"]
 press = ["3000:a:5", "3300:a:5", "3700:a:5:80:45"]
 

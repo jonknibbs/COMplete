@@ -26,6 +26,11 @@ stage() {
   fi
 }
 
+# The colour packs are another repository (tests/scenarios/README.md); without
+# it the *-colour scenarios and the shipped-pack test skip themselves.
+if [ ! -d "${GC_COLOUR_PACKS:-../../Game.com colour packs/packs}" ]; then
+  echo "note  no colour packs folder: the *-colour scenarios and shipped-pack test are skipped"
+fi
 stage quickcheck bash tools/quickcheck.sh --force
 # nextest runs every test from every binary in one shared pool, so the stage
 # takes about as long as the slowest test instead of the sum of all binaries.

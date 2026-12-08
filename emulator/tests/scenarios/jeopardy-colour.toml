@@ -1,6 +1,6 @@
 description = "Jeopardy! colour pack: the first game board (gold dollar values in every row, the selected RIVERS/$100 cells lit yellow), a $400 clue picked, and the board afterwards. Boots from cold because colour tags do not survive a state load."
 cart = "Jeopardy! (1998) (71-726).tgc"
-colour_pack = "../../colour-packs/jeopardy.gcpack"
+colour_pack = "jeopardy.gcpack"
 # Launch, start a game, sign in as A (as fixtures jeopardy-menu and jeopardy-board),
 # then pick THE NEW TESTAMENT $400 and OK.
 tap = ["700:30:40:30", "2230:100:105:6", "2400:100:150:6", "2700:12:40:6", "2900:120:137:6", "4620:115:103:6", "4720:100:150:6"]

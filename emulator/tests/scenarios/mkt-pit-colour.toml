@@ -1,6 +1,6 @@
 description = "Mortal Kombat Trilogy colour pack on the Pit stage: mauve Shao Kahn against Noob Saibot (green, he shares the ninja sprites) under the stone bridge."
 fixture = "mkt-pit"
-colour_pack = "../../colour-packs/mortal-kombat-trilogy.gcpack"
+colour_pack = "mortal-kombat-trilogy.gcpack"
 
 [[check]]
 frame = 150  # fight under the bridge

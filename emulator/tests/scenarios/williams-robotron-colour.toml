@@ -1,6 +1,6 @@
 description = "Williams Arcade Classics colour pack, Robotron: wave 1 with fire, game over and the Robotron menu."
 fixture = "williams-robotron-play"
-colour_pack = "../../colour-packs/williams-arcade-classics.gcpack"
+colour_pack = "williams-arcade-classics.gcpack"
 press = ["0:a:3:9:200", "0:up:30:120:15", "60:right:30:120:15", "30:down:20:200:9"]
 
 [[check]]

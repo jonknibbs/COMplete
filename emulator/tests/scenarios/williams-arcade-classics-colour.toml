@@ -1,6 +1,6 @@
 description = "Williams Arcade Classics colour pack, shell: title, arcade hall, game-select screen and both scrolled select views."
 cart = "Williams Arcade Classics (1997) (71-722).tgc"
-colour_pack = "../../colour-packs/williams-arcade-classics.gcpack"
+colour_pack = "williams-arcade-classics.gcpack"
 tap = ["1200:30:40:60"]
 press = ["2500:right:10", "2850:left:10", "3050:left:10", "3200:left:10"]
 

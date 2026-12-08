@@ -1,6 +1,6 @@
 description = "Tiger Web Link colour pack: the title screen, LINKING... with its ring, and ESTABLISHED with a text message from the link-port host (hello, then command 0B with 'Hello from the PC! Colour test.')."
 cart = "Tiger Web Link (1997) (71-747).tgc"
-colour_pack = "../../colour-packs/tiger-web-link.gcpack"
+colour_pack = "tiger-web-link.gcpack"
 tap = ["1200:30:40:60"]           # launch the cart from the BIOS menu
 press = ["1700:a:5"]              # START
 link_send = [

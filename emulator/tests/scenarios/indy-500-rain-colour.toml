@@ -1,6 +1,6 @@
 description = "Indy 500 colour pack in the rain: slate storm sky, white tyre spray, yellow pace car ahead on the wet track, then grey smoke from a crash."
 fixture = "indy-500-rain"
-colour_pack = "../../colour-packs/indy-500.gcpack"
+colour_pack = "indy-500.gcpack"
 press = ["0:a:1300", "0:left:8:24:50"]
 
 [[check]]

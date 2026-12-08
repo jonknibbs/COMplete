@@ -1,6 +1,6 @@
 description = "Resident Evil 2 colour pack: the menu button's Do you want to Exit? dialog (kernel font) over the street."
 fixture = "re2-title"
-colour_pack = "../../colour-packs/resident-evil-2.gcpack"
+colour_pack = "resident-evil-2.gcpack"
 press = ["30:a:6", "100:right:400", "520:menu:6"]
 
 [[check]]

@@ -1,6 +1,6 @@
 description = "Fighters MegaMix colour pack in the stage 1 fight: Akira and Bahn (one shared fighter ramp) in the outdoor ring under a blue sky with clouds, green grass and trees, blue-grey mountains, red and gold HUD."
 fixture = "fighters-megamix-fight"
-colour_pack = "../../colour-packs/fighters-megamix.gcpack"
+colour_pack = "fighters-megamix.gcpack"
 press = ["100:a:4:30:60", "200:right:30:90:20"]
 
 [[check]]

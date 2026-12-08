@@ -1,6 +1,6 @@
 description = "Tiger Casino colour pack: game select, Video Poker (intro and a dealt hand) and Roulette (table, betting layout with red and black numbers, result zoom)."
 fixture = "tiger-casino-menu"
-colour_pack = "../../colour-packs/tiger-casino.gcpack"
+colour_pack = "tiger-casino.gcpack"
 tap = ["30:100:107:6", "300:40:45:6", "1200:178:148:6", "1260:180:57:6", "1600:20:57:6", "1900:130:100:6", "3000:85:88:6", "3060:15:8:6"]
 press = ["2800:up:6", "2860:a:6"]
 

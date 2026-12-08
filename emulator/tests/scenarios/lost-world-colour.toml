@@ -1,6 +1,6 @@
 description = "The Lost World colour pack from boot: Jurassic Park logo, intro (jungle and T-rex in sepia on black), title menu, character select, vehicle select, the area card and the area 1 trail."
 cart = "Lost World, The - Jurassic Park (1997) (71-704).tgc"
-colour_pack = "../../colour-packs/lost-world.gcpack"
+colour_pack = "lost-world.gcpack"
 tap = ["1200:30:40:60"]
 press = ["3300:a:10", "3600:a:10", "3900:a:10", "4100:a:10:150:2"]
 

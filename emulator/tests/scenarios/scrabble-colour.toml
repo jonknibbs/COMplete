@@ -1,6 +1,6 @@
 description = "Scrabble colour pack from boot: maroon logo on the copyright screen, the big wooden E tile, the board on the cream table, and the title over the green board."
 cart = "Scrabble (1999) (71-754).tgc"
-colour_pack = "../../colour-packs/scrabble.gcpack"
+colour_pack = "scrabble.gcpack"
 tap = ["1200:30:40:60"]
 
 [[check]]

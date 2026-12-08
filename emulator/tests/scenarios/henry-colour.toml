@@ -1,6 +1,6 @@
 description = "Henry colour pack: main menu, options, game mode, game board with turn dialog, visual clue, and the pause dialog are coloured."
 fixture = "henry-menu"
-colour_pack = "../../colour-packs/henry.gcpack"
+colour_pack = "henry.gcpack"
 tap = ["120:100:122:10", "400:100:142:10", "700:100:101:10", "1100:100:142:10", "1900:180:30:20"]
 press = ["1400:a:5", "2300:pause:5"]
 

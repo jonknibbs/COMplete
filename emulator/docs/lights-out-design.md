@@ -246,7 +246,7 @@ draw to the hidden page and flip, which needs free ROM space and knowledge of
 the BIOS page-target selection that have not been established.
 
 The hand-coded `lights-out/colour` presentation patch (removed on
-2026-12-05 in favour of `colour-packs/lights-out.gcpack`) coloured every screen the
+2026-12-05 in favour of the `lights-out.gcpack` colour pack) coloured every screen the
 known Lights Out cartridge draws on the supported BIOS: the copyright notice,
 title, setup editor, puzzle-number keypad, exit dialog and gameplay, including
 HELP-pressed and half-drawn frames. The board buttons start at `(6, 7)` and the
@@ -257,7 +257,7 @@ grid and an exact copyright-screen CRC. It never reads puzzle RAM, and it
 classifies each button on its own, so a covered or cleared button uses a
 neutral colour. Unidentified screens keep the LCD palette. The patch can be
 combined with `lights-out/no-flicker`. See
-[lights-out-colour-plan.md](lights-out-colour-plan.md) for the screen audit and
+the pack repository's `docs/lights-out-colour-plan.md` for the screen audit and
 the detection rules.
 
 Enable it with `gc-cli run --patch lights-out/no-flicker ...` or the desktop

@@ -103,13 +103,18 @@ pub fn run(
         return run_fixtures(roms, names, bless, &out, jobs);
     }
     let dir = workspace_root().join("tests/scenarios");
-    let mut skipped = 0;
+    let (mut skipped, mut no_packs) = (0, 0);
     let files: Vec<PathBuf> = if names.is_empty() {
         let mut files = toml_files(&dir)?;
         if skip_slow {
             let before = files.len();
             files.retain(|path| !is_slow(path));
             skipped = before - files.len();
+        }
+        if gc_host::colour_pack::default_pack_dir().is_none() {
+            let before = files.len();
+            files.retain(|path| !needs_pack(path));
+            no_packs = before - files.len();
         }
         files
     } else {
@@ -143,12 +148,19 @@ pub fn run(
         return Err(format!("{failed} of {} scenarios failed", files.len()).into());
     }
     if files.len() > 1 {
-        let skipped = if skipped > 0 {
-            format!(" ({skipped} slow skipped)")
-        } else {
+        let mut notes = Vec::new();
+        if skipped > 0 {
+            notes.push(format!("{skipped} slow skipped"));
+        }
+        if no_packs > 0 {
+            notes.push(format!("{no_packs} skipped: no colour packs folder"));
+        }
+        let notes = if notes.is_empty() {
             String::new()
+        } else {
+            format!(" ({})", notes.join(", "))
         };
-        println!("all {} passed{skipped}", files.len());
+        println!("all {} passed{notes}", files.len());
     }
     Ok(())
 }
@@ -159,11 +171,20 @@ pub fn run(
 /// A file that cannot be read or parsed counts as not slow, so it runs and
 /// reports its error.
 fn is_slow(path: &Path) -> bool {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|text| text.parse::<DocumentMut>().ok())
+    scenario_doc(path)
         .and_then(|doc| doc.get("slow").and_then(Item::as_bool))
         .unwrap_or(false)
+}
+
+/// Whether a scenario names a `colour_pack`, so it needs the colour packs
+/// folder (see [`gc_host::colour_pack::default_pack_dir`]). Like `is_slow`, a
+/// file that cannot be read counts as not needing one, so it reports its error.
+fn needs_pack(path: &Path) -> bool {
+    scenario_doc(path).is_some_and(|doc| doc.contains_key("colour_pack"))
+}
+
+fn scenario_doc(path: &Path) -> Option<DocumentMut> {
+    fs::read_to_string(path).ok()?.parse().ok()
 }
 
 /// The `.toml` files in `dir`, sorted.
@@ -671,14 +692,18 @@ pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> A
     })
 }
 
-/// Installs the scenario's `colour_pack`, a path relative to the scenario
-/// file in `base`, if it names one.
-fn install_colour_pack(top: &Table, base: &Path, sys: &mut System) -> AnyResult<()> {
+/// Installs the scenario's `colour_pack`, a file name in the colour packs
+/// folder, if it names one.
+fn install_colour_pack(top: &Table, sys: &mut System) -> AnyResult<()> {
     if let Some(item) = top.get("colour_pack") {
         let name = item
             .as_str()
-            .ok_or("`colour_pack` must be a path (relative to the scenario file)")?;
-        let path = base.join(name);
+            .ok_or("`colour_pack` must be a file name in the colour packs folder")?;
+        let dir = gc_host::colour_pack::default_pack_dir().ok_or(
+            "no colour packs folder: check out the pack repository beside this one \
+             (../Game.com colour packs) or set GC_COLOUR_PACKS",
+        )?;
+        let path = dir.join(name);
         let pack = gc_host::colour_pack::ColourPack::read_file(&path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
         gc_host::colour_pack::install(sys, Some(pack));
@@ -820,7 +845,7 @@ fn run_one(
     let mut modem = flag(top, "modem")?.then(ModemHost::default);
 
     let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
-    install_colour_pack(top, base, &mut sys)?;
+    install_colour_pack(top, &mut sys)?;
     let mut typing = ScriptedTyping::new(&sys, typing)?;
     let mut last_crc = crc32(&sys.framebuffer()[..]);
     let mut last_change = 0u64;

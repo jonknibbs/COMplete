@@ -8,6 +8,10 @@ paint colours onto its source artwork in a viewer, see the result live, save a
 **colour pack** for that cartridge, and have the desktop and CLI apply it at
 presentation time.
 
+The emulator's own packs are in a separate repository, **Game.com colour
+packs**: one per cartridge, with the specs and the `colourize` tool that build
+them. This plan covers the format, the loader and the Colourizer, which stay here.
+
 This is presentation-only. It must not change emulated bytes, cycles, save
 states or input behaviour, and it stays off unless a pack is enabled.
 
@@ -33,11 +37,11 @@ below, see [As built](#as-built). Not built yet:
 ## Why a different approach
 
 The existing colour work ([BIOS](bios-colour-plan.md),
-[Lights Out](lights-out-colour-plan.md)) classifies the **presented** pen
+Lights Out, in the pack repository's `docs/lights-out-colour-plan.md`) classifies the **presented** pen
 frame: CRC signatures identify a scene, then fixed screen rectangles and
 palettes in [`presentation.rs`](../crates/gc-core/src/presentation.rs) choose
 colours. That works for static screens, but every rule is hand-written code
-and it cannot follow moving objects. The [Sonic Jam plan](sonic-jam-colour-plan.md)
+and it cannot follow moving objects. The Sonic Jam plan (the pack repository's `docs/sonic-jam-colour-plan.md`)
 already identifies the fix for gameplay: track colour **provenance** alongside
 VRAM. This plan builds that mechanism once, generically, and drives it from
 data a user paints instead of per-game code.
@@ -455,7 +459,7 @@ any editor work. Each step builds and passes tests on its own.
    hook it into `presentation.rs` following the section 4 precedence. Add the
    `--colour-pack` CLI flag. Hand-write a small Sonic Jam pack that colours
    Sonic and the HUD digits, and compare screenshots against
-   [sonic-jam-colour-mockups.png](sonic-jam-colour-mockups.png).
+   `sonic-jam-colour-mockups.png` (in the pack repository's `docs/`).
 
 The Colourizer window (milestones 4 and 5) only starts once step 7 looks right
 in motion.

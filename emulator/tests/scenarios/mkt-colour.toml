@@ -1,6 +1,6 @@
 description = "Mortal Kombat Trilogy colour pack from boot: gold dragon copyright, the fiery title medallion, the story text, the gold-on-maroon main menu, the options icons over the purple vortex and the sound test."
 cart = "Mortal Kombat Trilogy (1997) (71-711).tgc"
-colour_pack = "../../colour-packs/mortal-kombat-trilogy.gcpack"
+colour_pack = "mortal-kombat-trilogy.gcpack"
 tap = ["1200:30:40:60"]
 press = ["2200:a:5", "2450:right:5", "2500:right:5", "2560:a:5", "2800:right:5", "2900:a:5"]
 

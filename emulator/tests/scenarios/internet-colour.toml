@@ -1,7 +1,7 @@
 description = "Game.com Internet colour pack: the Local DELPHI dial screen, the Delphi menu, Modem Setup's baud rate dialog, and the terminal (dial-up text, the on-screen keyboard and the mail list) after logging in to the mock online service."
 fixture = "internet-menu"
 modem = true
-colour_pack = "../../colour-packs/internet.gcpack"
+colour_pack = "internet.gcpack"
 press = ["20:a:5", "300:a:5", "820:a:5"]
 tap = [
     "500:147:112:4",              # Modem Setup: baud rate dialog

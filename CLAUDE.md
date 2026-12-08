@@ -4,6 +4,9 @@ Rust emulator workspace in `emulator/`; ROMs and BIOS in `Roms/` (used by defaul
 The homebrew studio (assembler, ROM packer, engine, editor) is a separate repo in
 `../Game.com development tooling`; it uses `gc-core` from here as a path dependency, so keep
 `gc_core::cpu::{decode, disasm, format_instr}` public.
+The colour packs (`.gcpack`, specs, `tools/colourize`, per-game colour plans) are another repo,
+`../Game.com colour packs`; the `*-colour` scenarios load packs from its `packs/` folder (or
+`$GC_COLOUR_PACKS`) and are skipped when it is missing. Pack work happens there.
 
 ## Testing games (keep it token-cheap)
 

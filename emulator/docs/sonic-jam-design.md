@@ -10,7 +10,7 @@ gravity variables and a plan for a physics patch), see
 [sonic-jam-physics-plan.md](sonic-jam-physics-plan.md). For the current
 high-refresh and isolated-renderer investigation, see
 [sonic-jam-performance-plan.md](sonic-jam-performance-plan.md). For optional
-display-only colours, see [sonic-jam-colour-plan.md](sonic-jam-colour-plan.md).
+display-only colours, see the pack repository's `docs/sonic-jam-colour-plan.md`.
 
 ## Summary
 

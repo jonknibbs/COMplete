@@ -1,6 +1,6 @@
 description = "Williams Arcade Classics colour pack, Sinistar: idle play, Sinistar pieces, game over."
 fixture = "williams-sinistar-play"
-colour_pack = "../../colour-packs/williams-arcade-classics.gcpack"
+colour_pack = "williams-arcade-classics.gcpack"
 
 [[check]]
 frame = 400  # player ship, workers, warriors, planetoid, stars, blue HUD

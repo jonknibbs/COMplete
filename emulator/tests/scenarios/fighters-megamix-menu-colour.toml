@@ -1,6 +1,6 @@
 description = "Fighters MegaMix colour pack on the navy menus (gold text): 1P fighter select, course select, and back to mode select (from the MODE SELECT fixture)."
 fixture = "fighters-megamix-mode"
-colour_pack = "../../colour-packs/fighters-megamix.gcpack"
+colour_pack = "fighters-megamix.gcpack"
 press = ["20:a:5", "140:a:5", "400:b:5", "520:b:5"]
 
 [[check]]

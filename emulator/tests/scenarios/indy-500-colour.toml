@@ -1,6 +1,6 @@
 description = "Indy 500 colour pack: car select (decompressed screen coloured by its writer), transmission screen, anthem flag, rolling start and a pace lap with grandstand, wall and asphalt coloured."
 fixture = "indy-500-menu"
-colour_pack = "../../colour-packs/indy-500.gcpack"
+colour_pack = "indy-500.gcpack"
 press = ["30:a:10", "200:left:6", "400:left:6", "600:a:10", "800:a:10", "1500:a:900", "1500:left:8:16:56"]
 
 [[check]]
