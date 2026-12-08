@@ -210,6 +210,17 @@ impl Default for DesktopSettings {
 }
 
 impl DesktopSettings {
+    /// The folder the game library shows: the one chosen, else the startup
+    /// or most recent cartridge's folder.
+    pub(crate) fn games_folder(&self) -> Option<PathBuf> {
+        self.library_folder.clone().or_else(|| {
+            self.cart
+                .iter()
+                .chain(&self.recent)
+                .find_map(|cart| cart.path.parent().map(Path::to_path_buf))
+        })
+    }
+
     /// The colours of the chosen palette.
     pub(crate) fn lcd_pens(&self) -> gc_core::presentation::LcdPens {
         palettes::resolve(&self.palette, &self.custom_palettes)

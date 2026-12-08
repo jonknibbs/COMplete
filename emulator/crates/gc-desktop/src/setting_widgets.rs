@@ -3,6 +3,7 @@
 //! whether the user changed it this frame (menus close on a choice).
 
 use super::*;
+use crate::app_state::SettingsContext;
 use crate::hotkeys::Hotkey;
 use crate::menus::{Requests, ToolbarRequest};
 use crate::sibling_patch::SiblingPatchMode;
@@ -45,7 +46,7 @@ fn choice<T: PartialEq + Copy>(
     changed
 }
 
-impl DesktopApp {
+impl SettingsContext<'_> {
     // General
 
     pub(crate) fn theme_setting(&mut self, ui: &mut egui::Ui, requests: &mut Requests) -> bool {
@@ -279,7 +280,8 @@ impl DesktopApp {
         );
         if self.settings.bios_colour {
             if self
-                .session.system
+                .session
+                .system
                 .as_ref()
                 .is_some_and(|system| !system.bios_colour_supported())
             {
@@ -311,13 +313,13 @@ impl DesktopApp {
 
     /// The palette list and "Edit palettes…", which opens the editor.
     pub(crate) fn palette_setting(&mut self, ui: &mut egui::Ui, requests: &mut Requests) -> bool {
-        let settings = &mut *self.settings;
+        let settings = &mut **self.settings;
         let (changed, edit) = palettes::menu(ui, &mut settings.palette, &settings.custom_palettes);
         if changed {
             requests.push(ToolbarRequest::PaletteChanged);
         }
         if edit {
-            self.palette_editor.open = true;
+            requests.push(ToolbarRequest::EditPalettes);
         }
         changed || edit
     }
@@ -439,7 +441,11 @@ impl DesktopApp {
     /// The CPU speed slider, with any warning and a reset to stock.
     pub(crate) fn cpu_speed_setting(&mut self, ui: &mut egui::Ui, requests: &mut Requests) -> bool {
         let overclock = self.effective_overclock();
-        let patch_overclock = self.session.system.as_ref().and_then(System::patch_overclock);
+        let patch_overclock = self
+            .session
+            .system
+            .as_ref()
+            .and_then(System::patch_overclock);
         if patch_overclock.is_some() {
             ui.label(format!(
                 "An enabled patch has set the CPU speed to {}.",
@@ -474,7 +480,7 @@ impl DesktopApp {
                 (multiplier * 100.0).round() as u32
             ));
         }
-        if let Some(warning) = self.overclock_warning() {
+        if let Some(warning) = self.session.overclock_warning() {
             ui.colored_label(ui.visuals().warn_fg_color, warning);
         }
         if ui
@@ -491,7 +497,11 @@ impl DesktopApp {
         changed
     }
 
-    pub(crate) fn dma_timing_setting(&mut self, ui: &mut egui::Ui, requests: &mut Requests) -> bool {
+    pub(crate) fn dma_timing_setting(
+        &mut self,
+        ui: &mut egui::Ui,
+        requests: &mut Requests,
+    ) -> bool {
         let mut dma_timing = self.settings.dma_timing;
         let changed = ui
             .checkbox(&mut dma_timing, "Real-hardware DMA timing")
@@ -527,7 +537,8 @@ impl DesktopApp {
         }
         if self.settings.disable_auto_power_off
             && self
-                .session.system
+                .session
+                .system
                 .as_ref()
                 .is_some_and(|system| !system.auto_power_off_disable_supported())
         {

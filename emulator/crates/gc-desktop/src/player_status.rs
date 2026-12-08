@@ -61,8 +61,9 @@ impl DesktopApp {
         })
     }
 
-    /// The cartridge title and the state icons, left of the status message.
-    pub(crate) fn status_badges(&self, ui: &mut egui::Ui) {
+    /// The cartridge title and the state icons, left of the status message,
+    /// with the names of the controllers `pads` connected.
+    pub(crate) fn status_badges(&self, ui: &mut egui::Ui, pads: &[String]) {
         let tokens = crate::theme::tokens(ui);
         if let Some(title) = self.cart_title() {
             ui.label(egui::RichText::new(format!("{}  {title}", icon::GAME_CONTROLLER)).strong())
@@ -93,7 +94,10 @@ impl DesktopApp {
                 ui,
                 format!("{} Paused", icon::PAUSE),
                 tokens.warn,
-                &format!("Emulation is paused; {} resumes it", Hotkey::RunPause.keys()),
+                &format!(
+                    "Emulation is paused; {} resumes it",
+                    Hotkey::RunPause.keys()
+                ),
             ),
             Some(PauseReason::Background) => badge(
                 ui,
@@ -119,7 +123,7 @@ impl DesktopApp {
                 "Running unthrottled and silent to boot into the game",
             );
         }
-        let overclock = self.effective_overclock();
+        let overclock = self.session.effective_overclock(self.settings.overclock);
         if overclock != OVERCLOCK_STOCK {
             badge(
                 ui,
@@ -128,7 +132,6 @@ impl DesktopApp {
                 "The CPU runs faster than stock (Emulation > Speed)",
             );
         }
-        let pads = self.input.gamepads.connected();
         if let Some(first) = pads.first() {
             let text = match pads.len() {
                 1 => format!("{} {first}", icon::JOYSTICK),
@@ -165,11 +168,7 @@ impl DesktopApp {
             },
             tokens.text,
         );
-        let hint = painter.layout_no_wrap(
-            hint,
-            egui::FontId::proportional(13.0),
-            tokens.text_weak,
-        );
+        let hint = painter.layout_no_wrap(hint, egui::FontId::proportional(13.0), tokens.text_weak);
         let gap = 4.0;
         let padding = egui::vec2(16.0, 10.0);
         let size = egui::vec2(
@@ -233,7 +232,10 @@ impl DesktopApp {
             let resume = self.session.auto_paused;
             self.session.auto_paused = false;
             resume
-        } else if self.settings.pause_in_background && self.session.running && !self.session.auto_paused {
+        } else if self.settings.pause_in_background
+            && self.session.running
+            && !self.session.auto_paused
+        {
             let since = self.session.unfocused_since.unwrap_or(now);
             if now - since >= FOCUS_GRACE {
                 self.session.auto_paused = true;

@@ -168,6 +168,14 @@ impl SaveStates {
     }
 }
 
+/// The settings and the session borrowed together, for code that needs
+/// both, such as the setting widgets and the options they change: a window
+/// takes this instead of the whole app, so the app's other parts stay free.
+pub(crate) struct SettingsContext<'a> {
+    pub(crate) settings: &'a mut ConfigFile<crate::settings::DesktopSettings>,
+    pub(crate) session: &'a mut Session,
+}
+
 /// The emulated machine and what runs it: the cartridges and where they came
 /// from, save states, battery RAM, audio, the frame clocks and the status line.
 pub(crate) struct Session {

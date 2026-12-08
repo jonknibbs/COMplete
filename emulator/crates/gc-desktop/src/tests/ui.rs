@@ -84,7 +84,7 @@ fn toolbar_fits_a_small_display_in_the_app_fonts() {
 fn toolbar_fits_a_small_display(theme_choice: Option<crate::theme::ThemeChoice>) {
     let directory = test_directory("small-toolbar");
     let mut app = test_app(directory.join("controls.txt"));
-    app.set_overclock(OVERCLOCK_MAX);
+    app.settings_ctx().set_overclock(OVERCLOCK_MAX);
     app.session.audio.error = Some("Test audio failure".to_owned());
     let ctx = egui::Context::default();
     if let Some(choice) = theme_choice {
@@ -139,7 +139,7 @@ fn menus_group_settings_and_keep_status_indicators_visible() {
     let directory = test_directory("menu-groups");
     let path = directory.join("controls.txt");
     let mut app = test_app(path.clone());
-    app.set_overclock(150);
+    app.settings_ctx().set_overclock(150);
     let ctx = egui::Context::default();
     let size = Vec2::new(1100.0, 720.0);
     let output = ui_frame(&ctx, &mut app, vec![]);

@@ -151,10 +151,10 @@ impl DesktopApp {
         }
     }
 
-    pub(crate) fn load_state_from(&mut self, path: &std::path::Path, label: &str) {
+    pub(crate) fn load_state_file(&mut self, path: &std::path::Path, label: &str) -> bool {
         let Some(system) = &mut self.session.system else {
             self.notify(ToastKind::Warn, "Load a BIOS before using save states");
-            return;
+            return false;
         };
         let data = savestate::read_file(path);
         if let Ok(data) = &data
@@ -164,9 +164,9 @@ impl DesktopApp {
                 slot_layout_warning(&info.machine.carts, &system.machine_id().carts);
         }
         let result = data.and_then(|data| system.load_state(&data));
+        let loaded = result.is_ok();
         let (kind, message) = match result {
             Ok(()) => {
-                self.display.presenter.invalidate();
                 self.session.states.rewind.clear();
                 self.state_restored();
                 (
@@ -186,6 +186,7 @@ impl DesktopApp {
             }
         };
         self.notify(kind, message);
+        loaded
     }
 
     /// Resets what depends on the running machine after a state is loaded.

@@ -24,27 +24,38 @@ fn stylus_is_released_when_main_window_loses_focus() {
         ..Default::default()
     };
     let _ = ctx.run(input, |ctx| app.update_stylus(ctx));
-    assert!(app.session.system.as_ref().unwrap().bus().input().stylus.is_some());
+    assert!(
+        app.session
+            .system
+            .as_ref()
+            .unwrap()
+            .bus()
+            .input()
+            .stylus
+            .is_some()
+    );
 
     let input = egui::RawInput {
         focused: false,
         ..Default::default()
     };
     let _ = ctx.run(input, |ctx| app.update_stylus(ctx));
-    assert_eq!(app.session.system.as_ref().unwrap().bus().input().stylus, None);
+    assert_eq!(
+        app.session.system.as_ref().unwrap().bus().input().stylus,
+        None
+    );
 }
 
 #[test]
 fn touch_grid_uses_transparent_dark_gray() {
-    let mut app = test_app(test_directory("touch-grid-colours").join("controls.txt"));
-    app.session.system.as_mut().unwrap().bus_mut().input_mut().stylus = Some((1, 1));
     let ctx = egui::Context::default();
     let output = ctx.run(egui::RawInput::default(), |ctx| {
         let painter = ctx.layer_painter(egui::LayerId::background());
-        app.paint_touch_grid(
+        crate::stylus::paint_touch_grid(
             &painter,
             egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(200.0, 160.0)),
             Some((0, 0)),
+            Some((1, 1)),
         );
     });
 
@@ -204,7 +215,10 @@ fn controls_window_remaps_swaps_saves_and_restores_defaults() {
     assert_eq!(app.input.controls.rebinding, None);
     assert_eq!(app.input.controls.bindings.key(Control::A), egui::Key::X);
     assert_eq!(app.input.controls.bindings.key(Control::B), egui::Key::Z);
-    assert_eq!(KeyBindings::load(&path).unwrap(), *app.input.controls.bindings);
+    assert_eq!(
+        KeyBindings::load(&path).unwrap(),
+        *app.input.controls.bindings
+    );
     assert_eq!(
         *test_app(path.clone()).input.controls.bindings,
         *app.input.controls.bindings

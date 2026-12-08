@@ -252,7 +252,7 @@ fn status_bar_shows_the_cart_title_and_state_icons() {
     assert!(!shows(&output, &paused), "no icon while running");
 
     app.session.running = false;
-    app.set_overclock(200);
+    app.settings_ctx().set_overclock(200);
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(shows(&output, &paused));
     assert!(shows(

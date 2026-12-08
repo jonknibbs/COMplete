@@ -2,6 +2,7 @@
 //! auto power-off.
 
 use super::*;
+use crate::app_state::{Session, SettingsContext};
 
 /// Formats an overclock percentage as a multiplier, e.g. `1.75×`.
 pub(crate) fn overclock_label(percent: u32) -> String {
@@ -9,19 +10,48 @@ pub(crate) fn overclock_label(percent: u32) -> String {
     format!("{}×", text.trim_end_matches('0').trim_end_matches('.'))
 }
 
-impl DesktopApp {
-    pub(crate) fn save_settings(&mut self) {
-        if self.settings.path.is_err() {
+impl ConfigFile<DesktopSettings> {
+    /// Saves the settings; a failure is kept in `error` for the UI.
+    pub(crate) fn save(&mut self) {
+        if self.path.is_err() {
             return;
         }
-        self.settings.store(DesktopSettings::save, |path, error| {
+        self.store(DesktopSettings::save, |path, error| {
             format!(
                 "Could not save desktop settings to {}: {error}; cartridge choices last only for this session.",
                 path.display()
             )
         });
     }
+}
 
+impl DesktopApp {
+    pub(crate) fn save_settings(&mut self) {
+        self.settings.save();
+    }
+}
+
+impl Session {
+    /// The CPU speed the machine runs at: the `configured` one, unless an
+    /// enabled patch sets another.
+    pub(crate) fn effective_overclock(&self, configured: u32) -> u32 {
+        self.system.as_ref().map_or(configured, System::overclock)
+    }
+
+    /// The compatibility database's warning for the inserted cartridges at
+    /// the configured CPU speed (none while a patch sets the speed).
+    pub(crate) fn overclock_warning(&self) -> Option<String> {
+        let system = self.system.as_ref()?;
+        if system.patch_overclock().is_some() {
+            return None;
+        }
+        system.bus().carts().iter().flatten().find_map(|cart| {
+            gc_enhance::compat::for_cart(cart)?.overclock_warning(system.overclock())
+        })
+    }
+}
+
+impl SettingsContext<'_> {
     /// Shows plain frames in the chosen palette.
     pub(crate) fn apply_palette(&mut self) {
         let pens = self.settings.lcd_pens();
@@ -31,9 +61,7 @@ impl DesktopApp {
     }
 
     pub(crate) fn effective_overclock(&self) -> u32 {
-        self.session.system
-            .as_ref()
-            .map_or(self.settings.overclock, System::overclock)
+        self.session.effective_overclock(self.settings.overclock)
     }
 
     /// Changes the configured CPU speed of the running machine and remembers it.
@@ -44,24 +72,12 @@ impl DesktopApp {
         }
         if self.settings.overclock != percent {
             self.settings.overclock = percent;
-            self.save_settings();
+            self.settings.save();
         }
         self.session.status = format!("CPU speed {}", overclock_label(self.effective_overclock()));
-        if let Some(warning) = self.overclock_warning() {
+        if let Some(warning) = self.session.overclock_warning() {
             self.session.status = format!("{}: {warning}", self.session.status);
         }
-    }
-
-    /// The compatibility database's warning for the inserted cartridges at
-    /// the configured CPU speed (none while a patch sets the speed).
-    pub(crate) fn overclock_warning(&self) -> Option<String> {
-        let system = self.session.system.as_ref()?;
-        if system.patch_overclock().is_some() {
-            return None;
-        }
-        system.bus().carts().iter().flatten().find_map(|cart| {
-            gc_enhance::compat::for_cart(cart)?.overclock_warning(system.overclock())
-        })
     }
 
     /// Switches DMA timing on the running machine and remembers it.
@@ -71,7 +87,7 @@ impl DesktopApp {
         }
         if self.settings.dma_timing != enabled {
             self.settings.dma_timing = enabled;
-            self.save_settings();
+            self.settings.save();
         }
         self.session.status = format!("DMA timing {}", if enabled { "on" } else { "off" });
     }
@@ -83,7 +99,7 @@ impl DesktopApp {
         }
         if self.settings.smooth_sample_starts != enabled {
             self.settings.smooth_sample_starts = enabled;
-            self.save_settings();
+            self.settings.save();
         }
         self.session.status = format!(
             "Smooth sample starts {}",
@@ -96,7 +112,7 @@ impl DesktopApp {
     pub(crate) fn set_audio_profile(&mut self, profile: gc_host::audio_output::OutputProfile) {
         if self.settings.audio_profile != profile {
             self.settings.audio_profile = profile;
-            self.save_settings();
+            self.settings.save();
         }
         self.session.status = format!("Audio output: {}", profile.label());
     }
@@ -107,7 +123,7 @@ impl DesktopApp {
         }
         if self.settings.disable_auto_power_off != disabled {
             self.settings.disable_auto_power_off = disabled;
-            self.save_settings();
+            self.settings.save();
         }
         self.session.status = format!(
             "BIOS auto power-off {}",

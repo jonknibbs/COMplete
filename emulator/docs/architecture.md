@@ -534,7 +534,8 @@ session.rs         BIOS install and startup lookup, cart slots and prompt,
                    save/load, previews, rewind
 cart_panel.rs      cartridge slot panel (Developer mode), patches, cheats
 options.rs         CPU speed, DMA timing, auto power-off, settings persistence
-input.rs           controls window, key capture, stylus, touch grid
+input.rs           controls window, key capture
+stylus.rs          mouse and pad stylus on the screen, touch grid
 controls.rs        key bindings model and file format
 gamepad.rs         game controllers (gilrs): hot-plugging, pad bindings (gamepad.txt),
                    default layout, right-stick stylus cursor and tap buttons
@@ -598,13 +599,19 @@ tests/             egui harness (mod.rs) + one file per feature
   controller bindings, cheats) are each a `ConfigFile<T>`: the value (it
   derefs to it), the path, and the error to show, with one `load` and one
   `store`.
-- **Other panels** are `impl DesktopApp` blocks in their own files (22
-  blocks in 19 files). Their move onto the sub-states is PLAN item 41. The
-  tool windows take `&System` and return what they want done
-  (`CartAction`, `MemoryJump`, `PromptChoice`).
+- **Who touches what.** Each feature's `impl DesktopApp` block touches at
+  most one sub-state. What spans several (running a frame, power-cycling,
+  loading a state, applying a toolbar request, the stylus) is a short router
+  method in `main.rs` or `ui.rs`, which hands each part what it needs. The
+  setting widgets, the option setters and the Preferences rows take a
+  `SettingsContext` (the settings and the session, borrowed together) in
+  place of the whole app; `DesktopApp::settings_ctx()` makes one. The tool
+  windows take `&System` and return what they want done (`CartAction`,
+  `MemoryJump`, `PromptChoice`).
 - **Toolbar.** The menus change only view state themselves (checkbox
   values, which windows are open). Everything else is a `ToolbarRequest`,
-  which `update_ui` applies after the toolbar is drawn. Developer mode
+  which `apply_toolbar_request` applies after the toolbar (or the
+  Preferences window) is drawn. Developer mode
   (`developer_mode=`) gates the debugger panel, the cartridge slot panel, the
   run controls and the inspection windows; turning it off closes them and
   clears breakpoints, write watches and profiling.

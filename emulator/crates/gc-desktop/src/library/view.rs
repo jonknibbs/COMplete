@@ -42,21 +42,10 @@ pub(crate) enum LibraryAction {
 }
 
 impl DesktopApp {
-    /// The folder the library shows: the one chosen, else the startup or
-    /// most recent cartridge's folder.
-    pub(crate) fn library_folder(&self) -> Option<PathBuf> {
-        self.settings.library_folder.clone().or_else(|| {
-            self.settings
-                .cart
-                .iter()
-                .chain(&self.settings.recent)
-                .find_map(|cart| cart.path.parent().map(Path::to_path_buf))
-        })
-    }
 
     /// Reads the library folder again.
     pub(crate) fn rescan_library(&mut self) {
-        let folder = self.library_folder();
+        let folder = self.settings.games_folder();
         let library = &mut self.library;
         library.folder = folder.clone();
         library.entries.clear();
@@ -95,7 +84,7 @@ impl DesktopApp {
             self.library.resume_on_close = self.session.running && !startup;
             self.session.running = false;
         }
-        if self.library.folder != self.library_folder() || self.library.entries.is_empty() {
+        if self.library.folder != self.settings.games_folder() || self.library.entries.is_empty() {
             self.rescan_library();
         }
     }
@@ -151,7 +140,7 @@ impl DesktopApp {
             LibraryAction::ChooseFolder => {
                 let mut dialog =
                     rfd::FileDialog::new().set_title("Folder with Game.com cartridges");
-                if let Some(folder) = self.library_folder() {
+                if let Some(folder) = self.settings.games_folder() {
                     dialog = dialog.set_directory(folder);
                 }
                 if let Some(folder) = dialog.pick_folder() {

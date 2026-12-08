@@ -38,6 +38,7 @@ mod settings;
 mod sibling_patch;
 mod state_picker;
 mod state_preview;
+mod stylus;
 mod theme;
 mod toast;
 mod typing;
@@ -297,6 +298,101 @@ impl DesktopApp {
             states_dir: &self.session.states.dir,
         };
         (&mut self.debugger.memory, host)
+    }
+}
+
+/// Actions that span the session, input and display: the one place that
+/// coordinates them, so each feature's own code touches only its part.
+impl DesktopApp {
+    /// The settings with the session, for the setting widgets and options.
+    pub(crate) fn settings_ctx(&mut self) -> app_state::SettingsContext<'_> {
+        app_state::SettingsContext {
+            settings: &mut self.settings,
+            session: &mut self.session,
+        }
+    }
+
+    /// Applies a toolbar request other than run control and cartridge actions.
+    pub(crate) fn apply_toolbar_request(&mut self, ctx: &egui::Context, request: ToolbarRequest) {
+        match request {
+            ToolbarRequest::Toggle
+            | ToolbarRequest::Step
+            | ToolbarRequest::Reset
+            | ToolbarRequest::Cart(_) => unreachable!("handled by update_ui"),
+            ToolbarRequest::SaveSettings => self.save_settings(),
+            ToolbarRequest::LoadBiosDialog => self.load_bios_dialog(),
+            ToolbarRequest::LoadBiosFromEnv => self.load_bios_from_env(),
+            ToolbarRequest::ToggleControls => self.set_controls_open(!self.input.controls.open, ctx),
+            ToolbarRequest::SetAutoPowerOffDisabled(disabled) => {
+                self.settings_ctx().set_auto_power_off_disabled(disabled)
+            }
+            ToolbarRequest::SetSmoothSampleStarts(smooth) => {
+                self.settings_ctx().set_smooth_sample_starts(smooth)
+            }
+            ToolbarRequest::SetAudioProfile(profile) => self.settings_ctx().set_audio_profile(profile),
+            ToolbarRequest::RestartAudio => self.open_audio(),
+            ToolbarRequest::SetOverclock(percent) => self.settings_ctx().set_overclock(percent),
+            ToolbarRequest::SetDmaTiming(enabled) => self.settings_ctx().set_dma_timing(enabled),
+            ToolbarRequest::ToggleKeyboardTyping => self.toggle_keyboard_typing(),
+            ToolbarRequest::QuickSave => self.quick_save(),
+            ToolbarRequest::QuickLoad => self.quick_load(),
+            ToolbarRequest::Rewind => self.rewind(),
+            ToolbarRequest::SaveStateDialog => self.save_state_dialog(),
+            ToolbarRequest::LoadStateDialog => self.load_state_dialog(),
+            ToolbarRequest::LaunchCart => self.session.launch_from_bios_menu(),
+            ToolbarRequest::BootIntoGame => self.boot_into_game(),
+            ToolbarRequest::PaletteChanged => {
+                self.settings_ctx().apply_palette();
+                self.save_settings();
+            }
+            ToolbarRequest::EditPalettes => self.palette_editor.open = true,
+            ToolbarRequest::ChooseGamesFolder => {
+                self.apply_library_action(library::LibraryAction::ChooseFolder)
+            }
+            ToolbarRequest::SetTheme(choice) => {
+                self.settings.theme = choice;
+                theme::set_choice(ctx, choice);
+                self.save_settings();
+            }
+            ToolbarRequest::SetDeveloperMode(enabled) => self.set_developer_mode(enabled),
+            ToolbarRequest::SetFullscreen(on) => self.display.fullscreen.set(ctx, on),
+            ToolbarRequest::ToggleLibrary => self.toggle_library(),
+        }
+    }
+
+    /// Power-cycles the machine and starts afresh.
+    pub(crate) fn boot(&mut self) {
+        if self.session.system.is_some() {
+            // A new picture appears at once, not out of the last game's.
+            self.display.presenter.restart();
+        }
+        self.power_cycle();
+    }
+
+    /// Runs one emulated frame with the cartridge tap, auto-launch and the
+    /// keyboard typist applied.
+    pub(crate) fn run_one_frame(&mut self) {
+        let Some(system) = self.session.prepare_frame() else {
+            return;
+        };
+        let user_stylus = self.input.typing.before_frame(system);
+        self.emulate_frame(user_stylus);
+    }
+
+    /// Loads the save state at `path`, called `label` in messages.
+    pub(crate) fn load_state_from(&mut self, path: &std::path::Path, label: &str) {
+        if self.load_state_file(path, label) {
+            self.display.presenter.invalidate();
+        }
+    }
+
+    /// F8 and Tools > Keyboard typing.
+    pub(crate) fn toggle_keyboard_typing(&mut self) {
+        self.settings.keyboard_typing = !self.settings.keyboard_typing;
+        self.save_settings();
+        let on = self.settings.keyboard_typing;
+        let profile = self.input.typing.sync(on, self.session.system.as_ref());
+        self.session.status = typing::Typing::switched_message(on, profile);
     }
 }
 

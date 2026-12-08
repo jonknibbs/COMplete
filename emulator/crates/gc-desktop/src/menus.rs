@@ -43,17 +43,46 @@ pub(crate) enum ToolbarRequest {
     SetFullscreen(bool),
     /// File > Game library.
     ToggleLibrary,
+    /// Video > Palette > Edit palettes… (or the Preferences Video page).
+    EditPalettes,
+    /// Preferences > Paths > Games > Choose folder….
+    ChooseGamesFolder,
 }
 
 pub(crate) type Requests = Vec<ToolbarRequest>;
 
+/// The emulated (`emu`) and UI (`ui_rate`) frame rates, shown at the right
+/// of the status bar.
+pub(crate) fn fps_readout(ui: &mut egui::Ui, emu: &FpsCounter, ui_rate: &FpsCounter) {
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(format!(
+                "Emu {:5.1} FPS ({:3.0}%)  UI {:5.1} FPS",
+                emu.fps,
+                emu.fps / TARGET_FPS * 100.0,
+                ui_rate.fps
+            ))
+            .monospace(),
+        )
+        .extend(),
+    )
+    .on_hover_text("Emulated Game.com frames per second (target 59.73) and UI repaints per second");
+}
+
 impl DesktopApp {
-    pub(crate) fn show_toolbar(&mut self, ctx: &egui::Context) -> Requests {
+    /// The menu bar, drawn as `chrome` says; `fullscreen` is whether the
+    /// window is fullscreen now.
+    pub(crate) fn show_toolbar(
+        &mut self,
+        ctx: &egui::Context,
+        chrome: Chrome,
+        fullscreen: bool,
+    ) -> Requests {
         let mut requests = Requests::new();
         // One band in the button colour: buttons blend in at rest and show
         // only on hover (docs/ux-design.md, "Toolbar").
         let band = ctx.style().visuals.widgets.inactive.weak_bg_fill;
-        let overclock = self.effective_overclock();
+        let overclock = self.session.effective_overclock(self.settings.overclock);
         let emulation_label = if overclock == OVERCLOCK_STOCK {
             "Emulation".to_owned()
         } else {
@@ -65,7 +94,6 @@ impl DesktopApp {
             "Audio"
         };
         let frame = egui::Frame::side_top_panel(&ctx.style()).fill(band);
-        let chrome = self.display.chrome;
         let contents = |ui: &mut egui::Ui| {
             let widgets = &mut ui.visuals_mut().widgets;
             widgets.inactive.bg_fill = band;
@@ -73,7 +101,7 @@ impl DesktopApp {
             ui.horizontal_wrapped(|ui| {
                 ui.menu_button("File", |ui| self.file_menu(ui, &mut requests));
                 ui.menu_button(emulation_label, |ui| self.emulation_menu(ui, &mut requests));
-                ui.menu_button("Video", |ui| self.video_menu(ui, &mut requests));
+                ui.menu_button("Video", |ui| self.video_menu(ui, &mut requests, fullscreen));
                 ui.menu_button(audio_label, |ui| self.audio_menu(ui, &mut requests))
                     .response
                     .on_hover_text("Sound settings; ! indicates an audio error");
@@ -149,7 +177,10 @@ impl DesktopApp {
             }
             for (index, cart) in self.settings.recent.iter().enumerate() {
                 if ui
-                    .add_enabled(self.session.system.is_some(), egui::Button::new(cart.file_name()))
+                    .add_enabled(
+                        self.session.system.is_some(),
+                        egui::Button::new(cart.file_name()),
+                    )
                     .on_hover_text(format!(
                         "Insert into slot 1\n{}\nCRC32 {:08X}",
                         cart.path.display(),
@@ -164,7 +195,8 @@ impl DesktopApp {
         });
         for slot in 0..2 {
             let inserted = self
-                .session.system
+                .session
+                .system
                 .as_ref()
                 .is_some_and(|system| system.bus().carts()[slot].is_some());
             if ui
@@ -250,7 +282,10 @@ impl DesktopApp {
             ui.close_menu();
         }
         if ui
-            .add_enabled(self.session.system.is_some(), egui::Button::new("Save states…"))
+            .add_enabled(
+                self.session.system.is_some(),
+                egui::Button::new("Save states…"),
+            )
             .on_hover_text("Every slot for this game, with pictures and save times")
             .clicked()
         {
@@ -299,8 +334,12 @@ impl DesktopApp {
     fn emulation_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         if ui
             .add(
-                egui::Button::new(if self.session.running { "Pause" } else { "Resume" })
-                    .shortcut_text(Hotkey::RunPause.menu_keys()),
+                egui::Button::new(if self.session.running {
+                    "Pause"
+                } else {
+                    "Resume"
+                })
+                .shortcut_text(Hotkey::RunPause.menu_keys()),
             )
             .on_hover_text("Stop or continue the emulation")
             .clicked()
@@ -326,7 +365,8 @@ impl DesktopApp {
             ui.close_menu();
         }
         let history = self.session.system.as_ref().map_or(0.0, |system| {
-            self.session.states
+            self.session
+                .states
                 .rewind
                 .seconds_available(system.frame(), TARGET_FPS)
         });
@@ -349,7 +389,8 @@ impl DesktopApp {
         }
         ui.separator();
         let cart_loaded = self
-            .session.system
+            .session
+            .system
             .as_ref()
             .is_some_and(|system| system.bus().carts()[0].is_some());
         if ui
@@ -373,7 +414,7 @@ impl DesktopApp {
             ui.close_menu();
         }
         ui.separator();
-        let overclock = self.effective_overclock();
+        let overclock = self.session.effective_overclock(self.settings.overclock);
         ui.menu_button(
             if overclock == OVERCLOCK_STOCK {
                 "Speed".to_owned()
@@ -385,23 +426,25 @@ impl DesktopApp {
         ui.menu_button("Patches", |ui| self.patches_menu(ui, requests));
         ui.menu_button("Cheats", |ui| self.cheats_menu(ui, requests));
         ui.separator();
-        self.pause_in_background_setting(ui, requests);
+        self.settings_ctx()
+            .pause_in_background_setting(ui, requests);
         self.more_settings(ui, "Startup and more…", Page::General);
     }
 
     /// Input: key bindings and keyboard typing.
     fn input_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        if self.controls_button(ui, requests) {
+        if self.settings_ctx().controls_button(ui, requests) {
             ui.close_menu();
         }
-        self.keyboard_typing_setting(ui, requests);
+        self.settings_ctx().keyboard_typing_setting(ui, requests);
     }
 
     /// Tools: the Colourizer, the link-port devices and Developer mode with
     /// its inspection tools.
     fn tools_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, requests: &mut Requests) {
         let has_cart = self
-            .session.system
+            .session
+            .system
             .as_ref()
             .is_some_and(|system| system.bus().carts().iter().any(Option::is_some));
         if ui
@@ -417,7 +460,10 @@ impl DesktopApp {
             self.colourizer.open(ctx);
         }
         if ui
-            .add_enabled(self.session.system.is_some(), egui::Button::new("Web Link PC…"))
+            .add_enabled(
+                self.session.system.is_some(),
+                egui::Button::new("Web Link PC…"),
+            )
             .on_hover_text("Play the PC at the other end of the link cable for Tiger Web Link")
             .on_disabled_hover_text("Load a BIOS to use the link cable")
             .clicked()
@@ -440,7 +486,7 @@ impl DesktopApp {
             self.modem.open = true;
         }
         ui.separator();
-        self.developer_mode_setting(ui, requests);
+        self.settings_ctx().developer_mode_setting(ui, requests);
         if !self.settings.developer_mode {
             return;
         }
@@ -456,7 +502,10 @@ impl DesktopApp {
             self.debugger.memory.open = true;
         }
         if ui
-            .add_enabled(self.session.system.is_some(), egui::Button::new("Graphics…"))
+            .add_enabled(
+                self.session.system.is_some(),
+                egui::Button::new("Graphics…"),
+            )
             .on_disabled_hover_text("Load a BIOS to inspect graphics")
             .clicked()
         {
@@ -464,7 +513,10 @@ impl DesktopApp {
             self.debugger.graphics.open(ctx);
         }
         if ui
-            .add_enabled(self.session.system.is_some(), egui::Button::new("CPU Profiler…"))
+            .add_enabled(
+                self.session.system.is_some(),
+                egui::Button::new("CPU Profiler…"),
+            )
             .on_hover_text("Live view of where the emulated CPU spends its time")
             .on_disabled_hover_text("Load a BIOS to profile the CPU")
             .clicked()
@@ -476,8 +528,7 @@ impl DesktopApp {
 
     /// Video: the most-used screen settings; the rest (and the app theme)
     /// are in Preferences.
-    fn video_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        let fullscreen = self.display.fullscreen.on;
+    fn video_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests, fullscreen: bool) {
         if ui
             .add(
                 egui::Button::new("Fullscreen")
@@ -495,39 +546,39 @@ impl DesktopApp {
             ui.close_menu();
         }
         ui.menu_button("Scaling", |ui| {
-            if self.scaling_setting(ui, requests) {
+            if self.settings_ctx().scaling_setting(ui, requests) {
                 ui.close_menu();
             }
         })
         .response
         .on_hover_text("How the game screen fills the window");
         ui.menu_button("Filter", |ui| {
-            if self.filter_setting(ui, requests) {
+            if self.settings_ctx().filter_setting(ui, requests) {
                 ui.close_menu();
             }
         })
         .response
         .on_hover_text("How the game screen's pixels are smoothed when scaled up");
         ui.menu_button("Picture", |ui| {
-            self.picture_setting(ui, requests);
+            self.settings_ctx().picture_setting(ui, requests);
         })
         .response
         .on_hover_text("Brightness, contrast and gamma of the game screen (not screenshots)");
         ui.menu_button("LCD effects", |ui| {
-            self.lcd_grid_setting(ui, requests);
+            self.settings_ctx().lcd_grid_setting(ui, requests);
             ui.separator();
-            if self.ghosting_setting(ui, requests) {
+            if self.settings_ctx().ghosting_setting(ui, requests) {
                 ui.close_menu();
             }
         })
         .response
         .on_hover_text("Make the screen look like the real LCD (not screenshots)");
-        self.device_frame_setting(ui, requests);
+        self.settings_ctx().device_frame_setting(ui, requests);
         ui.separator();
-        self.touch_grid_setting(ui, requests);
-        self.colour_packs_setting(ui, requests);
+        self.settings_ctx().touch_grid_setting(ui, requests);
+        self.settings_ctx().colour_packs_setting(ui, requests);
         ui.menu_button("Palette", |ui| {
-            self.palette_setting(ui, requests);
+            self.settings_ctx().palette_setting(ui, requests);
         })
         .response
         .on_hover_text(
@@ -540,8 +591,8 @@ impl DesktopApp {
     /// Audio: mute and volume, and the device error with a way to restart
     /// it; the rest is in Preferences.
     fn audio_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        self.mute_setting(ui, requests);
-        self.volume_setting(ui, requests);
+        self.settings_ctx().mute_setting(ui, requests);
+        self.settings_ctx().volume_setting(ui, requests);
         if let Some(error) = &self.session.audio.error {
             ui.separator();
             ui.colored_label(ui.visuals().warn_fg_color, error);
@@ -574,11 +625,11 @@ impl DesktopApp {
     }
 
     fn speed_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        if self.cpu_speed_setting(ui, requests) {
+        if self.settings_ctx().cpu_speed_setting(ui, requests) {
             ui.close_menu();
         }
         ui.separator();
-        self.dma_timing_setting(ui, requests);
+        self.settings_ctx().dma_timing_setting(ui, requests);
     }
 
     /// The patches for the inserted cartridges, as checkboxes.
@@ -709,7 +760,8 @@ impl DesktopApp {
             requests.push(ToolbarRequest::Reset);
         }
         let cart_loaded = self
-            .session.system
+            .session
+            .system
             .as_ref()
             .is_some_and(|system| system.bus().carts()[0].is_some());
         if ui
@@ -729,74 +781,6 @@ impl DesktopApp {
             .clicked()
         {
             requests.push(ToolbarRequest::BootIntoGame);
-        }
-    }
-
-    /// The emulated and UI frame rates, shown at the right of the status bar.
-    pub(crate) fn fps_readout(&self, ui: &mut egui::Ui) {
-        ui.add(
-            egui::Label::new(
-                egui::RichText::new(format!(
-                    "Emu {:5.1} FPS ({:3.0}%)  UI {:5.1} FPS",
-                    self.session.emu_fps.fps,
-                    self.session.emu_fps.fps / TARGET_FPS * 100.0,
-                    self.display.ui_fps.fps
-                ))
-                .monospace(),
-            )
-            .extend(),
-        )
-        .on_hover_text(
-            "Emulated Game.com frames per second (target 59.73) and UI repaints per second",
-        );
-    }
-
-    /// Applies a toolbar request other than run control and cartridge actions.
-    pub(crate) fn apply_toolbar_request(&mut self, ctx: &egui::Context, request: ToolbarRequest) {
-        match request {
-            ToolbarRequest::Toggle
-            | ToolbarRequest::Step
-            | ToolbarRequest::Reset
-            | ToolbarRequest::Cart(_) => unreachable!("handled by update_ui"),
-            ToolbarRequest::SaveSettings => self.save_settings(),
-            ToolbarRequest::LoadBiosDialog => self.load_bios_dialog(),
-            ToolbarRequest::LoadBiosFromEnv => self.load_bios_from_env(),
-            ToolbarRequest::ToggleControls => self.set_controls_open(!self.input.controls.open, ctx),
-            ToolbarRequest::SetAutoPowerOffDisabled(disabled) => {
-                self.set_auto_power_off_disabled(disabled)
-            }
-            ToolbarRequest::SetSmoothSampleStarts(smooth) => self.set_smooth_sample_starts(smooth),
-            ToolbarRequest::SetAudioProfile(profile) => self.set_audio_profile(profile),
-            ToolbarRequest::RestartAudio => self.open_audio(),
-            ToolbarRequest::SetOverclock(percent) => self.set_overclock(percent),
-            ToolbarRequest::SetDmaTiming(enabled) => self.set_dma_timing(enabled),
-            ToolbarRequest::ToggleKeyboardTyping => self.toggle_keyboard_typing(),
-            ToolbarRequest::QuickSave => self.quick_save(),
-            ToolbarRequest::QuickLoad => self.quick_load(),
-            ToolbarRequest::Rewind => self.rewind(),
-            ToolbarRequest::SaveStateDialog => self.save_state_dialog(),
-            ToolbarRequest::LoadStateDialog => self.load_state_dialog(),
-            ToolbarRequest::LaunchCart => {
-                self.session.carts.auto_launch = None;
-                self.session.carts.fast_launch = false;
-                self.session.cartridge_tap.start();
-                self.session.running = true;
-                self.session.next_frame_at = Instant::now();
-                self.session.status = "Selecting Cartridge on the BIOS menu".to_owned();
-            }
-            ToolbarRequest::BootIntoGame => self.boot_into_game(),
-            ToolbarRequest::PaletteChanged => {
-                self.apply_palette();
-                self.save_settings();
-            }
-            ToolbarRequest::SetTheme(choice) => {
-                self.settings.theme = choice;
-                theme::set_choice(ctx, choice);
-                self.save_settings();
-            }
-            ToolbarRequest::SetDeveloperMode(enabled) => self.set_developer_mode(enabled),
-            ToolbarRequest::SetFullscreen(on) => self.display.fullscreen.set(ctx, on),
-            ToolbarRequest::ToggleLibrary => self.toggle_library(),
         }
     }
 

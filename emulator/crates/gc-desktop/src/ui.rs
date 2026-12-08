@@ -224,10 +224,11 @@ impl DesktopApp {
         if let Some(path) = dropped {
             self.choose_startup_cart(&path);
         }
-        let menu_open = input::menu_open(ctx);
+        let menu_open = stylus::menu_open(ctx);
         self.display.chrome = self.display.fullscreen.chrome(ctx, menu_open, Instant::now());
         self.display.fullscreen.leave_before_close(ctx);
-        for request in self.show_toolbar(ctx) {
+        let (chrome, fullscreen) = (self.display.chrome, self.display.fullscreen.on);
+        for request in self.show_toolbar(ctx, chrome, fullscreen) {
             match request {
                 ToolbarRequest::Toggle => run.toggle = true,
                 ToolbarRequest::Step => run.step = true,
@@ -323,7 +324,8 @@ impl DesktopApp {
         // Only one modal at a time: a cartridge prompt waits until the welcome
         // guide closes, and until the windows the guide hands over to close.
         if self.welcome.open {
-            self.show_welcome(ctx);
+            let controls = welcome::ControlsSummary::of(&self.input);
+            self.show_welcome(ctx, &controls);
         } else if self.input.controls.open || self.hotkeys.open {
             // The prompt waits.
         } else if let Some(choice) = self.show_cart_prompt(ctx) {
@@ -377,7 +379,7 @@ impl DesktopApp {
             self.palette_editor
                 .show(ctx, &mut settings.palette, &mut settings.custom_palettes);
         if change.changed {
-            self.apply_palette();
+            self.settings_ctx().apply_palette();
             self.palette_editor.unsaved = true;
         }
         if self.palette_editor.unsaved
@@ -516,6 +518,12 @@ impl DesktopApp {
         } else {
             self.update_stylus(ctx);
         }
+    }
+
+    /// Touches the console's stylus where the mouse or a pad presses the screen.
+    pub(crate) fn update_stylus(&mut self, ctx: &egui::Context) {
+        let screen = self.display.screen_rect;
+        self.input.update_stylus(ctx, screen, self.session.system.as_mut());
     }
 
     /// Run/pause, step and reset.
@@ -659,7 +667,7 @@ impl DesktopApp {
         ui.horizontal(|ui| {
             // FPS first, from the right; the status takes what is left.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                self.fps_readout(ui);
+                menus::fps_readout(ui, &self.session.emu_fps, &self.display.ui_fps);
                 ui.separator();
                 let input = self
                     .session.system
@@ -669,9 +677,11 @@ impl DesktopApp {
                 input_indicator::show(ui, input);
                 ui.separator();
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    self.status_badges(ui);
+                    self.status_badges(ui, &self.input.gamepads.connected());
                     ui.add(egui::Label::new(&self.session.status).truncate());
-                    self.show_typing_badge(ui);
+                    if self.settings.keyboard_typing {
+                        self.input.typing.show_badge(ui);
+                    }
                 });
             });
         });
@@ -814,9 +824,15 @@ impl DesktopApp {
     /// The touch grid, when shown, and the rewind overlay while rewinding.
     fn paint_screen_overlays(&self, ui: &egui::Ui, rect: egui::Rect) {
         self.paint_paused_overlay(ui, rect);
-        self.paint_pad_cursor(ui, rect);
+        self.input.paint_pad_cursor(ui, rect);
         if self.settings.show_touch_grid {
-            self.paint_touch_grid(ui.painter(), rect, self.hovered_touch_cell(ui.ctx()));
+            let touched = self.session.system.as_ref().and_then(|system| system.bus().input().stylus);
+            stylus::paint_touch_grid(
+                ui.painter(),
+                rect,
+                self.display.screen_rect.and_then(|screen| stylus::hovered_touch_cell(ui.ctx(), screen)),
+                touched.map(|(column, row)| (column as usize, row as usize)),
+            );
         }
         if let (Some(hold), Some(system)) = (&self.session.states.rewind_hold, &self.session.system) {
             let frame = system.frame();

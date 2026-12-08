@@ -67,6 +67,32 @@ const MAIN_CONTROLS: [(&str, &[Control]); 6] = [
     ("Sound", &[Control::Sound]),
 ];
 
+/// What the Controls step shows: the keys for each of the console's main
+/// buttons and the controllers connected.
+pub(crate) struct ControlsSummary {
+    keys: Vec<(&'static str, String)>,
+    pads: Vec<String>,
+}
+
+impl ControlsSummary {
+    pub(crate) fn of(input: &crate::app_state::Input) -> Self {
+        let keys = MAIN_CONTROLS
+            .iter()
+            .map(|(name, controls)| {
+                let keys: Vec<&str> = controls
+                    .iter()
+                    .map(|&control| input.controls.bindings.key(control).name())
+                    .collect();
+                (*name, keys.join("  "))
+            })
+            .collect();
+        Self {
+            keys,
+            pads: input.gamepads.connected(),
+        }
+    }
+}
+
 impl DesktopApp {
     /// Opens the welcome at its first step.
     pub(crate) fn open_welcome(&mut self) {
@@ -79,7 +105,13 @@ impl DesktopApp {
         self.welcome.open = false;
         // A games folder chosen in the guide may fill the home screen, which
         // then replaces the "no cartridge yet" prompt queued at startup.
-        if self.session.carts.prompt.as_ref().is_some_and(|prompt| prompt.message.is_none()) {
+        if self
+            .session
+            .carts
+            .prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.message.is_none())
+        {
             self.session.carts.prompt = None;
             self.open_home_or_prompt();
         }
@@ -89,13 +121,14 @@ impl DesktopApp {
         }
     }
 
-    /// The welcome dialog, while open.
-    pub(crate) fn show_welcome(&mut self, ctx: &egui::Context) {
+    /// The welcome dialog, while open; `controls` is what its Controls step
+    /// shows.
+    pub(crate) fn show_welcome(&mut self, ctx: &egui::Context, controls: &ControlsSummary) {
         if !self.welcome.open {
             return;
         }
         let step = self.welcome.step;
-        if step == Step::Games && self.library.folder != self.library_folder() {
+        if step == Step::Games && self.library.folder != self.settings.games_folder() {
             self.rescan_library();
         }
         let mut request = None;
@@ -116,7 +149,7 @@ impl DesktopApp {
             match step {
                 Step::Bios => self.welcome_bios(ui, tokens, &mut request),
                 Step::Games => self.welcome_games(ui, tokens, &mut request),
-                Step::Controls => self.welcome_controls(ui, tokens, &mut request),
+                Step::Controls => welcome_controls(ui, tokens, &mut request, controls),
             }
             ui.add_space(space::L);
             ui.separator();
@@ -264,58 +297,53 @@ impl DesktopApp {
             *request = Some(Request::ChooseGamesFolder);
         }
     }
+}
 
-    fn welcome_controls(
-        &self,
-        ui: &mut egui::Ui,
-        tokens: &theme::Tokens,
-        request: &mut Option<Request>,
-    ) {
-        ui.label("The console's buttons are on your keyboard:");
-        ui.add_space(space::S);
-        egui::Grid::new("welcome_keys")
-            .num_columns(2)
-            .spacing([space::XL, space::XS])
-            .show(ui, |ui| {
-                for (name, controls) in MAIN_CONTROLS {
-                    ui.label(name);
-                    let keys: Vec<&str> = controls
-                        .iter()
-                        .map(|&control| self.input.controls.bindings.key(control).name())
-                        .collect();
-                    ui.monospace(keys.join("  "));
-                    ui.end_row();
-                }
-            });
-        ui.add_space(space::M);
-        ui.label("Click or drag on the game screen to use its touch screen.");
-        let pads = self.input.gamepads.connected();
-        ui.label(
-            egui::RichText::new(match pads.first() {
-                Some(name) => format!(
-                    "{}  {name} is connected and ready.",
-                    egui_phosphor::regular::GAME_CONTROLLER
-                ),
-                None => "A game controller works too; plug one in at any time.".to_owned(),
-            })
-            .color(tokens.text_weak),
-        );
-        ui.add_space(space::M);
-        ui.horizontal(|ui| {
-            if ui
-                .button("Change controls…")
-                .on_hover_text("Closes this guide and opens Input > Controls")
-                .clicked()
-            {
-                *request = Some(Request::OpenControls);
-            }
-            if ui
-                .button("All keyboard shortcuts…")
-                .on_hover_text("Closes this guide and opens Help > Keyboard shortcuts")
-                .clicked()
-            {
-                *request = Some(Request::OpenShortcuts);
+fn welcome_controls(
+    ui: &mut egui::Ui,
+    tokens: &theme::Tokens,
+    request: &mut Option<Request>,
+    controls: &ControlsSummary,
+) {
+    ui.label("The console's buttons are on your keyboard:");
+    ui.add_space(space::S);
+    egui::Grid::new("welcome_keys")
+        .num_columns(2)
+        .spacing([space::XL, space::XS])
+        .show(ui, |ui| {
+            for (name, keys) in &controls.keys {
+                ui.label(*name);
+                ui.monospace(keys);
+                ui.end_row();
             }
         });
-    }
+    ui.add_space(space::M);
+    ui.label("Click or drag on the game screen to use its touch screen.");
+    ui.label(
+        egui::RichText::new(match controls.pads.first() {
+            Some(name) => format!(
+                "{}  {name} is connected and ready.",
+                egui_phosphor::regular::GAME_CONTROLLER
+            ),
+            None => "A game controller works too; plug one in at any time.".to_owned(),
+        })
+        .color(tokens.text_weak),
+    );
+    ui.add_space(space::M);
+    ui.horizontal(|ui| {
+        if ui
+            .button("Change controls…")
+            .on_hover_text("Closes this guide and opens Input > Controls")
+            .clicked()
+        {
+            *request = Some(Request::OpenControls);
+        }
+        if ui
+            .button("All keyboard shortcuts…")
+            .on_hover_text("Closes this guide and opens Help > Keyboard shortcuts")
+            .clicked()
+        {
+            *request = Some(Request::OpenShortcuts);
+        }
+    });
 }

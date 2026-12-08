@@ -6,7 +6,7 @@ use eframe::egui;
 
 use crate::DesktopApp;
 use crate::OVERCLOCK_STOCK;
-use crate::library::LibraryAction;
+use crate::app_state::SettingsContext;
 use crate::menus::{Requests, ToolbarRequest};
 use crate::settings::DesktopSettings;
 use crate::theme::{self, space};
@@ -73,7 +73,7 @@ pub(crate) struct Preferences {
 }
 
 /// Draws one setting (or a few that belong together) into the window.
-pub(crate) type Show = fn(&mut DesktopApp, &mut egui::Ui, &mut Requests);
+pub(crate) type Show = fn(&mut SettingsContext<'_>, &mut egui::Ui, &mut Requests);
 
 /// One row of the window: where it lives, the words search matches
 /// (besides the page and section names), and how it is drawn.
@@ -274,13 +274,13 @@ pub(crate) const ENTRIES: &[Entry] = &[
         Page::Paths,
         "BIOS",
         "bios files folder internal external kernel choose",
-        DesktopApp::bios_paths,
+        |c, ui, r| c.bios_paths(ui, r),
     ),
     entry(
         Page::Paths,
         "Games",
         "games folder library cartridges roms tgc choose",
-        DesktopApp::games_path,
+        |c, ui, r| c.games_path(ui, r),
     ),
     entry(
         Page::Enhancements,
@@ -471,7 +471,7 @@ impl DesktopApp {
             };
             section(ui, &title, |ui| {
                 for entry in group {
-                    (entry.show)(self, ui, requests);
+                    (entry.show)(&mut self.settings_ctx(), ui, requests);
                 }
             });
         }
@@ -610,7 +610,9 @@ impl DesktopApp {
         }
         requests.push(ToolbarRequest::SaveSettings);
     }
+}
 
+impl SettingsContext<'_> {
     /// Where the BIOS files are, and a way to choose others.
     fn bios_paths(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         let weak = theme::tokens(ui).text_weak;
@@ -638,8 +640,8 @@ impl DesktopApp {
     }
 
     /// The games folder the library shows, and a way to choose another.
-    fn games_path(&mut self, ui: &mut egui::Ui, _requests: &mut Requests) {
-        match self.library_folder() {
+    fn games_path(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
+        match self.settings.games_folder() {
             Some(folder) => ui.label(folder.display().to_string()),
             None => ui.label(
                 egui::RichText::new("No folder chosen yet").color(theme::tokens(ui).text_weak),
@@ -650,7 +652,7 @@ impl DesktopApp {
             .on_hover_text("The folder your .tgc files are in (not its subfolders)")
             .clicked()
         {
-            self.apply_library_action(LibraryAction::ChooseFolder);
+            requests.push(ToolbarRequest::ChooseGamesFolder);
         }
     }
 }

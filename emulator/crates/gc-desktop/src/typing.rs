@@ -104,15 +104,11 @@ impl Typing {
     }
 }
 
-impl crate::DesktopApp {
-    /// F8 and Tools > Keyboard typing.
-    pub(crate) fn toggle_keyboard_typing(&mut self) {
-        self.settings.keyboard_typing = !self.settings.keyboard_typing;
-        self.save_settings();
-        let profile = self
-            .input.typing
-            .sync(self.settings.keyboard_typing, self.session.system.as_ref());
-        self.session.status = match (self.settings.keyboard_typing, profile) {
+impl Typing {
+    /// The status message after keyboard typing is switched `on`, for the
+    /// on-screen keyboard `profile` found, if any.
+    pub(crate) fn switched_message(on: bool, profile: Option<String>) -> String {
+        match (on, profile) {
             (false, _) => "Keyboard typing off".to_owned(),
             (true, Some(name)) => format!(
                 "Keyboard typing on: keys type on the {name} on-screen keyboard (arrows still \
@@ -123,17 +119,14 @@ impl crate::DesktopApp {
                 "Keyboard typing on, but this cartridge has no on-screen keyboard profile"
                     .to_owned()
             }
-        };
+        }
     }
 
-    /// A status-bar label while keyboard typing is switched on.
-    pub(crate) fn show_typing_badge(&self, ui: &mut egui::Ui) {
-        if !self.settings.keyboard_typing {
-            return;
-        }
+    /// The status-bar label shown while keyboard typing is switched on.
+    pub(crate) fn show_badge(&self, ui: &mut egui::Ui) {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if self.input.typing.active() {
-                let pending = self.input.typing.pending();
+            if self.active() {
+                let pending = self.pending();
                 let text = if pending > 0 {
                     format!("⌨ Typing ({pending} queued)")
                 } else {

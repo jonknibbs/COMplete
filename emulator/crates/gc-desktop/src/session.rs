@@ -257,6 +257,30 @@ pub(crate) fn game_state_key(system: &System) -> String {
     }
 }
 
+impl crate::app_state::Session {
+    /// Sets the next frame's input from the cartridge tap and auto-launch,
+    /// and returns the machine to run it on.
+    pub(crate) fn prepare_frame(&mut self) -> Option<&mut System> {
+        let system = self.system.as_mut()?;
+        self.cartridge_tap.apply(system.input_mut());
+        if let Some(auto) = &mut self.carts.auto_launch {
+            let frame = system.frame();
+            auto.apply(frame, system.input_mut());
+        }
+        Some(system)
+    }
+
+    /// Emulation > Launch cartridge: selects Cartridge on the BIOS menu.
+    pub(crate) fn launch_from_bios_menu(&mut self) {
+        self.carts.auto_launch = None;
+        self.carts.fast_launch = false;
+        self.cartridge_tap.start();
+        self.running = true;
+        self.next_frame_at = Instant::now();
+        self.status = "Selecting Cartridge on the BIOS menu".to_owned();
+    }
+}
+
 impl DesktopApp {
     /// Loads the BIOS from `GC_ROM_DIR` (or the repository's `Roms` folder),
     /// falling back to the remembered paths.
@@ -307,7 +331,8 @@ impl DesktopApp {
     ) {
         self.session.bios_problem = None;
         let carts = self
-            .session.system
+            .session
+            .system
             .as_ref()
             .map(|system| system.bus().carts().clone())
             .unwrap_or([None, None]);
@@ -329,7 +354,8 @@ impl DesktopApp {
         system.set_auto_power_off_disabled(self.settings.disable_auto_power_off);
         system.set_lcd_pens(self.settings.lcd_pens());
         let cheats = self
-            .session.cheats
+            .session
+            .cheats
             .iter()
             .filter(|cheat| cheat.enabled)
             .map(|cheat| cheat.definition.clone())
@@ -373,7 +399,7 @@ impl DesktopApp {
     }
 
     /// Power-cycles the machine and arms auto-launch for a slot 1 cartridge.
-    pub(crate) fn boot(&mut self) {
+    pub(crate) fn power_cycle(&mut self) {
         if let Some(audio) = &self.session.audio.output {
             self.session.audio.error = audio.clear().err();
         }
@@ -383,15 +409,14 @@ impl DesktopApp {
         // Switching off: what the batteries keep is saved first.
         self.session.battery.save(system);
         system.power_on();
-        // A new picture appears at once, not out of the last game's.
-        self.display.presenter.restart();
         self.web_link.unplug();
         self.modem.unplug();
         self.session.states.rewind.clear();
         self.debugger.memory.heatmap.reset();
         self.session.cartridge_tap.cancel(system.input_mut());
-        self.session.carts.auto_launch = (self.settings.auto_launch && system.bus().carts()[0].is_some())
-            .then(|| AutoLaunch::for_boot(system));
+        self.session.carts.auto_launch = (self.settings.auto_launch
+            && system.bus().carts()[0].is_some())
+        .then(|| AutoLaunch::for_boot(system));
         self.session.carts.fast_launch = false;
         self.session.next_frame_at = Instant::now();
         // A new start belongs on the game screen, not behind the home screen.
@@ -404,7 +429,8 @@ impl DesktopApp {
     /// Cartridge selection, so play starts at the slot 1 cartridge's own start.
     pub(crate) fn boot_into_game(&mut self) {
         if !self
-            .session.system
+            .session
+            .system
             .as_ref()
             .is_some_and(|system| system.bus().carts()[0].is_some())
         {
@@ -459,33 +485,33 @@ impl DesktopApp {
         }
     }
 
-    /// Runs one emulated frame with the cartridge tap and auto-launch applied.
-    pub(crate) fn run_one_frame(&mut self) {
+    /// Runs one emulated frame, its input already set; `user_stylus` is the
+    /// player's own stylus, put back afterwards.
+    pub(crate) fn emulate_frame(&mut self, user_stylus: Option<(u8, u8)>) {
         let Some(system) = &mut self.session.system else {
             return;
         };
-        self.session.cartridge_tap.apply(system.input_mut());
-        if let Some(auto) = &mut self.session.carts.auto_launch {
-            let frame = system.frame();
-            auto.apply(frame, system.input_mut());
-        }
-        let user_stylus = self.input.typing.before_frame(system);
         let previous_frame = system.frame();
         let reason = system.run_frame();
         // The typist's key is held one frame at a time; the user's own
         // stylus (set once per UI update) carries on to the next frame.
         system.input_mut().stylus = user_stylus;
-        self.session.emu_fps
+        self.session
+            .emu_fps
             .record(system.frame().saturating_sub(previous_frame) as u32);
         if system.frame() != previous_frame {
-            if self.session.cartridge_tap.frame_completed(system.input_mut())
+            if self
+                .session
+                .cartridge_tap
+                .frame_completed(system.input_mut())
                 && self.session.carts.auto_launch.is_none()
             {
                 self.session.status =
                     "Cartridge selection sent; if still in the BIOS menu, try again".to_owned();
             }
             let event = self
-                .session.carts
+                .session
+                .carts
                 .auto_launch
                 .as_mut()
                 .and_then(|auto| auto.frame_completed(system, &mut self.session.cartridge_tap));
@@ -517,7 +543,9 @@ impl DesktopApp {
             } else {
                 self.web_link.frame_completed(system);
             }
-            let cart = self.session.carts.files[0].as_ref().map(|(_, path)| path.as_path());
+            let cart = self.session.carts.files[0]
+                .as_ref()
+                .map(|(_, path)| path.as_path());
             self.debugger.cpu.frame_completed(system, cart);
             if system.frame() % battery::SAVE_EVERY_FRAMES == 0 {
                 self.session.battery.save(system);
@@ -546,7 +574,10 @@ impl DesktopApp {
                 Cart::load(path)
                     .map(|cart| Some((cart, path.clone())))
                     .map_err(|error| {
-                        format!("Could not load the cartridge: {}", explain::cart(path, &error))
+                        format!(
+                            "Could not load the cartridge: {}",
+                            explain::cart(path, &error)
+                        )
                     })
             } else if self.settings.auto_load
                 && let Some(remembered) = remembered
@@ -645,7 +676,10 @@ impl DesktopApp {
             return Err("Load a BIOS before inserting a cartridge".to_owned());
         }
         let cart = Cart::load(path).map_err(|error| {
-            format!("Could not load the cartridge: {}", explain::cart(path, &error))
+            format!(
+                "Could not load the cartridge: {}",
+                explain::cart(path, &error)
+            )
         })?;
         let remembered = RememberedCart::new(path, cart.file_crc);
         let title = cart.title().to_owned();
@@ -856,7 +890,10 @@ impl DesktopApp {
                 egui::RichText::new("Choose BIOS files…").color(tokens.on_accent),
             )
             .fill(tokens.accent);
-            choose_files = ui.add(primary).on_hover_text("Pick the internal BIOS, then the external one (two dialogs)").clicked();
+            choose_files = ui
+                .add(primary)
+                .on_hover_text("Pick the internal BIOS, then the external one (two dialogs)")
+                .clicked();
             ui.add_space(space::S);
             choose_folder = ui
                 .button("Choose a folder…")

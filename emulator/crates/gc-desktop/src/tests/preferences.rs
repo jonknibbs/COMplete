@@ -133,7 +133,7 @@ fn every_word_a_setting_shows_finds_it() {
         let output = ctx.run(egui::RawInput::default(), |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
                 let mut requests = Vec::new();
-                (entry.show)(&mut app, ui, &mut requests);
+                (entry.show)(&mut app.settings_ctx(), ui, &mut requests);
             });
         });
         for shape in &output.shapes {
@@ -179,7 +179,7 @@ fn restore_defaults_puts_a_page_back_and_applies_it_at_once() {
     app.settings.scaling = crate::ScreenScaling::Integer;
     app.settings.picture.gamma = 150;
     app.settings.palette = "Greyscale".to_owned();
-    app.apply_palette();
+    app.settings_ctx().apply_palette();
     app.settings.overclock = 200;
     app.open_preferences(Some(Page::Video));
     let ctx = egui::Context::default();
