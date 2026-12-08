@@ -137,6 +137,9 @@ pub(crate) struct DesktopSettings {
     pub transitions: bool,
     /// Emulation -> Pause in background.
     pub pause_in_background: bool,
+    /// A cartridge opened while the app runs goes to the running window
+    /// instead of starting another (see `instance`). Read at startup.
+    pub single_window: bool,
     /// The folder File -> Game library shows; when unset, the startup or
     /// most recent cartridge's folder.
     pub library_folder: Option<PathBuf>,
@@ -191,6 +194,7 @@ impl Default for DesktopSettings {
             device_frame: false,
             transitions: true,
             pause_in_background: false,
+            single_window: true,
             library_folder: None,
             welcome_done: false,
             unknown_lines: Vec::new(),
@@ -410,6 +414,7 @@ impl DesktopSettings {
             "muted" => settings.muted = flag(value)?,
             "developer_mode" => settings.developer_mode = flag(value)?,
             "pause_in_background" => settings.pause_in_background = flag(value)?,
+            "single_window" => settings.single_window = flag(value)?,
             "library_folder" => settings.library_folder = Some(path(value)?),
             "scaling" => {
                 settings.scaling = ScreenScaling::from_id(value.trim()).ok_or_else(|| {
@@ -601,6 +606,9 @@ impl DesktopSettings {
         }
         if self.pause_in_background {
             out.push_str("pause_in_background=true\n");
+        }
+        if !self.single_window {
+            out.push_str("single_window=false\n");
         }
         if !self.welcome_done {
             out.push_str("welcome_done=false\n");
@@ -830,6 +838,7 @@ mod tests {
             device_frame: true,
             transitions: false,
             pause_in_background: true,
+            single_window: false,
             library_folder: Some(directory.join("my = games")),
             palette: "My palette".to_owned(),
             custom_palettes: vec![Palette {

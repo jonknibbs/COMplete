@@ -268,6 +268,7 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         device_frame: true,
         transitions: false,
         pause_in_background: true,
+        single_window: false,
         library_folder: Some(directory.join("games")),
         welcome_done: true,
         unknown_lines: vec!["future=1".to_owned()],

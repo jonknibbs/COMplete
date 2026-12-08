@@ -266,9 +266,11 @@ fn take_thumbnail(bios: &Bios, job: &Job, paused: &AtomicBool) -> Result<(), Str
         .map_err(|error| error.to_string())
         .and_then(|cart| {
             // A cartridge that trips up the emulator must not end the thread.
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                capture_title(bios, cart, paused)
-            }))
+            crate::crash::expecting_panics(|| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    capture_title(bios, cart, paused)
+                }))
+            })
             .map_err(|_| "the emulator stopped on this cartridge".to_owned())?
             .ok_or_else(|| "the cartridge did not draw a title screen".to_owned())
         })

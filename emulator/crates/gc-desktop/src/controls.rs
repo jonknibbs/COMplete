@@ -368,7 +368,25 @@ impl KeyboardState {
     }
 }
 
+/// The file that makes the app portable (tools/package/portable.txt).
+const PORTABLE_MARKER: &str = "portable.txt";
+
+/// With `portable.txt` beside the exe, settings, saves, logs and crash
+/// reports are all kept in `settings/` beside it instead of the profile.
+fn portable_dir() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    dir.join(PORTABLE_MARKER)
+        .is_file()
+        .then(|| dir.join("settings"))
+}
+
+/// `controls.txt` in the app's configuration folder; the other files the
+/// app keeps go beside it.
 pub(crate) fn settings_path() -> Result<PathBuf, String> {
+    if let Some(dir) = portable_dir() {
+        return Ok(dir.join("controls.txt"));
+    }
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("APPDATA")
         .map(PathBuf::from)

@@ -69,6 +69,21 @@ impl DesktopApp {
         )
     }
 
+    pub(crate) fn single_window_setting(
+        &mut self,
+        ui: &mut egui::Ui,
+        requests: &mut Requests,
+    ) -> bool {
+        flag(
+            ui,
+            &mut self.settings.single_window,
+            "Open cartridges in the running window",
+            "A cartridge opened while the app runs (a double-clicked .tgc, say) goes to \
+             this window instead of starting another. Takes effect at the next start.",
+            requests,
+        )
+    }
+
     pub(crate) fn auto_load_setting(&mut self, ui: &mut egui::Ui, requests: &mut Requests) -> bool {
         flag(
             ui,

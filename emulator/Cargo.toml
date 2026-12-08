@@ -15,3 +15,11 @@ opt-level = 1
 
 [profile.release]
 debug = 1
+
+# Packaged builds (tools/package.sh): release without the line-level debug
+# info, which windows-gnu builds embed in the exe (~100 MB). Function names
+# stay, so crash-report backtraces can still be read.
+[profile.dist]
+inherits = "release"
+debug = 0
+strip = "debuginfo"

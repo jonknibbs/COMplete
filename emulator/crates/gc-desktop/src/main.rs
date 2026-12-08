@@ -1,4 +1,9 @@
+// Release builds open no console window on Windows; stderr goes to the log
+// file instead (see `app_log`).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod about;
+mod app_log;
 mod app_state;
 mod audio;
 mod battery;
@@ -6,6 +11,7 @@ mod cart_panel;
 mod colourizer;
 mod controls;
 mod cpu_window;
+mod crash;
 mod explain;
 mod fullscreen;
 mod gamepad;
@@ -14,6 +20,7 @@ mod hotkeys;
 mod input;
 mod input_indicator;
 mod input_profile;
+mod instance;
 mod library;
 mod memory_viewer;
 mod menus;
@@ -132,6 +139,20 @@ struct DesktopApp {
     unfocused_since: Option<f64>,
     /// The game library and its home screen.
     library: library::Library,
+    /// This window's claim to be the only one; none in tests, or when
+    /// several windows are allowed.
+    instance: Option<instance::Instance>,
+    startup: Startup,
+}
+
+/// Once-only work for the first frames of a real run (not tests).
+#[derive(Default)]
+struct Startup {
+    /// The startup time is still to be logged and the window still to be
+    /// fitted to its screen.
+    pending: bool,
+    /// `--exit-after-start`: quit after the first frame (a packaging check).
+    exit_after_start: bool,
 }
 
 impl DesktopApp {
@@ -149,9 +170,22 @@ impl DesktopApp {
         }
     }
 
-    fn new(cc: &eframe::CreationContext<'_>, command_line_cart: Option<PathBuf>) -> Self {
+    fn new(
+        cc: &eframe::CreationContext<'_>,
+        command_line_cart: Option<PathBuf>,
+        instance: Option<instance::Instance>,
+        exit_after_start: bool,
+    ) -> Self {
         let settings_path = controls::settings_path();
         let mut app = Self::with_settings(None, String::new(), settings_path.clone());
+        if let Some(instance) = &instance {
+            instance.watch(cc.egui_ctx.clone());
+        }
+        app.instance = instance;
+        app.startup = Startup {
+            pending: true,
+            exit_after_start,
+        };
         theme::apply(&cc.egui_ctx, app.settings.theme);
         // Before any cartridge goes in, so its file patches are offered.
         if let Ok(path) = &settings_path {
@@ -331,6 +365,8 @@ impl DesktopApp {
             auto_paused: false,
             unfocused_since: None,
             library: library::Library::new(library_path),
+            instance: None,
+            startup: Startup::default(),
         }
     }
 
@@ -342,6 +378,83 @@ impl DesktopApp {
             states_dir: &self.states.dir,
         };
         (&mut self.debugger.memory, host)
+    }
+}
+
+impl DesktopApp {
+    /// After the first frame: logs how long startup took and, when the
+    /// window does not fit its screen (a small or high-DPI one), maximises
+    /// it. Waits for the screen size, which can come a frame or two late.
+    fn after_startup(&mut self, ctx: &egui::Context) {
+        if !self.startup.pending {
+            return;
+        }
+        let (inner, monitor, maximized) = ctx.input(|input| {
+            let viewport = input.viewport();
+            (viewport.inner_rect, viewport.monitor_size, viewport.maximized)
+        });
+        // Some platforms never report the screen size: stop waiting after 2 s.
+        if monitor.is_none() && app_log::since_start_ms() < 2000 {
+            ctx.request_repaint();
+            return;
+        }
+        self.startup.pending = false;
+        eprintln!("First frame {} ms after start", app_log::since_start_ms());
+        // The inner size, as the outer one counts invisible resize borders.
+        if let (Some(inner), Some(monitor)) = (inner, monitor)
+            && maximized != Some(true)
+            && (inner.width() > monitor.x || inner.height() > monitor.y)
+        {
+            eprintln!(
+                "The window ({:.0}x{:.0}) is larger than its screen ({:.0}x{:.0}); maximising it",
+                inner.width(),
+                inner.height(),
+                monitor.x,
+                monitor.y
+            );
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
+        if self.startup.exit_after_start {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// Opens what later instances handed over, and comes to the front.
+    fn take_instance_requests(&mut self, ctx: &egui::Context) {
+        let Some(instance) = &self.instance else {
+            return;
+        };
+        let requests = instance.take_requests();
+        if requests.is_empty() {
+            return;
+        }
+        for request in requests {
+            if let instance::Request::Open(path) = request {
+                self.choose_startup_cart(&path);
+            }
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+}
+
+/// Removes `flag` from `args`; whether it was there.
+fn take_flag(args: &mut Vec<OsString>, flag: &str) -> bool {
+    let before = args.len();
+    args.retain(|arg| arg != flag);
+    args.len() != before
+}
+
+/// Shows a command-line error: on stderr, and in a dialog in release builds
+/// on Windows, which have no console to show stderr.
+fn report_usage(message: &str) {
+    eprintln!("{message}");
+    if cfg!(all(windows, not(debug_assertions))) && !crash::quiet() {
+        rfd::MessageDialog::new()
+            .set_title(about::APP_NAME)
+            .set_description(message)
+            .set_buttons(rfd::MessageButtons::Ok)
+            .show();
     }
 }
 
@@ -369,6 +482,8 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<Option<PathBuf
 impl eframe::App for DesktopApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.update_ui(ctx);
+        self.after_startup(ctx);
+        self.take_instance_requests(ctx);
     }
 
     /// Only the main window's size, position, maximised and fullscreen
@@ -389,13 +504,48 @@ impl eframe::App for DesktopApp {
 }
 
 fn main() -> eframe::Result<()> {
-    let command_line_cart = match parse_args(std::env::args_os().skip(1)) {
+    app_log::mark_start();
+    let settings_path = controls::settings_path();
+    let config_dir = settings_path
+        .as_ref()
+        .ok()
+        .and_then(|path| path.parent())
+        .map(Path::to_path_buf);
+    let mut args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let exit_after_start = take_flag(&mut args, "--exit-after-start");
+    if exit_after_start {
+        // A check run by a script: no dialog may wait for an answer.
+        crash::set_quiet();
+    }
+    let command_line_cart = match parse_args(args.into_iter()) {
         Ok(cart) => cart,
         Err(message) => {
-            eprintln!("{message}");
+            report_usage(&message);
             std::process::exit(if message == USAGE { 0 } else { 2 });
         }
     };
+    // One window: a later start hands its cartridge to the running one. It
+    // does so before opening the log, which would move the running one's aside.
+    let mut instance = None;
+    let mut instance_error = None;
+    if let (Ok(path), Some(dir)) = (&settings_path, &config_dir)
+        && !exit_after_start
+        && DesktopSettings::load_reporting(&path.with_file_name(settings::FILE_NAME))
+            .map_or(true, |(settings, _)| settings.single_window)
+    {
+        match instance::claim(dir, command_line_cart.as_deref()) {
+            instance::Claim::First(claim) => instance = Some(claim),
+            instance::Claim::Handed => return Ok(()),
+            instance::Claim::Unavailable(error) => instance_error = Some(error),
+        }
+    }
+    if let Some(dir) = &config_dir {
+        app_log::redirect_stderr(&dir.join(app_log::DIR_NAME));
+        crash::install(dir.join(crash::DIR_NAME));
+    }
+    if let Some(error) = instance_error {
+        eprintln!("Running as a separate window: {error}");
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 720.0])
@@ -404,16 +554,30 @@ fn main() -> eframe::Result<()> {
         // Restores the last size, position (kept on a connected monitor)
         // and maximised state over the defaults above.
         persist_window: true,
-        persistence_path: controls::settings_path()
+        persistence_path: settings_path
+            .as_ref()
             .ok()
             .map(|path| path.with_file_name(WINDOW_FILE_NAME)),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         about::APP_NAME,
         options,
-        Box::new(|cc| Ok(Box::new(DesktopApp::new(cc, command_line_cart)))),
-    )
+        Box::new(move |cc| {
+            Ok(Box::new(DesktopApp::new(
+                cc,
+                command_line_cart,
+                instance,
+                exit_after_start,
+            )))
+        }),
+    );
+    if let Err(error) = &result {
+        // Without a console, a failure to open the window would go unseen.
+        eprintln!("Could not start: {error}");
+        report_usage(&format!("{} could not start: {error}", about::APP_NAME));
+    }
+    result
 }
 
 #[cfg(test)]

@@ -152,7 +152,7 @@ draws (boot intro, main menu, built-in applications and dialogs, cartridge
 loading and the two-cartridge chooser) when both BIOS CRCs match the
 supported pair. Frames drawn after the BIOS launches a cartridge are never
 BIOS-coloured; an unsupported BIOS is reported on stderr. The desktop has the
-independent, remembered **Video** → **BIOS colour** setting, off by default. It
+independent, remembered **Preferences → Video → BIOS colour** setting, off by default. It
 affects presentation only and does not change emulation; the setting is not
 saved in states. See [docs/bios-colour-plan.md](docs/bios-colour-plan.md).
 `run --dump-frames FILE [--dump-from N]` appends every frame's
@@ -187,11 +187,11 @@ of the raw mixer PCM: the de-popped speaker signal after AC coupling.
 
 Many digitised sounds start far from the DAC's resting level (the boot jingle
 jumps from centre to full scale in two samples), so they pop, as on hardware.
-The desktop's Audio -> Smooth sample starts option (on by default) fades each
+The desktop's Preferences → Audio → Smooth sample starts option (on by default) fades each
 sample start in over 3 ms. It changes only host playback, never machine state.
 `--hard-sample-starts` turns it off for `--audio-speaker` recordings.
 
-The desktop's Audio -> Output choice is a host output stage after the
+The desktop's Preferences → Audio → Output choice is a host output stage after the
 emulator. It never changes machine state, save states or the raw mixer PCM:
 
 - **Accurate** (default): the speaker signal with only DC removed. Loud mixes
@@ -313,15 +313,26 @@ the screen drives the stylus, and a gamepad's right stick can move a stylus
 cursor instead.
 
 By default the window shows only the menu bar, the screen and the status bar.
-The menus are **File** (the game library, cartridges, save states and the BIOS), **Emulation**
-(run control, reset, rewind, launching, speed, patches, cheats and startup
-options), **Video** (fullscreen, scaling, filter, picture, LCD effects, device frame, smooth transitions, the touch grid, palette and theme),
-**Audio**, **Input** (controls and keyboard typing), **Tools** (the Colourizer,
+The menus are **File** (the game library, cartridges, save states, the BIOS and
+Preferences), **Emulation** (run control, reset, rewind, launching, speed,
+patches, cheats and pausing in the background), **Video** (fullscreen, scaling,
+filter, picture, LCD effects, device frame, the touch grid, colour packs and
+palette), **Audio** (mute and volume), **Input** (controls and keyboard typing), **Tools** (the Colourizer,
 link-port devices and Developer mode) and **Help** (About, the Welcome guide,
 and Keyboard shortcuts). Shortcuts are shown beside their commands, and menu
 items and the main controls have tooltips; a control with a shortcut names its key
 in its tooltip. The **Audio** label shows `!` for an audio error, and the
 **Emulation** label shows the CPU multiplier when it is not at stock speed.
+
+**File → Preferences** (Ctrl+,) holds every setting on seven pages: General,
+Video, Audio, Input, Paths, Enhancements and Advanced. Changes apply and are
+saved at once. The search box (Ctrl+F) finds a setting on any page by its
+words, and **Restore defaults** puts the page shown back as it was at first
+(custom palettes, key bindings, patches and the BIOS files are kept). The
+menus keep only the most-used settings; **More video settings…**, **More
+audio settings…** and **Emulation → Startup and more…** open the page with
+the rest. The theme, smooth transitions, BIOS colour, sample smoothing, the
+audio output and the startup options are only in Preferences.
 
 **Tools → Developer mode** (saved as `developer_mode=` in `desktop.txt`) shows
 the debugger panel with register values, disassembly, stepping, reset,
@@ -345,7 +356,7 @@ Fit, Integer (whole device pixels) and Stretch, saved as `scaling=`. The main
 window's size, position and maximised state are kept in `window.ron` beside the
 settings.
 
-**Video → Theme** chooses follow system (the default), dark, or light; the
+**Preferences → General → Theme** chooses follow system (the default), dark, or light; the
 choice is saved as `theme=` in `desktop.txt`. **Help → About** shows the
 version, the build commit, and the licences of the bundled fonts and icons.
 
@@ -627,7 +638,7 @@ graphics-heavy games such as Batman and Robin run about twice as fast as on a
 real console. A higher CPU speed also shortens transfers. Both settings are
 saved in `desktop.txt` and are not stored in save states.
 
-The **Emulation → Disable BIOS auto power-off** option keeps the known BIOS from
+The **Preferences → Enhancements → Disable BIOS auto power-off** option keeps the known BIOS from
 turning the emulated console off after inactivity, both in the BIOS menu and
 in games that use its inactivity timer (including Lights Out). It does not
 disable normal CPU halts or Windows sleep. It is off by default and
@@ -638,11 +649,12 @@ This setting is saved in `desktop.txt`, not in save states.
 ### Audio
 
 Desktop sound is enabled by default. The **Audio** menu provides
-**Mute**, a volume slider (initially 50%), and **Restart audio device**. These
+**Mute** and a volume slider (initially 50%); **Restart audio device** is on the
+Audio page of Preferences, and in the menu too while there is an audio error. These
 controls affect host playback only, not the Game.com's Sound button or emulated
 timing, and are kept in the desktop settings. Playback requires a default device
 supporting 48 kHz f32/i16/u16 output; failures and buffer overruns appear in the
-Audio submenu.
+Audio menu and on its Preferences page.
 Pausing, stepping, resetting, changing cartridges, and loading states clear old
 playback data. Audio underruns output silence instead of repeating stale audio.
 Desktop playback uses a click-suppressed speaker signal. Entering or leaving
@@ -728,7 +740,7 @@ when auto-load is enabled.
 
 The **File** menu opens a cartridge into slot 1 (**Open cartridge…**, Ctrl+O),
 inserts one into slot 2, lists recent cartridges, and ejects either slot. Two
-startup settings are in the **Emulation** menu:
+startup settings are on the **General** page of Preferences:
 
 - **Auto-load last cartridge at startup** (on by default) restores both slots.
   When off, the startup prompt is shown every time.
@@ -927,7 +939,39 @@ its pictures in the `library` folder. These files are written to a temporary fil
 first, so a failed write keeps the previous file.
 A settings file that cannot be read is copied to `<file>.bad` (for example
 `desktop.txt.bad`) before the next save writes defaults over it.
+`desktop.txt` is read line by line: a line that cannot be read keeps only its
+own setting at the default, is named in the error, and the file is copied
+aside first (to `desktop.txt.bad`, or `.bad2` and so on when an earlier copy
+differs). Settings this version does not know (from a newer version, say) are
+kept and written back unchanged.
 The app displays an error if settings cannot be read or saved.
+
+With `portable.txt` next to the exe (as in the portable zip), all of these
+files are kept in a `settings` folder beside the exe instead. Release builds on
+Windows open no console window: what the app would print goes to
+`logs/gc-desktop.log` in the settings folder, and the log of the run before is
+kept as `gc-desktop.old.log`. If the app crashes, it saves a report (the error,
+a backtrace and the end of the log) to `crashes/crash-<time>.txt` there and
+offers to open that folder. Opening a cartridge while the app runs (a
+double-clicked `.tgc`, say) hands it to the running window instead of starting
+another; **Preferences → General → Open cartridges in the running window**
+turns that off from the next start.
+
+### Packaging
+
+`tools/package.sh` builds the app with the `dist` profile (release without the
+debug info that windows-gnu builds embed in the exe) and writes
+`target/package/Game.comPLETE-<version>-windows-x64.zip`, a portable zip with
+the exe, `README.txt`, `portable.txt` and the font and icon licences. With Inno
+Setup 6 installed it also builds `Game.comPLETE-<version>-setup.exe` from
+`tools/package/installer.iss`: a per-user install (all users on request) with a
+Start menu entry, an optional desktop icon and an optional `.tgc` file
+association. The script then starts the packaged app once with
+`--exit-after-start`, which quits after the first frame, and prints the
+cold-start time from its log (about 0.4 s to the first frame on the
+development machine). A window that does not fit its screen at startup (a
+small or high-DPI one) is maximised; fullscreen uses the monitor the window is
+on.
 
 Game keyboard, gamepad and stylus input are disabled while the welcome guide, the
 controls window or the cartridge prompt is open, and while the game library is showing. Emulation

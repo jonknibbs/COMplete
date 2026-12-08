@@ -1,0 +1,8 @@
+Game.comPLETE portable mode
+
+While this file is next to Game.comPLETE.exe, the app keeps its settings,
+save states, battery saves, logs and crash reports in the "settings" folder
+beside it, so the whole folder can be moved or copied to a USB stick.
+
+Delete this file to keep them in your user profile instead
+(%APPDATA%\Game.comPLETE), as the installed app does.

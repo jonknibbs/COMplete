@@ -128,6 +128,14 @@ pub(crate) const ENTRIES: &[Entry] = &[
         },
     ),
     entry(
+        Page::General,
+        "Window",
+        "open cartridges running window single instance one several windows tgc double-click start",
+        |app, ui, r| {
+            app.single_window_setting(ui, r);
+        },
+    ),
+    entry(
         Page::Video,
         "Scaling",
         "scaling fit integer stretch size window",
@@ -500,6 +508,7 @@ impl DesktopApp {
                     && s.auto_load == d.auto_load
                     && s.auto_launch == d.auto_launch
                     && s.pause_in_background == d.pause_in_background
+                    && s.single_window == d.single_window
             }
             Page::Video => {
                 s.scaling == d.scaling
@@ -543,6 +552,7 @@ impl DesktopApp {
                 s.auto_load = d.auto_load;
                 s.auto_launch = d.auto_launch;
                 s.pause_in_background = d.pause_in_background;
+                s.single_window = d.single_window;
                 if !d.auto_launch {
                     self.carts.auto_launch = None;
                     self.carts.fast_launch = false;
