@@ -1,6 +1,6 @@
 # Emulator architecture
 
-2026-12-08 · Describes the code at `1b62633`, after the architecture refactor, the later
+2026-12-08 · Describes the code at `4afd37d`, after the architecture refactor, the later
 moves of the enhancement lifecycle and presentation out of `System`, the
 enhancement save-state contract and the desktop split.
 
@@ -662,25 +662,25 @@ unchanged. Each enhancement got a scenario before it moved.
 
 | Commit | Change |
 |---|---|
-| `6c34be3` | gc-cli split into `args`, `harness`, `cmd/*` |
-| `673f838` | `rgba_hash` checks; Lights Out colour scenario |
-| `f1bda86` | `Enhancement` trait; Lights Out colour moved to `gc-enhance` |
-| `a60ed6e` | BIOS colour scenarios |
-| `4b35ea1` | BIOS colour and Solitaire moved; shared detection helpers |
-| `5b280b8` | Sonic Jam physics and high-refresh scenarios and fixtures |
-| `5013764` | Sonic Jam moved behind CPU-step hooks; save-state format 12 with sections |
-| `489f257` | `System` fields private behind a narrow API |
-| `125c2b9` | Internal `Machine` struct |
-| `296db3c` | Desktop memory viewer extracted with its own state |
-| `f544bfc` | Desktop split into feature modules and per-feature tests |
-| `4c90a8d` | Shared `default_rom_dir` |
-| `3d3e478` | Technical reference updated |
-| `064eb67` | Desktop uses the repository's `Roms`; `HANDOFF.md` removed |
-| `5348941` | Size-capped file reads (`file::read_capped`), checked BPS offsets, mock mail limits |
-| `95a03fc` | One enhancement save-state contract, documented on `Enhancement` and tested |
-| `cccc47b` | Sibling patch files: status-bar badge and Apply / Ask first / Ignore |
-| `3e7b9c0` | Parser fuzzing (`fuzz/`, `gc-fuzz`); colour packs read size-capped |
-| `f2b896f` | Desktop split: `Session` sub-state (`12ead56` added cheats, patch set, BIOS problem and focus pause) |
-| `80245d8` | Desktop split: `Input` sub-state |
-| `a2b1b70` | Desktop split: `Display` sub-state |
-| `1b62633` | Desktop split: large files split along their concerns |
+| `a4f3ef8` | gc-cli split into `args`, `harness`, `cmd/*` |
+| `5276ec8` | `rgba_hash` checks; Lights Out colour scenario |
+| `eb0dcf6` | `Enhancement` trait; Lights Out colour moved to `gc-enhance` |
+| `1e42d30` | BIOS colour scenarios |
+| `69d424f` | BIOS colour and Solitaire moved; shared detection helpers |
+| `d693255` | Sonic Jam physics and high-refresh scenarios and fixtures |
+| `19bb44e` | Sonic Jam moved behind CPU-step hooks; save-state format 12 with sections |
+| `af85cdd` | `System` fields private behind a narrow API |
+| `398b7ca` | Internal `Machine` struct |
+| `0d9a3dd` | Desktop memory viewer extracted with its own state |
+| `43cffb3` | Desktop split into feature modules and per-feature tests |
+| `be60425` | Shared `default_rom_dir` |
+| `0aece50` | Technical reference updated |
+| `ac73b33` | Desktop uses the repository's `Roms`; `HANDOFF.md` removed |
+| `3c9d658` | Size-capped file reads (`file::read_capped`), checked BPS offsets, mock mail limits |
+| `1516058` | One enhancement save-state contract, documented on `Enhancement` and tested |
+| `9e2ee59` | Sibling patch files: status-bar badge and Apply / Ask first / Ignore |
+| `a3d2fde` | Parser fuzzing (`fuzz/`, `gc-fuzz`); colour packs read size-capped |
+| `46df5e3` | Desktop split: `Session` sub-state (`03bb399` added cheats, patch set, BIOS problem and focus pause) |
+| `c1209e9` | Desktop split: `Input` sub-state |
+| `3ad1c64` | Desktop split: `Display` sub-state |
+| `4afd37d` | Desktop split: large files split along their concerns |
