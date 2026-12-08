@@ -44,7 +44,7 @@ BIOS pair.
 > ported with every core refactor, so it was deleted in step 1 of
 > [architecture-review.md](architecture-review.md). Its findings below stand.
 > To rerun it, check out a commit that still has it:
-> `git show 52457e1:emulator/crates/gc-core/examples/sonic_renderer_probe.rs`.
+> `git show 0142bdd:emulator/crates/gc-core/examples/sonic_renderer_probe.rs`.
 > For routine costs today, use `gc-cli profile --fixture sonic-jam-level1`;
 > the `sonic-jam-hr-*` scenarios cover high-refresh behaviour.
 
