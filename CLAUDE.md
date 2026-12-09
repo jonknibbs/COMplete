@@ -9,8 +9,12 @@ The homebrew studio (assembler, ROM packer, engine, editor) is a separate repo i
 here as a git dependency pinned to a tag (`v0.1.0`), so keep the API it uses public (listed in
 `docs/architecture.md` section 2.2) and tag a new release when the studio needs a change.
 The colour packs (`.gcpack`, specs, `tools/colourize`, per-game colour plans) are another repo,
-`../COMplete-colour-packs` (or the older local name `../Game.com colour packs`); the `*-colour` scenarios load packs from its `packs/` folder (or
-`$GC_COLOUR_PACKS`) and are skipped when it is missing. Pack work happens there.
+`../COMplete-colour-packs` (or the older local name `../Game.com colour packs`). Pack work happens there,
+and so do the per-game colour scenarios: they are in that repo's `tests/scenarios/`, and its `tools/check.py`
+runs them through `gc-cli check --dir`. Only five colour scenarios stay here, to test the colour pipeline:
+`bios-colour`, `bios-colour-launch`, `batman-colour`, `lights-out-colour` and `mkt-colour`. The last three
+load packs from its `packs/` folder (or `$GC_COLOUR_PACKS`) and are skipped when it is missing. Add new
+colour scenarios to the packs repo, not here.
 
 ## Testing games (keep it token-cheap)
 
@@ -29,7 +33,7 @@ cargo build --release -q -p gc-cli
   serialized by a lock (`target/.quickcheck-lock`); if `gc-cli` is busy, the run skips and retries
   next turn instead of reporting a build failure. It also runs `cargo check --workspace --all-targets`,
   so a broken desktop or test build is reported too. It skips scenarios marked `slow = true` (Batman,
-  Sonic Jam high refresh and the Monopoly board: deep fixture chains or high CPU speed); `--force`
+  Sonic Jam and Williams high refresh: deep fixture chains or high CPU speed); `--force`
   and fullcheck run them.
 - Before each commit, run `tools/fullcheck.sh` (quickcheck + the workspace tests in release +
   clippy with `-D warnings`, and clippy on the `fuzz/` crate; one line per stage). Tests run under

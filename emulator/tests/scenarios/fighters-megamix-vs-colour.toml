@@ -1,9 +1,0 @@
-description = "Fighters MegaMix colour pack: VS mode fighter select, gold cursor boxes on navy (from the MODE SELECT fixture)."
-fixture = "fighters-megamix-mode"
-colour_pack = "fighters-megamix.gcpack"
-press = ["30:down:5", "60:a:5", "200:a:5"]
-
-[[check]]
-frame = 300  # VS fighter select
-not_blank = true
-hash = "33F64417"

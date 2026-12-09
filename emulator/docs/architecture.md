@@ -653,12 +653,15 @@ unchanged. Each enhancement got a scenario before it moved.
   time each has taken before (`target/check-times-scenarios.tsv`). After a
   rebuild every fixture is rebuilt from boot, so the cold run is the one that
   matters: about 1:30 for all scenarios and 50 s for quickcheck's
-  `--skip-slow` set (warm: about 30 s). Fifteen scenarios are marked
-  `slow = true`, so only fullcheck runs them: the five Batman ones (fixture
-  chains of up to 45,000 frames, or 6x CPU), the two Sonic Jam high-refresh
-  ones (8x CPU), the seven Williams high-refresh, HUD-skip and timed-walk ones, and
-  `monopoly-board-colour` (about 80 s each cold, under load). The long pole left in quickcheck is `mkt-sewer-colour`, about 48 s
-  cold.
+  `--skip-slow` set (warm: about 30 s). Thirteen scenarios are marked
+  `slow = true`, so only fullcheck runs them: the three Batman ones (fixture
+  chains of up to 45,000 frames, or 6x CPU), the three Sonic Jam high-refresh
+  and infinite-lives ones (8x CPU), and the seven Williams high-refresh, HUD-skip
+  and timed-walk ones (about 80 s each cold, under load). Most per-game colour
+  scenarios moved to the colour packs repository on 2026-12-09 (its
+  `tools/check.py` runs them with `gc-cli check --dir`); five stay here to test
+  the colour pipeline: `bios-colour`, `bios-colour-launch`, `batman-colour`,
+  `lights-out-colour` and `mkt-colour`. The timings above were measured before the move.
 - **Desktop panels.** Many panels are still `impl DesktopApp` blocks. Since
   the desktop split, each one outside main.rs and ui.rs touches only one sub-state
   (session, input or display), and settings reach them through `SettingsContext`.
