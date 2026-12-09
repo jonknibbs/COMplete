@@ -311,3 +311,13 @@ From `emulator/`:
 ```
 
 Each per-game note has its own reproduction commands and the test patch definitions it used.
+
+## Cheats
+
+Each game keeps its lives at its own address, all `03` at the start: `00C6` in
+Joust and Robotron, `00DB` in Defender and Defender II, and `00D5` in Sinistar.
+A cheat applies to every game on the cartridge, so there is one built-in cheat
+per address (`williams-arcade-classics/joust-robotron-lives`, `/defender-lives`,
+`/sinistar-lives`); turn on only the one for the game being played. Scenarios:
+`williams-{joust,defender,sinistar}-infinite-lives.toml`. See
+[cheats.md](cheats.md).

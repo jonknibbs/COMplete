@@ -488,7 +488,8 @@ coverage and the most common origins.
 
 The **Emulation → Cheats** menu lists optional RAM-freeze cheats for the
 inserted cartridges. The emulator includes these built-in cheats, each verified
-only for the listed image:
+only for the listed image (how they work, how each was found and how to add one:
+[docs/cheats.md](docs/cheats.md)):
 
 | Id | Cartridge (CRC32) | Effect |
 |---|---|---|
