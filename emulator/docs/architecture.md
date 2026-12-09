@@ -597,7 +597,8 @@ input_indicator.rs Status bar indicator of held buttons and the stylus cell
 typing.rs          PC keyboard typed through the cart's on-screen keyboard
 cpu_window.rs      Tools > Developer mode > CPU Profiler (live gc_core::profiler view)
 modem_window.rs    Tools > Modem (Hayes modem and mock online service)
-link_play_window.rs Tools > Link play (host or join a network link cable, real time or lockstep; gc_host::link::net)
+link_play_window.rs Tools > Link play (host or join a network link cable, real time or lockstep; gc_host::link::net; Play both here)
+local_link.rs      Play both here: console B beside A, joined by the in-process cable (gc_host::link::pair)
 rewind.rs          rewind: in-memory save states every couple of seconds,
                    the last half minute kept; hold Backspace to step back
 web_link_window.rs Tools > Web Link PC (drives gc_host::link::web_link over the UART)
