@@ -1,0 +1,10 @@
+description = "Williams Arcade Classics Joust with the Joust and Robotron lives cheat: the idle knight keeps three lives (without it, the game is over by frame 3150)."
+fixture = "williams-joust-play"
+cheats = ["williams-arcade-classics/joust-robotron-lives"]
+press = ["0:left:2:600:8"]
+
+[[check]]
+frame = 4000
+ram = ["00C6=03"]
+not_blank = true
+hash = "BE1780AA"

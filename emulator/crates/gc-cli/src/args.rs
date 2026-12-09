@@ -21,6 +21,10 @@ pub struct StateArgs {
     /// Enable a built-in cheat by id (repeatable); see `cheats`.
     #[arg(long = "cheat", value_name = "ID")]
     pub cheats: Vec<String>,
+    /// Add the cheat definitions in this file (the format of the desktop's
+    /// `cheats.txt`) to the built-in ones, so `--cheat` can enable them.
+    #[arg(long, value_name = "FILE")]
+    pub cheats_file: Option<PathBuf>,
     /// Run the CPU faster than stock, keeping vblank, timers and sound at
     /// real time: a multiplier from 1 to 8, e.g. `2`, `1.5x` or `800%`.
     /// Some patches (Sonic high refresh, Frogger vblank gate) temporarily override this.
@@ -55,6 +59,7 @@ impl StateArgs {
                 defs: Vec::new(),
             },
             cheats: Vec::new(),
+            cheats_file: None,
             overclock: gc_core::system::OVERCLOCK_STOCK,
             dma_timing: false,
             mame_irq: false,
@@ -375,14 +380,17 @@ pub fn parse_range(s: &str) -> Result<(u16, u16), String> {
     Ok((lo as u16, hi as u16))
 }
 
+/// Parses RAM addresses and ranges for `ram-trace`: on-chip RAM 0000-03FF
+/// or extended RAM E000-FFFF (a range may not span both).
 pub fn parse_ram_addresses(s: &str) -> Result<Vec<u16>, String> {
     let mut addresses = Vec::new();
-    let mut seen = [false; gc_core::bus::RAM_SIZE];
+    let mut seen = vec![false; 0x1_0000];
     for part in s.split(',') {
         let (lo, hi) = parse_range(part.trim())?;
-        if usize::from(hi) >= gc_core::bus::RAM_SIZE {
+        let on_chip = usize::from(hi) < gc_core::bus::RAM_SIZE;
+        if !on_chip && lo < 0xE000 {
             return Err(format!(
-                "RAM address range '{part}' must be within 0000-03FF"
+                "RAM address range '{part}' must be within 0000-03FF or E000-FFFF"
             ));
         }
         for address in lo..=hi {
@@ -488,7 +496,11 @@ mod tests {
             parse_ram_addresses("E1-E3,FC").unwrap(),
             [0xE1, 0xE2, 0xE3, 0xFC]
         );
-        for invalid in ["", "400", "3FF-400", "E3-E1", "E1,E1"] {
+        assert_eq!(
+            parse_ram_addresses("3FF,E000-E001,FFFF").unwrap(),
+            [0x3FF, 0xE000, 0xE001, 0xFFFF]
+        );
+        for invalid in ["", "400", "3FF-400", "E3-E1", "E1,E1", "DFFF", "3FF-E000"] {
             assert!(parse_ram_addresses(invalid).is_err(), "{invalid}");
         }
     }

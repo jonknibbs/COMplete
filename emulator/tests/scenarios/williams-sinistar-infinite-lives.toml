@@ -1,0 +1,10 @@
+description = "Williams Arcade Classics Sinistar with the Sinistar lives cheat: the idle ship keeps three lives (without it, the game is over by frame 3380)."
+fixture = "williams-sinistar-play"
+cheats = ["williams-arcade-classics/sinistar-lives"]
+press = ["0:left:2:600:8"]
+
+[[check]]
+frame = 4000
+ram = ["00D5=03"]
+not_blank = true
+hash = "0FE84E84"

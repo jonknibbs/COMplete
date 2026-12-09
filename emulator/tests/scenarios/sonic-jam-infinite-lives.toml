@@ -1,0 +1,11 @@
+description = "Sonic Jam infinite-lives cheat: Sonic waits out the 10-minute limit at the start of Sonic 3 level 1 and keeps three lives (without it, two). A tap every 10 s stops auto power-off."
+slow = true  # 31,500 frames: fullcheck only, not quickcheck
+fixture = "sonic-jam-level1"
+cheats = ["sonic-jam/infinite-lives"]
+press = ["0:left:2:600:55"]
+
+[[check]]
+frame = 31500
+ram = ["0210=03"]
+not_blank = true
+hash = "F5E8D495"

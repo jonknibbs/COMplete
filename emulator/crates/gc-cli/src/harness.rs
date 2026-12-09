@@ -64,9 +64,20 @@ fn note_overclock(sys: &System) {
     }
 }
 
-/// Turns on the cheats named in `ids`, each for an inserted cartridge.
-fn install_cheats(sys: &mut System, ids: &[String]) -> AnyResult<()> {
-    let cheats = gc_host::cheats::resolve(ids)?;
+/// Turns on the cheats named in `ids` (built-in, or defined in `file`), each
+/// for an inserted cartridge. An id named twice (by a fixture and the
+/// command line, say) is turned on once.
+fn install_cheats(sys: &mut System, ids: &[String], file: Option<&Path>) -> AnyResult<()> {
+    let mut unique: Vec<String> = Vec::with_capacity(ids.len());
+    for id in ids {
+        if !unique.contains(id) {
+            unique.push(id.clone());
+        }
+    }
+    let cheats = match file {
+        Some(path) => gc_host::cheats::resolve_in(&gc_host::cheats::load_file_with_builtin(path, false)?, &unique)?,
+        None => gc_host::cheats::resolve(&unique)?,
+    };
     for cheat in &cheats {
         if !sys
             .bus()
@@ -82,10 +93,10 @@ fn install_cheats(sys: &mut System, ids: &[String]) -> AnyResult<()> {
             .into());
         }
         note!(
-            "cheat {} enabled (freeze {:04X} at {:02X})",
+            "cheat {} enabled (freeze {:04X} at {})",
             cheat.id,
             cheat.address,
-            cheat.value
+            gc_host::cheats::value_text(&cheat.bytes)
         );
     }
     sys.set_cheats(cheats)?;
@@ -103,16 +114,19 @@ pub fn start_system_with_carts(
             || !state.patches.disable.is_empty()
             || !state.patches.files.is_empty()
             || !state.patches.defs.is_empty()
-            || !state.cheats.is_empty()
         {
             return Err(format!(
-                "--fixture {name} supplies the cart, patches and cheats; drop the other options"
+                "--fixture {name} supplies the cart and patches; drop the other options"
             )
             .into());
         }
         let setup = fixture::prepare(dir, name)?;
         let mut fixed = setup.state;
         fixed.save_state = state.save_state.clone();
+        // Cheats are not part of a save state, so more can be turned on for
+        // the run from the fixture's end.
+        fixed.cheats.extend(state.cheats.iter().cloned());
+        fixed.cheats_file = state.cheats_file.clone();
         // Timing options apply on top of the fixture, so before/after profiles
         // of a core change can use one.
         if state.overclock != 1 {
@@ -168,7 +182,7 @@ pub fn start_system_with_carts(
         }
     }
     note_overclock(&sys);
-    install_cheats(&mut sys, &state.cheats)?;
+    install_cheats(&mut sys, &state.cheats, state.cheats_file.as_deref())?;
     if let Some(path) = &state.load_state {
         let data = savestate::read_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
         sys.load_state(&data)

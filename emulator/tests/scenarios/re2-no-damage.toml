@@ -1,0 +1,10 @@
+description = "Resident Evil 2 no-damage cheat: the street zombie holds Leon but his health stays 100 (without it, he dies at frame 1143)."
+fixture = "re2-title"
+cheats = ["resident-evil-2/no-damage"]
+press = ["0:a:5"]
+
+[[check]]
+frame = 1500
+ram = ["0238=64"]
+not_blank = true
+hash = "CF77C7F1"

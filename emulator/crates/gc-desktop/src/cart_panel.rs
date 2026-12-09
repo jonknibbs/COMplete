@@ -29,18 +29,7 @@ pub(crate) fn disabled_cheats(definitions: Vec<Cheat>) -> Vec<DesktopCheat> {
 
 /// Built-in cheats followed by any definitions in the user's file.
 pub(crate) fn read_cheats(path: &Path) -> Result<Vec<DesktopCheat>, String> {
-    let contents = match gc_core::file::read_text_capped(path, gc_host::cheats::MAX_FILE) {
-        Ok(contents) => contents,
-        Err(gc_core::file::ReadError::Io(error))
-            if error.kind() == std::io::ErrorKind::NotFound =>
-        {
-            return Ok(disabled_cheats(gc_host::cheats::builtin()));
-        }
-        Err(error) => return Err(format!("Could not read {}: {error}", path.display())),
-    };
-    gc_host::cheats::parse_with_builtin(&contents)
-        .map(disabled_cheats)
-        .map_err(|error| format!("Invalid cheats in {}: {error}", path.display()))
+    gc_host::cheats::load_file_with_builtin(path, true).map(disabled_cheats)
 }
 
 /// The built-in patches plus those defined in `dir/*.toml` (format in

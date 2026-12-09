@@ -238,19 +238,18 @@ impl System {
 
     /// Replace enabled cheats, rejecting conflicting writes to the same byte.
     pub fn set_cheats(&mut self, cheats: Vec<Cheat>) -> Result<(), String> {
-        for (index, cheat) in cheats.iter().enumerate() {
-            if !((0x0080..=0x03ff).contains(&cheat.address) || cheat.address >= 0xe000) {
-                return Err(format!("Cheat '{}' targets unsupported RAM", cheat.id));
-            }
-            if cheats[..index].iter().any(|other| {
-                other.cart_crc == cheat.cart_crc
-                    && other.cart_size == cheat.cart_size
-                    && other.address == cheat.address
-            }) {
-                return Err(format!(
-                    "Cheat '{}' conflicts with another enabled cheat at {:04X}",
-                    cheat.id, cheat.address
-                ));
+        let mut used = std::collections::HashSet::new();
+        for cheat in &cheats {
+            let writes = cheat
+                .writes()
+                .ok_or_else(|| format!("Cheat '{}' targets unsupported RAM", cheat.id))?;
+            for (address, _) in writes {
+                if !used.insert((cheat.cart_crc, cheat.cart_size, address)) {
+                    return Err(format!(
+                        "Cheat '{}' conflicts with another enabled cheat at {address:04X}",
+                        cheat.id
+                    ));
+                }
             }
         }
         self.cheats = cheats;
@@ -264,13 +263,17 @@ impl System {
         self.freezes = self
             .cheats
             .iter()
-            .map(|cheat| Freeze {
-                at: FreezeAt::Cart {
+            .flat_map(|cheat| {
+                let at = FreezeAt::Cart {
                     crc: cheat.cart_crc,
                     size: cheat.cart_size,
-                },
-                address: cheat.address,
-                value: cheat.value,
+                };
+                // Validated by `set_cheats`.
+                cheat.writes().into_iter().flatten().map(move |(address, value)| Freeze {
+                    at,
+                    address,
+                    value,
+                })
             })
             .collect();
         if self.auto_power_off_disabled && self.auto_power_off_disable_supported {
@@ -1177,41 +1180,7 @@ mod tests {
         }
     }
 
-    fn cheat_test_system() -> (System, Cheat) {
-        let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
-        let mut system = System::with_registry(bios, STUB_REGISTRY);
-        let cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
-        let cheat = Cheat {
-            id: "test".into(),
-            name: "Test".into(),
-            cart_crc: cart.original_crc,
-            cart_size: cart.file_size,
-            address: 0xe123,
-            value: 42,
-        };
-        system.insert_cart(1, cart);
-        system.machine.cpu.pc = 0x2000;
-        system.machine.bus.banks[0] = Bank {
-            source: BankSource::Cart(1),
-            offset: 0,
-        };
-        (system, cheat)
-    }
-
-    #[test]
-    fn cheats_and_the_auto_power_off_override_share_the_freeze_list() {
-        let (mut system, cheat) = cheat_test_system();
-        system.auto_power_off_disable_supported = true;
-        system.set_auto_power_off_disabled(true);
-        system.set_cheats(vec![cheat]).unwrap();
-        assert_eq!(system.freezes.len(), 2);
-        // Replacing the cheats keeps the override, and the reverse.
-        system.set_cheats(Vec::new()).unwrap();
-        assert_eq!(system.freezes.len(), 1);
-        assert_eq!(system.freezes[0].at, FreezeAt::Kernel(BIOS_AUTO_POWER_OFF_COUNTER_READ));
-        system.set_auto_power_off_disabled(false);
-        assert!(system.freezes.is_empty());
-    }
+    mod cheats;
 
     #[test]
     fn lights_out_presentation_patch_is_scoped_to_inserted_carts() {
@@ -1261,85 +1230,6 @@ mod tests {
         let replacement = Cart::from_bytes(&[1; 0x8000]).unwrap();
         system.insert_cart(0, replacement);
         assert_eq!(system.display_hold, None);
-    }
-
-    #[test]
-    fn cheats_follow_cartridge_execution_and_survive_state_loads() {
-        let (mut system, cheat) = cheat_test_system();
-        system.set_cheats(vec![cheat.clone()]).unwrap();
-        let state = system.save_state();
-        system.step();
-        assert_eq!(system.machine.bus.ext_ram[0x123], 42);
-        system.machine.bus.ext_ram[0x123] = 3;
-        system.load_state(&state).unwrap();
-        system.step();
-        assert_eq!(system.machine.bus.ext_ram[0x123], 42);
-
-        system.machine.cpu.pc = 0x1000;
-        system.machine.bus.ext_ram[0x123] = 3;
-        system.step();
-        assert_eq!(system.machine.bus.ext_ram[0x123], 3);
-        system.machine.cpu.pc = 0x2000;
-        system.machine.bus.banks[0].source = BankSource::Kernel;
-        system.step();
-        assert_eq!(system.machine.bus.ext_ram[0x123], 3);
-        system.machine.bus.banks[0].source = BankSource::Cart(0);
-        system.step();
-        assert_eq!(system.machine.bus.ext_ram[0x123], 3);
-        system.machine.bus.banks[0].source = BankSource::Cart(1);
-        system.set_cheats(Vec::new()).unwrap();
-        system.step();
-        assert_eq!(system.machine.bus.ext_ram[0x123], 3);
-    }
-
-    #[test]
-    fn invalid_or_conflicting_cheats_do_not_replace_active_cheats() {
-        let (mut system, cheat) = cheat_test_system();
-        system.set_cheats(vec![cheat.clone()]).unwrap();
-        let mut invalid = cheat.clone();
-        invalid.address = 0x20;
-        assert!(system.set_cheats(vec![invalid]).is_err());
-        assert!(system.set_cheats(vec![cheat.clone(), cheat]).is_err());
-        system.step();
-        assert_eq!(system.machine.bus.ext_ram[0x123], 42);
-    }
-
-    #[test]
-    fn cheats_match_original_cart_identity_and_can_target_on_chip_ram() {
-        let (mut system, mut cheat) = cheat_test_system();
-        cheat.address = 0x80;
-        system.set_cheats(vec![cheat]).unwrap();
-        system.machine.bus.carts[1].as_mut().unwrap().file_crc ^= 1;
-        system.step();
-        assert_eq!(system.machine.bus.ram[0x80], 42);
-
-        system.machine.bus.ram[0x80] = 3;
-        system.insert_cart(1, Cart::from_bytes(&[1; 0x8000]).unwrap());
-        system.machine.cpu.pc = 0x2000;
-        system.step();
-        assert_eq!(system.machine.bus.ram[0x80], 3);
-    }
-
-    #[test]
-    fn cheats_survive_resets_but_not_cartridge_ejection() {
-        let (mut system, cheat) = cheat_test_system();
-        system.set_cheats(vec![cheat]).unwrap();
-        for cold in [false, true] {
-            if cold {
-                system.power_on();
-            } else {
-                system.reset();
-            }
-            system.machine.cpu.pc = 0x2000;
-            system.machine.bus.banks[0].source = BankSource::Cart(1);
-            system.step();
-            assert_eq!(system.machine.bus.ext_ram[0x123], 42);
-            system.machine.bus.ext_ram[0x123] = 3;
-        }
-        system.eject_cart(1);
-        system.machine.cpu.pc = 0x2000;
-        system.step();
-        assert_eq!(system.machine.bus.ext_ram[0x123], 3);
     }
 
     #[test]
