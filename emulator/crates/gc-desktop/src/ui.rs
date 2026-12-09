@@ -385,7 +385,7 @@ impl DesktopApp {
         memory.show(ctx, &mut host);
         self.web_link.show(ctx, self.session.system.as_ref());
         self.modem.show(ctx, self.session.system.as_ref());
-        self.link_play.show(ctx);
+        self.link_play.show(ctx, self.session.system.as_mut());
         self.debugger.cpu.show(ctx, self.session.system.as_ref());
         self.show_palette_editor(ctx);
         self.about.show(ctx);
@@ -458,20 +458,20 @@ impl DesktopApp {
             }
         }
         self.capture_pad_button(ctx, &news.pressed);
-        let pad_buttons = self.input.gamepads.buttons(&self.input.controls.pad);
+        self.input.gamepads.first_pad_stylus = self.link_play.local_mut().is_some();
+        let pad_buttons = self.input.gamepads.buttons_per_player(&self.input.controls.pad);
         ctx.input(|input| {
             let shortcuts_enabled = keyboard_enabled && input.focused;
             self.input.pad_input_allowed = shortcuts_enabled;
             if shortcuts_enabled {
                 self.input.typing.collect(input);
             }
-            let mut buttons =
+            let keyboard =
                 self.input.controls
                     .keyboard
                     .update(input, keyboard_enabled, &self.input.controls.bindings);
-            if shortcuts_enabled {
-                buttons |= pad_buttons;
-            }
+            let pads = if shortcuts_enabled { pad_buttons } else { [0; 2] };
+            let buttons = self.link_play.route_buttons(keyboard, pads);
             Shortcuts::read(input, buttons, shortcuts_enabled, typing)
         })
     }
@@ -540,8 +540,14 @@ impl DesktopApp {
             if let Some(system) = &mut self.session.system {
                 system.input_mut().stylus = None;
             }
+            if let Some(local) = self.link_play.local_mut() {
+                local.update_stylus(ctx, false);
+            }
         } else {
             self.update_stylus(ctx);
+            if let Some(local) = self.link_play.local_mut() {
+                local.update_stylus(ctx, true);
+            }
         }
     }
 
@@ -757,23 +763,22 @@ impl DesktopApp {
             panel = panel.frame(egui::Frame::NONE.fill(egui::Color32::BLACK));
         }
         panel.show(ctx, |ui| {
-            let pixels_per_point = ui.ctx().pixels_per_point();
-            let area = ui.available_rect_before_wrap();
-            // Where the frame does not fit, the screen is shown without it.
-            let framed = self
-                .settings
-                .device_frame
-                .then(|| {
-                    crate::screen_frame::framed_screen_rect(
-                        area,
-                        self.settings.scaling,
-                        pixels_per_point,
-                    )
-                })
-                .flatten();
-            let frame = framed.is_some();
-            let target = framed
-                .unwrap_or_else(|| screen_rect_in(area, self.settings.scaling, pixels_per_point));
+            let style = ScreenStyle {
+                scaling: self.settings.scaling,
+                device_frame: self.settings.device_frame,
+                grid: self.settings.lcd_grid.then(|| {
+                    crate::presentation::unlit_colour(&self.settings.lcd_pens(), self.settings.picture)
+                }),
+                pixels_per_point: ui.ctx().pixels_per_point(),
+            };
+            let mut area = ui.available_rect_before_wrap();
+            // Local link play: the second console takes the right half.
+            let second = self.link_play.local_mut().is_some().then(|| {
+                let (left, right) = crate::local_link::split(area);
+                area = left;
+                right
+            });
+            let (target, frame) = style.place(area);
             let now = ui.ctx().input(|input| input.time);
             let rect = self.display.screen_move.place(
                 target,
@@ -781,31 +786,19 @@ impl DesktopApp {
                 now,
                 self.settings.transitions,
             );
-            let scale = whole_device_scale(rect, pixels_per_point);
+            let scale = whole_device_scale(rect, style.pixels_per_point);
             if let Some(texture) = self.update_screen_texture(ui.ctx(), scale) {
                 if self.display.presenter.settling() || self.display.screen_move.moving() {
                     // Fades and moves go on even while the game is paused.
                     ui.ctx().request_repaint();
                 }
-                if frame {
-                    crate::screen_frame::paint_device_frame(ui.painter(), rect);
+                let rect = style.paint(ui, rect, frame, texture);
+                self.display.screen_rect = Some(rect);
+                self.paint_screen_overlays(ui, rect);
+                let (look, bios_colour) = (self.look(), self.settings.bios_colour);
+                if let (Some(area), Some(local)) = (second, self.link_play.local_mut()) {
+                    local.show(ui, area, rect, &style, look, bios_colour);
                 }
-                let response = ui.allocate_rect(rect, egui::Sense::hover());
-                egui::Image::new((texture, rect.size())).paint_at(ui, rect);
-                if self.settings.lcd_grid {
-                    let unlit = crate::presentation::unlit_colour(
-                        &self.settings.lcd_pens(),
-                        self.settings.picture,
-                    );
-                    crate::presentation::paint_pixel_grid(
-                        ui.painter(),
-                        rect,
-                        pixels_per_point,
-                        unlit,
-                    );
-                }
-                self.display.screen_rect = Some(response.rect);
-                self.paint_screen_overlays(ui, response.rect);
             } else {
                 self.display.screen_rect = None;
                 self.show_bios_needed(ui);
@@ -826,13 +819,7 @@ impl DesktopApp {
             self.display.presenter.invalidate();
         }
         // Only a changed frame or setting is rebuilt and uploaded.
-        let look = Look {
-            filter: self.settings.screen_filter,
-            adjust: self.settings.picture,
-            ghosting: self.settings.lcd_ghosting,
-            source: self.colouring_id(),
-            transitions: self.settings.transitions,
-        };
+        let look = self.look();
         let now = ctx.input(|input| input.time);
         if let Some((image, options)) = self.display.presenter.update(
             &system.framebuffer_rgba_with_bios_colour(self.settings.bios_colour),
@@ -846,6 +833,17 @@ impl DesktopApp {
             }
         }
         self.display.screen.as_ref().map(TextureHandle::id)
+    }
+
+    /// How game screens are adjusted and filtered for display.
+    fn look(&self) -> Look {
+        Look {
+            filter: self.settings.screen_filter,
+            adjust: self.settings.picture,
+            ghosting: self.settings.lcd_ghosting,
+            source: self.colouring_id(),
+            transitions: self.settings.transitions,
+        }
     }
 
     /// Identifies how the framebuffer is coloured, so a change of palette,

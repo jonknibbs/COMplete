@@ -423,7 +423,7 @@ step's question:
 5. **Hardware adapter**: firmware for a Wi-Fi microcontroller (for example an RP2040 Pico W or
    an ESP32) that sits on the link port, is told the baud, and speaks the same event protocol.
    The logic is done and tested against the emulator (section 5.3); the firmware is parked.
-6. **Two consoles in one desktop window**: research in `local-link-play.md`.
+6. **Two consoles in one desktop window**: Tools > Link play > Play both here (`local-link-play.md`).
 
 ## 6. Open questions for real hardware
 

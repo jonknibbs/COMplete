@@ -95,22 +95,12 @@ impl crate::app_state::Input {
                 input.pointer.interact_pos(),
             )
         });
-        // A press touches the screen only if it began there, on the screen
-        // itself rather than a menu or window drawn over it, and no menu was
-        // open (so a click that dismisses a menu is not a tap).
         if pressed {
-            self.stylus_press_blocked =
-                menu_open(ctx) || !origin.is_some_and(|origin| screen_on_top(ctx, rect, origin));
+            self.stylus_press_blocked = press_blocked(ctx, rect, origin);
         }
         let stylus = if down && !self.stylus_press_blocked {
-            pos.filter(|pos| screen_on_top(ctx, rect, *pos)).map(|pos| {
-                let x = ((pos.x - rect.left()) * SCREEN_WIDTH as f32 / rect.width()) as u32;
-                let y = ((pos.y - rect.top()) * SCREEN_HEIGHT as f32 / rect.height()) as u32;
-                (
-                    x.min(SCREEN_WIDTH as u32 - 1),
-                    y.min(SCREEN_HEIGHT as u32 - 1),
-                )
-            })
+            pos.filter(|pos| screen_on_top(ctx, rect, *pos))
+                .map(|pos| screen_pixel(rect, pos))
         } else {
             None
         };
@@ -174,6 +164,28 @@ impl crate::app_state::Input {
     }
 }
 
+/// Whether a press that began at `origin` must not touch the screen at
+/// `rect`: it began off the screen, on something drawn over it, or while a
+/// menu was open (so a click that dismisses a menu is not a tap). Decided
+/// once, when the press begins.
+pub(crate) fn press_blocked(
+    ctx: &egui::Context,
+    rect: egui::Rect,
+    origin: Option<egui::Pos2>,
+) -> bool {
+    menu_open(ctx) || !origin.is_some_and(|origin| screen_on_top(ctx, rect, origin))
+}
+
+/// The console pixel under `pos` on a screen drawn at `rect`.
+pub(crate) fn screen_pixel(rect: egui::Rect, pos: egui::Pos2) -> (u32, u32) {
+    let x = ((pos.x - rect.left()) * SCREEN_WIDTH as f32 / rect.width()) as u32;
+    let y = ((pos.y - rect.top()) * SCREEN_HEIGHT as f32 / rect.height()) as u32;
+    (
+        x.min(SCREEN_WIDTH as u32 - 1),
+        y.min(SCREEN_HEIGHT as u32 - 1),
+    )
+}
+
 /// The centre of console pixel (`x`, `y`) on the screen drawn in `rect`.
 pub(crate) fn pixel_centre(rect: egui::Rect, x: u32, y: u32) -> egui::Pos2 {
     let pixel = rect.size() / Vec2::new(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32);
@@ -181,7 +193,7 @@ pub(crate) fn pixel_centre(rect: egui::Rect, x: u32, y: u32) -> egui::Pos2 {
 }
 
 /// Whether `pos` is on the game screen and nothing is drawn over it there.
-fn screen_on_top(ctx: &egui::Context, screen: egui::Rect, pos: egui::Pos2) -> bool {
+pub(crate) fn screen_on_top(ctx: &egui::Context, screen: egui::Rect, pos: egui::Pos2) -> bool {
     screen.contains(pos)
         && ctx
             .layer_id_at(pos)

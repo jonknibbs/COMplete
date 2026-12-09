@@ -40,6 +40,8 @@ mod access;
 
 mod diagnostics;
 
+mod twin;
+
 pub const SCREEN_WIDTH: usize = 200;
 pub const SCREEN_HEIGHT: usize = 160;
 // This inactivity countdown is specific to the verified BIOS pair.

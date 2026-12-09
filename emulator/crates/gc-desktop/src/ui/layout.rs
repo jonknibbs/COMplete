@@ -83,3 +83,47 @@ pub(crate) fn screen_rect_in(
     let snap = |value: f32| (value * pixels_per_point).round() / pixels_per_point;
     egui::Rect::from_min_size(egui::pos2(snap(min.x), snap(min.y)), size)
 }
+
+/// How a game screen is placed and painted: the main screen's settings,
+/// shared by the second console's screen in local link play.
+pub(crate) struct ScreenStyle {
+    pub(crate) scaling: ScreenScaling,
+    pub(crate) device_frame: bool,
+    /// The pixel grid's colour, when the grid is shown.
+    pub(crate) grid: Option<egui::Color32>,
+    pub(crate) pixels_per_point: f32,
+}
+
+impl ScreenStyle {
+    /// Where a screen goes in `area`, and whether the device frame fits
+    /// around it (where it does not, the screen is shown without it).
+    pub(crate) fn place(&self, area: egui::Rect) -> (egui::Rect, bool) {
+        let framed = self
+            .device_frame
+            .then(|| crate::screen_frame::framed_screen_rect(area, self.scaling, self.pixels_per_point))
+            .flatten();
+        let rect = framed
+            .unwrap_or_else(|| screen_rect_in(area, self.scaling, self.pixels_per_point));
+        (rect, framed.is_some())
+    }
+
+    /// Paints the device frame (if `framed`), the picture and the pixel
+    /// grid; returns the rect the screen took.
+    pub(crate) fn paint(
+        &self,
+        ui: &mut egui::Ui,
+        rect: egui::Rect,
+        framed: bool,
+        texture: egui::TextureId,
+    ) -> egui::Rect {
+        if framed {
+            crate::screen_frame::paint_device_frame(ui.painter(), rect);
+        }
+        let response = ui.allocate_rect(rect, egui::Sense::hover());
+        egui::Image::new((texture, rect.size())).paint_at(ui, rect);
+        if let Some(unlit) = self.grid {
+            crate::presentation::paint_pixel_grid(ui.painter(), rect, self.pixels_per_point, unlit);
+        }
+        response.rect
+    }
+}

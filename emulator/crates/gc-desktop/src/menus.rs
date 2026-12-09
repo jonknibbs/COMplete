@@ -401,7 +401,8 @@ impl DesktopApp {
         if ui
             .add_enabled(self.session.system.is_some(), egui::Button::new("Link play…"))
             .on_hover_text(
-                "Link to another player's emulator over the network, as with a Compete.com cable",
+                "Link to another player's emulator over the network, or to a second console \
+                 here, as with a Compete.com cable",
             )
             .on_disabled_hover_text("Load a BIOS to use the link cable")
             .clicked()
