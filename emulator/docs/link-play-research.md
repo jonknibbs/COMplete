@@ -74,8 +74,9 @@ section 4 explains why that matters.
   Internet cart shows "modem no response" (scenario `internet-no-modem`). BIOS Solitaire's
   deal changed with it (it sums on-chip RAM, P3 included, for its seed).
 - Peers run once per frame, so a byte the console sends reaches a peer up to one frame
-  (16.7 ms) late. That is fine for the modem and Web Link, but two consoles need it to be
-  finer or at least known (section 4).
+  (16.7 ms) late. That is fine for the modem and Web Link. Two consoles and the network
+  peer need it finer, so they run the frame in slices of about 1 ms with
+  `System::run_frame_sliced` (section 4).
 
 ## 4. The core problem: latency
 
