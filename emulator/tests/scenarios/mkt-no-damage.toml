@@ -1,0 +1,9 @@
+description = "Mortal Kombat Trilogy no-damage cheat: Reptile stands still and keeps a full bar (without it, Rayden wins round 1 by frame 700)."
+fixture = "mkt-street"
+cheats = ["mortal-kombat-trilogy/no-damage"]
+
+[[check]]
+frame = 1000
+ram = ["0272=3F"]
+not_blank = true
+hash = "A3FE9583"

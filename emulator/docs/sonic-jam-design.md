@@ -340,3 +340,10 @@ unqualified PC `5B60`; that it is kernel bank `05` comes from the probe.
   modeling DMA duration; mapping the object table; separating logic from
   rendering in `25:6000`; and checking the other selectable games and
   characters. Only the Sonic 3 path with Sonic was tested.
+
+## Cheat
+
+Lives are at `0210` (`03` at the start). The built-in cheat
+`sonic-jam/infinite-lives` freezes it; scenario
+`tests/scenarios/sonic-jam-infinite-lives.toml` waits out the 10-minute limit
+in Sonic 3 level 1 and keeps three lives. See [cheats.md](cheats.md).

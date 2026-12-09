@@ -1,0 +1,10 @@
+description = "Frogger infinite-lives cheat: the frog hops into the traffic again and again and play goes on (without it, the game is over by frame 1500)."
+fixture = "frogger-gate-play"
+cheats = ["frogger/infinite-lives"]
+press = ["0:up:3:40:75"]
+
+[[check]]
+frame = 3000
+ram = ["020B=03"]
+not_blank = true
+hash = "EF5F2DBA"

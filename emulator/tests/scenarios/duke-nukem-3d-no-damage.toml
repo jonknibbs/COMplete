@@ -1,0 +1,10 @@
+description = "Duke Nukem 3D no-damage cheat: walking into the first enemies, health stays 100 (without it, Duke dies by frame 470)."
+fixture = "duke-level1"
+cheats = ["duke-nukem-3d/no-damage"]
+press = ["0:up:1200"]
+
+[[check]]
+frame = 1200
+ram = ["0208=00", "0209=00", "020A=01"]
+not_blank = true
+hash = "2767A4F7"

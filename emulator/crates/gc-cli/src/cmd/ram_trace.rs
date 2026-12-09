@@ -1,4 +1,4 @@
-//! `ram-trace`: record on-chip RAM at each display-page flip.
+//! `ram-trace`: record RAM at each display-page flip (or each vblank).
 
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
@@ -18,9 +18,14 @@ pub struct RamTraceArgs {
     /// Maximum number of vblanks to run, counted from the start or loaded state.
     #[arg(long, default_value_t = 3_600)]
     pub frames: u64,
-    /// On-chip RAM addresses/ranges in hex, e.g. E1-EF,FC-FF.
+    /// RAM addresses/ranges in hex: on-chip 0000-03FF or extended E000-FFFF,
+    /// e.g. E1-EF,FC-FF.
     #[arg(long, default_value = "E1-EF,FC-FF")]
     pub addresses: String,
+    /// Record a row at every vblank instead of at each display-page flip,
+    /// for games that draw to one page.
+    #[arg(long)]
+    pub vblank: bool,
     /// Write the CSV trace to this file.
     #[arg(long, short)]
     pub out: PathBuf,
@@ -40,6 +45,7 @@ pub fn run(roms: &Option<PathBuf>, args: RamTraceArgs) -> AnyResult<()> {
         cart2,
         frames,
         addresses,
+        vblank,
         out,
         press,
         tap,
@@ -53,20 +59,24 @@ pub fn run(roms: &Option<PathBuf>, args: RamTraceArgs) -> AnyResult<()> {
     let mut writer = BufWriter::new(File::create(&out)?);
     write_ram_trace_header(&mut writer, &addresses)?;
     let mut old_page = sys.bus().reg(regs::LCDC) & 0x40;
+    let mut old_frame = sys.frame();
     let mut loops = 0u64;
     while sys.frame() - start < frames {
         apply_input(&mut sys, start, &press, &tap);
         sys.step();
         let page = sys.bus().reg(regs::LCDC) & 0x40;
-        if page != old_page {
+        let due = if vblank { sys.frame() != old_frame } else { page != old_page };
+        if due {
             loops += 1;
             write_ram_trace_row(&mut writer, loops, &sys, &addresses)?;
-            old_page = page;
         }
+        old_page = page;
+        old_frame = sys.frame();
     }
     writer.flush()?;
     println!(
-        "recorded {loops} page flips over {} vblanks to {}",
+        "recorded {loops} {} over {} vblanks to {}",
+        if vblank { "rows" } else { "page flips" },
         sys.frame() - start,
         out.display()
     );
@@ -95,8 +105,12 @@ fn write_ram_trace_row(
         sys.cycles(),
         sys.cpu().pc
     )?;
-    for address in addresses {
-        write!(writer, ",{:02X}", sys.bus().ram()[usize::from(*address)])?;
+    for &address in addresses {
+        let value = match address.checked_sub(0xE000) {
+            Some(offset) => sys.ext_ram()[usize::from(offset)],
+            None => sys.bus().ram()[usize::from(address)],
+        };
+        write!(writer, ",{value:02X}")?;
     }
     writeln!(writer)
 }
@@ -110,14 +124,15 @@ mod tests {
     fn ram_trace_writes_csv_header_and_values() {
         let mut system = test_system();
         system.bus_mut().ram_mut()[0xE1] = 0xA5;
-        let addresses = [0xE1];
+        system.bus_mut().ext_ram_mut()[2] = 0x5A;
+        let addresses = [0xE1, 0xE002];
         let mut csv = Vec::new();
         write_ram_trace_header(&mut csv, &addresses).unwrap();
         write_ram_trace_row(&mut csv, 1, &system, &addresses).unwrap();
         assert_eq!(
             String::from_utf8(csv).unwrap(),
             format!(
-                "loop,frame,cycles,pc,ram_E1\n1,0,0,{:04X},A5\n",
+                "loop,frame,cycles,pc,ram_E1,ram_E002\n1,0,0,{:04X},A5,5A\n",
                 system.cpu().pc
             )
         );

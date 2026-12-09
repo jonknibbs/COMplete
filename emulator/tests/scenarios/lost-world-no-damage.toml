@@ -1,0 +1,10 @@
+description = "The Lost World no-damage cheat: walking right among the dinosaurs, the meter stays NORMAL with two lives (without it, a life is lost by frame 950)."
+fixture = "lost-world-level1"
+cheats = ["lost-world/no-damage"]
+press = ["0:right:1500"]
+
+[[check]]
+frame = 1500
+ram = ["0214=00"]
+not_blank = true
+hash = "F9CA1B6F"

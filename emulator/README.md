@@ -488,41 +488,65 @@ coverage and the most common origins.
 
 The **Emulation → Cheats** menu lists optional RAM-freeze cheats for the
 inserted cartridges. The emulator includes these built-in cheats, each verified
-only for the listed image:
+only for the listed image (how they work, how each was found and how to add one:
+[docs/cheats.md](docs/cheats.md)):
 
 | Id | Cartridge (CRC32) | Effect |
 |---|---|---|
 | `batman-and-robin/no-damage` | Batman and Robin (`B336E530`) | Freezes health at `02C0` at full (`14`), so Batman takes no damage |
 | `batman-and-robin/infinite-lives` | Batman and Robin (`B336E530`) | Freezes lives at `02C1` at `03`; Batman still takes damage and dies |
+| `castlevania-sotn/no-damage` | CastleVania SOTN prototype (`EEC4E8E3`) | Freezes Alucard's HP at `0273` at 100 (`64`) |
+| `duke-nukem-3d/no-damage` | Duke Nukem 3D (`884568D1`) | Freezes the health digits at `0208`–`020A` at 100 (`000001`) |
+| `fighters-megamix/no-damage` | Fighters MegaMix (`061E943F`) | Freezes player 1's health at `0233` at full (`40`) |
+| `mortal-kombat-trilogy/no-damage` | Mortal Kombat Trilogy (`72893A77`) | Freezes player 1's health at `0272` at full (`3F`) |
+| `lost-world/no-damage` | The Lost World (`B422C5F8`) | Freezes the damage taken at `0214` at `00` (a life is lost at 100) |
+| `resident-evil-2/no-damage` | Resident Evil 2 (`4F09457D`) | Freezes health at `0238` at 100 (`64`) |
+| `sonic-jam/infinite-lives` | Sonic Jam (`8B4A63F9`) | Freezes lives at `0210` at `03` |
+| `centipede/infinite-lives` | Centipede (`1A041FF0`) | Freezes lives at `00D8` at `03` |
+| `frogger/infinite-lives` | Frogger (`10E4C5CD`) | Freezes lives at `020B` at `03` |
+| `williams-arcade-classics/joust-robotron-lives` | Williams Arcade Classics (`F894065D`) | Freezes lives at `00C6` at `03`; for Joust and Robotron only |
+| `williams-arcade-classics/defender-lives` | Williams Arcade Classics (`F894065D`) | Freezes lives at `00DB` at `03`; for Defender and Defender II only |
+| `williams-arcade-classics/sinistar-lives` | Williams Arcade Classics (`F894065D`) | Freezes lives at `00D5` at `03`; for Sinistar only |
+
+The fighting games' cheats protect player 1 only. A cheat applies to every game
+on its cartridge, so on Williams Arcade Classics turn on only the one for the
+game being played: the others' addresses hold other data there.
 
 Other cheats are not bundled: addresses and values must be verified for the
 exact cartridge before adding them. Cheats start disabled
 each time the app opens. The CLI enables built-in cheats with
 `--cheat ID` on any command that starts a machine (`run`, `trace`, `dump`,
-...), and `gc-cli cheats [CART]` lists them.
+...), also on top of a `--fixture`, and `gc-cli cheats [CART]` lists them.
+`--cheats-file FILE` adds the definitions in a file of the format below, to try
+an address without rebuilding.
 
 To add definitions, create `cheats.txt` in the configuration directory shown
 in **Emulation → Cheats** (on Windows, `%APPDATA%\COMplete\cheats.txt`).
 Its definitions are listed after the built-in ones and cannot reuse a built-in id.
-Add one line per byte, then choose **Reload cheats**. Lines beginning with `#`
+Add one line per cheat, then choose **Reload cheats**. Lines beginning with `#`
 are comments. The format is:
 
 ```text
-# id|unpatched CRC32|cartridge size|RAM address|byte value|display name
+# id|unpatched CRC32|cartridge size|RAM address|byte values|display name
 example/lives|1234ABCD|8000|E123|09|Example infinite lives
+example/digits|1234ABCD|8000|E200|000001|Example three-digit counter
 ```
 
 This example is illustrative, not a working cheat. Numeric fields are
 hexadecimal without `0x`; CRC32 must have eight digits, and size is the
-original cartridge file size. The **Emulation → Cheats** menu shows each
+original cartridge file size. The value is one byte (two digits) or up to 16
+bytes, frozen at the address and the ones after it (`000001` above holds
+`E200`, `E201` and `E202` at `00`, `00` and `01`). The **Emulation → Cheats** menu shows each
 inserted cartridge's original CRC32 and size in hexadecimal, even if a ROM patch
 is enabled. A patch may still change whether a cheat works. IDs must be unique
 and contain only letters, digits, `-`, `_`, or `/`. Supported addresses are
-`0080`–`03FF` (on-chip RAM outside registers) and `E000`–`FFFF` (extended RAM).
-Use the memory visualizer's search to investigate values; do not assume an
+`0080`–`03FF` (on-chip RAM outside registers) and `E000`–`FFFF` (extended RAM);
+a cheat's bytes stay within one of them.
+Use the memory visualizer's search, or `gc-cli ram-trace` (with `--vblank`
+for games that draw to one page), to investigate values; do not assume an
 address works for a different cartridge version.
 
-Enabled cheats enforce their byte when a CPU step begins with its PC mapped to
+Enabled cheats enforce their bytes when a CPU step begins with its PC mapped to
 the matching cartridge, including single-stepping. An interrupt may redirect
 execution after that check; otherwise cheats do not run during BIOS or RAM code.
 They cannot guarantee a value remains fixed during BIOS calls or inside a

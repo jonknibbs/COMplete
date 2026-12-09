@@ -100,3 +100,10 @@ recording of Frogger yet to confirm the real console's rate.
 The scenario `tests/scenarios/frogger-vblank-gate.toml` (fixture
 `frogger-gate-play`) covers the frog hopping, scoring and being hit under the
 patch.
+
+## Cheat
+
+Lives are at `020B` (`03` at the start). The built-in cheat
+`frogger/infinite-lives` freezes it; scenario
+`tests/scenarios/frogger-infinite-lives.toml` covers it. See
+[cheats.md](cheats.md).

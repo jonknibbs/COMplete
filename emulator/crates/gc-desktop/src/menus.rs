@@ -634,8 +634,10 @@ impl DesktopApp {
             if ui
                 .checkbox(&mut enabled, &cheat.definition.name)
                 .on_hover_text(format!(
-                    "{}\nFreeze {:04X} at {:02X}",
-                    cheat.definition.id, cheat.definition.address, cheat.definition.value
+                    "{}\nFreeze {:04X} at {}",
+                    cheat.definition.id,
+                    cheat.definition.address,
+                    gc_host::cheats::value_text(&cheat.definition.bytes)
                 ))
                 .changed()
             {

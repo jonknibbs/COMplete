@@ -100,12 +100,12 @@ pub fn cheats(cart: Option<&Path>) -> AnyResult<()> {
     for ch in list {
         println!("{}", ch.id);
         println!(
-            "  {} (CRC32 {:08X}, {} KiB): freeze {:04X} at {:02X}",
+            "  {} (CRC32 {:08X}, {} KiB): freeze {:04X} at {}",
             ch.name,
             ch.cart_crc,
             ch.cart_size / 1024,
             ch.address,
-            ch.value
+            gc_host::cheats::value_text(&ch.bytes)
         );
     }
     Ok(())
