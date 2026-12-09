@@ -122,7 +122,7 @@ players' choices are a few frames apart, as they would be with two people.
 | Williams Arcade Classics (Joust) | 2 PLAYERS | ~10 bytes a frame; the later console is master | **no limit found** (200 ms still links in 11/12 phases) | It slows instead: 8.6 screen updates/s at 0-16 ms, 4.6 at 100 ms, 2.5 at 300 ms |
 | Jeopardy! | OPTIONS > NUMBER OF PLAYERS: 2 | ~50-75 bytes in 25 s | **at least 500 ms** to connect (all phases tried) | Not found. What happens after player select at long delays (some runs reach the board without one) still needs a longer scripted game |
 | Scrabble | PLAYERS: tap the game.com icon next to Player 2, then OK | ~20 bytes/s; 5-byte packets after RTS/DTR handshakes | **14 ms** (8/8); 18 ms 6/8; 24-33 ms 4/8; 50 ms 0/8 | B shows "YOU ARE PLAYER TWO", A never confirms, B times out to the title |
-| Fighters MegaMix | VS MODE > 1P VS 2P; then 2P must move off the `?` slot it starts on before pressing A (section 4.2) | 5A A5 + 4 bytes / AA 16 + 3 bytes about once a frame, DTR/RTS handshake per packet | **8 ms** (3/3 phases); 12 ms fails | Slows as the delay grows. At 12 ms a packet times out and is dropped with the key or cursor move it carried, so the consoles disagree: one goes on to STAGE TYPE, the other stays on fighter select |
+| Fighters MegaMix | VS MODE > 1P VS 2P; then 2P must move off the `?` slot it starts on before pressing A (section 4.2) | 5A A5 + 4 bytes / AA 16 + 3 bytes about once a frame, DTR/RTS handshake per packet | **6 ms** (8/8); 8 ms 6/8; 9-10 ms 0/8; 11 ms 1/8 | Slows as the delay grows. Past the limit a packet times out and is dropped with the key or cursor move it carried, so the consoles disagree: one goes on to STAGE TYPE, the other stays on fighter select |
 | Monopoly | not found | - | - | No menu text, cable detection or icon found yet; the code that opens the UART (service 3D, three call sites) has to be read |
 
 Findings:
@@ -140,9 +140,11 @@ Findings:
   never start the two machines from identical states at the same instant.
 - **Early bytes are lost.** A's first search probes go out before B has turned its
   receiver on. That is also true on hardware, and it is why the role race exists.
-- **Fighters MegaMix is the least tolerant.** It needs a one-way delay of about 8 ms or
-  less: a LAN in real time, and a lockstep cable delay of 8 ms or less (the desktop's
-  default of 12 ms is too long for it).
+- **Fighters MegaMix is the least tolerant.** It needs a one-way delay of about 6 ms or
+  less: a LAN in real time, and a lockstep cable delay of 6 ms or less (the desktop's
+  default, 6 ms, was lowered from 12 ms for it). The failures are sharp: every phase
+  fails from 9 ms. (One phase also failed at 0 ms and one at 4 ms; there the script's
+  single press was lost, see "Lost keys" in section 4.2.)
 
 ### 4.2 Fighters MegaMix (step 2 follow-up)
 
@@ -177,7 +179,7 @@ exchange, both at `6000`):
 - **Timeouts.** 1P polls for each byte of the reply in a loop of 266 cycles a pass: up to
   640 passes (about 31 ms) for the `AA` and 384 (about 18.5 ms) for each byte after it. A
   reply later than that is dropped, with the key in it. This, with the round trip of every
-  handshake line, is what sets the 8 ms limit.
+  handshake line, is what sets the 6-8 ms limit.
 - **Keys.** Each console applies the other's keys to the other's cursor and sends its own
   cursor every packet, so a lost packet loses a move. Codes: `85` Left, `86` Right, `8B` A,
   and `A0` after a move.
@@ -270,8 +272,9 @@ next burst. It waits up to 8 ms inside the frame, then leaves the frame unfinish
 next update. The frame keeps its deadline, so a short wait is caught up; after more than 4
 frames (the other player paused) it starts afresh. On localhost, two desktop ends paced at
 60 fps keep full speed at every delay from 1 ms up (a 0 ms delay needs a round trip per slice
-and crawls, so the window offers 1-500 ms). The desktop's default is a 12 ms cable delay,
-which every measured game tolerates except Fighters MegaMix (8 ms or less, section 4.2). Speed over a real network is not measured yet. Pausing
+and crawls, so the window offers 1-500 ms). The desktop's default is a 6 ms cable delay,
+which every measured game tolerates (Fighters MegaMix, the least tolerant, needs 6 ms or less;
+section 4.2). Speed over a real network is not measured yet. Pausing
 one emulator pauses the other. Exchanges are batched: an end serves its socket about once a
 millisecond of link time, or when it has to wait. A jump in the machine's cycle count (a
 state load) is not counted as link time, so loading a later state does not make the other end

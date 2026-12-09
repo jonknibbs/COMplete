@@ -26,8 +26,8 @@ const JOIN_TIMEOUT: Duration = Duration::from_secs(5);
 const LOCKSTEP_SLICE: u32 = 512;
 
 /// The lockstep cable delay offered: short enough for every link game
-/// measured (Scrabble gives up past about 14 ms).
-const DEFAULT_DELAY_MS: u32 = 12;
+/// measured (Fighters MegaMix desyncs past about 6 ms).
+const DEFAULT_DELAY_MS: u32 = 6;
 
 /// The shortest lockstep delay offered: with none, every slice would wait
 /// for a round trip.
@@ -459,7 +459,7 @@ mod tests {
             Connection::Connected(link) => link,
             _ => panic!("not connected"),
         });
-        assert!(status[1].starts_with("Lockstep, 12 ms"), "{}", status[1]);
+        assert!(status[1].starts_with("Lockstep, 6 ms"), "{}", status[1]);
     }
 
     /// How long each end takes to run `frames` frames, each on its own
