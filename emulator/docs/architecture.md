@@ -55,7 +55,7 @@ Five rules hold the design together:
 | `gc-enhance` | 8,154 | 97 | Every per-game feature behind `Enhancement`, the built-in patch table and the compatibility database |
 | `gc-cli` | 5,153 | 21 | Inspection, headless runs, traces, scenario checks, smoke runs |
 | `gc-desktop` | 23,404 | 231 | Interactive frontend and debugger |
-| `gc-host` | 6,111 | 63 | What a frontend plugs in around the console: link-cable peers (`LinkPeer`, `LinkPort`, modem and mock online service, Web Link PC), on-screen typing and its per-cart profiles, cheat definitions, colour packs and sprite-frame sheets, IPS/BPS soft patches, audio output stages, PNG encoding |
+| `gc-host` | 6,111 | 63 | What a frontend plugs in around the console: link-cable peers (`LinkPeer` with its handshake lines, `LinkPort`, modem and mock online service, Web Link PC), on-screen typing and its per-cart profiles, cheat definitions, colour packs and sprite-frame sheets, IPS/BPS soft patches, audio output stages, PNG encoding |
 
 Lines are the `src/` line counts at 2026-12-08, inline `#[cfg(test)]` modules
 included; `gc-desktop`'s `src/tests/` folder is left out. Tests are the
@@ -102,11 +102,16 @@ without touching them. In the source, `system.rs` holds stepping and timing,
 
 The far end of the link cable is a host-side peer in `gc_host::link` that
 frontends drive between frames through `link_mut()`. Every peer implements
-`LinkPeer` (`frame(uart)`, `unplug()`): `ModemPeer` (a Hayes modem with the
-mock online service behind it) and `WebLinkPc` (the PC end of Tiger Web
-Link). A `LinkPort` kept next to the peer unplugs it when the frame counter
-goes backwards (reset, rewind, state load), in the CLI and the desktop alike.
-`gc-cli --link-send` is not a peer: it queues scripted bytes before a frame.
+`LinkPeer`: `frame(uart)` exchanges bytes, `unplug()` forgets the session, and
+`handshake()` gives the levels of its DTR and RTS lines (default high, as with no
+cable; the console reads them on P3.2/P3.3). `ModemPeer` (a Hayes modem with the
+mock online service behind it) holds both lines low, and `WebLinkPc` (the PC end
+of Tiger Web Link) uses the default. A `LinkPort` kept next to the peer unplugs it
+when the frame counter goes backwards (reset, rewind, state load), in the CLI and
+the desktop alike. `LinkPort::plug` sets the peer's lines before the first frame
+and `frame_completed` after each one; the desktop windows call `rewound` and set
+the lines themselves. `gc-cli --link-send` is not a peer: it queues scripted
+bytes before a frame.
 
 ### 2.2 Public API
 
@@ -500,7 +505,7 @@ games, which the core must not.
 
 | Module | What it does |
 |---|---|
-| `link/` | The far end of the link cable (section 2.1): `LinkPeer`, `LinkPort`, `ModemPeer`. `modem.rs` is a Hayes modem driven by AT commands, as the Game.com Internet cart expects; `online_service.rs` is the mock dial-up service behind it (login, mail, a small text web, news), offline and deterministic, with mail capped at 40 body lines a draft and 50 messages in the mailbox; `web_link.rs` is the PC end of Tiger Web Link |
+| `link/` | The far end of the link cable (section 2.1): `LinkPeer` (bytes and handshake lines), `LinkPort`, `ModemPeer`. `modem.rs` is a Hayes modem driven by AT commands, as the Game.com Internet cart expects; `online_service.rs` is the mock dial-up service behind it (login, mail, a small text web, news), offline and deterministic, with mail capped at 40 body lines a draft and 50 messages in the mailbox; `web_link.rs` is the PC end of Tiger Web Link |
 | `typing.rs`, `typing/profiles.rs` | Types text on a cart's on-screen keyboard: a per-cart `Profile` recognises each keyboard screen from small LCD regions and knows which touch cell types which character; a `Typist` drives the stylus. Used by `run --type`, scenario `type` and desktop keyboard typing |
 | `cheats.rs` | The cheat text format, its parser and the built-in list. The core only applies a `Cheat` (1 to 16 bytes frozen while cart code runs). See `docs/cheats.md` |
 | `colour_pack.rs`, `colour_pack/text.rs`, `sprite_frames.rs` | Colour packs: colour ramps attached to a cart's source artwork and drawing routines, applied through provenance tags (section 2.4); `install`, `coverage` and probes for the colouriser tooling. `colour_pack/text.rs` reads, parses and writes the pack text format. A pack file over 64 MiB is refused and never read past that limit. `sprite_frames.rs` groups a sprite's animation frames from the ROM blits the game makes, so a pack can colour every frame of a character at once |

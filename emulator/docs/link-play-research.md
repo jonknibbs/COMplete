@@ -1,6 +1,7 @@
 # Link play between machines: research
 
-Status: research (branch `research/link-play`). Nothing here is implemented yet.
+Status: research (branch `research/link-play`). Step 1 (the handshake lines, section 3) is
+implemented; steps 2-5 of section 5 are not.
 
 Goal: two-player Compete.com games between two machines: emulator to emulator, over a
 network, and ideally real console to real console (or real console to emulator) through
@@ -92,7 +93,7 @@ So tunnelling line levels across a network cannot work. What can be carried is *
   drops. The fact that Williams works on the flaky Pocket Pro suggests it is the most
   tolerant of the three.
 
-**This is the main unknown, and it is cheap to measure in the emulator** (phase 1 below):
+**This is the main unknown, and it is cheap to measure in the emulator** (step 2 below):
 link two emulated consoles in one process, add an adjustable delay, and see at what delay
 each game slows, desyncs or reports a lost connection.
 
