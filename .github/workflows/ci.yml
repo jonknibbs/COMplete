@@ -79,7 +79,7 @@ jobs:
       - name: Run every target
         run: |
           cargo build --release -q --manifest-path fuzz/Cargo.toml
-          for t in savestate softpatch colour_pack cheats patch_defs; do
+          for t in savestate softpatch colour_pack cheats patch_defs link; do
             fuzz/target/release/gc-fuzz run "$t" --seconds 30 &
           done
           status=0

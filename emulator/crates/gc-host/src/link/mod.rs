@@ -17,7 +17,7 @@ pub mod cable;
 pub mod modem;
 pub mod net;
 pub mod online_service;
-pub mod protocol;
+pub use gc_link::protocol;
 pub mod web_link;
 
 use gc_core::System;
@@ -50,6 +50,8 @@ pub(crate) enum Delivered {
     /// has run a slice, so it sees every level (a short strobe is stretched,
     /// not lost).
     Lines,
+    /// Nothing an emulated console takes (the other console's UART format).
+    Nothing,
 }
 
 /// Replays one event from the other console into `uart`.
@@ -64,6 +66,29 @@ pub(crate) fn deliver(uart: &mut Uart, event: WireEvent) -> Delivered {
             uart.set_far_handshake(lines);
             Delivered::Lines
         }
+        WireEvent::Format(_) => Delivered::Nothing,
+    }
+}
+
+/// A console's handshake levels as the link-play protocol carries them.
+pub fn protocol_lines(lines: Handshake) -> protocol::Lines {
+    protocol::Lines {
+        dtr: lines.dtr,
+        rts: lines.rts,
+    }
+}
+
+/// A console's UART format as the link-play protocol carries it.
+pub fn protocol_format(format: gc_core::uart::Format) -> protocol::Format {
+    use gc_core::uart::Parity;
+    protocol::Format {
+        baud: format.baud,
+        parity: match format.parity {
+            Parity::None => protocol::Parity::None,
+            Parity::Even => protocol::Parity::Even,
+            Parity::Odd => protocol::Parity::Odd,
+        },
+        two_stop: format.two_stop,
     }
 }
 
@@ -123,7 +148,10 @@ impl ModemPeer {
 /// A powered modem holds both handshake lines low (asserted), as RS-232
 /// modems assert CTS and DSR. The Internet cart reads P3.2 high as "modem no
 /// response".
-const MODEM_HANDSHAKE: Handshake = Handshake { dtr: false, rts: false };
+const MODEM_HANDSHAKE: Handshake = Handshake {
+    dtr: false,
+    rts: false,
+};
 
 impl LinkPeer for ModemPeer {
     fn frame(&mut self, uart: &mut Uart) {

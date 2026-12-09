@@ -78,7 +78,13 @@ impl Record {
 pub fn printable(bytes: &[u8]) -> String {
     bytes
         .iter()
-        .map(|&b| if (0x20..0x7F).contains(&b) { b as char } else { '.' })
+        .map(|&b| {
+            if (0x20..0x7F).contains(&b) {
+                b as char
+            } else {
+                '.'
+            }
+        })
         .collect()
 }
 
@@ -253,10 +259,10 @@ impl Outcome {
             Outcome::NotFound => "No record with that name (0A F5)".into(),
             Outcome::TransferError => "The cart reported a transfer error (0F F0)".into(),
             Outcome::BadChecksum => "The reply's checksum is wrong".into(),
-            Outcome::NoReply => {
-                "No reply; is Tiger Web Link on its LINKING... screen?".into()
+            Outcome::NoReply => "No reply; is Tiger Web Link on its LINKING... screen?".into(),
+            Outcome::Unexpected(bytes) => {
+                format!("Unexpected reply {}", gc_core::hex::spaced(bytes))
             }
-            Outcome::Unexpected(bytes) => format!("Unexpected reply {}", gc_core::hex::spaced(bytes)),
         }
     }
 }
@@ -498,7 +504,11 @@ mod tests {
         assert!(Command::Text(vec![b'A'; MAX_TEXT + 1]).validate().is_err());
         assert!(Command::Text(b"a\x01b".to_vec()).validate().is_err());
         assert!(Command::Get(Vec::new()).validate().is_err());
-        assert!(Command::Overwrite(Record([0; RECORD_SIZE])).validate().is_err());
+        assert!(
+            Command::Overwrite(Record([0; RECORD_SIZE]))
+                .validate()
+                .is_err()
+        );
     }
 
     #[test]
@@ -520,7 +530,10 @@ mod tests {
         pc.exchange(&mut uart);
         assert_eq!(pc.current(), Some(&Command::Hello));
         assert!(pc.busy());
-        assert!(pc.log().any(|e| matches!(e, LogEntry::Sent(_, b) if b == &[0x01, 0xFE])));
+        assert!(
+            pc.log()
+                .any(|e| matches!(e, LogEntry::Sent(_, b) if b == &[0x01, 0xFE]))
+        );
 
         // A payload that leaves the cart accepting 3 commands blocks Get (index 3).
         pc.accepts = Some(3);

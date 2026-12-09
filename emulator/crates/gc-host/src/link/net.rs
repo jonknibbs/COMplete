@@ -29,7 +29,7 @@ use gc_core::system::CPU_HZ;
 use gc_core::uart::{Handshake, Uart, WireEvent};
 
 use super::protocol::{Decoder, HELLO, LinkMode, Message, encode};
-use super::{Delivered, deliver};
+use super::{Delivered, deliver, protocol_format, protocol_lines};
 
 /// CPU cycles between real-time exchanges: about 1 ms, so the link adds at
 /// most a millisecond to the network's latency.
@@ -148,7 +148,7 @@ impl NetLink {
         let mut link = Self::new(stream)?;
         link.mode = Some(mode);
         link.hosting = true;
-        encode(Message::Mode(mode), &mut link.outbox);
+        link.put(Message::Mode(mode));
         Ok(link)
     }
 
@@ -219,7 +219,7 @@ impl NetLink {
         }
         if !sent {
             self.send_console(uart);
-            encode(Message::Tick, &mut self.outbox);
+            self.put(Message::Tick);
         }
         // The other end's slice `next - delay` arrives at this exchange.
         let arriving = next.checked_sub(delay);
@@ -251,8 +251,10 @@ impl NetLink {
         // The wire log carries the bytes: the host's copy is not needed.
         uart.take_sent();
         if self.sent_lines.is_none() {
-            // Anything logged before this link (an earlier one) is stale.
+            // Anything logged before this link (an earlier one) is stale,
+            // but the format it gave still holds and is not given again.
             events = vec![WireEvent::Lines(uart.handshake())];
+            events.extend(uart.wire_format().map(WireEvent::Format));
         }
         for event in events {
             self.send(event);
@@ -274,6 +276,7 @@ impl NetLink {
             self.inbox.pop_front();
             match deliver(uart, event) {
                 Delivered::Byte => self.stats.bytes_received += 1,
+                Delivered::Nothing => {}
                 Delivered::Dropped => {
                     self.stats.bytes_received += 1;
                     self.stats.dropped += 1;
@@ -298,11 +301,11 @@ impl NetLink {
             return;
         }
         if let Some(t) = self.ping.take() {
-            encode(Message::Pong(t), &mut self.outbox);
+            self.put(Message::Pong(t));
         }
         if self.last_ping.is_none_or(|t| t.elapsed() >= PING_EVERY) {
             self.last_ping = Some(Instant::now());
-            encode(Message::Ping(self.millis()), &mut self.outbox);
+            self.put(Message::Ping(self.millis()));
         }
         if self.outbox.len() > MAX_OUTBOX {
             return self.close("the other end stopped reading");
@@ -312,11 +315,23 @@ impl NetLink {
     }
 
     fn send(&mut self, event: WireEvent) {
-        match event {
-            WireEvent::Byte(_) => self.stats.bytes_sent += 1,
-            WireEvent::Lines(lines) => self.sent_lines = Some(lines),
-        }
-        encode(Message::Event(event), &mut self.outbox);
+        let message = match event {
+            WireEvent::Byte(byte) => {
+                self.stats.bytes_sent += 1;
+                Message::Byte(byte)
+            }
+            WireEvent::Lines(lines) => {
+                self.sent_lines = Some(lines);
+                Message::Lines(protocol_lines(lines))
+            }
+            // For an adapter on a real console at the other end.
+            WireEvent::Format(format) => Message::Format(protocol_format(format)),
+        };
+        self.put(message);
+    }
+
+    fn put(&mut self, message: Message) {
+        self.outbox.extend_from_slice(encode(message).as_bytes());
     }
 
     fn millis(&self) -> u32 {
@@ -354,12 +369,12 @@ impl NetLink {
                 Ok(0) => return self.close("the other end disconnected"),
                 Ok(n) => {
                     read += n;
-                    let messages = match self.decoder.push(&buf[..n]) {
-                        Ok(messages) => messages,
-                        Err(e) => return self.close(e.to_string()),
-                    };
-                    for message in messages {
-                        self.handle(message);
+                    for &byte in &buf[..n] {
+                        match self.decoder.push(byte) {
+                            Ok(Some(message)) => self.handle(message),
+                            Ok(None) => {}
+                            Err(e) => return self.close(e.to_string()),
+                        }
                     }
                     if self.inbox.len() > MAX_INBOX {
                         return self.close("the other end sent more than a console can");
@@ -374,7 +389,16 @@ impl NetLink {
 
     fn handle(&mut self, message: Message) {
         match message {
-            Message::Event(event) => self.inbox.push_back((self.ticks, event)),
+            Message::Byte(byte) => self.inbox.push_back((self.ticks, WireEvent::Byte(byte))),
+            Message::Lines(lines) => {
+                let lines = Handshake {
+                    dtr: lines.dtr,
+                    rts: lines.rts,
+                };
+                self.inbox.push_back((self.ticks, WireEvent::Lines(lines)));
+            }
+            // An emulated console receives at any rate.
+            Message::Format(_) => {}
             Message::Tick => self.ticks += 1,
             Message::Ping(t) => self.ping = Some(t),
             Message::Pong(t) => {
@@ -463,14 +487,19 @@ mod tests {
     use gc_core::regs;
 
     fn console() -> Uart {
+        console_and_ram().0
+    }
+
+    /// A console with both lines high and its UART at 5208 baud 8N1.
+    fn console_and_ram() -> (Uart, Vec<u8>) {
         let mut uart = Uart::default();
         let mut ram = vec![0u8; 0x400];
         ram[regs::P3 as usize] = 0x03;
         ram[regs::P3C as usize] = 0xA2;
         ram[regs::TM0C as usize] = 0x80;
         uart.port3_written(&ram);
-        uart.write(&mut ram, 0x0F, regs::URTC, 0x1C);
-        uart
+        ram[regs::URTC as usize] = uart.write(&mut ram, 0x0F, regs::URTC, 0x1C);
+        (uart, ram)
     }
 
     /// Exchanges on both ends until `done` or two seconds pass.
@@ -714,6 +743,11 @@ mod tests {
     }
 
     #[test]
+    fn the_protocol_counts_the_cores_cycles() {
+        assert_eq!(crate::link::protocol::CPU_HZ, CPU_HZ);
+    }
+
+    #[test]
     fn a_byte_reaching_a_receiver_that_is_off_is_lost() {
         let mut links = pair();
         let mut uarts = [console(), Uart::default()];
@@ -749,6 +783,44 @@ mod tests {
     }
 
     #[test]
+    fn a_new_link_gives_the_format_before_the_first_byte() {
+        let (mut uart, mut ram) = console_and_ram();
+        let mut first = pair();
+        first[1].step(&mut uart, 0);
+        // Logged while the first link is ending; the next link discards it.
+        ram[regs::URTC as usize] = uart.write(&mut ram, 0x0F, regs::URTC, 0x1C);
+        first[1].disconnect();
+        drop(first);
+        let host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime).unwrap();
+        let mut peer = TcpStream::connect(host.local_addr().unwrap()).unwrap();
+        peer.write_all(&HELLO).unwrap();
+        let start = Instant::now();
+        let mut link = loop {
+            if let Some(link) = host.accept().unwrap() {
+                break link;
+            }
+            assert!(start.elapsed() < Duration::from_secs(2));
+        };
+        link.step(&mut uart, 0);
+        uart.test_send(0x5A);
+        link.step(&mut uart, 0);
+        peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut decoder = Decoder::default();
+        let mut seen = Vec::new();
+        let mut buf = [0u8; 64];
+        while !seen.iter().any(|m| matches!(m, Message::Byte(_))) {
+            let n = peer.read(&mut buf).unwrap();
+            assert!(n > 0, "the link closed");
+            for &byte in &buf[..n] {
+                seen.extend(decoder.push(byte).unwrap());
+            }
+        }
+        let format = seen.iter().position(|m| matches!(m, Message::Format(_)));
+        let byte = seen.iter().position(|m| matches!(m, Message::Byte(_)));
+        assert!(format.is_some() && format < byte, "{seen:?}");
+    }
+
+    #[test]
     fn a_flooding_peer_is_answered_once_per_exchange_and_cut_off_if_it_never_reads() {
         let host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime).unwrap();
         let mut flood = TcpStream::connect(host.local_addr().unwrap()).unwrap();
@@ -761,7 +833,7 @@ mod tests {
         };
         let mut pings = HELLO.to_vec();
         for t in 0..20_000u32 {
-            encode(Message::Ping(t), &mut pings);
+            pings.extend_from_slice(encode(Message::Ping(t)).as_bytes());
         }
         flood.write_all(&pings).unwrap();
         let mut uart = console();

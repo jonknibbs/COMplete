@@ -17,6 +17,7 @@ cargo-fuzz = true
 gc-core = { path = "../crates/gc-core" }
 gc-host = { path = "../crates/gc-host" }
 gc-enhance = { path = "../crates/gc-enhance" }
+gc-link = { path = "../crates/gc-link" }
 libfuzzer-sys = { version = "0.4", optional = true }
 
 [features]
@@ -51,6 +52,13 @@ doc = false
 [[bin]]
 name = "cheats"
 path = "fuzz_targets/cheats.rs"
+required-features = ["libfuzzer"]
+test = false
+doc = false
+
+[[bin]]
+name = "link"
+path = "fuzz_targets/link.rs"
 required-features = ["libfuzzer"]
 test = false
 doc = false

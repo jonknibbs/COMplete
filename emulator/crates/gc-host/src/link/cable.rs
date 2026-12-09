@@ -103,7 +103,7 @@ impl Cable {
             }
             direction.in_flight.pop_front();
             match super::deliver(uart, event) {
-                super::Delivered::Byte => {}
+                super::Delivered::Byte | super::Delivered::Nothing => {}
                 super::Delivered::Dropped => direction.dropped += 1,
                 // Hold this level until the far console has run a slice.
                 super::Delivered::Lines => break,

@@ -47,6 +47,10 @@ Five rules hold the design together:
          v                                           |
       gc-host: link peers, typing, cheats, colour --+
                packs, soft patches, audio output, PNG
+         |
+         v
+      gc-link: link-play protocol and hardware-adapter logic
+               (no_std, no dependencies; gc-cli uses it too)
 ```
 
 | Crate | Lines | Tests | Role |
@@ -56,6 +60,7 @@ Five rules hold the design together:
 | `gc-cli` | 5,153 | 21 | Inspection, headless runs, traces, scenario checks, smoke runs |
 | `gc-desktop` | 23,404 | 231 | Interactive frontend and debugger |
 | `gc-host` | 6,111 | 63 | What a frontend plugs in around the console: link-cable peers (`LinkPeer` with its handshake lines, `LinkPort`, modem and mock online service, Web Link PC, link play over the network), on-screen typing and its per-cart profiles, cheat definitions, colour packs and sprite-frame sheets, IPS/BPS soft patches, audio output stages, PNG encoding |
+| `gc-link` | 814 | 6 | The link-play event protocol (encoder, byte-at-a-time decoder) and the hardware adapter's logic behind a `Board` trait. `no_std` and dependency-free, so adapter firmware can use it |
 
 Lines are the `src/` line counts at 2026-12-08, inline `#[cfg(test)]` modules
 included; `gc-desktop`'s `src/tests/` folder is left out. Tests are the
@@ -511,7 +516,7 @@ games, which the core must not.
 
 | Module | What it does |
 |---|---|
-| `link/` | The far end of the link cable (section 2.1): `LinkPeer` (bytes and handshake lines), `LinkPort`, `ModemPeer`. `modem.rs` is a Hayes modem driven by AT commands, as the Game.com Internet cart expects; `online_service.rs` is the mock dial-up service behind it (login, mail, a small text web, news), offline and deterministic, with mail capped at 40 body lines a draft and 50 messages in the mailbox; `web_link.rs` is the PC end of Tiger Web Link; `cable.rs` joins two consoles (a Compete.com cable with an adjustable delay, driven by `gc-cli link`); `protocol.rs` and `net.rs` are link play over the network (the event protocol, `NetLink` and `NetHost` over TCP) |
+| `link/` | The far end of the link cable (section 2.1): `LinkPeer` (bytes and handshake lines), `LinkPort`, `ModemPeer`. `modem.rs` is a Hayes modem driven by AT commands, as the Game.com Internet cart expects; `online_service.rs` is the mock dial-up service behind it (login, mail, a small text web, news), offline and deterministic, with mail capped at 40 body lines a draft and 50 messages in the mailbox; `web_link.rs` is the PC end of Tiger Web Link; `cable.rs` joins two consoles (a Compete.com cable with an adjustable delay, driven by `gc-cli link`); `net.rs` is link play over the network (`NetLink` and `NetHost` over TCP, speaking `gc_link::protocol`) |
 | `typing.rs`, `typing/profiles.rs` | Types text on a cart's on-screen keyboard: a per-cart `Profile` recognises each keyboard screen from small LCD regions and knows which touch cell types which character; a `Typist` drives the stylus. Used by `run --type`, scenario `type` and desktop keyboard typing |
 | `cheats.rs` | The cheat text format, its parser and the built-in list. The core only applies a `Cheat` (1 to 16 bytes frozen while cart code runs). See `docs/cheats.md` |
 | `colour_pack.rs`, `colour_pack/text.rs`, `sprite_frames.rs` | Colour packs: colour ramps attached to a cart's source artwork and drawing routines, applied through provenance tags (section 2.4); `install`, `coverage` and probes for the colouriser tooling. `colour_pack/text.rs` reads, parses and writes the pack text format. A pack file over 64 MiB is refused and never read past that limit. `sprite_frames.rs` groups a sprite's animation frames from the ROM blits the game makes, so a pack can colour every frame of a character at once |

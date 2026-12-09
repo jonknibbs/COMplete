@@ -2,8 +2,9 @@
 
 Status: research (branch `research/link-play`). Steps 1 (the handshake lines, section 3),
 2 (two linked consoles, `gc-cli link`, results in section 4.1), 3 (link play over the
-network, protocol in section 5.1) and 4 (lockstep, section 5.2) are implemented; step 5 of
-section 5 is not.
+network, protocol in section 5.1) and 4 (lockstep, section 5.2) are implemented. Step 5 (a
+hardware adapter, section 5.3) has its logic written and tested against the emulator; board
+firmware is not written yet.
 
 Goal: two-player Compete.com games between two machines: emulator to emulator, over a
 network, and ideally real console to real console (or real console to emulator) through
@@ -169,10 +170,11 @@ bytes locally, but only once their protocols are known.
 
 ### 5.1 The event protocol (step 3)
 
-`gc_host::link::protocol` defines it and `gc_host::link::net` implements it over TCP. Each
-end first sends the 4-byte hello `47 43 4C 02` ("GCL", version 2). An end that receives a
-different hello closes the connection. After the hello, every message is a type byte and its
-fields:
+`gc_link::protocol` defines it (a `no_std` crate with no dependencies, so adapter firmware
+can use it too) and `gc_host::link::net` implements it over TCP. Each end first sends the
+4-byte hello `47 43 4C 03` ("GCL", version 3). An end that receives a different hello closes
+the connection. After the hello, every message is a type byte and its fields (at most 10
+bytes in all, so the decoder takes one byte at a time and needs no buffer):
 
 | Type | Fields | Meaning |
 |---|---|---|
@@ -182,6 +184,7 @@ fields:
 | `04` | u32 LE | Pong: the ping's time, echoed |
 | `05` | u8 kind, u32 LE slice, u32 LE delay | The host's mode: kind 0 real time, 1 lockstep (section 5.2). Sent once, by the host only |
 | `06` | none | Lockstep: the end of the sender's next slice |
+| `07` | u32 LE baud, u8 flags: bit 0 parity, bit 1 odd, bit 2 two stop bits | The console's UART format, sent before the first byte it frames and when it changes. Emulators ignore it; an adapter sets its UART from it |
 
 An unknown type closes the connection, so a new message needs a new version. An end answers
 at most one ping per exchange, and it cuts off a peer that sends more events than a console
@@ -192,7 +195,7 @@ into the console's UART, a byte that arrives while the receiver is off is lost, 
 change is held for at least one slice, so short strobes still arrive. The joining end waits
 for the host's mode (`05`) before it plugs its console in. In real time there is no clock or
 baud sync: the network's latency is the cable's, and both ends run at their own speed, as two
-real consoles do. A hardware adapter needs only the real-time messages (`01`-`05`).
+real consoles do. A hardware adapter needs only the real-time messages (`01`-`05`, `07`).
 
 The desktop's Tools > Link play window hosts on a port (7457 by default) or joins an address.
 `gc-cli link --tcp` runs the two-console test through a localhost socket: Joust links and plays
@@ -229,6 +232,46 @@ emulate the gap.
 Lockstep needs both ends to be emulators, because a real console cannot wait. A hardware
 adapter therefore speaks real time.
 
+### 5.3 The hardware adapter (step 5)
+
+An adapter is a Wi-Fi microcontroller on a real console's link port. It joins (or hosts) a
+link-play session like an emulator does, but in real time only. Its logic is
+`gc_link::adapter::Adapter`, which is `no_std` and allocation-free; the firmware supplies a
+`Board` with four jobs:
+
+- `send(bytes)`: write to the network socket.
+- `set_format(format)`: set the UART's baud, parity and stop bits.
+- `write_console(byte)`: transmit a byte to the console.
+- `set_console_inputs(lines)`: drive the console's DTR/RTS inputs (P3.2/P3.3).
+
+In the other direction the firmware reports, in the order they happened, each byte its UART
+receives from the console (`console_byte`) and each change of the console's handshake outputs
+(`console_lines`, which drops repeats), and passes everything from the socket to `receive`.
+An adapter sends its lines first, as every end does. It closes the session if the host asks
+for lockstep, if both ends host, or if the peer breaks the protocol.
+
+The UART format comes from the peer: an emulator sends a Format message (`07`) before the
+first byte of each new format, worked out from the console's URTC and timer 0 settings. MKT
+and Joust use 11161 baud 8N1 (the 5 MHz peripheral clock / (7 * 64): timer 0 reloading at
+7), which is not a standard rate, so the board needs a fractional baud divider (the RP2040 and ESP32 both
+have one). Against a real console on both ends no Format arrives; there the adapter has to
+measure the console's start bits instead (open).
+
+The adapter reports a byte once the UART has received all of it, one byte time after the
+console started it, while an emulator reports it when it starts. Over a network that byte
+time (about 0.9 ms at 11161 baud) is small beside the latency.
+
+`gc-cli link --adapter` tests this logic against the emulator: console A stands in for a
+real console, wired to a simulated board that runs `Adapter` on A's UART and joins B (an
+emulator hosting in real time) over a localhost socket, as
+section 5's option C would do with a USB serial adapter. Joust and MKT end the same as with
+`--tcp`; the summary line gives the adapter's UART format and counts bytes that arrived in a
+different format from the one set (none so far). The `link` fuzz target feeds arbitrary
+bytes to a joining adapter.
+
+Still to do: the board firmware (an RP2040 Pico W or an ESP32), and the electrical questions
+in section 6.
+
 ### C. Local real-hardware link to an emulator
 
 A USB serial adapter with level shifting, wired to the link port, connects a real console
@@ -253,8 +296,8 @@ step's question:
 4. **Lockstep mode**: done (section 5.2). The host picks lockstep (the desktop's default) and a
    cable delay; the result is exactly the in-process cable at that delay.
 5. **Hardware adapter**: firmware for a Wi-Fi microcontroller (for example an RP2040 Pico W or
-   an ESP32) that sits on the link port, measures or is told the baud, and speaks the same
-   event protocol. Prototype it first as option C against the emulator.
+   an ESP32) that sits on the link port, is told the baud, and speaks the same event protocol.
+   The logic is done and tested against the emulator (section 5.3); the firmware is not.
 
 ## 6. Open questions for real hardware
 
@@ -264,9 +307,9 @@ step's question:
   shifter on each line is the safe default.
 - **Connector source.** A real Compete.com cable (cut in half) is the easiest source of plugs.
   Otherwise the connector needs identifying.
-- **Baud detection.** The adapter has to transmit at the console's rate. It can measure the
-  console's own start bits, or the emulator/peer can send the rate (the BIOS table has only
-  8 entries).
+- **Baud detection.** The adapter has to transmit at the console's rate. An emulator peer
+  sends the rate (Format, section 5.3). Between two real consoles each adapter has to measure
+  its console's start bits (the BIOS table has only 8 entries).
 - **Homebrew.** For new games written with the studio, link play can be designed around
   latency from the start (turn-based, or a delay-based input exchange). These would work on
   real hardware over the internet with the adapter, whatever the commercial games do.

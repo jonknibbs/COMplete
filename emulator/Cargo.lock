@@ -1504,6 +1504,7 @@ dependencies = [
  "gc-core",
  "gc-enhance",
  "gc-host",
+ "gc-link",
  "hound",
  "toml_edit",
 ]
@@ -1544,8 +1545,13 @@ name = "gc-host"
 version = "0.1.0"
 dependencies = [
  "gc-core",
+ "gc-link",
  "toml_edit",
 ]
+
+[[package]]
+name = "gc-link"
+version = "0.1.0"
 
 [[package]]
 name = "generic-array"

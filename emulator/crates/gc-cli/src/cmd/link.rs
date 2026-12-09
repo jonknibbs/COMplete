@@ -20,6 +20,8 @@ use gc_core::{SCREEN_HEIGHT, SCREEN_WIDTH, System};
 use gc_host::link::cable::{Cable, Sent};
 use gc_host::link::net::{NetHost, NetLink};
 use gc_host::link::protocol::LinkMode;
+
+use super::link_adapter::{AdapterJoint, describe};
 use gc_host::png;
 
 use crate::args::{AnyResult, Press, StateArgs, Tap, parse_press, parse_tap};
@@ -48,6 +50,11 @@ pub struct LinkArgs {
     /// does. The consoles should end exactly as over the cable.
     #[arg(long, requires = "tcp")]
     pub lockstep: bool,
+    /// Console A stands in for a real console with a link-port adapter: its
+    /// port goes through the adapter's logic (`gc_link::adapter`) over a
+    /// localhost socket to a real-time network link end for B.
+    #[arg(long, conflicts_with_all = ["tcp", "log"])]
+    pub adapter: bool,
     /// CPU cycles each console runs between cable exchanges (553 is about
     /// one bit at the fastest BIOS rate).
     #[arg(long, value_name = "CYCLES", default_value_t = 512)]
@@ -169,7 +176,14 @@ pub fn run(roms: &Option<PathBuf>, args: LinkArgs) -> AnyResult<()> {
     b.base_cycles = b.sys.cycles();
     let delay = (args.delay_ms.max(0.0) * CPU_HZ as f64 / 1000.0).round() as u64;
     let slice = args.slice.max(1);
-    let mut joint = if args.tcp {
+    let mut joint = if args.adapter {
+        if delay > 0 {
+            return Err(
+                "an adapter link has the network's delay; --delay-ms does not apply".into(),
+            );
+        }
+        Joint::adapter()?
+    } else if args.tcp {
         if !args.lockstep && delay > 0 {
             return Err(
                 "a real-time network link has the network's delay; add --lockstep to set one"
@@ -262,6 +276,8 @@ enum Joint {
     Cable(Cable),
     /// Two network link ends connected over localhost.
     Tcp(Box<[NetLink; 2]>),
+    /// A's adapter joined over localhost to B's link end.
+    Adapter(Box<AdapterJoint>),
 }
 
 impl Joint {
@@ -306,6 +322,7 @@ impl Joint {
                 return Ok(());
             }
             Joint::Tcp(links) => links,
+            Joint::Adapter(joint) => return joint.exchange(now, a, b),
         };
         let started = std::time::Instant::now();
         let uarts = [a, b];
@@ -335,13 +352,36 @@ impl Joint {
                 let (own, other) = (links[side].stats(), links[1 - side].stats());
                 (own.bytes_sent, other.dropped, None)
             }
+            Joint::Adapter(joint) => {
+                let (adapter, b) = (joint.stats, joint.link.stats());
+                match side {
+                    0 => (adapter.bytes_sent, b.dropped, None),
+                    _ => (b.bytes_sent, adapter.dropped, None),
+                }
+            }
         }
     }
 
-    fn closed(&self) -> Option<&str> {
+    fn closed(&self) -> Option<String> {
         match self {
             Joint::Cable(_) => None,
-            Joint::Tcp(links) => links.iter().find_map(NetLink::closed),
+            Joint::Tcp(links) => links.iter().find_map(NetLink::closed).map(str::to_owned),
+            Joint::Adapter(joint) => joint.closed(),
+        }
+    }
+
+    /// A's adapter joined over localhost to B's end, hosting in real time.
+    fn adapter() -> AnyResult<Self> {
+        let host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime)?;
+        let stream = std::net::TcpStream::connect(host.local_addr()?)?;
+        let started = std::time::Instant::now();
+        loop {
+            if let Some(b) = host.accept()? {
+                return Ok(Joint::Adapter(Box::new(AdapterJoint::new(stream, b)?)));
+            }
+            if started.elapsed() > LOCALHOST_TIMEOUT {
+                return Err("the localhost link did not connect".into());
+            }
         }
     }
 }
@@ -354,6 +394,13 @@ fn write_log(out: &mut String, sent: &[Sent], frame: u64) {
         let ms = s.time as f64 * 1000.0 / CPU_HZ as f64;
         let _ = match s.event {
             WireEvent::Byte(byte) => writeln!(out, "{frame} {ms:.3} {side} {byte:02X}"),
+            WireEvent::Format(f) => writeln!(
+                out,
+                "{frame} {ms:.3} {side} format {} baud, parity {:?}, {} stop",
+                f.baud,
+                f.parity,
+                if f.two_stop { 2 } else { 1 }
+            ),
             WireEvent::Lines(l) => {
                 writeln!(
                     out,
@@ -385,6 +432,13 @@ fn print_summary(consoles: &[Console; 2], joint: &Joint, frames: u64, delay_ms: 
                     d.as_secs_f64() * 1000.0
                 )),
         ),
+        Joint::Adapter(joint) => println!(
+            "adapter on A, localhost TCP, {frames} frames; adapter UART {}; {} bytes for A \
+             sent in another format, {} before any format",
+            joint.format().map_or("never set".to_owned(), describe),
+            joint.stats.misframed,
+            joint.unformatted(),
+        ),
     }
     if let Some(why) = joint.closed() {
         println!("link closed: {why}");
@@ -392,7 +446,7 @@ fn print_summary(consoles: &[Console; 2], joint: &Joint, frames: u64, delay_ms: 
     for (side, c) in consoles.iter().enumerate() {
         let (sent, lost, last) = joint.side(side);
         let last = match (joint, last) {
-            (Joint::Tcp(_), _) => "time not kept".to_owned(),
+            (Joint::Tcp(_) | Joint::Adapter(_), _) => "time not kept".to_owned(),
             (_, Some(t)) => format!("at {:.0} ms", ms(t)),
             _ => "never".to_owned(),
         };
