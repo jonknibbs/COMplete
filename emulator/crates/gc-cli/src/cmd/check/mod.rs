@@ -93,24 +93,59 @@ pub(crate) fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-pub fn run(
-    roms: &Option<PathBuf>,
-    names: &[String],
+#[derive(clap::Args)]
+pub struct CheckArgs {
+    /// Scenario names or .toml paths. Defaults to every scenario.
+    scenarios: Vec<String>,
+    /// Record the current framebuffer hash into every checkpoint.
+    #[arg(long)]
     bless: bool,
+    /// Where failure screenshots are written.
+    #[arg(long, value_name = "DIR")]
     out: Option<PathBuf>,
+    /// Scenarios to run at once (default: one per CPU thread).
+    #[arg(long)]
     jobs: Option<usize>,
+    /// Build and restore every fixture (tests/fixtures/*.toml), or the
+    /// named ones, instead of running scenarios, so fixtures no scenario
+    /// uses are checked too.
+    #[arg(long)]
     fixtures: bool,
+    /// Leave out scenarios marked `slow = true` (when no names are given).
+    /// quickcheck uses this; fullcheck runs them all.
+    #[arg(long)]
     skip_slow: bool,
-) -> AnyResult<()> {
+    /// Take scenarios from this folder instead of tests/scenarios, such as
+    /// the colour packs repository's. Fixtures still come from tests/fixtures.
+    #[arg(long, value_name = "DIR", conflicts_with = "fixtures")]
+    dir: Option<PathBuf>,
+}
+
+pub fn run(roms: &Option<PathBuf>, args: CheckArgs) -> AnyResult<()> {
+    let CheckArgs {
+        scenarios: names,
+        bless,
+        out,
+        jobs,
+        fixtures,
+        skip_slow,
+        dir,
+    } = args;
     QUIET.store(true, Ordering::Relaxed);
     let out = out.unwrap_or_else(|| workspace_root().join("target/check"));
     if fixtures {
-        return run_fixtures(roms, names, bless, &out, jobs);
+        return run_fixtures(roms, &names, bless, &out, jobs);
     }
-    let dir = workspace_root().join("tests/scenarios");
-    let select::Selection { files, notes } = select::scenarios(&dir, names, skip_slow, roms)?;
+    let dir = dir.unwrap_or_else(|| workspace_root().join("tests/scenarios"));
+    let select::Selection { files, notes } = select::scenarios(&dir, &names, skip_slow, roms)?;
     if files.is_empty() {
-        return Err(format!("no scenarios in {}", dir.display()).into());
+        if notes.is_empty() {
+            return Err(format!("no scenarios in {}", dir.display()).into());
+        }
+        // Every scenario needs something this machine lacks (a `--dir`
+        // folder of pack scenarios without ROMs): a skip, as `smoke` does.
+        println!("none run ({})", notes.join(", "));
+        return Ok(());
     }
     let names: Vec<String> = files
         .iter()
