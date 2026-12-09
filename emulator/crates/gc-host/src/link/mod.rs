@@ -10,13 +10,14 @@
 //! desktop treat a reset, rewind or state load the same way.
 //!
 //! [`cable`] is not a peer: it joins two emulated consoles directly (a
-//! Compete.com cable, for `gc-cli link`) and has no unplug or rewind handling
-//! yet.
+//! Compete.com cable, for `gc-cli link` and local two-player play), and
+//! [`pair`] runs those two consoles' frames, exchanging between slices.
 
 pub mod cable;
 pub mod modem;
 pub mod net;
 pub mod online_service;
+pub mod pair;
 pub use gc_link::protocol;
 pub mod web_link;
 
