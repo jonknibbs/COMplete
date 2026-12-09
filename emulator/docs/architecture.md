@@ -6,7 +6,7 @@ enhancement save-state contract and the desktop split.
 
 ## Summary
 
-The emulator is a Rust workspace of five crates, with a parser fuzzer (`fuzz/`)
+The emulator is a Rust workspace of six crates, with a parser fuzzer (`fuzz/`)
 outside it. `gc-core` models the Tiger
 Game.com hardware and knows nothing about individual games. `gc-enhance`
 holds every game-specific feature: BIOS colour, Sonic Jam's physics and
@@ -653,7 +653,7 @@ tests/             egui harness (mod.rs) + one file per feature
 | Unit and integration tests | `cargo nextest run --workspace --release` (or `cargo test`) | `#[test]` functions: core 131, enhance 97, CLI 21, desktop 231, host 63. A test running past 60 s is killed (`.config/nextest.toml`) |
 | Quick check | `tools/quickcheck.sh` (Stop hook) | Build, `cargo check --workspace --all-targets`, check (without `slow = true` scenarios) and smoke after source changes |
 | Full check | `tools/fullcheck.sh` (before each commit) | Quickcheck, the tests in release under nextest, clippy with `-D warnings`, and a clippy pass on the `fuzz/` crate (`fuzz` stage) |
-| Fuzzing | `fuzz/target/release/gc-fuzz run <target> --seconds 300` (see `technical-reference.md`) | Mutation runs of the five file parsers (savestate, softpatch, colour_pack, cheats, patch_defs), not part of fullcheck |
+| Fuzzing | `fuzz/target/release/gc-fuzz run <target> --seconds 300` (see `technical-reference.md`) | Mutation runs of the five file parsers (savestate, softpatch, colour_pack, cheats, patch_defs) and the link protocol decoder (link), not part of fullcheck |
 
 Every refactor step kept all scenario hashes and the smoke baseline
 unchanged. Each enhancement got a scenario before it moved.
