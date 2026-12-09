@@ -123,7 +123,7 @@ players' choices are a few frames apart, as they would be with two people.
 | Jeopardy! | OPTIONS > NUMBER OF PLAYERS: 2 | ~50-75 bytes in 25 s | **at least 500 ms** to connect (all phases tried) | Not found. What happens after player select at long delays (some runs reach the board without one) still needs a longer scripted game |
 | Scrabble | PLAYERS: tap the game.com icon next to Player 2, then OK | ~20 bytes/s; 5-byte packets after RTS/DTR handshakes | **14 ms** (8/8); 18 ms 6/8; 24-33 ms 4/8; 50 ms 0/8 | B shows "YOU ARE PLAYER TWO", A never confirms, B times out to the title |
 | Fighters MegaMix | VS MODE > 1P VS 2P; then 2P must move off the `?` slot it starts on before pressing A (section 4.2) | 5A A5 + 4 bytes / AA 16 + 3 bytes about once a frame, DTR/RTS handshake per packet | **6 ms** (8/8); 8 ms 6/8; 9-10 ms 0/8; 11 ms 1/8 | Slows as the delay grows. Past the limit a packet times out and is dropped with the key or cursor move it carried, so the consoles disagree: one goes on to STAGE TYPE, the other stays on fighter select |
-| Monopoly | **hidden in the retail cart** (section 4.3): reached only with a two-byte patch, then START > COMPETE.COM on both | 6-byte packets about once a frame: the host's key and state, the other's key; DTR/RTS handshake per packet | about 16 ms (preliminary, 2 phases) | At 33 ms presses are lost; at 66 ms both consoles leave the game for the BIOS menu |
+| Monopoly | **hidden in the retail cart** (section 4.3): patch `monopoly/compete-menu` on both, then START > COMPETE.COM | 6-byte packets about once a frame: the host's key and state, the other's key; DTR/RTS handshake per packet | about 16 ms (preliminary, 2 phases) | At 33 ms presses are lost; at 66 ms both consoles leave the game for the BIOS menu |
 
 Findings:
 
@@ -202,7 +202,8 @@ the cart sets state `0x38`: the title's START sets `0x10` directly (cart offset 
 so the menu, the cable check and the link game behind them are unreachable. That is why
 earlier searches found the strings but no way in.
 
-Two bytes turn it on (an IPS patch made for the test, not yet a built-in patch):
+Two bytes turn it on, as the built-in patch `monopoly/compete-menu` (experimental, off by
+default; both consoles need it, e.g. `gc-cli link --cart ... --patch monopoly/compete-menu`):
 
 | Cart offset | Was | Now | Effect |
 |---|---|---|---|
@@ -380,8 +381,8 @@ step's question:
    see section 3. What each link cart shows with no cable is left to step 2, which needs a
    fixture at each cart's two-player menu anyway.
 2. **Two consoles in one process**: done, `gc-cli link` (section 4.1). Fighters MegaMix
-   works (section 4.2). Monopoly's link mode is in the cart but switched off; a
-   two-byte patch turns it on (section 4.3).
+   works (section 4.2). Monopoly's link mode is in the cart but switched off; the
+   `monopoly/compete-menu` patch turns it on (section 4.3).
 3. **Network peer in gc-host**: done (section 5.1). `NetLink` speaks the event protocol over
    TCP, and the desktop has a Tools > Link play window (host / join). Not yet tried between two
    real machines over the internet.

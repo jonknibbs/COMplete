@@ -1,0 +1,14 @@
+description = "Monopoly with the monopoly/compete-menu patch: START opens the hidden ONE game.com / COMPETE.COM menu (frame 2690), and COMPETE.COM with no cable plugged in ends in COMPETE.COM CABLE REQUIRED (frame 3000). Two linked consoles connect instead (docs/link-play-research.md 4.3)."
+cart = "Monopoly (1999) (71-752) [!].tgc"
+tap = ["700:30:40:30", "2620:105:115:6", "2700:95:121:6"]
+patches = ["monopoly/compete-menu"]
+
+[[check]]
+frame = 2690
+not_blank = true
+hash = "ACF5A6E7"
+
+[[check]]
+frame = 3000
+not_blank = true
+hash = "8ED41C0F"

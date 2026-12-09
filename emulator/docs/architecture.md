@@ -259,7 +259,7 @@ A `Patch` has these fields:
 | `batman-and-robin/high-refresh` | `batman-and-robin/high-refresh` |
 | `williams-arcade-classics/{defender,joust,sinistar,robotron}-high-refresh` | same as the patch id |
 | `williams-arcade-classics/robotron-hud-skip` | same as the patch id (HUD-only mode of `robotron.rs`) |
-| `lights-out/no-flicker`, `lights-out/fast-title`, `frogger/vblank-gate`, `williams-arcade-classics/robotron-timed-walk` | none (ROM edits or display holds only) |
+| `lights-out/no-flicker`, `lights-out/fast-title`, `frogger/vblank-gate`, `williams-arcade-classics/robotron-timed-walk`, `monopoly/compete-menu` | none (ROM edits or display holds only) |
 
 Each `System` holds the `Registry` it was built with. Frontends build
 systems with `System::with_registry(bios, gc_enhance::REGISTRY)`;
