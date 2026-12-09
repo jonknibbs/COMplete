@@ -123,7 +123,7 @@ players' choices are a few frames apart, as they would be with two people.
 | Jeopardy! | OPTIONS > NUMBER OF PLAYERS: 2 | ~50-75 bytes in 25 s | **at least 500 ms** to connect (all phases tried) | Not found. What happens after player select at long delays (some runs reach the board without one) still needs a longer scripted game |
 | Scrabble | PLAYERS: tap the game.com icon next to Player 2, then OK | ~20 bytes/s; 5-byte packets after RTS/DTR handshakes | **14 ms** (8/8); 18 ms 6/8; 24-33 ms 4/8; 50 ms 0/8 | B shows "YOU ARE PLAYER TWO", A never confirms, B times out to the title |
 | Fighters MegaMix | VS MODE > 1P VS 2P; then 2P must move off the `?` slot it starts on before pressing A (section 4.2) | 5A A5 + 4 bytes / AA 16 + 3 bytes about once a frame, DTR/RTS handshake per packet | **6 ms** (8/8); 8 ms 6/8; 9-10 ms 0/8; 11 ms 1/8 | Slows as the delay grows. Past the limit a packet times out and is dropped with the key or cursor move it carried, so the consoles disagree: one goes on to STAGE TYPE, the other stays on fighter select |
-| Monopoly | not found | - | - | No menu text, cable detection or icon found yet; the code that opens the UART (service 3D, three call sites) has to be read |
+| Monopoly | **hidden in the retail cart** (section 4.3): reached only with a two-byte patch, then START > COMPETE.COM on both | 6-byte packets about once a frame: the host's key and state, the other's key; DTR/RTS handshake per packet | about 16 ms (preliminary, 2 phases) | At 33 ms presses are lost; at 66 ms both consoles leave the game for the BIOS menu |
 
 Findings:
 
@@ -189,6 +189,46 @@ exchange, both at `6000`):
 - **Lost keys.** While 1P waits for 2P's DTR it calls the BIOS key read and drops the
   result (`6D7B`), so a press that the BIOS queues during that wait is lost. This happens
   on hardware too; a press at one frame in eight tried was lost this way.
+
+### 4.3 Monopoly: a link mode left switched off
+
+Monopoly has a complete two-console mode that the retail cart never enters. Its game state
+is `$E8`, dispatched through a table at `744F` in bank `$22` (code in bank `$20`, at
+`4000`). State `0x38` is a menu, **ONE game.com** or **COMPETE.COM**, with pictures of one
+console and of two linked ones (bank `$27`, `6000`). COMPETE.COM checks the cable on P3
+bits 2 and 3, shows "waiting .....", then "CONNECTION SUCCESSFUL" or "COMPETE.COM CABLE
+REQUIRED"; ONE game.com starts the normal game (state `0x10`, HOW MANY PLAYERS). Nothing in
+the cart sets state `0x38`: the title's START sets `0x10` directly (cart offset `0x404DC`),
+so the menu, the cable check and the link game behind them are unreachable. That is why
+earlier searches found the strings but no way in.
+
+Two bytes turn it on (an IPS patch made for the test, not yet a built-in patch):
+
+| Cart offset | Was | Now | Effect |
+|---|---|---|---|
+| `0x404DD` | `10` | `38` | START opens the ONE game.com / COMPETE.COM menu |
+| `0x4E144` | `0F` | `10` | After CONNECTION SUCCESSFUL, go to HOW MANY PLAYERS (the original goes to state `0x0F`, the intro and title, and START then waits for ever) |
+
+With both, two linked consoles choosing COMPETE.COM connect, show HOW MANY PLAYERS
+together, and stay on the same screen from then on: either player's presses move both
+games (B's A chose 2 players and HUMAN on both screens; A's Down moved both cursors).
+
+How the link game works (`4CA3`-`4DCD` in bank `$20`):
+
+- **Roles.** The connection sets `$D2` bit 0 on both and `$CF` bit 3 on one console, which
+  becomes the receiver. The other is the host.
+- **Packets.** About once a frame the host sends `A6`, its key or touch code (`$C2`),
+  `$E9`, a flags byte (bits from `$D2`, `$D0` and `$CF`) and a checksum of the four, with a
+  DTR/RTS handshake around them. The receiver checks the sum and copies the host's key into
+  its own `$C2` when it is not zero, and the host's `$E9` and flags. The receiver sends its
+  own key five times and a checksum. So both consoles run the same game from the same
+  input, and whoever's turn it is presses.
+- **Timeouts.** Each byte and line wait has a timeout (`4DF8`). With the cable delay at
+  33 ms presses are lost; at 66 ms both consoles fall back to the BIOS menu.
+
+Open: whether the mode was cut because it fails on hardware (the BIOS-menu exit at long
+delays suggests the timeouts are tight), what state `0x0F` was meant to do after a
+connection, and a longer linked game.
 
 ## 5. Options
 
@@ -340,7 +380,8 @@ step's question:
    see section 3. What each link cart shows with no cable is left to step 2, which needs a
    fixture at each cart's two-player menu anyway.
 2. **Two consoles in one process**: done, `gc-cli link` (section 4.1). Fighters MegaMix
-   works (section 4.2). Open: Monopoly's link mode is not found yet.
+   works (section 4.2). Monopoly's link mode is in the cart but switched off; a
+   two-byte patch turns it on (section 4.3).
 3. **Network peer in gc-host**: done (section 5.1). `NetLink` speaks the event protocol over
    TCP, and the desktop has a Tools > Link play window (host / join). Not yet tried between two
    real machines over the internet.
