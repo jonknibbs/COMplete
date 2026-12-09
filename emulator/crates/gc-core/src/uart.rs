@@ -133,6 +133,11 @@ impl Uart {
         self.wire.get_or_insert_with(Vec::new);
     }
 
+    /// Stops the wire log and drops what it held: the link that read it ended.
+    pub fn stop_wire(&mut self) {
+        self.wire = None;
+    }
+
     /// Takes the wire log since the last call (empty unless recording).
     pub fn take_wire(&mut self) -> Vec<WireEvent> {
         self.wire.as_mut().map(std::mem::take).unwrap_or_default()

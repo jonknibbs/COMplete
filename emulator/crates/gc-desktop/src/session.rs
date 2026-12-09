@@ -492,7 +492,10 @@ impl DesktopApp {
             return;
         };
         let previous_frame = system.frame();
-        let reason = system.run_frame();
+        let reason = self
+            .link_play
+            .run_frame(system)
+            .unwrap_or_else(|| system.run_frame());
         // The typist's key is held one frame at a time; the user's own
         // stylus (set once per UI update) carries on to the next frame.
         system.input_mut().stylus = user_stylus;
@@ -540,7 +543,8 @@ impl DesktopApp {
             }
             if self.modem.open {
                 self.modem.frame_completed(system);
-            } else {
+            } else if !self.link_play.connected() {
+                // The Web Link PC, or no cable.
                 self.web_link.frame_completed(system);
             }
             let cart = self.session.carts.files[0]

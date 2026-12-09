@@ -75,6 +75,8 @@ impl Cable {
         let arrives = now.saturating_add(self.delay);
         let direction = &mut self.directions[side];
         let mut events = uart.take_wire();
+        // The wire log carries the bytes: the host's copy is not needed.
+        uart.take_sent();
         if !direction.plugged {
             direction.plugged = true;
             uart.record_wire();
@@ -86,7 +88,11 @@ impl Cable {
                 direction.last_byte = Some(now);
             }
             direction.in_flight.push_back((arrives, event));
-            self.log.push(Sent { time: now, side, event });
+            self.log.push(Sent {
+                time: now,
+                side,
+                event,
+            });
         }
     }
 
@@ -96,14 +102,11 @@ impl Cable {
                 break;
             }
             direction.in_flight.pop_front();
-            match event {
-                WireEvent::Byte(byte) if uart.receiver_enabled() => uart.send_to_console(&[byte]),
-                WireEvent::Byte(_) => direction.dropped += 1,
-                WireEvent::Lines(lines) => {
-                    uart.set_far_handshake(lines);
-                    // Hold this level until the far console has run a slice.
-                    break;
-                }
+            match super::deliver(uart, event) {
+                super::Delivered::Byte => {}
+                super::Delivered::Dropped => direction.dropped += 1,
+                // Hold this level until the far console has run a slice.
+                super::Delivered::Lines => break,
             }
         }
     }
@@ -165,7 +168,11 @@ mod tests {
         a.test_send(0x55);
         cable.exchange(1, [&mut a, &mut b]);
         cable.exchange(100, [&mut a, &mut b]); // A's lines arrive; delivery pauses
-        assert_eq!(b.read_p3(&ram(0x03)) & 0x0C, 0x04, "A's DTR on B's CTS, RTS on DSR");
+        assert_eq!(
+            b.read_p3(&ram(0x03)) & 0x0C,
+            0x04,
+            "A's DTR on B's CTS, RTS on DSR"
+        );
         assert_eq!(b.pending_to_console(), 0);
         cable.exchange(101, [&mut a, &mut b]);
         assert_eq!(b.take_incoming(), vec![0x55]);
@@ -185,11 +192,23 @@ mod tests {
         a.port3_written(&ram(0x03));
         cable.exchange(2, [&mut a, &mut b]);
         assert_eq!(b.take_incoming(), vec![0x5A], "the byte went out first");
-        assert_eq!(b.read_p3(&ram(0x03)) & 0x04, 0, "B sees the low level for a slice");
+        assert_eq!(
+            b.read_p3(&ram(0x03)) & 0x04,
+            0,
+            "B sees the low level for a slice"
+        );
         cable.exchange(3, [&mut a, &mut b]);
         assert_eq!(b.read_p3(&ram(0x03)) & 0x04, 0x04, "then high again");
-        let sent: Vec<_> = cable.take_log().into_iter().filter(|s| s.time == 2).map(|s| s.event).collect();
-        assert_eq!(sent, vec![WireEvent::Byte(0x5A), lines(false, true), lines(true, true)]);
+        let sent: Vec<_> = cable
+            .take_log()
+            .into_iter()
+            .filter(|s| s.time == 2)
+            .map(|s| s.event)
+            .collect();
+        assert_eq!(
+            sent,
+            vec![WireEvent::Byte(0x5A), lines(false, true), lines(true, true)]
+        );
     }
 
     #[test]

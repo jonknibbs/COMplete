@@ -55,7 +55,7 @@ Five rules hold the design together:
 | `gc-enhance` | 8,154 | 97 | Every per-game feature behind `Enhancement`, the built-in patch table and the compatibility database |
 | `gc-cli` | 5,153 | 21 | Inspection, headless runs, traces, scenario checks, smoke runs |
 | `gc-desktop` | 23,404 | 231 | Interactive frontend and debugger |
-| `gc-host` | 6,111 | 63 | What a frontend plugs in around the console: link-cable peers (`LinkPeer` with its handshake lines, `LinkPort`, modem and mock online service, Web Link PC), on-screen typing and its per-cart profiles, cheat definitions, colour packs and sprite-frame sheets, IPS/BPS soft patches, audio output stages, PNG encoding |
+| `gc-host` | 6,111 | 63 | What a frontend plugs in around the console: link-cable peers (`LinkPeer` with its handshake lines, `LinkPort`, modem and mock online service, Web Link PC, link play over the network), on-screen typing and its per-cart profiles, cheat definitions, colour packs and sprite-frame sheets, IPS/BPS soft patches, audio output stages, PNG encoding |
 
 Lines are the `src/` line counts at 2026-12-08, inline `#[cfg(test)]` modules
 included; `gc-desktop`'s `src/tests/` folder is left out. Tests are the
@@ -111,7 +111,11 @@ when the frame counter goes backwards (reset, rewind, state load), in the CLI an
 the desktop alike. `LinkPort::plug` sets the peer's lines before the first frame
 and `frame_completed` after each one; the desktop windows call `rewound` and set
 the lines themselves. `gc-cli --link-send` is not a peer: it queues scripted
-bytes before a frame.
+bytes before a frame. A link to another console has to exchange inside a frame,
+so it is driven differently: `System::run_frame_sliced` runs the frame in short
+slices and calls back between them. There, `Cable` (two consoles in one process)
+or `NetLink` (one end of a network link) replays the other console's bytes and
+line changes from its UART wire log.
 
 ### 2.2 Public API
 
@@ -125,7 +129,7 @@ bytes before a frame.
 | Debugger | `breakpoints()`, `set_breakpoints`, `breakpoints_mut`, `set_break_on_unknown`, `set_write_watches`, `add_write_watch`, `write_watches`, `watch_hit`, `take_watch_hit` |
 | Instrumentation logs | `set_write_log`/`take_write_log` (every watched write), `set_kernel_read_log`/`take_kernel_reads` (kernel ROM reads), `with_banks(banks, f)` (read through a recorded bank mapping) |
 | Host peers and battery | `link_mut()` (link-port UART), `set_battery_ram`, `battery_ram`, `ext_ram`, `load_ext_ram` |
-| Run | `step`, `run_frame`, `run_until`, `power_on`, `reset` |
+| Run | `step`, `run_frame`, `run_frame_sliced`, `run_until`, `power_on`, `reset` |
 | Carts and enhancements | `insert_cart`, `eject_cart`, `requested_enhancements`, `active_enhancements`, `patch_overclock` |
 | Host options | `set_overclock`, `set_dma_timing`, `set_irq_latch`, `set_auto_power_off_disabled`, `set_cheats`, `set_colouriser` (a colour pack: `gc_host::colour_pack::install`), colour-tracking methods |
 | Output | `framebuffer_rgba()`, `framebuffer_rgba_with_bios_colour(bool)`, `bios_colour_supported()` |
@@ -462,7 +466,7 @@ fixture.rs       cached boot fixtures (tests/fixtures/*.toml → target/fixtures
 cmd/info.rs      bios, info, scan, patches, cheats, state
 cmd/disasm.rs    disasm
 cmd/run.rs       run: screenshots, contact sheets, audio, colour tooling, blit log
-cmd/link.rs      link: two consoles over a Compete.com cable with a delay (A|B sheets, signal log)
+cmd/link.rs      link: two consoles over a Compete.com cable with a delay, or over localhost TCP (A|B sheets, signal log)
 cmd/trace.rs     trace
 cmd/dump.rs      dump
 cmd/ram_trace.rs ram-trace
@@ -506,7 +510,7 @@ games, which the core must not.
 
 | Module | What it does |
 |---|---|
-| `link/` | The far end of the link cable (section 2.1): `LinkPeer` (bytes and handshake lines), `LinkPort`, `ModemPeer`. `modem.rs` is a Hayes modem driven by AT commands, as the Game.com Internet cart expects; `online_service.rs` is the mock dial-up service behind it (login, mail, a small text web, news), offline and deterministic, with mail capped at 40 body lines a draft and 50 messages in the mailbox; `web_link.rs` is the PC end of Tiger Web Link; `cable.rs` joins two consoles (a Compete.com cable with an adjustable delay, driven by `gc-cli link`) |
+| `link/` | The far end of the link cable (section 2.1): `LinkPeer` (bytes and handshake lines), `LinkPort`, `ModemPeer`. `modem.rs` is a Hayes modem driven by AT commands, as the Game.com Internet cart expects; `online_service.rs` is the mock dial-up service behind it (login, mail, a small text web, news), offline and deterministic, with mail capped at 40 body lines a draft and 50 messages in the mailbox; `web_link.rs` is the PC end of Tiger Web Link; `cable.rs` joins two consoles (a Compete.com cable with an adjustable delay, driven by `gc-cli link`); `protocol.rs` and `net.rs` are link play over the network (the event protocol, `NetLink` and `NetHost` over TCP) |
 | `typing.rs`, `typing/profiles.rs` | Types text on a cart's on-screen keyboard: a per-cart `Profile` recognises each keyboard screen from small LCD regions and knows which touch cell types which character; a `Typist` drives the stylus. Used by `run --type`, scenario `type` and desktop keyboard typing |
 | `cheats.rs` | The cheat text format, its parser and the built-in list. The core only applies a `Cheat` (1 to 16 bytes frozen while cart code runs). See `docs/cheats.md` |
 | `colour_pack.rs`, `colour_pack/text.rs`, `sprite_frames.rs` | Colour packs: colour ramps attached to a cart's source artwork and drawing routines, applied through provenance tags (section 2.4); `install`, `coverage` and probes for the colouriser tooling. `colour_pack/text.rs` reads, parses and writes the pack text format. A pack file over 64 MiB is refused and never read past that limit. `sprite_frames.rs` groups a sprite's animation frames from the ROM blits the game makes, so a pack can colour every frame of a character at once |
@@ -587,6 +591,7 @@ input_indicator.rs Status bar indicator of held buttons and the stylus cell
 typing.rs          PC keyboard typed through the cart's on-screen keyboard
 cpu_window.rs      Tools > Developer mode > CPU Profiler (live gc_core::profiler view)
 modem_window.rs    Tools > Modem (Hayes modem and mock online service)
+link_play_window.rs Tools > Link play (host or join a network link cable, gc_host::link::net)
 rewind.rs          rewind: in-memory save states every couple of seconds,
                    the last half minute kept; hold Backspace to step back
 web_link_window.rs Tools > Web Link PC (drives gc_host::link::web_link over the UART)

@@ -1,8 +1,8 @@
 # Link play between machines: research
 
-Status: research (branch `research/link-play`). Steps 1 (the handshake lines, section 3) and
-2 (two linked consoles, `gc-cli link`, results in section 4.1) are implemented; steps 3-5 of
-section 5 are not.
+Status: research (branch `research/link-play`). Steps 1 (the handshake lines, section 3),
+2 (two linked consoles, `gc-cli link`, results in section 4.1) and 3 (link play over the
+network, protocol in section 5.1) are implemented; steps 4 and 5 of section 5 are not.
 
 Goal: two-player Compete.com games between two machines: emulator to emulator, over a
 network, and ideally real console to real console (or real console to emulator) through
@@ -165,6 +165,35 @@ It works for any game whose protocol tolerates the network's latency (section 4)
 don't tolerate it could get per-game help later, such as the adapter answering keep-alive
 bytes locally, but only once their protocols are known.
 
+### 5.1 The event protocol (step 3)
+
+`gc_host::link::protocol` defines it and `gc_host::link::net` implements it over TCP. Each
+end first sends the 4-byte hello `47 43 4C 01` ("GCL", version 1). An end that receives a
+different hello closes the connection. After the hello, every message is a type byte and its
+fields:
+
+| Type | Fields | Meaning |
+|---|---|---|
+| `01` | 1 byte | The console started sending this byte (it arrives one byte time later) |
+| `02` | 1 byte: bit 0 DTR, bit 1 RTS (1 = high) | The console's handshake outputs changed to these levels |
+| `03` | u32 LE | Ping: the time in ms on the sender's clock |
+| `04` | u32 LE | Pong: the ping's time, echoed |
+
+An unknown type closes the connection, so a new message needs a new version. An end answers
+at most one ping per exchange, and it cuts off a peer that sends more events than a console
+could or stops reading (256 KiB unsent). Each end sends
+its lines first, and sends them again whenever they change, including after a reset or state
+load. The receiving end replays the events in order between slices of about 1 ms. Bytes go
+into the console's UART, a byte that arrives while the receiver is off is lost, and a line
+change is held for at least one slice, so short strobes still arrive. There is no clock or
+baud sync. The network's latency is the cable's, and both ends run at their own speed, as two
+real consoles do. A hardware adapter needs to speak only these four messages.
+
+The desktop's Tools > Link play window hosts on a port (7457 by default) or joins an address.
+While a link is up, it runs each frame in about 1 ms slices (`System::run_frame_sliced`).
+`gc-cli link --tcp` runs the two-console test through a localhost socket: Joust links and plays
+the same as over the in-process cable.
+
 ### C. Local real-hardware link to an emulator
 
 A USB serial adapter with level shifting, wired to the link port, connects a real console
@@ -183,9 +212,9 @@ step's question:
    fixture at each cart's two-player menu anyway.
 2. **Two consoles in one process**: done, `gc-cli link` (section 4.1). Open: Fighters
    MegaMix stalls at fighter select and Monopoly's link mode is not found yet.
-3. **Network peer in gc-host**: a `LinkPeer` that speaks the event protocol over TCP (or
-   UDP with sequence numbers), plus a desktop "Link play" window (host / join). Desktop state
-   goes in its own module, per the clean-code rules.
+3. **Network peer in gc-host**: done (section 5.1). `NetLink` speaks the event protocol over
+   TCP, and the desktop has a Tools > Link play window (host / join). Not yet tried between two
+   real machines over the internet.
 4. **Lockstep mode** for whichever games step 2 shows need it.
 5. **Hardware adapter**: firmware for a Wi-Fi microcontroller (for example an RP2040 Pico W or
    an ESP32) that sits on the link port, measures or is told the baud, and speaks the same

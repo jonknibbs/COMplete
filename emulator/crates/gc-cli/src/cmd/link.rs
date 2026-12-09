@@ -12,9 +12,10 @@ use std::path::{Path, PathBuf};
 
 use gc_core::crc32::crc32;
 use gc_core::system::{CPU_HZ, REFRESH_UHZ, StopReason, vblank_cycle};
-use gc_core::{SCREEN_HEIGHT, SCREEN_WIDTH, System};
 use gc_core::uart::WireEvent;
+use gc_core::{SCREEN_HEIGHT, SCREEN_WIDTH, System};
 use gc_host::link::cable::{Cable, Sent};
+use gc_host::link::net::{NetHost, NetLink};
 use gc_host::png;
 
 use crate::args::{AnyResult, Press, StateArgs, Tap, parse_press, parse_tap};
@@ -33,6 +34,11 @@ pub struct LinkArgs {
     /// Milliseconds each byte or line change takes to reach the other console.
     #[arg(long, value_name = "MS", default_value_t = 0.0)]
     pub delay_ms: f64,
+    /// Join the consoles through two network link ends over a localhost TCP
+    /// connection instead of the in-process cable: an end-to-end check of
+    /// the link-play protocol. The delay is then the network's.
+    #[arg(long, conflicts_with_all = ["delay_ms", "log"])]
+    pub tcp: bool,
     /// CPU cycles each console runs between cable exchanges (553 is about
     /// one bit at the fastest BIOS rate).
     #[arg(long, value_name = "CYCLES", default_value_t = 512)]
@@ -97,7 +103,15 @@ impl Console {
     fn new(sys: System, start: u64, press: Vec<Press>, tap: Vec<Tap>) -> Self {
         let last_crc = crc32(&sys.framebuffer()[..]);
         let base_cycles = sys.cycles();
-        Console { sys, start, base_cycles, press, tap, last_crc, screen_changes: 0 }
+        Console {
+            sys,
+            start,
+            base_cycles,
+            press,
+            tap,
+            last_crc,
+            screen_changes: 0,
+        }
     }
 
     /// Cycles run since the cable was plugged in.
@@ -145,7 +159,11 @@ pub fn run(roms: &Option<PathBuf>, args: LinkArgs) -> AnyResult<()> {
     b.run_to(args.phase_b);
     b.base_cycles = b.sys.cycles();
     let delay = (args.delay_ms.max(0.0) * CPU_HZ as f64 / 1000.0).round() as u64;
-    let mut cable = Cable::new(delay);
+    let mut joint = if args.tcp {
+        Joint::tcp()?
+    } else {
+        Joint::Cable(Cable::new(delay))
+    };
     let mut log = String::new();
     let every = args.every.unwrap_or(args.frames / 16).max(1);
     let mut sheet: Vec<Vec<u8>> = Vec::new();
@@ -155,11 +173,11 @@ pub fn run(roms: &Option<PathBuf>, args: LinkArgs) -> AnyResult<()> {
             apply_input(&mut c.sys, c.start, &c.press, &c.tap);
         }
         let end = vblank_cycle(consoles[0].sys.frame() + 1) - consoles[0].base_cycles;
-        run_frame_linked(&mut consoles, &mut cable, end, args.slice.max(1));
+        run_frame_linked(&mut consoles, &mut joint, end, args.slice.max(1));
         for c in &mut consoles {
             c.frame_done();
         }
-        if args.log.is_some() {
+        if let (Some(_), Joint::Cable(cable)) = (&args.log, &mut joint) {
             write_log(&mut log, &cable.take_log(), consoles[0].sys.frame());
         }
         if args.sheet.is_some() && n.is_multiple_of(every) && sheet.len() < 2 * MAX_SHEET_PAIRS {
@@ -167,7 +185,7 @@ pub fn run(roms: &Option<PathBuf>, args: LinkArgs) -> AnyResult<()> {
         }
     }
 
-    print_summary(&consoles, &cable, args.frames, args.delay_ms);
+    print_summary(&consoles, &joint, args.frames, args.delay_ms);
     if let Some(path) = &args.log {
         std::fs::write(path, log)?;
         println!("wrote {}", path.display());
@@ -182,14 +200,67 @@ pub fn run(roms: &Option<PathBuf>, args: LinkArgs) -> AnyResult<()> {
 
 /// Runs both consoles to `end` (cycles since the start) in slices, moving
 /// the cable's signals between slices.
-fn run_frame_linked(consoles: &mut [Console; 2], cable: &mut Cable, end: u64, slice: u64) {
+fn run_frame_linked(consoles: &mut [Console; 2], joint: &mut Joint, end: u64, slice: u64) {
     while consoles[0].elapsed() < end {
         let target = (consoles[0].elapsed() + slice).min(end);
         for c in consoles.iter_mut() {
             c.run_to(target);
         }
         let [a, b] = consoles;
-        cable.exchange(target, [a.sys.link_mut(), b.sys.link_mut()]);
+        joint.exchange(target, a.sys.link_mut(), b.sys.link_mut());
+    }
+}
+
+/// What joins the two consoles.
+enum Joint {
+    Cable(Cable),
+    /// Two network link ends connected over localhost.
+    Tcp(Box<[NetLink; 2]>),
+}
+
+impl Joint {
+    /// Two link ends, connected to each other over localhost.
+    fn tcp() -> AnyResult<Self> {
+        let host = NetHost::listen("127.0.0.1:0")?;
+        let a = NetLink::new(std::net::TcpStream::connect(host.local_addr()?)?)?;
+        let started = std::time::Instant::now();
+        loop {
+            if let Some(b) = host.accept()? {
+                return Ok(Joint::Tcp(Box::new([a, b])));
+            }
+            if started.elapsed() > std::time::Duration::from_secs(5) {
+                return Err("the localhost link did not connect".into());
+            }
+        }
+    }
+
+    fn exchange(&mut self, now: u64, a: &mut gc_core::uart::Uart, b: &mut gc_core::uart::Uart) {
+        match self {
+            Joint::Cable(cable) => cable.exchange(now, [a, b]),
+            Joint::Tcp(links) => {
+                links[0].exchange(a);
+                links[1].exchange(b);
+            }
+        }
+    }
+
+    /// Bytes side `side` sent, how many were lost, and when it last sent one
+    /// (the network ends do not keep times).
+    fn side(&self, side: usize) -> (u64, u64, Option<u64>) {
+        match self {
+            Joint::Cable(c) => (c.bytes_sent(side), c.dropped(side), c.last_byte(side)),
+            Joint::Tcp(links) => {
+                let (own, other) = (links[side].stats(), links[1 - side].stats());
+                (own.bytes_sent, other.dropped, None)
+            }
+        }
+    }
+
+    fn closed(&self) -> Option<&str> {
+        match self {
+            Joint::Cable(_) => None,
+            Joint::Tcp(links) => links.iter().find_map(NetLink::closed),
+        }
     }
 }
 
@@ -202,25 +273,46 @@ fn write_log(out: &mut String, sent: &[Sent], frame: u64) {
         let _ = match s.event {
             WireEvent::Byte(byte) => writeln!(out, "{frame} {ms:.3} {side} {byte:02X}"),
             WireEvent::Lines(l) => {
-                writeln!(out, "{frame} {ms:.3} {side} dtr={} rts={}", l.dtr as u8, l.rts as u8)
+                writeln!(
+                    out,
+                    "{frame} {ms:.3} {side} dtr={} rts={}",
+                    l.dtr as u8, l.rts as u8
+                )
             }
         };
     }
 }
 
-fn print_summary(consoles: &[Console; 2], cable: &Cable, frames: u64, delay_ms: f64) {
+fn print_summary(consoles: &[Console; 2], joint: &Joint, frames: u64, delay_ms: f64) {
     let ms = |cycles: u64| cycles as f64 * 1000.0 / CPU_HZ as f64;
-    println!("delay {delay_ms} ms, {frames} frames");
+    match joint {
+        Joint::Cable(_) => println!("delay {delay_ms} ms, {frames} frames"),
+        Joint::Tcp(links) => println!(
+            "localhost TCP, {frames} frames, round trip {}",
+            links[0]
+                .rtt()
+                .map_or("not measured".to_owned(), |d| format!(
+                    "{:.3} ms",
+                    d.as_secs_f64() * 1000.0
+                )),
+        ),
+    }
+    if let Some(why) = joint.closed() {
+        println!("link closed: {why}");
+    }
     for (side, c) in consoles.iter().enumerate() {
-        let last = cable
-            .last_byte(side)
-            .map_or("never".to_owned(), |t| format!("at {:.0} ms", ms(t)));
+        let (sent, lost, last) = joint.side(side);
+        let last = match (joint, last) {
+            (Joint::Tcp(_), _) => "time not kept".to_owned(),
+            (_, Some(t)) => format!("at {:.0} ms", ms(t)),
+            _ => "never".to_owned(),
+        };
         let fps = REFRESH_UHZ as f64 / 1e6;
         println!(
             "{}: sent {} bytes, {} lost (receiver off), last {last}; {} screen changes ({:.1}/s); frame crc {:08X}",
             ["A", "B"][side],
-            cable.bytes_sent(side),
-            cable.dropped(side),
+            sent,
+            lost,
             c.screen_changes,
             c.screen_changes as f64 * fps / frames.max(1) as f64,
             c.last_crc,
@@ -254,20 +346,24 @@ mod tests {
         let b = &mut consoles[1];
         b.run_to(37_000);
         b.base_cycles = b.sys.cycles();
-        let mut cable = Cable::new(100);
+        let mut joint = Joint::Cable(Cable::new(100));
         for frame in 1..=3 {
             if frame == 2 {
                 consoles[0].sys.link_mut().test_send(0x42);
             }
             let end = vblank_cycle(consoles[0].sys.frame() + 1) - consoles[0].base_cycles;
-            run_frame_linked(&mut consoles, &mut cable, end, 512);
+            run_frame_linked(&mut consoles, &mut joint, end, 512);
             assert_eq!(consoles[0].sys.frame(), frame);
             // Each console may overshoot by at most one instruction.
             for c in &consoles {
-                assert!(c.elapsed() >= end && c.elapsed() < end + 64, "{}", c.elapsed());
+                assert!(
+                    c.elapsed() >= end && c.elapsed() < end + 64,
+                    "{}",
+                    c.elapsed()
+                );
             }
         }
-        assert_eq!(cable.bytes_sent(0), 1);
-        assert_eq!(cable.dropped(0), 1, "B's receiver is off");
+        assert_eq!(joint.side(0).0, 1);
+        assert_eq!(joint.side(0).1, 1, "B's receiver is off");
     }
 }

@@ -894,6 +894,25 @@ impl System {
         self.run_until(target)
     }
 
+    /// Runs one frame in slices of `slice` cycles, calling `between` with the
+    /// link-port UART after each, so a link cable to another machine can
+    /// move bytes and handshake changes inside the frame.
+    pub fn run_frame_sliced(
+        &mut self,
+        slice: u64,
+        between: &mut dyn FnMut(&mut crate::uart::Uart),
+    ) -> StopReason {
+        let end = vblank_cycle(self.machine.frame + 1);
+        while self.machine.cycles < end {
+            let reason = self.run_until((self.machine.cycles + slice.max(1)).min(end));
+            between(&mut self.machine.bus.uart);
+            if reason != StopReason::Done {
+                return reason;
+            }
+        }
+        StopReason::Done
+    }
+
     /// Renders VRAM into [`Self::framebuffer`] the way MAME's scanline timer does.
     ///
     /// The LCD scans columns: VRAM row `x` (40 bytes) holds the 160 vertical

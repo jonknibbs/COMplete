@@ -381,6 +381,7 @@ impl DesktopApp {
         memory.show(ctx, &mut host);
         self.web_link.show(ctx, self.session.system.as_ref());
         self.modem.show(ctx, self.session.system.as_ref());
+        self.link_play.show(ctx);
         self.debugger.cpu.show(ctx, self.session.system.as_ref());
         self.show_palette_editor(ctx);
         self.about.show(ctx);
@@ -525,6 +526,7 @@ impl DesktopApp {
             || self.colourizer.blocks_pointer(ctx)
             || self.web_link.blocks_pointer(ctx)
             || self.modem.blocks_pointer(ctx)
+            || self.link_play.blocks_pointer(ctx)
             || self.palette_editor.blocks_pointer(ctx)
             || self.debugger.cpu.blocks_pointer(ctx)
             || self.library.open

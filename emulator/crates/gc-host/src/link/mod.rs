@@ -15,11 +15,13 @@
 
 pub mod cable;
 pub mod modem;
+pub mod net;
 pub mod online_service;
+pub mod protocol;
 pub mod web_link;
 
 use gc_core::System;
-use gc_core::uart::{Handshake, Uart};
+use gc_core::uart::{Handshake, Uart, WireEvent};
 
 /// A device on the other end of the link cable.
 pub trait LinkPeer {
@@ -35,6 +37,33 @@ pub trait LinkPeer {
     /// with no cable.
     fn handshake(&self) -> Handshake {
         Handshake::default()
+    }
+}
+
+/// What became of an event from another console replayed into this one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Delivered {
+    Byte,
+    /// A byte that reached a receiver that is off: lost, as on a wire.
+    Dropped,
+    /// New handshake levels. The caller stops replaying until the console
+    /// has run a slice, so it sees every level (a short strobe is stretched,
+    /// not lost).
+    Lines,
+}
+
+/// Replays one event from the other console into `uart`.
+pub(crate) fn deliver(uart: &mut Uart, event: WireEvent) -> Delivered {
+    match event {
+        WireEvent::Byte(byte) if uart.receiver_enabled() => {
+            uart.send_to_console(&[byte]);
+            Delivered::Byte
+        }
+        WireEvent::Byte(_) => Delivered::Dropped,
+        WireEvent::Lines(lines) => {
+            uart.set_far_handshake(lines);
+            Delivered::Lines
+        }
     }
 }
 
