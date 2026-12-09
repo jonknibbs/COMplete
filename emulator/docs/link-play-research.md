@@ -3,8 +3,9 @@
 Status: research (branch `research/link-play`). Steps 1 (the handshake lines, section 3),
 2 (two linked consoles, `gc-cli link`, results in section 4.1), 3 (link play over the
 network, protocol in section 5.1) and 4 (lockstep, section 5.2) are implemented. Step 5 (a
-hardware adapter, section 5.3) has its logic written and tested against the emulator; board
-firmware is not written yet.
+hardware adapter, section 5.3) has its logic written and tested against the emulator; the
+board firmware is parked (2026-12-09) as a future nice-to-have, and emulator-to-emulator
+link play is the goal for now.
 
 Goal: two-player Compete.com games between two machines: emulator to emulator, over a
 network, and ideally real console to real console (or real console to emulator) through
@@ -269,8 +270,8 @@ section 5's option C would do with a USB serial adapter. Joust and MKT end the s
 different format from the one set (none so far). The `link` fuzz target feeds arbitrary
 bytes to a joining adapter.
 
-Still to do: the board firmware (an RP2040 Pico W or an ESP32), and the electrical questions
-in section 6.
+Parked (2026-12-09), a future nice-to-have: the board firmware (an RP2040 Pico W is the
+likely choice, with embassy) and the electrical questions in section 6.
 
 ### C. Local real-hardware link to an emulator
 
@@ -297,7 +298,7 @@ step's question:
    cable delay; the result is exactly the in-process cable at that delay.
 5. **Hardware adapter**: firmware for a Wi-Fi microcontroller (for example an RP2040 Pico W or
    an ESP32) that sits on the link port, is told the baud, and speaks the same event protocol.
-   The logic is done and tested against the emulator (section 5.3); the firmware is not.
+   The logic is done and tested against the emulator (section 5.3); the firmware is parked.
 
 ## 6. Open questions for real hardware
 
