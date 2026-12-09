@@ -5,7 +5,8 @@ Status: research (branch `research/link-play`). Steps 1 (the handshake lines, se
 network, protocol in section 5.1) and 4 (lockstep, section 5.2) are implemented. Step 5 (a
 hardware adapter, section 5.3) has its logic written and tested against the emulator; the
 board firmware is parked (2026-12-09) as a future nice-to-have, and emulator-to-emulator
-link play is the goal for now.
+link play is the goal for now. For play over the internet, option D (both consoles on both
+machines, inputs over the network) is proposed and parked: it needs no game patches.
 
 Goal: two-player Compete.com games between two machines: emulator to emulator, over a
 network, and ideally real console to real console (or real console to emulator) through
@@ -403,6 +404,89 @@ to the emulator on the same desk with about 1 ms of latency. This is the cheapes
 test against real hardware, and it is the same code as B with a serial device instead of a
 socket.
 
+### D. Both consoles on both machines, inputs over the network (emulator only)
+
+Status: proposed and parked (2026-12-09), not built.
+
+**Why lockstep is slow over the internet.** Lockstep (5.2) is always correct, but an end can
+only run `delay` ahead of what it has heard, so its speed is about **cable delay / one-way
+latency** once the latency exceeds the delay. The cable delay is capped by each game's
+tolerance (4.1), so the games that need lockstep most are the ones it slows most. Estimates
+at 40 ms one way, not yet measured over a real network:
+
+| Game | Largest safe cable delay | Speed at 40 ms one way |
+|---|---|---|
+| Fighters MegaMix | 6 ms | ~15% |
+| Scrabble | 14 ms | ~35% |
+| Monopoly | 24 ms | ~60% |
+| Mortal Kombat Trilogy | 33 ms | ~80% |
+| Joust, Jeopardy! | 200 ms or more | full speed |
+
+The delay sits on the cable, which is the one place these games cannot take it.
+
+**The idea.** Treat the two consoles and the cable as one machine. Each end emulates **both**
+consoles, joined by the in-process cable (`gc_host::link::pair`, as Play both here does), and
+the network carries only each player's input: keys and stylus, a few bytes a frame. This is
+the usual netplay model for one deterministic machine; RetroArch does the same for Game Boy
+link play with its TGB Dual core, which emulates both Game Boys.
+
+- **Every link game works unpatched.** The cable delay is one slice (about 0.09 ms), inside
+  every measured tolerance.
+- **Latency becomes input delay.** With an input delay of `N` frames, an end runs at full
+  speed while the one-way latency plus jitter stays under `N` frames: 3 frames (50 ms) covers
+  about 40 ms one way. Games tolerate any input delay; it only makes the controls feel slower.
+- **Rollback can come later**: predict the other player's input (repeat the last one), run
+  on, and when the real input differs, load the pair's state from that frame and run again.
+  That trades input delay for re-emulation.
+
+**What is already there.**
+
+- The pair stepper and the in-process cable (`gc_host::link::pair`, `cable`).
+- `System::twin`, so both ends can start from the same machine.
+- Save states (`gc-core/src/savestate.rs`).
+- Determinism: TCP lockstep ends in machine states identical to the in-process cable (5.2),
+  and a twin stays equal to its original as both run.
+- Speed: the pair runs at 4.7-5.9x real time (`local-link-play.md` section 2). Input delay
+  alone needs 1x; rollback of `k` frames needs up to `k + 1` frames emulated per frame shown,
+  plus a pair save state every frame (cost not measured; rewind snapshots only every 120
+  frames).
+
+**What it needs.**
+
+- **Pair save states**: both machines, the cable's in-flight events and the pair clock
+  (already on the list in `local-link-play.md` 3.6). The joining end starts from the host's,
+  and rollback restores them.
+- **An input protocol**: per frame, the frame number and the player's keys and stylus state.
+  Its own hello and version, since it replaces the cable events of 5.1 for this mode.
+- **When an input applies.** B's frames end out of phase with A's (`PairClock`), so both ends
+  must apply each player's input at the same point: for example, both players' inputs for
+  pair frame `n` are set at the start of A's frame `n`, and B's console sees its player's keys
+  from there.
+- **Same machine on both ends**: check the cart, BIOS and patch hashes and the settings that
+  change emulation (CPU speed, DMA timing) at connect.
+- **Desync detection**: send a hash of the pair's state every second or so, and stop (or
+  resend the host's state) on a mismatch.
+- **Presentation**: each end shows its own player's console and, if wanted, the other's
+  screen too, as Play both here does. Sound follows the local player's console.
+
+**Limits.** Both ends must be emulators, as in A. Each end emulates two consoles, which the
+measured speed allows.
+
+**Patching the games instead.** For a real console (option B with an adapter) the games
+themselves would have to change, because a real console cannot emulate its opponent:
+
+1. *Raise the timeouts* (for example Fighters MegaMix's 640- and 384-pass reply loops in bank
+   `$25`, 4.2). A game then slows down past its limit instead of dropping the link, as Joust
+   does. That suits the turn-based games (Scrabble, Monopoly). The fighters swap one packet a
+   frame with DTR/RTS handshakes around it, about two round trips a packet, so at 40 ms one
+   way they would run at about 5 packets a second: linked, but not playable.
+2. *Rewrite the exchange* to send each input several frames ahead. Monopoly already runs both
+   consoles from shared input (4.3) and Fighters MegaMix swaps keys and cursors (4.2), so this
+   may be possible, but it is a large hand-written patch per game, and MKT's model is not known.
+
+So patches belong to real hardware only, starting with timeout patches for Scrabble and
+Monopoly. Option D needs none.
+
 ### Recommendation
 
 Build B's protocol and use it for everything, adding A's lockstep as an emulator-only mode
@@ -424,6 +508,12 @@ step's question:
    an ESP32) that sits on the link port, is told the baud, and speaks the same event protocol.
    The logic is done and tested against the emulator (section 5.3); the firmware is parked.
 6. **Two consoles in one desktop window**: Tools > Link play > Play both here (`local-link-play.md`).
+7. **Input netplay on a pair** (option D): pair save states first, then the input protocol with
+   a fixed input delay, then desync hashes. Rollback only if the input delay feels too slow.
+   This becomes the internet mode for every link game; lockstep stays for LAN and for the
+   cable-level tests.
+8. **Timeout patches for real hardware**, only once the adapter is picked up again: Scrabble
+   and Monopoly first (option D, "Patching the games instead").
 
 ## 6. Open questions for real hardware
 
