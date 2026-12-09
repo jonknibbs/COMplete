@@ -122,7 +122,7 @@ players' choices are a few frames apart, as they would be with two people.
 | Williams Arcade Classics (Joust) | 2 PLAYERS | ~10 bytes a frame; the later console is master | **no limit found** (200 ms still links in 11/12 phases) | It slows instead: 8.6 screen updates/s at 0-16 ms, 4.6 at 100 ms, 2.5 at 300 ms |
 | Jeopardy! | OPTIONS > NUMBER OF PLAYERS: 2 | ~50-75 bytes in 25 s | **at least 500 ms** to connect (all phases tried) | Not found. What happens after player select at long delays (some runs reach the board without one) still needs a longer scripted game |
 | Scrabble | PLAYERS: tap the game.com icon next to Player 2, then OK | ~20 bytes/s; 5-byte packets after RTS/DTR handshakes | **14 ms** (8/8); 18 ms 6/8; 24-33 ms 4/8; 50 ms 0/8 | B shows "YOU ARE PLAYER TWO", A never confirms, B times out to the title |
-| Fighters MegaMix | VS MODE > 1P VS 2P | 5A A5 + 4 bytes / AA 16 + 3 bytes a frame, DTR strobed per packet | **does not work even at 0 ms** | Connects ("wait.." then both on fighter select, cursor moves shown on both), but selecting a fighter stalls the exchange. Not the slice length (16 cycles fails too), handshake strobes, byte timing or overruns. Open |
+| Fighters MegaMix | VS MODE > 1P VS 2P; then 2P must move off the `?` slot it starts on before pressing A (section 4.2) | 5A A5 + 4 bytes / AA 16 + 3 bytes about once a frame, DTR/RTS handshake per packet | **8 ms** (3/3 phases); 12 ms fails | Slows as the delay grows. At 12 ms a packet times out and is dropped with the key or cursor move it carried, so the consoles disagree: one goes on to STAGE TYPE, the other stays on fighter select |
 | Monopoly | not found | - | - | No menu text, cable detection or icon found yet; the code that opens the UART (service 3D, three call sites) has to be read |
 
 Findings:
@@ -140,6 +140,53 @@ Findings:
   never start the two machines from identical states at the same instant.
 - **Early bytes are lost.** A's first search probes go out before B has turned its
   receiver on. That is also true on hardware, and it is why the role race exists.
+- **Fighters MegaMix is the least tolerant.** It needs a one-way delay of about 8 ms or
+  less: a LAN in real time, and a lockstep cable delay of 8 ms or less (the desktop's
+  default of 12 ms is too long for it).
+
+### 4.2 Fighters MegaMix (step 2 follow-up)
+
+Fighters MegaMix links and plays. The earlier report that it "stalls at fighter select" came
+from the test script, not the link: 2P's cursor starts on the bottom-right `?` slot, and
+the four `?` slots are hidden fighters that are locked until unlocked by play. The game
+refuses a confirm on a locked slot, on hardware too, so 2P pressing A without moving first
+does nothing and the game waits for ever. With 2P moved to a real fighter (five taps of
+Left reach Sanman) and both pressing A, both consoles go on to STAGE TYPE, START and a fight
+whose round timers, moves and hits agree on both screens.
+
+```
+gc-cli link --fixture fighters-megamix-mode --frames 1800 \
+  --press-a 10:down:4 --press-a 60:a:4 --press-a 120:down:4 --press-a 160:a:4 \
+  --press-b 14:down:4 --press-b 66:a:4 --press-b 126:down:4 --press-b 168:a:4 \
+  --press-a 306:a:4 --press-b 300:left:3:20:5 --press-b 420:a:4 \
+  --press-a 560:a:4 --press-a 700:a:4 --press-b 712:a:4 --press-a 900:a:4 --press-b 910:a:4 \
+  --sheet fmm.png --every 100
+```
+
+How the link works, from the code (bank `$23` holds the fighter-select loop, bank `$25` the
+exchange, both at `6000`):
+
+- **Roles.** `$FA` bit 0 is set while linked, bit 1 on 2P. The consoles settle the roles
+  themselves, so which console is 1P depends on their phase (with `--phase-b 900000` B is
+  1P and the script above drives the wrong cursors).
+- **Exchange.** Each packet, 1P raises DTR and waits for 2P's DTR (P3 bit 2), sends
+  `5A A5`, then its cursor (`$F3`), its key (`$0208`) and `$0247`, `$028A`. 2P answers
+  `AA`, its cursor, its key and two more bytes; 1P stores them in `$F4`, `$0278`, `$027D`
+  and `$028B`. Both then strobe RTS. The game sends through the BIOS UART services, as MKT
+  does.
+- **Timeouts.** 1P polls for each byte of the reply in a loop of 266 cycles a pass: up to
+  640 passes (about 31 ms) for the `AA` and 384 (about 18.5 ms) for each byte after it. A
+  reply later than that is dropped, with the key in it. This, with the round trip of every
+  handshake line, is what sets the 8 ms limit.
+- **Keys.** Each console applies the other's keys to the other's cursor and sends its own
+  cursor every packet, so a lost packet loses a move. Codes: `85` Left, `86` Right, `8B` A,
+  and `A0` after a move.
+- **Confirm.** 1P's A sets `$0251` bit 6, 2P's sets `$0277` bit 0 (`6EE9`), unless the
+  cursor is on a locked `?` slot (`6393` sets `$0285` bit 7 from the unlock bits) or 2P is
+  on 1P's fighter. When both are set the game goes on.
+- **Lost keys.** While 1P waits for 2P's DTR it calls the BIOS key read and drops the
+  result (`6D7B`), so a press that the BIOS queues during that wait is lost. This happens
+  on hardware too; a press at one frame in eight tried was lost this way.
 
 ## 5. Options
 
@@ -224,7 +271,7 @@ next update. The frame keeps its deadline, so a short wait is caught up; after m
 frames (the other player paused) it starts afresh. On localhost, two desktop ends paced at
 60 fps keep full speed at every delay from 1 ms up (a 0 ms delay needs a round trip per slice
 and crawls, so the window offers 1-500 ms). The desktop's default is a 12 ms cable delay,
-which every measured game tolerates. Speed over a real network is not measured yet. Pausing
+which every measured game tolerates except Fighters MegaMix (8 ms or less, section 4.2). Speed over a real network is not measured yet. Pausing
 one emulator pauses the other. Exchanges are batched: an end serves its socket about once a
 millisecond of link time, or when it has to wait. A jump in the machine's cycle count (a
 state load) is not counted as link time, so loading a later state does not make the other end
@@ -289,8 +336,8 @@ step's question:
 1. **Model the handshake lines in gc-core** (P3.2/P3.3 inputs, high when unplugged). Done;
    see section 3. What each link cart shows with no cable is left to step 2, which needs a
    fixture at each cart's two-player menu anyway.
-2. **Two consoles in one process**: done, `gc-cli link` (section 4.1). Open: Fighters
-   MegaMix stalls at fighter select and Monopoly's link mode is not found yet.
+2. **Two consoles in one process**: done, `gc-cli link` (section 4.1). Fighters MegaMix
+   works (section 4.2). Open: Monopoly's link mode is not found yet.
 3. **Network peer in gc-host**: done (section 5.1). `NetLink` speaks the event protocol over
    TCP, and the desktop has a Tools > Link play window (host / join). Not yet tried between two
    real machines over the internet.
