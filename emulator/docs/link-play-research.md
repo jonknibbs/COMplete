@@ -123,7 +123,7 @@ players' choices are a few frames apart, as they would be with two people.
 | Jeopardy! | OPTIONS > NUMBER OF PLAYERS: 2 | ~50-75 bytes in 25 s | **at least 500 ms** to connect (all phases tried) | Not found. What happens after player select at long delays (some runs reach the board without one) still needs a longer scripted game |
 | Scrabble | PLAYERS: tap the game.com icon next to Player 2, then OK | ~20 bytes/s; 5-byte packets after RTS/DTR handshakes | **14 ms** (8/8); 18 ms 6/8; 24-33 ms 4/8; 50 ms 0/8 | B shows "YOU ARE PLAYER TWO", A never confirms, B times out to the title |
 | Fighters MegaMix | VS MODE > 1P VS 2P; then 2P must move off the `?` slot it starts on before pressing A (section 4.2) | 5A A5 + 4 bytes / AA 16 + 3 bytes about once a frame, DTR/RTS handshake per packet | **6 ms** (8/8); 8 ms 6/8; 9-10 ms 0/8; 11 ms 1/8 | Slows as the delay grows. Past the limit a packet times out and is dropped with the key or cursor move it carried, so the consoles disagree: one goes on to STAGE TYPE, the other stays on fighter select |
-| Monopoly | **hidden in the retail cart** (section 4.3): patch `monopoly/compete-menu` on both, then START > COMPETE.COM | 6-byte packets about once a frame: the host's key and state, the other's key; DTR/RTS handshake per packet | about 16 ms (preliminary, 2 phases) | At 33 ms presses are lost; at 66 ms both consoles leave the game for the BIOS menu |
+| Monopoly | **hidden in the retail cart** (section 4.3): patch `monopoly/compete-menu` on both, then START > COMPETE.COM | 6-byte packets about once a frame: the host's key and state, the other's key; DTR/RTS handshake per packet | **24 ms** (8/8, with presses held 20 frames); 33 ms stays in sync but is too slow to play; 50 ms 2-3/8 desync | Short presses are lost first (a 6-frame tap: 7/8 at 8 ms, 4/8 at 16 ms, 0/8 from 24 ms). At 50 ms one console can take a key the other never gets and move to another screen; at 66 ms both fall out to the BIOS menu (section 4.3) |
 
 Findings:
 
@@ -224,12 +224,44 @@ How the link game works (`4CA3`-`4DCD` in bank `$20`):
   its own `$C2` when it is not zero, and the host's `$E9` and flags. The receiver sends its
   own key five times and a checksum. So both consoles run the same game from the same
   input, and whoever's turn it is presses.
-- **Timeouts.** Each byte and line wait has a timeout (`4DF8`). With the cable delay at
-  33 ms presses are lost; at 66 ms both consoles fall back to the BIOS menu.
+- **Timeouts.** Each byte and line wait has a timeout (`4DF8`).
 
-Open: whether the mode was cut because it fails on hardware (the BIOS-menu exit at long
-delays suggests the timeouts are tight), what state `0x0F` was meant to do after a
-connection, and a longer linked game.
+**Delay tolerance.** Each run starts from the patched title, connects, sets up two human
+players with names, rolls the dice on A and presses BUY on B (about 90 s of play), at 8
+phases of B spread over 90 ms. Grading uses RAM, not the screen, because the dice depend
+on timing and so differ from phase to phase. A run is in sync when both consoles' player
+records (`$0200`-`$026F`, 0x11 bytes a player) match, except one byte per player
+(`$0206 + 0x11k`) that differs between the consoles by design. It has played when player
+one's position (`$0209`) is off GO. The grid was run twice, once with 6-frame presses and
+taps and once with them held for 20 frames:
+
+| One-way delay | 6-frame inputs | 20-frame inputs |
+|---|---|---|
+| 0 ms | 8 ok | - |
+| 8 ms | 7 ok, 1 stuck | 8 ok |
+| 16 ms | 4 ok, 4 stuck | 8 ok |
+| 24 ms | 8 stuck | 8 ok |
+| 33 ms | 8 stuck | 8 stuck |
+| 50 ms | 5 stuck, 3 desync | 6 stuck, 2 desync |
+| 66 ms | 8 stuck (BIOS menu) | 8 stuck (BIOS menu) |
+
+- **Stuck runs below 50 ms are not link failures.** Both consoles stay on the same screen
+  with the same records. Up to 24 ms the game misses short presses while it waits for the
+  link (a 6-frame tap on END never registers), and holding inputs longer fixes it. At
+  33 ms it still keeps in sync, but it answers so slowly (about 1.5-2 screen changes a
+  second) that a fixed script loses its place; a person would find it sluggish but
+  playable.
+- **50 ms desyncs.** One console takes a key the other never gets, for example A moves on
+  to the player-type screen (state `0x11`) while B stays on HOW MANY PLAYERS (`0x10`).
+- **66 ms.** Within a few seconds of HOW MANY PLAYERS both consoles leave the cart for the
+  BIOS menu.
+- **Lockstep's 6 ms default** is well inside the limit, so the desktop's default suits
+  Monopoly as it is. Real-time play over the internet needs about 50 ms round trip or
+  less.
+
+Open: whether the mode was cut because it fails on hardware (the BIOS-menu exit at 66 ms
+suggests the timeouts are tight), what state `0x0F` was meant to do after a connection,
+and a full linked game to the end.
 
 ## 5. Options
 
