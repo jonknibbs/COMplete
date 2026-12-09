@@ -1,12 +1,12 @@
-description = "Lights Out colour pack: board animation, title and setup board are coloured; the copyright screen keeps the LCD palette."
+description = "Lights Out colour pack: gold copyright text on charcoal, board animation, title and setup board."
 cart = "Lights Out (1997) (71-735).tgc"
 colour_pack = "lights-out.gcpack"
 bios_colour = true
 tap = ["1200:30:40:60", "2200:100:106:10"]
 
 [[check]]
-frame = 1600  # copyright
-rgba_hash = "1888315D"
+frame = 1600  # copyright, gold on charcoal
+rgba_hash = "1EE5B512"
 hash = "CE98AC79"
 
 [[check]]

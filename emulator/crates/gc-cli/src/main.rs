@@ -61,28 +61,7 @@ enum Cmd {
     /// Run headless for a number of frames.
     Run(cmd::run::RunArgs),
     /// Run scenario files (tests/scenarios/*.toml) and report one line each.
-    Check {
-        /// Scenario names or .toml paths. Defaults to every scenario.
-        scenarios: Vec<String>,
-        /// Record the current framebuffer hash into every checkpoint.
-        #[arg(long)]
-        bless: bool,
-        /// Where failure screenshots are written.
-        #[arg(long, value_name = "DIR")]
-        out: Option<PathBuf>,
-        /// Scenarios to run at once (default: one per CPU thread).
-        #[arg(long)]
-        jobs: Option<usize>,
-        /// Build and restore every fixture (tests/fixtures/*.toml), or the
-        /// named ones, instead of running scenarios, so fixtures no scenario
-        /// uses are checked too.
-        #[arg(long)]
-        fixtures: bool,
-        /// Leave out scenarios marked `slow = true` (when no names are given).
-        /// quickcheck uses this; fullcheck runs them all.
-        #[arg(long)]
-        skip_slow: bool,
-    },
+    Check(cmd::check::CheckArgs),
     /// Boot every cartridge in the ROM dir and report one row each. With a
     /// baseline (tests/smoke-baseline.tsv) only changed carts are printed.
     Smoke {
@@ -159,14 +138,7 @@ fn run(cli: Cli) -> AnyResult<()> {
         Cmd::RamTrace(args) => cmd::ram_trace::run(roms, args),
         Cmd::Coverage(args) => cmd::coverage::run(roms, args),
         Cmd::Profile(args) => cmd::profile::run(roms, args),
-        Cmd::Check {
-            scenarios,
-            bless,
-            out,
-            jobs,
-            fixtures,
-            skip_slow,
-        } => cmd::check::run(roms, &scenarios, bless, out, jobs, fixtures, skip_slow),
+        Cmd::Check(args) => cmd::check::run(roms, args),
         Cmd::Smoke {
             frames,
             press,
@@ -222,6 +194,13 @@ mod tests {
         assert_eq!(args.state.save_state.as_deref(), Some(Path::new("b.gcs")));
         assert!(Cli::try_parse_from(["gc-cli", "trace", "--load-state", "a.gcs"]).is_ok());
         assert!(Cli::try_parse_from(["gc-cli", "state", "a.gcs"]).is_ok());
+    }
+
+    #[test]
+    fn check_takes_a_scenario_folder_but_not_with_fixtures() {
+        let cli = Cli::try_parse_from(["gc-cli", "check", "--dir", "d", "x-colour"]).unwrap();
+        assert!(matches!(cli.cmd, Cmd::Check(_)));
+        assert!(Cli::try_parse_from(["gc-cli", "check", "--dir", "d", "--fixtures"]).is_err());
     }
 
     #[test]

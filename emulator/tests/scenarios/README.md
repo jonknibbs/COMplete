@@ -66,6 +66,14 @@ repository (as `COMplete-colour-packs` or `Game.com colour packs`). Without that
 `check` skips every scenario that names a pack and says how many it skipped; a
 pack scenario named on the command line fails with the reason instead.
 
+The per-game colour scenarios are in that repository's `tests/scenarios/`; only
+the few that test the emulator's colour pipeline (`bios-colour*`, `batman-colour`,
+`lights-out-colour`, `mkt-colour`) are here. `check --dir DIR` runs the
+scenarios in another folder instead of this one (names on the command line are
+looked up there too); the pack repository's `tools/check.py` uses it. Their
+`fixture`s still come from `tests/fixtures` here, so renaming a fixture that
+those scenarios use breaks them.
+
 ### Without BIOS dumps
 
 When no ROM folder is configured (no `Roms` folder, `GC_ROM_DIR` or `--roms`), `check` runs only
