@@ -1,7 +1,8 @@
 # Link play between machines: research
 
-Status: research (branch `research/link-play`). Step 1 (the handshake lines, section 3) is
-implemented; steps 2-5 of section 5 are not.
+Status: research (branch `research/link-play`). Steps 1 (the handshake lines, section 3) and
+2 (two linked consoles, `gc-cli link`, results in section 4.1) are implemented; steps 3-5 of
+section 5 are not.
 
 Goal: two-player Compete.com games between two machines: emulator to emulator, over a
 network, and ideally real console to real console (or real console to emulator) through
@@ -95,7 +96,46 @@ So tunnelling line levels across a network cannot work. What can be carried is *
 
 **This is the main unknown, and it is cheap to measure in the emulator** (step 2 below):
 link two emulated consoles in one process, add an adjustable delay, and see at what delay
-each game slows, desyncs or reports a lost connection.
+each game slows, desyncs or reports a lost connection. Section 4.1 has the results.
+
+### 4.1 Measured tolerance (step 2)
+
+`gc-cli link` runs two consoles joined by an emulated cable (`gc_host::link::cable`). Each
+console's UART keeps a wire log of its bytes (as each starts to go out) and its DTR/RTS
+changes, in order. The consoles run in 512-cycle slices (about one bit), and every event
+reaches the other side `--delay-ms` later, one way. A handshake level is held for at least
+one slice, so short strobes survive, and a byte reaching a receiver that is off is lost, as
+on a wire. B starts part of a frame out of phase with A (`--phase-b`), because two real
+consoles never share a frame phase.
+
+Each game was taken to its two-player mode. Because the outcome can depend on the two
+consoles' relative phase, the limits below come from 8 phases spread over 90 ms, and the
+players' choices are a few frames apart, as they would be with two people.
+
+| Game | Link mode | Traffic | Reliable up to (one way) | Past the limit |
+|---|---|---|---|---|
+| Mortal Kombat Trilogy | VS KOMBAT | ~10 bytes a frame; A (first to search) is master | **33 ms** (8/8); 36 ms 2/8; 40-75 ms 1/8; 85 ms 0/8 | The console that confirms its fighter last starts the fight `delay` earlier than the other. Past ~35 ms the in-fight exchange cannot absorb that: garbage on screen, then "COMMUNICATION ERROR / 2 players mode ends", back to the menu |
+| Williams Arcade Classics (Joust) | 2 PLAYERS | ~10 bytes a frame; the later console is master | **no limit found** (200 ms still links in 11/12 phases) | It slows instead: 8.6 screen updates/s at 0-16 ms, 4.6 at 100 ms, 2.5 at 300 ms |
+| Jeopardy! | OPTIONS > NUMBER OF PLAYERS: 2 | ~50-75 bytes in 25 s | **at least 500 ms** to connect (all phases tried) | Not found. What happens after player select at long delays (some runs reach the board without one) still needs a longer scripted game |
+| Scrabble | PLAYERS: tap the game.com icon next to Player 2, then OK | ~20 bytes/s; 5-byte packets after RTS/DTR handshakes | **14 ms** (8/8); 18 ms 6/8; 24-33 ms 4/8; 50 ms 0/8 | B shows "YOU ARE PLAYER TWO", A never confirms, B times out to the title |
+| Fighters MegaMix | VS MODE > 1P VS 2P | 5A A5 + 4 bytes / AA 16 + 3 bytes a frame, DTR strobed per packet | **does not work even at 0 ms** | Connects ("wait.." then both on fighter select, cursor moves shown on both), but selecting a fighter stalls the exchange. Not the slice length (16 cycles fails too), handshake strobes, byte timing or overruns. Open |
+| Monopoly | not found | - | - | No menu text, cable detection or icon found yet; the code that opens the UART (service 3D, three call sites) has to be read |
+
+Findings:
+
+- **Two game families.** MKT and Scrabble give up after a timeout. Joust waits as long as
+  it takes and slows down. Jeopardy! is turn-based and quiet, so latency barely matters.
+- **Internet play as-is:** Joust and Jeopardy! from anywhere. MKT needs about 70 ms round
+  trip or less (same region). Scrabble needs about 30 ms round trip (LAN or same city). For
+  those two, emulator lockstep (option A) hides the delay; on hardware, an adapter would have
+  to answer their handshakes locally.
+- **Role races.** Both MKT and Joust decide who is master when both search. If both consoles
+  search at nearly the same moment, both can claim it and the link deadlocks (Joust: about 1
+  start in 12, at any delay). Likewise, if both players confirm in the same frame, both
+  consoles make the same choice. Real players just try again; a link-play feature should
+  never start the two machines from identical states at the same instant.
+- **Early bytes are lost.** A's first search probes go out before B has turned its
+  receiver on. That is also true on hardware, and it is why the role race exists.
 
 ## 5. Options
 
@@ -141,11 +181,8 @@ step's question:
 1. **Model the handshake lines in gc-core** (P3.2/P3.3 inputs, high when unplugged). Done;
    see section 3. What each link cart shows with no cable is left to step 2, which needs a
    fixture at each cart's two-player menu anyway.
-2. **Two consoles in one process** (`gc-cli run --link2` or a scenario option): two `System`s,
-   bytes and line changes delivered at instruction-slice granularity, with an adjustable
-   `--link-delay MS`. Get each of the six games to its two-player mode (one fixture per
-   cart) and record per game: does it connect, what bytes per frame, and at what delay it
-   slows, desyncs or drops. This decides everything after it.
+2. **Two consoles in one process**: done, `gc-cli link` (section 4.1). Open: Fighters
+   MegaMix stalls at fighter select and Monopoly's link mode is not found yet.
 3. **Network peer in gc-host**: a `LinkPeer` that speaks the event protocol over TCP (or
    UDP with sequence numbers), plus a desktop "Link play" window (host / join). Desktop state
    goes in its own module, per the clean-code rules.

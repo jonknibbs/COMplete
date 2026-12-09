@@ -8,7 +8,12 @@
 //! Every peer has the same shape ([`LinkPeer`]), and a [`LinkPort`] next to
 //! it unplugs it when the machine goes back in time, so the CLI and the
 //! desktop treat a reset, rewind or state load the same way.
+//!
+//! [`cable`] is not a peer: it joins two emulated consoles directly (a
+//! Compete.com cable, for `gc-cli link`) and has no unplug or rewind handling
+//! yet.
 
+pub mod cable;
 pub mod modem;
 pub mod online_service;
 pub mod web_link;

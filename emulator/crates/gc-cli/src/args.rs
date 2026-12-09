@@ -7,7 +7,7 @@ use gc_enhance::patches::PatchSet;
 
 pub type AnyResult<T> = Result<T, Box<dyn std::error::Error>>;
 
-#[derive(clap::Args)]
+#[derive(clap::Args, Clone)]
 pub struct StateArgs {
     /// Start from this save state instead of power-on. The BIOS and --cart
     /// must be the images the state was saved with.
@@ -95,7 +95,7 @@ pub fn parse_overclock(s: &str) -> Result<u32, String> {
     Ok(percent as u32)
 }
 
-#[derive(clap::Args)]
+#[derive(clap::Args, Clone, Default)]
 pub struct PatchArgs {
     /// Enable a built-in cartridge patch by id (repeatable); see `patches`.
     #[arg(long = "patch", value_name = "ID")]

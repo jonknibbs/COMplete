@@ -64,6 +64,17 @@ impl Handshake {
     }
 }
 
+/// Something the console put on the cable, as the wire log records it
+/// ([`Uart::record_wire`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WireEvent {
+    /// A byte, logged when it starts to go out: the far UART then finishes
+    /// receiving it when this one finishes sending it.
+    Byte(u8),
+    /// The console's DTR and RTS changed to these levels.
+    Lines(Handshake),
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Uart {
     /// Byte being shifted out and the CPU cycles left until it is on the wire.
@@ -78,6 +89,12 @@ pub struct Uart {
     handshake: Handshake,
     /// The far end's DTR and RTS, which the console reads as CTS and DSR.
     far_handshake: Handshake,
+    /// URTC bit 3, kept here so the far end can tell whether a byte it sends
+    /// would be received at all.
+    receiver_on: bool,
+    /// Bytes and handshake changes in the order they happened, while a cable
+    /// to another console asks for them.
+    wire: Option<Vec<WireEvent>>,
 }
 
 /// What a UART step asks of the bus.
@@ -101,6 +118,36 @@ impl Uart {
     #[cfg(any(test, feature = "test-support"))]
     pub fn take_incoming(&mut self) -> Vec<u8> {
         self.incoming.drain(..).collect()
+    }
+
+    /// Pretends the console has started sending `byte` (wire log only).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_send(&mut self, byte: u8) {
+        self.log_wire(WireEvent::Byte(byte));
+    }
+
+    /// Starts the wire log: from now on [`Self::take_wire`] returns every byte
+    /// and handshake change in order. Used by a cable to another console,
+    /// which needs short handshake pulses and their order with the bytes.
+    pub fn record_wire(&mut self) {
+        self.wire.get_or_insert_with(Vec::new);
+    }
+
+    /// Takes the wire log since the last call (empty unless recording).
+    pub fn take_wire(&mut self) -> Vec<WireEvent> {
+        self.wire.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    fn log_wire(&mut self, event: WireEvent) {
+        if let Some(wire) = &mut self.wire {
+            wire.push(event);
+        }
+    }
+
+    /// Whether the receiver is on (URTC bit 3). A byte that reaches a UART
+    /// whose receiver is off is lost on a real cable.
+    pub fn receiver_enabled(&self) -> bool {
+        self.receiver_on
     }
 
     /// Takes the bytes the console has transmitted since the last call.
@@ -127,12 +174,20 @@ impl Uart {
     /// Clears in-flight transfers and both queues (power-on). The far end is
     /// another machine: its handshake lines stay as they are.
     pub fn reset(&mut self) {
-        *self = Uart { far_handshake: self.far_handshake, ..Uart::default() };
+        *self = Uart {
+            far_handshake: self.far_handshake,
+            wire: self.wire.as_ref().map(|_| Vec::new()),
+            ..Uart::default()
+        };
     }
 
     /// A CPU write to P3 or P3C: updates the console's handshake outputs.
     pub fn port3_written(&mut self, ram: &[u8]) {
-        self.handshake = Handshake::from_port(ram[regs::P3 as usize], ram[regs::P3C as usize]);
+        let lines = Handshake::from_port(ram[regs::P3 as usize], ram[regs::P3C as usize]);
+        if lines != self.handshake {
+            self.handshake = lines;
+            self.log_wire(WireEvent::Lines(lines));
+        }
     }
 
     /// What the CPU reads from P3, given the port latch. While P3C makes the
@@ -156,6 +211,8 @@ impl Uart {
         ram[regs::URTS as usize] &= !URTS_RX_BUSY;
         self.incoming.clear();
         self.outgoing.clear();
+        self.take_wire();
+        self.receiver_on = ram[regs::URTC as usize] & URTC_RX_ENABLE != 0;
         let busy = ram[regs::URTS as usize] & URTS_TX_EMPTY == 0;
         let enabled = ram[regs::URTC as usize] & URTC_TX_ENABLE != 0;
         self.tx = (busy && enabled).then(|| (ram[regs::URTT as usize], u64::MAX));
@@ -201,7 +258,8 @@ impl Uart {
                     let byte = ram[regs::URTT as usize];
                     self.start_tx(ram, tm0_reload, byte);
                 }
-                if data & URTC_RX_ENABLE == 0 {
+                self.receiver_on = data & URTC_RX_ENABLE != 0;
+                if !self.receiver_on {
                     self.rx_left = None;
                     ram[urts] &= !URTS_RX_BUSY;
                 }
@@ -216,6 +274,7 @@ impl Uart {
         // with it running clamps the countdown to one frame.
         let left = Self::frame_cycles(ram, tm0_reload).unwrap_or(u64::MAX);
         self.tx = Some((byte, left));
+        self.log_wire(WireEvent::Byte(byte));
     }
 
     /// Side effects of a CPU read of a UART register.

@@ -462,6 +462,7 @@ fixture.rs       cached boot fixtures (tests/fixtures/*.toml → target/fixtures
 cmd/info.rs      bios, info, scan, patches, cheats, state
 cmd/disasm.rs    disasm
 cmd/run.rs       run: screenshots, contact sheets, audio, colour tooling, blit log
+cmd/link.rs      link: two consoles over a Compete.com cable with a delay (A|B sheets, signal log)
 cmd/trace.rs     trace
 cmd/dump.rs      dump
 cmd/ram_trace.rs ram-trace
@@ -505,7 +506,7 @@ games, which the core must not.
 
 | Module | What it does |
 |---|---|
-| `link/` | The far end of the link cable (section 2.1): `LinkPeer` (bytes and handshake lines), `LinkPort`, `ModemPeer`. `modem.rs` is a Hayes modem driven by AT commands, as the Game.com Internet cart expects; `online_service.rs` is the mock dial-up service behind it (login, mail, a small text web, news), offline and deterministic, with mail capped at 40 body lines a draft and 50 messages in the mailbox; `web_link.rs` is the PC end of Tiger Web Link |
+| `link/` | The far end of the link cable (section 2.1): `LinkPeer` (bytes and handshake lines), `LinkPort`, `ModemPeer`. `modem.rs` is a Hayes modem driven by AT commands, as the Game.com Internet cart expects; `online_service.rs` is the mock dial-up service behind it (login, mail, a small text web, news), offline and deterministic, with mail capped at 40 body lines a draft and 50 messages in the mailbox; `web_link.rs` is the PC end of Tiger Web Link; `cable.rs` joins two consoles (a Compete.com cable with an adjustable delay, driven by `gc-cli link`) |
 | `typing.rs`, `typing/profiles.rs` | Types text on a cart's on-screen keyboard: a per-cart `Profile` recognises each keyboard screen from small LCD regions and knows which touch cell types which character; a `Typist` drives the stylus. Used by `run --type`, scenario `type` and desktop keyboard typing |
 | `cheats.rs` | The cheat text format, its parser and the built-in list. The core only applies a `Cheat` (1 to 16 bytes frozen while cart code runs). See `docs/cheats.md` |
 | `colour_pack.rs`, `colour_pack/text.rs`, `sprite_frames.rs` | Colour packs: colour ramps attached to a cart's source artwork and drawing routines, applied through provenance tags (section 2.4); `install`, `coverage` and probes for the colouriser tooling. `colour_pack/text.rs` reads, parses and writes the pack text format. A pack file over 64 MiB is refused and never read past that limit. `sprite_frames.rs` groups a sprite's animation frames from the ROM blits the game makes, so a pack can colour every frame of a character at once |
