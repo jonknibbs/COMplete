@@ -3,9 +3,12 @@
 //! (`docs/link-play-research.md`, step 2).
 //!
 //! Both consoles start from the same cart, state or fixture (B can start from
-//! another fixture) and run in slices of `--slice` CPU cycles. Between slices
-//! the cable ([`gc_host::link::cable`]) moves bytes and handshake changes,
-//! each arriving `--delay-ms` after it was sent.
+//! another fixture) and exchange every `--slice` CPU cycles of link time,
+//! from the moment the cable is plugged in. At each exchange the cable
+//! ([`gc_host::link::cable`]) moves bytes and handshake changes, each
+//! arriving `--delay-ms` after it was sent. With `--tcp` two network link
+//! ends ([`gc_host::link::net`]) do it over localhost instead, in real time
+//! or, with `--lockstep`, with the same result as the cable at that delay.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -16,6 +19,7 @@ use gc_core::uart::WireEvent;
 use gc_core::{SCREEN_HEIGHT, SCREEN_WIDTH, System};
 use gc_host::link::cable::{Cable, Sent};
 use gc_host::link::net::{NetHost, NetLink};
+use gc_host::link::protocol::LinkMode;
 use gc_host::png;
 
 use crate::args::{AnyResult, Press, StateArgs, Tap, parse_press, parse_tap};
@@ -36,9 +40,14 @@ pub struct LinkArgs {
     pub delay_ms: f64,
     /// Join the consoles through two network link ends over a localhost TCP
     /// connection instead of the in-process cable: an end-to-end check of
-    /// the link-play protocol. The delay is then the network's.
-    #[arg(long, conflicts_with_all = ["delay_ms", "log"])]
+    /// the link-play protocol. In real time the delay is the network's.
+    #[arg(long, conflicts_with = "log")]
     pub tcp: bool,
+    /// With --tcp: lockstep, exchanging every --slice cycles with the
+    /// --delay-ms delay (rounded up to whole slices), whatever the network
+    /// does. The consoles should end exactly as over the cable.
+    #[arg(long, requires = "tcp")]
+    pub lockstep: bool,
     /// CPU cycles each console runs between cable exchanges (553 is about
     /// one bit at the fastest BIOS rate).
     #[arg(long, value_name = "CYCLES", default_value_t = 512)]
@@ -159,11 +168,33 @@ pub fn run(roms: &Option<PathBuf>, args: LinkArgs) -> AnyResult<()> {
     b.run_to(args.phase_b);
     b.base_cycles = b.sys.cycles();
     let delay = (args.delay_ms.max(0.0) * CPU_HZ as f64 / 1000.0).round() as u64;
+    let slice = args.slice.max(1);
     let mut joint = if args.tcp {
-        Joint::tcp()?
+        if !args.lockstep && delay > 0 {
+            return Err(
+                "a real-time network link has the network's delay; add --lockstep to set one"
+                    .into(),
+            );
+        }
+        let mode = if args.lockstep {
+            LinkMode::Lockstep {
+                slice: u32::try_from(slice)?,
+                delay: u32::try_from(delay.div_ceil(slice))?,
+            }
+        } else {
+            LinkMode::RealTime
+        };
+        if !mode.is_valid() {
+            return Err("--slice or --delay-ms is out of range for lockstep".into());
+        }
+        Joint::tcp(mode)?
     } else {
         Joint::Cable(Cable::new(delay))
     };
+    // The cable is plugged in: the first exchange, before either runs.
+    let [a, b] = &mut consoles;
+    joint.exchange(0, a.sys.link_mut(), b.sys.link_mut())?;
+    let mut next_exchange = slice;
     let mut log = String::new();
     let every = args.every.unwrap_or(args.frames / 16).max(1);
     let mut sheet: Vec<Vec<u8>> = Vec::new();
@@ -173,7 +204,7 @@ pub fn run(roms: &Option<PathBuf>, args: LinkArgs) -> AnyResult<()> {
             apply_input(&mut c.sys, c.start, &c.press, &c.tap);
         }
         let end = vblank_cycle(consoles[0].sys.frame() + 1) - consoles[0].base_cycles;
-        run_frame_linked(&mut consoles, &mut joint, end, args.slice.max(1));
+        run_frame_linked(&mut consoles, &mut joint, end, slice, &mut next_exchange)?;
         for c in &mut consoles {
             c.frame_done();
         }
@@ -198,18 +229,33 @@ pub fn run(roms: &Option<PathBuf>, args: LinkArgs) -> AnyResult<()> {
     finish_state(&b.sys, &state_b)
 }
 
-/// Runs both consoles to `end` (cycles since the start) in slices, moving
-/// the cable's signals between slices.
-fn run_frame_linked(consoles: &mut [Console; 2], joint: &mut Joint, end: u64, slice: u64) {
+/// Runs both consoles to `end` (cycles since the cable was plugged in),
+/// exchanging at each multiple of `slice` on the way. `next` is the next
+/// exchange's time: counted, not worked out from where A stopped, so an
+/// exchange that A's last instruction carried it past still happens.
+fn run_frame_linked(
+    consoles: &mut [Console; 2],
+    joint: &mut Joint,
+    end: u64,
+    slice: u64,
+    next: &mut u64,
+) -> AnyResult<()> {
     while consoles[0].elapsed() < end {
-        let target = (consoles[0].elapsed() + slice).min(end);
+        let target = (*next).min(end);
         for c in consoles.iter_mut() {
             c.run_to(target);
         }
-        let [a, b] = consoles;
-        joint.exchange(target, a.sys.link_mut(), b.sys.link_mut());
+        if target == *next {
+            let [a, b] = consoles;
+            joint.exchange(target, a.sys.link_mut(), b.sys.link_mut())?;
+            *next += slice;
+        }
     }
+    Ok(())
 }
+
+/// How long the localhost link may take to connect or to answer.
+const LOCALHOST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// What joins the two consoles.
 enum Joint {
@@ -219,29 +265,65 @@ enum Joint {
 }
 
 impl Joint {
-    /// Two link ends, connected to each other over localhost.
-    fn tcp() -> AnyResult<Self> {
-        let host = NetHost::listen("127.0.0.1:0")?;
+    /// Two link ends connected to each other over localhost, B hosting in
+    /// `mode`, once A has heard the mode.
+    fn tcp(mode: LinkMode) -> AnyResult<Self> {
+        let host = NetHost::listen("127.0.0.1:0", mode)?;
         let a = NetLink::new(std::net::TcpStream::connect(host.local_addr()?)?)?;
         let started = std::time::Instant::now();
-        loop {
+        let mut links = loop {
             if let Some(b) = host.accept()? {
-                return Ok(Joint::Tcp(Box::new([a, b])));
+                break [a, b];
             }
-            if started.elapsed() > std::time::Duration::from_secs(5) {
+            if started.elapsed() > LOCALHOST_TIMEOUT {
                 return Err("the localhost link did not connect".into());
             }
-        }
-    }
-
-    fn exchange(&mut self, now: u64, a: &mut gc_core::uart::Uart, b: &mut gc_core::uart::Uart) {
-        match self {
-            Joint::Cable(cable) => cable.exchange(now, [a, b]),
-            Joint::Tcp(links) => {
-                links[0].exchange(a);
-                links[1].exchange(b);
+        };
+        while links[0].mode().is_none() {
+            links[1].poll();
+            links[0].poll();
+            if let Some(why) = links.iter().find_map(NetLink::closed) {
+                return Err(why.into());
+            }
+            if started.elapsed() > LOCALHOST_TIMEOUT {
+                return Err("the localhost link never agreed on a mode".into());
             }
         }
+        Ok(Joint::Tcp(Box::new(links)))
+    }
+
+    /// The exchange at `now` cycles of link time; in lockstep, both ends
+    /// wait for each other.
+    fn exchange(
+        &mut self,
+        now: u64,
+        a: &mut gc_core::uart::Uart,
+        b: &mut gc_core::uart::Uart,
+    ) -> AnyResult<()> {
+        let links = match self {
+            Joint::Cable(cable) => {
+                cable.exchange(now, [a, b]);
+                return Ok(());
+            }
+            Joint::Tcp(links) => links,
+        };
+        let started = std::time::Instant::now();
+        let uarts = [a, b];
+        let mut done = [false; 2];
+        while done != [true; 2] {
+            for side in 0..2 {
+                if !done[side] {
+                    done[side] = links[side].step(uarts[side], now).is_some();
+                }
+            }
+            if let Some(why) = links.iter().find_map(NetLink::closed) {
+                return Err(format!("the link closed: {why}").into());
+            }
+            if started.elapsed() > LOCALHOST_TIMEOUT {
+                return Err("the lockstep link stalled".into());
+            }
+        }
+        Ok(())
     }
 
     /// Bytes side `side` sent, how many were lost, and when it last sent one
@@ -288,7 +370,14 @@ fn print_summary(consoles: &[Console; 2], joint: &Joint, frames: u64, delay_ms: 
     match joint {
         Joint::Cable(_) => println!("delay {delay_ms} ms, {frames} frames"),
         Joint::Tcp(links) => println!(
-            "localhost TCP, {frames} frames, round trip {}",
+            "localhost TCP{}, {frames} frames, round trip {}",
+            match links[0].mode() {
+                Some(LinkMode::Lockstep { slice, delay }) => format!(
+                    " lockstep (exchange every {slice} cycles, delay {delay} exchanges = {:.2} ms)",
+                    f64::from(slice) * f64::from(delay) * 1000.0 / CPU_HZ as f64
+                ),
+                _ => String::new(),
+            },
             links[0]
                 .rtt()
                 .map_or("not measured".to_owned(), |d| format!(
@@ -347,12 +436,13 @@ mod tests {
         b.run_to(37_000);
         b.base_cycles = b.sys.cycles();
         let mut joint = Joint::Cable(Cable::new(100));
+        let mut next = 512;
         for frame in 1..=3 {
             if frame == 2 {
                 consoles[0].sys.link_mut().test_send(0x42);
             }
             let end = vblank_cycle(consoles[0].sys.frame() + 1) - consoles[0].base_cycles;
-            run_frame_linked(&mut consoles, &mut joint, end, 512);
+            run_frame_linked(&mut consoles, &mut joint, end, 512, &mut next).unwrap();
             assert_eq!(consoles[0].sys.frame(), frame);
             // Each console may overshoot by at most one instruction.
             for c in &consoles {

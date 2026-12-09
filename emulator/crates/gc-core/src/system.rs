@@ -894,18 +894,27 @@ impl System {
         self.run_until(target)
     }
 
-    /// Runs one frame in slices of `slice` cycles, calling `between` with the
-    /// link-port UART after each, so a link cable to another machine can
-    /// move bytes and handshake changes inside the frame.
-    pub fn run_frame_sliced(
+    /// Runs one frame with a link cable to another machine, which moves
+    /// bytes and handshake changes inside the frame. Before each stretch of
+    /// emulation `link` gets the link-port UART and the cycle count, and
+    /// returns the cycle at which it wants to be called next (one not after
+    /// the current count calls it again at once), or `None` to wait for the
+    /// other machine. Waiting returns with the frame unfinished (the frame
+    /// counter unchanged); the next call carries on with it.
+    pub fn run_frame_linked(
         &mut self,
-        slice: u64,
-        between: &mut dyn FnMut(&mut crate::uart::Uart),
+        link: &mut dyn FnMut(&mut crate::uart::Uart, u64) -> Option<u64>,
     ) -> StopReason {
         let end = vblank_cycle(self.machine.frame + 1);
         while self.machine.cycles < end {
-            let reason = self.run_until((self.machine.cycles + slice.max(1)).min(end));
-            between(&mut self.machine.bus.uart);
+            let now = self.machine.cycles;
+            let Some(next) = link(&mut self.machine.bus.uart, now) else {
+                return StopReason::Done;
+            };
+            if next <= now {
+                continue;
+            }
+            let reason = self.run_until(next.min(end));
             if reason != StopReason::Done {
                 return reason;
             }

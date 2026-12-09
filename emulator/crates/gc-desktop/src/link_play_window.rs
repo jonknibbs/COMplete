@@ -1,17 +1,19 @@
 //! Tools > Link play: a Compete.com link cable to another emulator over the
-//! network (`gc_host::link::net`, `docs/link-play-research.md` step 3). One
-//! player hosts on a port, the other joins by address; the consoles then
-//! exchange link bytes and handshake changes as on a cable, with the
-//! network's latency.
+//! network (`gc_host::link::net`, `docs/link-play-research.md` steps 3-4).
+//! One player hosts on a port, the other joins by address; the consoles then
+//! exchange link bytes and handshake changes as on a cable. The host chooses
+//! real time (the network's latency is the cable's) or lockstep (a fixed
+//! cable delay; the game slows down when the network is slower).
 
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use gc_core::System;
 use gc_core::system::{CPU_HZ, StopReason};
 use gc_host::link::net::{NetHost, NetLink};
+use gc_host::link::protocol::LinkMode;
 
 /// The port offered for hosting.
 const DEFAULT_PORT: u16 = 7457;
@@ -19,9 +21,26 @@ const DEFAULT_PORT: u16 = 7457;
 /// How long joining waits for the host to answer.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// CPU cycles between network exchanges: about 1 ms, so the link adds at
-/// most a millisecond to the network's latency.
-const SLICE_CYCLES: u64 = CPU_HZ / 1000;
+/// CPU cycles between lockstep exchanges: about one bit at the fastest BIOS
+/// rate, as `gc-cli link` measured the games with.
+const LOCKSTEP_SLICE: u32 = 512;
+
+/// The lockstep cable delay offered: short enough for every link game
+/// measured (Scrabble gives up past about 14 ms).
+const DEFAULT_DELAY_MS: u32 = 12;
+
+/// The shortest lockstep delay offered: with none, every slice would wait
+/// for a round trip.
+const MIN_DELAY_MS: u32 = 1;
+
+/// The longest lockstep delay offered.
+const MAX_DELAY_MS: u32 = 500;
+
+/// How long a frame waits for the other player before it is left
+/// unfinished until the next update. Each emulator runs a frame in one
+/// burst, so in lockstep one often waits for the other's next burst; a
+/// short wait keeps both at full speed without stalling the window.
+const WAIT_BUDGET: Duration = Duration::from_millis(8);
 
 enum Connection {
     Idle,
@@ -35,6 +54,10 @@ pub(crate) struct LinkPlayWindow {
     pub(crate) open: bool,
     port: String,
     address: String,
+    /// Hosting in lockstep rather than real time.
+    lockstep: bool,
+    /// The lockstep cable delay.
+    delay_ms: u32,
     connection: Connection,
     /// The last thing that went wrong, or how the last link ended.
     notice: Option<String>,
@@ -50,6 +73,8 @@ impl Default for LinkPlayWindow {
             open: false,
             port: DEFAULT_PORT.to_string(),
             address: String::new(),
+            lockstep: true,
+            delay_ms: DEFAULT_DELAY_MS,
             connection: Connection::Idle,
             notice: None,
             rect: None,
@@ -64,8 +89,9 @@ impl LinkPlayWindow {
         matches!(self.connection, Connection::Connected(_))
     }
 
-    /// Runs one frame with the link exchanged about every millisecond, or
-    /// `None` when no link is up.
+    /// Runs one frame with the link exchanging inside it, or `None` when no
+    /// link is up. In lockstep the frame may stop early to wait for the
+    /// other player; the next call carries on with it.
     pub(crate) fn run_frame(&mut self, system: &mut System) -> Option<StopReason> {
         let Connection::Connected(link) = &mut self.connection else {
             if std::mem::take(&mut self.recording) {
@@ -74,10 +100,32 @@ impl LinkPlayWindow {
             return None;
         };
         self.recording = true;
-        // Lines and the wire log in place before the first slice, even on a
-        // machine that was just reset, loaded or replaced.
-        link.exchange(system.link_mut());
-        Some(system.run_frame_sliced(SLICE_CYCLES, &mut |uart| link.exchange(uart)))
+        let started = Instant::now();
+        loop {
+            let reason = system.run_frame_linked(&mut |uart, now| link.step(uart, now));
+            if !link.waiting() || started.elapsed() >= WAIT_BUDGET {
+                return Some(reason);
+            }
+            std::thread::sleep(Duration::from_micros(250));
+        }
+    }
+
+    /// Whether the last frame stopped early to wait for the other player:
+    /// the next [`Self::run_frame`] carries on with it.
+    pub(crate) fn waiting(&self) -> bool {
+        matches!(&self.connection, Connection::Connected(link) if link.waiting())
+    }
+
+    /// The mode a hosted link runs in.
+    fn mode(&self) -> LinkMode {
+        if !self.lockstep {
+            return LinkMode::RealTime;
+        }
+        let cycles = u64::from(self.delay_ms.clamp(MIN_DELAY_MS, MAX_DELAY_MS)) * CPU_HZ / 1000;
+        LinkMode::Lockstep {
+            slice: LOCKSTEP_SLICE,
+            delay: cycles.div_ceil(u64::from(LOCKSTEP_SLICE)) as u32,
+        }
     }
 
     pub(crate) fn close(&mut self) {
@@ -116,13 +164,15 @@ impl LinkPlayWindow {
                 Err(TryRecvError::Empty) => return,
                 Err(TryRecvError::Disconnected) => return self.fail("Joining failed".into()),
             },
-            Connection::Connected(link) => match link.closed() {
-                Some(why) => {
-                    let why = format!("Link ended: {why}");
-                    return self.fail(why);
-                }
-                None => return,
-            },
+            Connection::Connected(link) => {
+                // Answer pings and read what arrived even while paused.
+                link.poll();
+                let Some(why) = link.closed() else {
+                    return;
+                };
+                let why = format!("Link ended: {why}");
+                return self.fail(why);
+            }
         };
         self.connection = next;
         self.notice = None;
@@ -137,7 +187,7 @@ impl LinkPlayWindow {
         let Ok(port) = self.port.trim().parse::<u16>() else {
             return self.fail("The port must be a number from 0 to 65535".into());
         };
-        match NetHost::listen(&format!("0.0.0.0:{port}")) {
+        match NetHost::listen(&format!("0.0.0.0:{port}"), self.mode()) {
             Ok(host) => {
                 self.connection = Connection::Hosting(host);
                 self.notice = None;
@@ -200,8 +250,9 @@ impl LinkPlayWindow {
              insert the same game and pick its two-player link mode once connected.",
         );
         ui.weak(
-            "Some games give up on a slow link: Mortal Kombat Trilogy needs a round trip \
-             under about 70 ms, Scrabble about 30 ms. Joust and Jeopardy! work at any distance.",
+            "In real time some games give up on a slow link: Mortal Kombat Trilogy needs a \
+             round trip under about 70 ms, Scrabble about 30 ms. Lockstep fixes the cable's \
+             delay instead, and the game slows down when the network is slower than that.",
         );
         ui.separator();
         match &self.connection {
@@ -249,6 +300,22 @@ impl LinkPlayWindow {
 
     fn idle_ui(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
+            ui.checkbox(&mut self.lockstep, "Lockstep").on_hover_text(
+                "Both emulators keep in step, so every game links; the joining player \
+                 gets the host's choice",
+            );
+            ui.add_enabled(
+                self.lockstep,
+                egui::DragValue::new(&mut self.delay_ms)
+                    .range(MIN_DELAY_MS..=MAX_DELAY_MS)
+                    .suffix(" ms cable delay"),
+            )
+            .on_hover_text(
+                "Keep it above the network's one-way delay, or the game slows down. \
+                 Mortal Kombat Trilogy links up to about 33 ms, Scrabble 14 ms",
+            );
+        });
+        ui.horizontal(|ui| {
             ui.label("Port");
             ui.add(egui::TextEdit::singleline(&mut self.port).desired_width(60.0));
             if ui
@@ -293,8 +360,8 @@ fn connect(target: &str) -> Result<TcpStream, String> {
     Err(last)
 }
 
-/// The peer and round trip first, then the byte counts.
-fn status_lines(link: &NetLink) -> [String; 2] {
+/// The peer and round trip first, then the mode and the byte counts.
+fn status_lines(link: &NetLink) -> [String; 3] {
     let peer = link
         .peer()
         .map_or("the other player".to_owned(), |addr| addr.to_string());
@@ -309,13 +376,25 @@ fn status_lines(link: &NetLink) -> [String; 2] {
     if stats.dropped > 0 {
         counts += &format!(" ({} arrived with the receiver off)", stats.dropped);
     }
-    [format!("Linked to {peer}, {rtt}"), counts]
+    let mode = match link.mode() {
+        None => "Waiting for the host's settings…".to_owned(),
+        Some(LinkMode::RealTime) => "Real time: the cable's delay is the network's".to_owned(),
+        Some(LinkMode::Lockstep { slice, delay }) => {
+            let ms = f64::from(slice) * f64::from(delay) * 1000.0 / CPU_HZ as f64;
+            let waiting = if link.waiting() {
+                "; waiting for the other player"
+            } else {
+                ""
+            };
+            format!("Lockstep, {ms:.0} ms cable delay{waiting}")
+        }
+    };
+    [format!("Linked to {peer}, {rtt}"), mode, counts]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     fn poll_until(windows: &mut [LinkPlayWindow; 2], done: impl Fn(&[LinkPlayWindow; 2]) -> bool) {
         let start = Instant::now();
@@ -328,10 +407,12 @@ mod tests {
         }
     }
 
-    #[test]
-    fn one_player_hosts_the_other_joins_and_either_can_end_it() {
+    /// Two windows linked over localhost, the first hosting.
+    fn linked(lockstep: bool, delay_ms: u32) -> [LinkPlayWindow; 2] {
         let mut windows = [LinkPlayWindow::default(), LinkPlayWindow::default()];
         windows[0].port = "0".into();
+        windows[0].lockstep = lockstep;
+        windows[0].delay_ms = delay_ms;
         windows[0].host();
         let Connection::Hosting(host) = &windows[0].connection else {
             panic!("not hosting: {:?}", windows[0].notice);
@@ -339,15 +420,105 @@ mod tests {
         windows[1].address = format!("127.0.0.1:{}", host.local_addr().unwrap().port());
         windows[1].join();
         poll_until(&mut windows, |w| w[0].connected() && w[1].connected());
+        windows
+    }
 
-        let bios = || {
+    fn zero_bios_system() -> System {
+        System::new(
             gc_core::Bios::from_bytes(
                 &[0; gc_core::bios::INTERNAL_SIZE],
                 &[0; gc_core::bios::KERNEL_SIZE],
             )
-            .unwrap()
-        };
-        let mut systems = [System::new(bios()), System::new(bios())];
+            .unwrap(),
+        )
+    }
+
+    #[test]
+    fn in_lockstep_each_waits_for_the_other_and_both_get_there() {
+        let mut windows = linked(true, DEFAULT_DELAY_MS);
+        let mut systems = [zero_bios_system(), zero_bios_system()];
+        // Only the host runs: it soon waits for the joining player.
+        for _ in 0..3 {
+            windows[0].run_frame(&mut systems[0]);
+        }
+        assert!(
+            systems[0].frame() < 3,
+            "ran ahead to frame {}",
+            systems[0].frame()
+        );
+        let start = Instant::now();
+        while systems.iter().any(|s| s.frame() < 30) {
+            assert!(start.elapsed() < Duration::from_secs(10), "stuck");
+            for (window, system) in windows.iter_mut().zip(systems.iter_mut()) {
+                if system.frame() < 30 {
+                    window.run_frame(system);
+                }
+            }
+        }
+        let status = status_lines(match &windows[1].connection {
+            Connection::Connected(link) => link,
+            _ => panic!("not connected"),
+        });
+        assert!(status[1].starts_with("Lockstep, 12 ms"), "{}", status[1]);
+    }
+
+    /// How long each end takes to run `frames` frames, each on its own
+    /// thread and paced as the desktop paces them at 60 fps (a waiting
+    /// frame keeps its deadline and carries on at the next update, about a
+    /// millisecond later). Both keep running until both are done, since
+    /// each needs the other; `None` if an end is not done in ten seconds.
+    fn time_for(delay_ms: u32, frames: u64) -> [Option<Duration>; 2] {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let windows = linked(true, delay_ms);
+        let finished = Arc::new(AtomicUsize::new(0));
+        let period = Duration::from_secs_f64(1.0 / 60.0);
+        let ends = windows.map(|mut window| {
+            let finished = Arc::clone(&finished);
+            std::thread::spawn(move || {
+                let mut system = zero_bios_system();
+                let start = Instant::now();
+                let mut deadline = start;
+                let mut took = None;
+                while finished.load(Ordering::SeqCst) < 2
+                    && start.elapsed() < Duration::from_secs(10)
+                {
+                    if Instant::now() >= deadline {
+                        window.run_frame(&mut system);
+                        if !window.waiting() {
+                            deadline += period;
+                        }
+                    }
+                    if took.is_none() && system.frame() >= frames {
+                        took = Some(start.elapsed());
+                        finished.fetch_add(1, Ordering::SeqCst);
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                took
+            })
+        });
+        ends.map(|end| end.join().unwrap())
+    }
+
+    #[test]
+    fn lockstep_on_a_fast_network_runs_both_ends_at_full_speed() {
+        // 60 frames take a second at full speed; a crawl (as with no delay
+        // at all) takes several. Slack for a loaded machine.
+        for delay in [MIN_DELAY_MS, DEFAULT_DELAY_MS] {
+            let took = time_for(delay, 60);
+            assert!(
+                took.iter()
+                    .all(|t| t.is_some_and(|t| t < Duration::from_millis(2500))),
+                "delay {delay} ms: {took:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn one_player_hosts_the_other_joins_and_either_can_end_it() {
+        let mut windows = linked(false, DEFAULT_DELAY_MS);
+        let mut systems = [zero_bios_system(), zero_bios_system()];
         for (window, system) in windows.iter_mut().zip(systems.iter_mut()) {
             assert_eq!(window.run_frame(system), Some(StopReason::Done));
             assert_eq!(system.frame(), 1);

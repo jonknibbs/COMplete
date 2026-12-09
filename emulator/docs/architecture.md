@@ -112,10 +112,11 @@ the desktop alike. `LinkPort::plug` sets the peer's lines before the first frame
 and `frame_completed` after each one; the desktop windows call `rewound` and set
 the lines themselves. `gc-cli --link-send` is not a peer: it queues scripted
 bytes before a frame. A link to another console has to exchange inside a frame,
-so it is driven differently: `System::run_frame_sliced` runs the frame in short
-slices and calls back between them. There, `Cable` (two consoles in one process)
-or `NetLink` (one end of a network link) replays the other console's bytes and
-line changes from its UART wire log.
+so it is driven differently: `System::run_frame_linked` calls the link before each
+stretch of the frame, and the link says where to stop next, or to wait (lockstep);
+waiting returns with the frame unfinished. There, `Cable` (two consoles in one
+process) or `NetLink` (one end of a network link, real time or lockstep) replays
+the other console's bytes and line changes from its UART wire log.
 
 ### 2.2 Public API
 
@@ -129,7 +130,7 @@ line changes from its UART wire log.
 | Debugger | `breakpoints()`, `set_breakpoints`, `breakpoints_mut`, `set_break_on_unknown`, `set_write_watches`, `add_write_watch`, `write_watches`, `watch_hit`, `take_watch_hit` |
 | Instrumentation logs | `set_write_log`/`take_write_log` (every watched write), `set_kernel_read_log`/`take_kernel_reads` (kernel ROM reads), `with_banks(banks, f)` (read through a recorded bank mapping) |
 | Host peers and battery | `link_mut()` (link-port UART), `set_battery_ram`, `battery_ram`, `ext_ram`, `load_ext_ram` |
-| Run | `step`, `run_frame`, `run_frame_sliced`, `run_until`, `power_on`, `reset` |
+| Run | `step`, `run_frame`, `run_frame_linked`, `run_until`, `power_on`, `reset` |
 | Carts and enhancements | `insert_cart`, `eject_cart`, `requested_enhancements`, `active_enhancements`, `patch_overclock` |
 | Host options | `set_overclock`, `set_dma_timing`, `set_irq_latch`, `set_auto_power_off_disabled`, `set_cheats`, `set_colouriser` (a colour pack: `gc_host::colour_pack::install`), colour-tracking methods |
 | Output | `framebuffer_rgba()`, `framebuffer_rgba_with_bios_colour(bool)`, `bios_colour_supported()` |

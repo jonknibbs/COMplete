@@ -13,11 +13,14 @@
 //! | `02` | 1 byte: bit 0 DTR, bit 1 RTS | The console's handshake lines changed |
 //! | `03` | 4 bytes, little-endian | Ping with the sender's milliseconds |
 //! | `04` | 4 bytes, little-endian | Pong: the ping's value echoed |
+//! | `05` | 1 byte kind, u32 slice, u32 delay (LE) | The host's [`LinkMode`]: kind 0 real time, 1 lockstep |
+//! | `06` | none | Lockstep: the end of the sender's next slice |
 
+use gc_core::system::CPU_HZ;
 use gc_core::uart::{Handshake, WireEvent};
 
 /// The protocol version this end speaks.
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 
 /// The first bytes each side sends.
 pub const HELLO: [u8; 4] = [b'G', b'C', b'L', VERSION];
@@ -26,12 +29,47 @@ pub const HELLO: [u8; 4] = [b'G', b'C', b'L', VERSION];
 /// peer never gets near it; a misbehaving one is cut off.
 pub const MAX_PENDING: usize = 64 * 1024;
 
+/// Longest lockstep slice, in CPU cycles: one second.
+pub const MAX_SLICE: u32 = CPU_HZ as u32;
+
+/// Longest lockstep delay, in CPU cycles: ten seconds.
+pub const MAX_DELAY_CYCLES: u64 = 10 * CPU_HZ;
+
+/// How the two ends keep time; the host chooses and sends it first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkMode {
+    /// Each end runs on its own clock; the network's latency is the cable's.
+    RealTime,
+    /// Both ends exchange every `slice` CPU cycles of link time, and each
+    /// slice's events reach the other console `delay` slices later, however
+    /// long the network takes: an end waits for the other rather than run
+    /// ahead. The same as the in-process cable with a delay of
+    /// `slice * delay` cycles.
+    Lockstep { slice: u32, delay: u32 },
+}
+
+impl LinkMode {
+    /// Whether the numbers are in range (a slice of 1..=[`MAX_SLICE`]
+    /// cycles, a delay of at most [`MAX_DELAY_CYCLES`]).
+    pub fn is_valid(self) -> bool {
+        match self {
+            LinkMode::RealTime => true,
+            LinkMode::Lockstep { slice, delay } => {
+                (1..=MAX_SLICE).contains(&slice)
+                    && u64::from(slice) * u64::from(delay) <= MAX_DELAY_CYCLES
+            }
+        }
+    }
+}
+
 /// One message after the hello.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Message {
     Event(WireEvent),
     Ping(u32),
     Pong(u32),
+    Mode(LinkMode),
+    Tick,
 }
 
 /// Why the other end's bytes cannot be read.
@@ -42,6 +80,8 @@ pub enum ProtocolError {
     /// A link-play peer speaking another version.
     Version(u8),
     UnknownMessage(u8),
+    /// A mode message with an unknown kind or numbers out of range.
+    BadMode,
     /// More than [`MAX_PENDING`] undecoded bytes.
     TooMuchData,
 }
@@ -59,6 +99,7 @@ impl std::fmt::Display for ProtocolError {
                 )
             }
             ProtocolError::UnknownMessage(t) => write!(f, "unknown link-play message type {t:02X}"),
+            ProtocolError::BadMode => write!(f, "the other end asked for a link mode out of range"),
             ProtocolError::TooMuchData => write!(f, "the other end sent more data than expected"),
         }
     }
@@ -81,6 +122,16 @@ pub fn encode(message: Message, out: &mut Vec<u8>) {
             out.push(0x04);
             out.extend_from_slice(&t.to_le_bytes());
         }
+        Message::Mode(mode) => {
+            let (kind, slice, delay) = match mode {
+                LinkMode::RealTime => (0, 0, 0),
+                LinkMode::Lockstep { slice, delay } => (1, slice, delay),
+            };
+            out.extend_from_slice(&[0x05, kind]);
+            out.extend_from_slice(&slice.to_le_bytes());
+            out.extend_from_slice(&delay.to_le_bytes());
+        }
+        Message::Tick => out.push(0x06),
     }
 }
 
@@ -119,8 +170,10 @@ impl Decoder {
         let mut messages = Vec::new();
         while let Some(&kind) = self.pending.get(at) {
             let len = match kind {
+                0x06 => 0,
                 0x01 | 0x02 => 1,
                 0x03 | 0x04 => 4,
+                0x05 => 9,
                 other => return Err(ProtocolError::UnknownMessage(other)),
             };
             let Some(body) = self.pending.get(at + 1..at + 1 + len) else {
@@ -132,19 +185,36 @@ impl Decoder {
                     dtr: body[0] & 1 != 0,
                     rts: body[0] & 2 != 0,
                 })),
-                _ => {
-                    let t = u32::from_le_bytes([body[0], body[1], body[2], body[3]]);
-                    if kind == 0x03 {
-                        Message::Ping(t)
-                    } else {
-                        Message::Pong(t)
-                    }
-                }
+                0x03 => Message::Ping(le32(body)),
+                0x04 => Message::Pong(le32(body)),
+                0x05 => Message::Mode(mode(body)?),
+                _ => Message::Tick,
             });
             at += 1 + len;
         }
         self.pending.drain(..at);
         Ok(messages)
+    }
+}
+
+fn le32(bytes: &[u8]) -> u32 {
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+/// A mode message's body: the kind, then the slice and delay.
+fn mode(body: &[u8]) -> Result<LinkMode, ProtocolError> {
+    let mode = match body[0] {
+        0 => LinkMode::RealTime,
+        1 => LinkMode::Lockstep {
+            slice: le32(&body[1..5]),
+            delay: le32(&body[5..9]),
+        },
+        _ => return Err(ProtocolError::BadMode),
+    };
+    if mode.is_valid() {
+        Ok(mode)
+    } else {
+        Err(ProtocolError::BadMode)
     }
 }
 
@@ -161,6 +231,12 @@ mod tests {
             })),
             Message::Ping(0x1234_5678),
             Message::Pong(7),
+            Message::Mode(LinkMode::RealTime),
+            Message::Mode(LinkMode::Lockstep {
+                slice: 512,
+                delay: 300,
+            }),
+            Message::Tick,
         ]
     }
 
@@ -201,7 +277,7 @@ mod tests {
         let mut d = Decoder::default();
         assert_eq!(d.push(b"GC"), Ok(Vec::new()), "a partial hello waits");
         assert_eq!(
-            d.push(b"L\x01\x7F"),
+            d.push(b"L\x02\x7F"),
             Err(ProtocolError::UnknownMessage(0x7F))
         );
         let mut d = Decoder::default();
@@ -211,6 +287,17 @@ mod tests {
             Vec::new(),
             "a truncated ping waits"
         );
+        for body in [
+            [2, 0, 2, 0, 0, 0, 0, 0, 0],             // unknown kind
+            [1, 0, 0, 0, 0, 1, 0, 0, 0],             // a zero slice
+            [1, 0, 2, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF], // a delay of hours
+        ] {
+            let mut d = Decoder::default();
+            let mut stream = HELLO.to_vec();
+            stream.push(0x05);
+            stream.extend_from_slice(&body);
+            assert_eq!(d.push(&stream), Err(ProtocolError::BadMode), "{body:?}");
+        }
         let flood = vec![0x03; MAX_PENDING + 1];
         assert_eq!(
             Decoder::default().push(&flood),

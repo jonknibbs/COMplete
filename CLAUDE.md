@@ -66,7 +66,8 @@ cargo build --release -q -p gc-cli
   A's and B's choices by a few frames: identical consoles pressing together deadlock. Outcomes can
   depend on the consoles' relative phase (`--phase-b CYCLES`), so judge a delay over several phases,
   not one run. Results and the per-game menu paths are in `emulator/docs/link-play-research.md` 4.1.
-  `--tcp` joins them through the network link code over localhost instead (protocol in 5.1).
+  `--tcp` joins them through the network link code over localhost instead (protocol in 5.1);
+  `--tcp --lockstep --delay-ms N` must end in the same states as `--delay-ms N` (5.2).
 - To enter text on a cart's on-screen keyboard, use `run --type 'FRAME:text\n'` / scenario `type`
   instead of tap lists (needs a profile in `gc-host/src/typing/profiles.rs`). New profile: find each
   cell's key by tapping it (watch `modem: console sent` or the screen), then get detection CRCs with

@@ -336,10 +336,12 @@ impl DesktopApp {
     /// Runs one emulated frame with the cartridge tap, auto-launch and the
     /// keyboard typist applied.
     pub(crate) fn run_one_frame(&mut self) {
+        // A lockstep link that waited left the last frame unfinished.
+        let resuming = self.link_play.waiting();
         let Some(system) = self.session.prepare_frame() else {
             return;
         };
-        let user_stylus = self.input.typing.before_frame(system);
+        let user_stylus = self.input.typing.before_frame(system, resuming);
         self.emulate_frame(user_stylus);
     }
 

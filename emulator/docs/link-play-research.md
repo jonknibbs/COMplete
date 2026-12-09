@@ -1,8 +1,9 @@
 # Link play between machines: research
 
 Status: research (branch `research/link-play`). Steps 1 (the handshake lines, section 3),
-2 (two linked consoles, `gc-cli link`, results in section 4.1) and 3 (link play over the
-network, protocol in section 5.1) are implemented; steps 4 and 5 of section 5 are not.
+2 (two linked consoles, `gc-cli link`, results in section 4.1), 3 (link play over the
+network, protocol in section 5.1) and 4 (lockstep, section 5.2) are implemented; step 5 of
+section 5 is not.
 
 Goal: two-player Compete.com games between two machines: emulator to emulator, over a
 network, and ideally real console to real console (or real console to emulator) through
@@ -75,8 +76,8 @@ section 4 explains why that matters.
   deal changed with it (it sums on-chip RAM, P3 included, for its seed).
 - Peers run once per frame, so a byte the console sends reaches a peer up to one frame
   (16.7 ms) late. That is fine for the modem and Web Link. Two consoles and the network
-  peer need it finer, so they run the frame in slices of about 1 ms with
-  `System::run_frame_sliced` (section 4).
+  peer need it finer, so they run the frame with `System::run_frame_linked`, which
+  stops wherever the link asks (sections 4 and 5).
 
 ## 4. The core problem: latency
 
@@ -169,7 +170,7 @@ bytes locally, but only once their protocols are known.
 ### 5.1 The event protocol (step 3)
 
 `gc_host::link::protocol` defines it and `gc_host::link::net` implements it over TCP. Each
-end first sends the 4-byte hello `47 43 4C 01` ("GCL", version 1). An end that receives a
+end first sends the 4-byte hello `47 43 4C 02` ("GCL", version 2). An end that receives a
 different hello closes the connection. After the hello, every message is a type byte and its
 fields:
 
@@ -179,6 +180,8 @@ fields:
 | `02` | 1 byte: bit 0 DTR, bit 1 RTS (1 = high) | The console's handshake outputs changed to these levels |
 | `03` | u32 LE | Ping: the time in ms on the sender's clock |
 | `04` | u32 LE | Pong: the ping's time, echoed |
+| `05` | u8 kind, u32 LE slice, u32 LE delay | The host's mode: kind 0 real time, 1 lockstep (section 5.2). Sent once, by the host only |
+| `06` | none | Lockstep: the end of the sender's next slice |
 
 An unknown type closes the connection, so a new message needs a new version. An end answers
 at most one ping per exchange, and it cuts off a peer that sends more events than a console
@@ -186,14 +189,45 @@ could or stops reading (256 KiB unsent). Each end sends
 its lines first, and sends them again whenever they change, including after a reset or state
 load. The receiving end replays the events in order between slices of about 1 ms. Bytes go
 into the console's UART, a byte that arrives while the receiver is off is lost, and a line
-change is held for at least one slice, so short strobes still arrive. There is no clock or
-baud sync. The network's latency is the cable's, and both ends run at their own speed, as two
-real consoles do. A hardware adapter needs to speak only these four messages.
+change is held for at least one slice, so short strobes still arrive. The joining end waits
+for the host's mode (`05`) before it plugs its console in. In real time there is no clock or
+baud sync: the network's latency is the cable's, and both ends run at their own speed, as two
+real consoles do. A hardware adapter needs only the real-time messages (`01`-`05`).
 
 The desktop's Tools > Link play window hosts on a port (7457 by default) or joins an address.
-While a link is up, it runs each frame in about 1 ms slices (`System::run_frame_sliced`).
 `gc-cli link --tcp` runs the two-console test through a localhost socket: Joust links and plays
 the same as over the in-process cable.
+
+### 5.2 Lockstep (step 4)
+
+In lockstep both ends exchange every `slice` CPU cycles of link time (512 in the desktop and
+by default in `gc-cli link`). At each exchange an end sends what its console did in that slice,
+then a Tick (`06`). It replays the other end's slice from `delay` exchanges earlier, and if
+that slice has not arrived yet it waits: `System::run_frame_linked` returns with the frame
+unfinished, and the next call carries on. Each console therefore sees exactly the in-process
+cable with a delay of `slice * delay` cycles, whatever the network does.
+`gc-cli link --tcp --lockstep --delay-ms N` ends in machine states identical to
+`--delay-ms N` (checked for MKT at 20, 33 and 60 ms and Joust at 100 ms), and a unit test
+compares the two exchange by exchange. The section 4.1 limits therefore hold exactly in
+lockstep.
+
+What the network changes is the speed. An end can run `delay` exchanges ahead of what it has
+heard, so a game should run at full speed while the one-way network delay (plus jitter) is
+under the cable delay, and slow down beyond that instead of breaking. The desktop runs each
+frame in one burst, so in lockstep one end often reaches a point where it needs the other's
+next burst. It waits up to 8 ms inside the frame, then leaves the frame unfinished until the
+next update. The frame keeps its deadline, so a short wait is caught up; after more than 4
+frames (the other player paused) it starts afresh. On localhost, two desktop ends paced at
+60 fps keep full speed at every delay from 1 ms up (a 0 ms delay needs a round trip per slice
+and crawls, so the window offers 1-500 ms). The desktop's default is a 12 ms cable delay,
+which every measured game tolerates. Speed over a real network is not measured yet. Pausing
+one emulator pauses the other. Exchanges are batched: an end serves its socket about once a
+millisecond of link time, or when it has to wait. A jump in the machine's cycle count (a
+state load) is not counted as link time, so loading a later state does not make the other end
+emulate the gap.
+
+Lockstep needs both ends to be emulators, because a real console cannot wait. A hardware
+adapter therefore speaks real time.
 
 ### C. Local real-hardware link to an emulator
 
@@ -216,7 +250,8 @@ step's question:
 3. **Network peer in gc-host**: done (section 5.1). `NetLink` speaks the event protocol over
    TCP, and the desktop has a Tools > Link play window (host / join). Not yet tried between two
    real machines over the internet.
-4. **Lockstep mode** for whichever games step 2 shows need it.
+4. **Lockstep mode**: done (section 5.2). The host picks lockstep (the desktop's default) and a
+   cable delay; the result is exactly the in-process cable at that delay.
 5. **Hardware adapter**: firmware for a Wi-Fi microcontroller (for example an RP2040 Pico W or
    an ESP32) that sits on the link port, measures or is told the baud, and speaks the same
    event protocol. Prototype it first as option C against the emulator.
