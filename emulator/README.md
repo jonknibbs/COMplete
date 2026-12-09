@@ -213,7 +213,7 @@ emulator. It never changes machine state, save states or the raw mixer PCM:
 `--audio-output accurate|speaker|clean` selects the same stage for
 `--audio-speaker` recordings.
 
-`audio-profile --cart FILE` observes sound-register writes and reports channel
+`audio-profile --cart FILE` (or `--fixture NAME`, to start deep in a game) observes sound-register writes and reports channel
 activity, time-constant and attenuation ranges, direct-DAC value diversity, and
 SGDA write intervals and the most frequent writer locations. For each writer it
 also summarizes the mapped `rr2` pointer observed at write time. `--from-frame`

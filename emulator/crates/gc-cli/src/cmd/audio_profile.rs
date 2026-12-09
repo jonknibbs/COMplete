@@ -10,8 +10,9 @@ use crate::harness::{apply_input, finish_state, start_system};
 
 #[derive(clap::Args)]
 pub struct AudioProfileArgs {
+    /// Cartridge image; optional with --fixture, which supplies its own.
     #[arg(long)]
-    pub cart: PathBuf,
+    pub cart: Option<PathBuf>,
     /// Number of frames to profile, counted from the start (or --load-state).
     #[arg(long, default_value_t = 2000)]
     pub frames: u64,
@@ -42,7 +43,7 @@ pub fn run(roms: &Option<PathBuf>, args: AudioProfileArgs) -> AnyResult<()> {
     if from_frame >= frames {
         return Err("--from-frame must be less than --frames".into());
     }
-    let (mut sys, start) = start_system(roms, &Some(cart), &state)?;
+    let (mut sys, start) = start_system(roms, &cart, &state)?;
     sys.set_write_watches(vec![(regs::SGC, regs::SGDA), (regs::SG0W0, regs::SG1W0 + 15)]);
     sys.set_write_log(true);
     let mut profile = AudioProfile::default();
