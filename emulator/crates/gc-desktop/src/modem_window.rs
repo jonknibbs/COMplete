@@ -23,16 +23,16 @@ pub(crate) struct ModemWindow {
 }
 
 impl ModemWindow {
-    /// Exchanges link bytes after an emulated frame. The modem is plugged in
-    /// only while the window is open; the caller hands the link port to the
-    /// Web Link PC otherwise.
+    /// Exchanges link bytes and drives the handshake lines after an emulated
+    /// frame. The caller calls this only while the window is open (the modem
+    /// is plugged in) and hands the link port to the Web Link PC otherwise.
     pub(crate) fn frame_completed(&mut self, system: &mut System) {
         if self.port.rewound(system.frame()) {
             self.unplug();
         }
-        if self.open {
-            self.link.frame(system.link_mut());
-        }
+        let uart = system.link_mut();
+        self.link.frame(uart);
+        uart.set_far_handshake(self.link.handshake());
     }
 
     /// The machine was reset, rewound or loaded: the cart no longer knows

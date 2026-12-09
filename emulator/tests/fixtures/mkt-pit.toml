@@ -1,6 +1,6 @@
-description = "Mortal Kombat Trilogy: Shao Kahn vs Noob Saibot on the Pit stage (stone bridge), after Reptile lost to Rayden and the mashing picked Shao Kahn (from mkt-select)."
+description = "Mortal Kombat Trilogy: Reptile vs Jade on the Pit stage (stone bridge). The mashing loses the street fight to Rayden, then continues (A at 5200 and 5600) back through character select (from mkt-select)."
 fixture = "mkt-select"
-frames = 5000
+frames = 6600
 # Random button mashing (seeded), so the CPU fights and the arcade ladder moves on.
 press = [
     "200:a:5", "600:a:5", "1100:down:4", "1107:left:4", "1114:b:3", "1126:b:3", "1141:left:12", "1156:left:30",
@@ -34,7 +34,8 @@ press = [
     "4652:down:12", "4667:left:12", "4682:b:3", "4691:down:30", "4724:left:30", "4757:b:3", "4775:c:3", "4786:d:3",
     "4798:right:4", "4805:d:3", "4823:c:3", "4841:left:4", "4848:b:3", "4857:right:30", "4890:right:4", "4897:b:3",
     "4905:left:30", "4938:b:3", "4950:left:4", "4957:left:12", "4972:c:3", "4988:right:30",
+    "5200:a:5", "5600:a:5",  # continue, then Reptile again
 ]
 
 [end]
-hash = "E214BBB5"
+hash = "609E1F7B"

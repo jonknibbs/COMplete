@@ -820,9 +820,10 @@ fn run_one(
         .iter()
         .map(|s| parse_link_send(s))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut modem = flag(top, "modem")?.then(ModemHost::default);
+    let modem = flag(top, "modem")?;
 
     let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
+    let mut modem = modem.then(|| ModemHost::plugged_into(&mut sys));
     install_colour_pack(top, &mut sys)?;
     let mut typing = ScriptedTyping::new(&sys, typing)?;
     let mut last_crc = crc32(&sys.framebuffer()[..]);

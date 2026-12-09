@@ -38,6 +38,8 @@ impl WebLinkWindow {
             self.unplug();
         }
         let uart = system.link_mut();
+        // The PC's lines, or no cable: high either way.
+        uart.set_far_handshake(self.pc.handshake());
         if !self.open {
             uart.take_sent();
             return;

@@ -65,12 +65,12 @@ section 4 explains why that matters.
 - The UART is modelled per byte: `Uart::send_to_console` queues bytes from the host and
   `take_sent` collects what the console sent. `LinkPeer`/`LinkPort` in `gc-host::link` drive
   it between frames (modem, Web Link PC).
-- **The handshake lines are not modelled.** P3 reads return the port latch, so P3.2/P3.3
-  read back whatever the game last wrote (0 after the BIOS writes `73`). A real console with
-  no cable reads them high. Before any link work, `gc-core` needs P3.2/P3.3 as inputs driven
-  by the far end (high when unplugged) and a narrow `System` method to read P3.0/P3.1 and
-  set P3.2/P3.3. This may also change what the link carts show today when nothing is
-  connected ("cable required" screens), which is a useful test in itself.
+- **The handshake lines** (done, step 1): `Uart::handshake()` gives the console's DTR/RTS
+  (P3.0/P3.1, from P3 and P3C) and `Uart::set_far_handshake()` sets the far end's, which the
+  console reads on P3.2/P3.3, high with no cable. Before this, P3 read back the latch (0
+  after the BIOS writes `73`). The modem peer now holds both lines low; with no modem the
+  Internet cart shows "modem no response" (scenario `internet-no-modem`). BIOS Solitaire's
+  deal changed with it (it sums on-chip RAM, P3 included, for its seed).
 - Peers run once per frame, so a byte the console sends reaches a peer up to one frame
   (16.7 ms) late. That is fine for the modem and Web Link, but two consoles need it to be
   finer or at least known (section 4).
@@ -137,9 +137,9 @@ Build B's protocol and use it for everything, adding A's lockstep as an emulator
 for games that turn out to need it. Order the work so that each step answers the next
 step's question:
 
-1. **Model the handshake lines in gc-core** (P3.2/P3.3 inputs, high when unplugged) and
-   check what the six link carts do with no cable. Run mame-parity on the P3 input
-   behaviour.
+1. **Model the handshake lines in gc-core** (P3.2/P3.3 inputs, high when unplugged). Done;
+   see section 3. What each link cart shows with no cable is left to step 2, which needs a
+   fixture at each cart's two-player menu anyway.
 2. **Two consoles in one process** (`gc-cli run --link2` or a scenario option): two `System`s,
    bytes and line changes delivered at instruction-slice granularity, with an adjustable
    `--link-delay MS`. Get each of the six games to its two-player mode (one fixture per

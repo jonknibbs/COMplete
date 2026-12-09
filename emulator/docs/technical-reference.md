@@ -204,6 +204,11 @@ P3 bits 7–6 select slot 0 (`01`) or slot 1 (`10`). Other values deselect the
 cartridge. Bank selection does not itself select a slot. If an MMU write asks
 for a cartridge bank while none is selected, the previous mapping is preserved.
 
+P3 bits 0–3 are the link port's handshake lines: the console drives DTR on
+P3.0 and RTS on P3.1, and reads the far end's DTR on P3.2 (CTS) and its RTS on
+P3.3 (DSR). While P3C makes P3.2/P3.3 inputs they read those lines, high with
+no cable; the other bits read back the latch (`uart.rs`, `Handshake`).
+
 ### 5.3 BIOS image handling
 
 The BIOS loader requires exactly 4 KiB for the internal image and 256 KiB for

@@ -315,6 +315,7 @@ impl GameComBus {
                     0x80 => self.carts[1].as_ref().map(|_| 1),
                     _ => None,
                 };
+                self.uart.port3_written(&self.ram);
             }
             _ => {}
         }
@@ -353,6 +354,9 @@ impl GameComBus {
             _ => {}
         }
         self.ram[addr as usize] = data;
+        if addr == regs::P3C {
+            self.uart.port3_written(&self.ram);
+        }
     }
 }
 
@@ -375,6 +379,7 @@ impl Bus for GameComBus {
 
     fn peek(&self, addr: u16) -> u8 {
         match addr {
+            regs::P3 => self.uart.read_p3(&self.ram),
             0x0000..=0x03FF => self.ram[addr as usize],
             0x0400..=0x0FFF => 0,
             0x1000..=0x1FFF => self.bios.internal[(addr - 0x1000) as usize],

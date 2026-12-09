@@ -14,7 +14,7 @@ pub mod online_service;
 pub mod web_link;
 
 use gc_core::System;
-use gc_core::uart::Uart;
+use gc_core::uart::{Handshake, Uart};
 
 /// A device on the other end of the link cable.
 pub trait LinkPeer {
@@ -24,6 +24,13 @@ pub trait LinkPeer {
     /// The cable was pulled, or the machine was reset, rewound or loaded:
     /// the console no longer knows about any session in progress.
     fn unplug(&mut self);
+
+    /// The levels the device holds on its DTR and RTS lines, which the
+    /// console reads as CTS (P3.2) and DSR (P3.3). Default: both high, as
+    /// with no cable.
+    fn handshake(&self) -> Handshake {
+        Handshake::default()
+    }
 }
 
 /// Notices when the machine goes back in time between frames.
@@ -41,13 +48,21 @@ impl LinkPort {
         rewound
     }
 
+    /// Connects `peer` to the console before the first frame, so its
+    /// handshake lines are in place from the start.
+    pub fn plug(system: &mut System, peer: &dyn LinkPeer) {
+        system.link_mut().set_far_handshake(peer.handshake());
+    }
+
     /// After an emulated frame: unplugs `peer` if the machine went back in
-    /// time, then lets it exchange bytes.
+    /// time, then lets it exchange bytes and drive its handshake lines.
     pub fn frame_completed(&mut self, system: &mut System, peer: &mut dyn LinkPeer) {
         if self.rewound(system.frame()) {
             peer.unplug();
         }
-        peer.frame(system.link_mut());
+        let uart = system.link_mut();
+        peer.frame(uart);
+        uart.set_far_handshake(peer.handshake());
     }
 }
 
@@ -71,6 +86,11 @@ impl ModemPeer {
     }
 }
 
+/// A powered modem holds both handshake lines low (asserted), as RS-232
+/// modems assert CTS and DSR. The Internet cart reads P3.2 high as "modem no
+/// response".
+const MODEM_HANDSHAKE: Handshake = Handshake { dtr: false, rts: false };
+
 impl LinkPeer for ModemPeer {
     fn frame(&mut self, uart: &mut Uart) {
         let from_console = uart.take_sent();
@@ -82,6 +102,10 @@ impl LinkPeer for ModemPeer {
 
     fn unplug(&mut self) {
         self.modem.unplug(&mut self.service);
+    }
+
+    fn handshake(&self) -> Handshake {
+        MODEM_HANDSHAKE
     }
 }
 
