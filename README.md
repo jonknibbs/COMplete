@@ -4,17 +4,97 @@ An emulator for the Tiger Game.com (1997), written in Rust. It emulates the
 handheld's Sharp SM8521 CPU, LCD, sound, touch screen, cartridge slots and link
 port. It aims for instruction-level agreement with MAME.
 
-- **Desktop app**: a game library, save states, rewind, fast-forward, a
-  game controller, mouse or stylus input, screen filters and LCD effects. It
-  also has a debugger, memory, graphics and CPU-profiler views, cheats and
-  per-game patches.
-- **Enhancements**: optional colour packs, high-refresh (about 60 fps) modes
-  for some games, and fixes for flicker and slowdown, all off unless you choose
-  them.
-- **Link port**: a mock online service for the Game.com Internet cartridge, and
-  a host for the Tiger Web Link cartridge.
-- **Headless CLI** (`gc-cli`): scripted runs, screenshots and contact sheets,
-  traces, profiles and a scenario test suite.
+<p align="center">
+  <img src="emulator/docs/screenshots/device-frame.png" width="600"
+       alt="The COMplete desktop app showing the demo cart inside a drawn Game.com handheld frame">
+</p>
+
+<p align="center">
+  <img src="emulator/docs/screenshots/demo-gameplay.gif" width="400"
+       alt="Animated: the demo cart's hero walks to an old man, talks to him, and walks through the door into the garden">
+</p>
+
+All screenshots on this page use only the open BIOS and the demo cart in
+[`emulator/demo/`](emulator/demo/README.md), so you can reproduce them from a
+fresh clone.
+
+## Features
+
+### Playing games
+
+<p align="center">
+  <img src="emulator/docs/screenshots/game-library.png" width="440"
+       alt="The game library home screen with the demo cart's thumbnail">
+  <img src="emulator/docs/screenshots/light-theme.png" width="360"
+       alt="The main window in the light theme with the Paper palette">
+</p>
+
+- **Game library**: a home screen of your cartridges with thumbnails,
+  favourites, search and sorting (Ctrl+L).
+- **Save states**: nine slots per game, each with a thumbnail and save time
+  (F6 saves, F9 loads), plus **rewind** (Backspace).
+- **Input**: keyboard, game controllers, and the mouse or a controller stick as
+  the stylus on the touch screen. Rebindable keys, per-game input profiles,
+  and typing on a cart's on-screen keyboard from your real one.
+- **Speed**: a CPU overclock from 1× to 8× that keeps sound and timers at real
+  speed, and real-hardware DMA timing so games run at their original pace.
+- **Two cartridge slots**, soft patches (IPS or BPS files beside a cartridge),
+  built-in per-game patches and cheats.
+- **Dark and light themes**, fullscreen, and Fit, Integer or Stretch scaling.
+
+### The screen
+
+![The same part of the demo screen with five looks: the Game.com LCD palette, Greyscale, Paper, the pixel grid and the Smooth edges filter](emulator/docs/screenshots/screen-looks.png)
+
+- **Palettes**: the Game.com LCD's colours, Greyscale, Paper and more, or
+  your own.
+- **Filters**: Pixels, Sharp bilinear, Soft and Smooth edges (Scale2x).
+- **LCD effects**: a pixel grid and ghosting fitted to the real LCD's
+  response, plus brightness, contrast and gamma.
+- **Device frame**: a drawn handheld around the screen (shown at the top of
+  this page).
+- **Colour**: optional colour packs for cartridges, and the **Colourizer**
+  for painting your own. Colour attaches to the ROM artwork, so it follows
+  each sprite and tile wherever the game draws it.
+
+### Enhancements
+
+Optional high-refresh (about 60 fps) modes for some games, and fixes for
+flicker and slowdown. All are off unless you turn them on. See
+[`emulator/docs/enhancement-status.md`](emulator/docs/enhancement-status.md).
+
+### Link port
+
+A mock online service for the Game.com Internet cartridge (a Hayes modem that
+answers every number), and a host for the Tiger Web Link cartridge.
+
+### Developer tools
+
+![Developer mode: the game screen beside the debugger with registers, a breakpoint field and disassembly, with the cartridge slots and run controls](emulator/docs/screenshots/developer-mode.png)
+
+**Tools → Developer mode** adds:
+
+- a debugger with registers, disassembly, stepping and breakpoints
+- a memory viewer with hex, heat-map, VRAM-pixel and value-search views, and
+  write watches
+- a graphics viewer that logs each frame's DMA blits
+- a live CPU profiler
+
+### Headless CLI
+
+`gc-cli` runs games without a window, for scripted runs, screenshots, contact
+sheets, video and audio recording, traces, profiles and a scenario test suite.
+This contact sheet is one command:
+
+```sh
+cd emulator
+cargo run --release -p gc-cli -- --roms demo run --cart demo/carts/demo.tgc --frames 800 \
+  --press 150:up:18 --press 175:right:100 --press 290:a:8 --press 400:a:8 \
+  --press 470:a:8 --press 540:a:8 --press 640:down:22 --press 665:right:120 \
+  --sheet sheet.png --every 100
+```
+
+![A contact sheet of eight frames: the hero walks to the old man, talks to him, and reaches the garden](emulator/docs/screenshots/contact-sheet.png)
 
 ## Getting started
 
