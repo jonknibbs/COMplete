@@ -158,7 +158,8 @@ miss, so holding Right with B stalls at the car in level 1. Enemies also come
 from behind, so the route alternates facing left and right.
 
 The fixtures below boot with the no-damage and infinite-lives cheats on from
-power-on (a fixture built on another cannot add cheats), so a route of
+power-on (a fixture built on another keeps its parent's cheats and may add
+more), so a route of
 repeated input always gets through. Each 100-frame cycle is: Left for 3
 frames, D twice, then Right for 40 frames (walking) with D twice.
 

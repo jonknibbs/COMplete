@@ -1,0 +1,10 @@
+description = "Williams Arcade Classics Defender with the Defender lives cheat: the idle ship keeps three lives (without it, the game is over by frame 1080)."
+fixture = "williams-defender-play"
+cheats = ["williams-arcade-classics/defender-lives"]
+press = ["0:left:2:600:8"]
+
+[[check]]
+frame = 2000
+ram = ["00DB=03"]
+not_blank = true
+hash = "5F4509A9"

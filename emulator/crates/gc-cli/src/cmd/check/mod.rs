@@ -56,6 +56,8 @@ const TOP_KEYS: &[&str] = &[
     "check",
 ];
 /// Keys that configure the machine itself; a fixture supplies these.
+/// `cheats` is not one: cheats are not saved in states, so a scenario can
+/// add some to the fixture's.
 const MACHINE_KEYS: &[&str] = &[
     "cart",
     "cart2",
@@ -63,7 +65,6 @@ const MACHINE_KEYS: &[&str] = &[
     "patches",
     "no_patches",
     "patch_defs",
-    "cheats",
     "overclock",
     "dma_timing",
     "mame_irq",
@@ -580,6 +581,7 @@ pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> A
         }
         let mut state = StateArgs::plain();
         state.fixture = Some(name.to_owned());
+        state.cheats = strings(top, "cheats")?;
         return Ok(Setup {
             cart: None,
             cart2: None,
@@ -616,6 +618,7 @@ pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> A
                 .collect(),
         },
         cheats: strings(top, "cheats")?,
+        cheats_file: None,
         overclock: parse_overclock(top.get("overclock").and_then(Item::as_str).unwrap_or("1"))?,
         dma_timing: flag(top, "dma_timing")?,
         mame_irq: flag(top, "mame_irq")?,

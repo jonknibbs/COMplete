@@ -125,7 +125,7 @@ goes backwards (reset, rewind, state load), in the CLI and the desktop alike.
 | Host options | `set_overclock`, `set_dma_timing`, `set_irq_latch`, `set_auto_power_off_disabled`, `set_cheats`, `set_colouriser` (a colour pack: `gc_host::colour_pack::install`), colour-tracking methods |
 | Output | `framebuffer_rgba()`, `framebuffer_rgba_with_bios_colour(bool)`, `bios_colour_supported()` |
 | Save states | `save_state()`, `load_state(&[u8])` |
-| Files the user opens | `file::read_capped(path, limit)`: checks the size and reads through the limit. Used for carts, the BIOS, save states, remembered carts, IPS/BPS files and Web Link records; colour packs use it too. Patch definition files and the cheats file are not yet capped |
+| Files the user opens | `file::read_capped(path, limit)`: checks the size and reads through the limit. Used for carts, the BIOS, save states, remembered carts, IPS/BPS files and Web Link records; colour packs use it too. Patch definition files and the cheats file are read through `file::read_text_capped` |
 | Escape hatch (tests only) | `cpu_mut()`, `bus_mut()`, `parts_mut()`: compiled only under `cfg(test)` or the `test-support` feature, which other crates enable as a dev-dependency |
 | Test support (doc-hidden) | `test_set_frame`, `test_set_cycles`, `test_framebuffer_mut` |
 

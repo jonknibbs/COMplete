@@ -1,0 +1,10 @@
+description = "Centipede infinite-lives cheat: the shooter never moves and play goes on (without it, the game is over by frame 2700)."
+fixture = "centipede-play"
+cheats = ["centipede/infinite-lives"]
+press = ["0:a:5:300:12"]
+
+[[check]]
+frame = 3000
+ram = ["00D8=03"]
+not_blank = true
+hash = "838BEDFD"

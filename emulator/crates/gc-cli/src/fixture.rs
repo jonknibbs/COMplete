@@ -145,8 +145,13 @@ pub fn prepare(roms: &Option<PathBuf>, name: &str) -> AnyResult<Setup> {
 
     // Restoring needs the machine configuration (cart, patches, cheats...) of
     // the chain's root; the parents' progress is already baked into our state.
+    // Cheats are not saved in states, so this fixture's own stay on as well.
     let mut base = match setup.state.fixture.take() {
-        Some(parent) => prepare(roms, &parent)?,
+        Some(parent) => {
+            let mut base = prepare(roms, &parent)?;
+            base.state.cheats.extend(setup.state.cheats);
+            base
+        }
         None => setup,
     };
     base.state.load_state = Some(cache);

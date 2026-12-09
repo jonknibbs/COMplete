@@ -1,0 +1,10 @@
+description = "CastleVania no-damage cheat: Alucard walks into the skeletons and keeps 100 HP (without it, 91 by frame 2000)."
+fixture = "castlevania-level1"
+cheats = ["castlevania-sotn/no-damage"]
+press = ["0:right:1200"]
+
+[[check]]
+frame = 2000
+ram = ["0273=64"]
+not_blank = true
+hash = "1A43C944"

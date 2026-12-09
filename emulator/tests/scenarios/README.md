@@ -84,8 +84,9 @@ these keys only: `description`, `fixture` (another fixture to build on),
 and `[end]` (below); and no `[[check]]` tables. A scenario with `fixture = "<name>"` starts from the fixture's
 end state, so its frame numbers and input count from there; the machine keys
 (`cart`, `cart2`, `load_state`, `patches`, `no_patches`, `patch_defs`,
-`cheats`, `overclock`, `dma_timing`, `mame_irq`) then come from the fixture
-and may not be repeated.
+`overclock`, `dma_timing`, `mame_irq`) then come from the fixture
+and may not be repeated. `cheats` may be given: cheats are not saved in
+states, so they are added to the fixture's for the scenario's run.
 
 A fixture can describe its end state in an `[end]` table:
 

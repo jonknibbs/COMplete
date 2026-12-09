@@ -12,7 +12,7 @@ fn cheats_menu_only_shows_matching_definitions_and_toggles_them() {
         cart_crc: cart.original_crc,
         cart_size: cart.file_size,
         address: 0xe123,
-        value: 9,
+        bytes: vec![9],
     };
     let mut other = cheat.clone();
     other.id = "other/lives".into();
@@ -68,7 +68,7 @@ fn reload_cheats_rejects_bad_files_without_disabling_existing_cheats() {
     fs::write(&path, "test|12345678|8000|E123|05|Test\n").unwrap();
     app.reload_cheats();
     assert!(!app.session.cheats[user].enabled);
-    assert_eq!(app.session.cheats[user].definition.value, 5);
+    assert_eq!(app.session.cheats[user].definition.bytes, [5]);
     assert!(app.session.cheats.error.is_none());
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
