@@ -293,16 +293,17 @@ pub struct ModemHost {
     port: gc_host::link::LinkPort,
 }
 
-impl Default for ModemHost {
-    fn default() -> Self {
+impl ModemHost {
+    /// A recording modem, plugged into `sys`'s link port.
+    pub fn plugged_into(sys: &mut System) -> Self {
+        let peer = gc_host::link::ModemPeer::recording();
+        gc_host::link::LinkPort::plug(sys, &peer);
         ModemHost {
-            peer: gc_host::link::ModemPeer::recording(),
+            peer,
             port: Default::default(),
         }
     }
-}
 
-impl ModemHost {
     /// Exchanges bytes after an emulated frame (unplugging the modem first
     /// if the machine went back in time).
     pub fn frame_completed(&mut self, sys: &mut System) {

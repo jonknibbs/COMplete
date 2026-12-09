@@ -14,6 +14,10 @@ const MAX_QUEUE: usize = 256;
 #[derive(Default)]
 pub(crate) struct Typing {
     typist: Option<Typist>,
+    /// The stylus the typist pressed for the frame under way, if it pressed
+    /// one: put back if that frame stops early and resumes (lockstep link
+    /// play waiting for the other player).
+    pressed: Option<Option<(u8, u8)>>,
 }
 
 impl Typing {
@@ -87,10 +91,21 @@ impl Typing {
 
     /// Presses the next key, if one is due. Call just before each emulated
     /// frame; returns the user's own stylus so it can be restored afterwards.
-    pub(crate) fn before_frame(&mut self, system: &mut System) -> Option<(u8, u8)> {
+    /// When `resuming` a frame that stopped early, the typist does not move
+    /// on: the key it pressed for that frame is pressed again.
+    pub(crate) fn before_frame(&mut self, system: &mut System, resuming: bool) -> Option<(u8, u8)> {
         let user = system.input_mut().stylus;
+        if resuming {
+            if let Some(pressed) = self.pressed {
+                system.input_mut().stylus = pressed;
+            }
+            return user;
+        }
+        self.pressed = None;
         if let Some(typist) = &mut self.typist {
             gc_host::typing::step(system, typist);
+            let stylus = system.input_mut().stylus;
+            self.pressed = (stylus != user).then_some(stylus);
         }
         user
     }
@@ -178,4 +193,33 @@ pub(crate) fn is_typing_key(key: Key) -> bool {
             | Key::F11
             | Key::F12
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_resumed_frame_gets_the_same_key_and_the_typist_waits() {
+        let bios = gc_core::Bios::from_bytes(
+            &[0; gc_core::bios::INTERNAL_SIZE],
+            &[0; gc_core::bios::KERNEL_SIZE],
+        )
+        .unwrap();
+        let mut system = System::new(bios);
+        let mut typing = Typing {
+            typist: None,
+            pressed: Some(Some((5, 6))),
+        };
+        system.input_mut().stylus = Some((1, 1));
+        // The frame stopped early and resumes: the key goes back down, and
+        // the user's own stylus is returned to restore afterwards.
+        assert_eq!(typing.before_frame(&mut system, true), Some((1, 1)));
+        assert_eq!(system.input_mut().stylus, Some((5, 6)));
+        // A new frame: no key due, so the user's stylus stays.
+        system.input_mut().stylus = Some((1, 1));
+        assert_eq!(typing.before_frame(&mut system, false), Some((1, 1)));
+        assert_eq!(system.input_mut().stylus, Some((1, 1)));
+        assert_eq!(typing.pressed, None);
+    }
 }

@@ -68,3 +68,19 @@ fn modem_log_text() {
         " TITLE\nline two"
     );
 }
+
+#[test]
+fn modem_holds_the_handshake_lines_low_only_while_plugged_in() {
+    let directory = test_directory("modem-handshake");
+    let mut app = test_app(directory.join("settings"));
+    let lines = |app: &DesktopApp| app.session.system.as_ref().unwrap().peek(0x17) & 0x0C;
+    app.run_one_frame();
+    assert_eq!(lines(&app), 0x0C, "no cable: CTS and DSR float high");
+    app.modem.open = true;
+    app.run_one_frame();
+    assert_eq!(lines(&app), 0x00, "a powered modem asserts both");
+    app.modem.close();
+    app.run_one_frame();
+    assert_eq!(lines(&app), 0x0C, "unplugged again");
+    let _ = std::fs::remove_dir_all(directory);
+}

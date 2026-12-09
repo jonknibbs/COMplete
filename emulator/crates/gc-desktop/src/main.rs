@@ -24,6 +24,7 @@ mod instance;
 mod library;
 mod memory_viewer;
 mod menus;
+mod link_play_window;
 mod modem_window;
 mod options;
 mod palettes;
@@ -91,6 +92,7 @@ struct DesktopApp {
     colourizer: colourizer::Colourizer,
     web_link: web_link_window::WebLinkWindow,
     modem: modem_window::ModemWindow,
+    link_play: link_play_window::LinkPlayWindow,
     palette_editor: palettes::PaletteEditor,
     about: about::AboutWindow,
     hotkeys: hotkeys::HotkeyWindow,
@@ -238,6 +240,7 @@ impl DesktopApp {
             colourizer: colourizer::Colourizer::default(),
             web_link: web_link_window::WebLinkWindow::default(),
             modem: modem_window::ModemWindow::default(),
+            link_play: link_play_window::LinkPlayWindow::default(),
             palette_editor: palettes::PaletteEditor::default(),
             about: about::AboutWindow::default(),
             hotkeys: hotkeys::HotkeyWindow::default(),
@@ -333,10 +336,12 @@ impl DesktopApp {
     /// Runs one emulated frame with the cartridge tap, auto-launch and the
     /// keyboard typist applied.
     pub(crate) fn run_one_frame(&mut self) {
+        // A lockstep link that waited left the last frame unfinished.
+        let resuming = self.link_play.waiting();
         let Some(system) = self.session.prepare_frame() else {
             return;
         };
-        let user_stylus = self.input.typing.before_frame(system);
+        let user_stylus = self.input.typing.before_frame(system, resuming);
         self.emulate_frame(user_stylus);
     }
 

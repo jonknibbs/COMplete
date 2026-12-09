@@ -13,7 +13,7 @@ accuracy target is instruction- and memory-level comparability with MAME's
 `gamecom` driver and `sm8500` CPU implementation. This is not a claim of
 cycle-perfect timing or complete hardware emulation.
 
-The workspace has five crates:
+The workspace has six crates:
 
 | Crate | Role |
 |---|---|
@@ -21,7 +21,8 @@ The workspace has five crates:
 | `gc-enhance` | Optional per-game enhancements behind those hooks: BIOS colour, Sonic Jam physics and high refresh, Batman and Robin high refresh |
 | `gc-cli` | ROM inspection, disassembly, headless execution, trace capture, scenario checks, and save-state inspection |
 | `gc-desktop` | Interactive eframe/egui frontend, controller input, and debugger UI |
-| `gc-host` | Link-port peers (Hayes modem, mock online service, Web Link PC), on-screen typing, cheat definitions, colour packs, patch definition files, IPS/BPS soft patches, audio output, PNG |
+| `gc-host` | Link-port peers (Hayes modem, mock online service, Web Link PC, link play over TCP), on-screen typing, cheat definitions, colour packs, patch definition files, IPS/BPS soft patches, audio output, PNG |
+| `gc-link` | Link-play event protocol and the logic of a link-port adapter behind a `Board` trait. `no_std`, no dependencies |
 
 The core never names a game: a cartridge patch names an enhancement id, and
 `System` builds it through the registry the frontend passed to
@@ -203,6 +204,11 @@ left by 13 bits.
 P3 bits 7–6 select slot 0 (`01`) or slot 1 (`10`). Other values deselect the
 cartridge. Bank selection does not itself select a slot. If an MMU write asks
 for a cartridge bank while none is selected, the previous mapping is preserved.
+
+P3 bits 0–3 are the link port's handshake lines: the console drives DTR on
+P3.0 and RTS on P3.1, and reads the far end's DTR on P3.2 (CTS) and its RTS on
+P3.3 (DSR). While P3C makes P3.2/P3.3 inputs they read those lines, high with
+no cable; the other bits read back the latch (`uart.rs`, `Handshake`).
 
 ### 5.3 BIOS image handling
 
@@ -712,7 +718,7 @@ crates/
       compat.rs       Per-cartridge compatibility database
   gc-host/
     src/
-      link/           LinkPeer, LinkPort; modem, mock online service, Web Link PC
+      link/           LinkPeer, LinkPort; modem, mock online service, Web Link PC, cable.rs (two consoles), net.rs (link play over TCP)
       typing.rs       On-screen keyboard typing; typing/profiles.rs per cart
       softpatch.rs    IPS/BPS soft patches
       audio_output.rs Host audio output stages
@@ -721,6 +727,10 @@ crates/
       colour_pack.rs  Colour packs (a Colouriser applied through provenance tags)
       colour_pack/    text.rs (the pack text format: read, parse, write), tests.rs
       sprite_frames.rs Sprite-frame sheets for colour pack editing
+  gc-link/
+    src/
+      protocol.rs     Link-play event protocol (version 3) and its byte-at-a-time decoder
+      adapter.rs      Hardware adapter logic (Adapter) behind the Board trait
   gc-cli/
     src/
       main.rs         Command list and dispatch
@@ -773,7 +783,9 @@ docs/
 `fuzz/` fuzzes the parsers of files a user opens: save states
 (`savestate::inspect` and `System::load_state`), IPS and BPS patches
 (`softpatch::apply`), colour packs (`ColourPack::parse`), cheats
-(`cheats::parse`) and patch definition files (`patch_defs::parse`). It is
+(`cheats::parse`) and patch definition files (`patch_defs::parse`). The `link`
+target feeds arbitrary bytes to a joining link-port adapter (`gc_link::adapter`).
+It is
 its own workspace, so normal builds never compile it; fullcheck builds and
 lints it so it keeps compiling.
 
@@ -782,7 +794,7 @@ before each release (and after changing a parser), from `emulator/`:
 
 ```sh
 cargo build --release --manifest-path fuzz/Cargo.toml
-for t in savestate softpatch colour_pack cheats patch_defs; do
+for t in savestate softpatch colour_pack cheats patch_defs link; do
   fuzz/target/release/gc-fuzz run $t --seconds 300 &
 done; wait
 ```

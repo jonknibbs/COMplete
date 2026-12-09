@@ -354,6 +354,38 @@ pub static PATCHES: &[Patch] = &[
         runtime: true,
         overclock: None,
     },
+    Patch {
+        id: "monopoly/compete-menu",
+        game: "Monopoly",
+        name: "Unlock the Compete.com link game",
+        description: "The cart has a two-console game over a Compete.com \
+            cable that the title never opens. This makes START show its \
+            ONE game.com / COMPETE.COM menu (state 38 instead of 10 at file \
+            offset 404DC), and after CONNECTION SUCCESSFUL goes on to HOW \
+            MANY PLAYERS instead of back to the intro (4E143). Both linked \
+            consoles need it. Experimental; see docs/link-play-research.md \
+            section 4.3.",
+        cart_crc: 0xD6A6_5A07,
+        cart_size: 0x20_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[
+            RomEdit {
+                offset: 0x4_04DC,
+                original: &[0x58, 0x10, 0xE8],
+                patched: &[0x58, 0x38, 0xE8],
+            },
+            RomEdit {
+                offset: 0x4_E143,
+                original: &[0x58, 0x0F, 0xE8],
+                patched: &[0x58, 0x10, 0xE8],
+            },
+        ],
+        display_holds: &[],
+        enhancement: None,
+        runtime: false,
+        overclock: None,
+    },
 ];
 
 /// The patches a frontend offers: the built-in table, then patches loaded

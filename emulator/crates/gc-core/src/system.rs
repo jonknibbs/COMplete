@@ -894,6 +894,34 @@ impl System {
         self.run_until(target)
     }
 
+    /// Runs one frame with a link cable to another machine, which moves
+    /// bytes and handshake changes inside the frame. Before each stretch of
+    /// emulation `link` gets the link-port UART and the cycle count, and
+    /// returns the cycle at which it wants to be called next (one not after
+    /// the current count calls it again at once), or `None` to wait for the
+    /// other machine. Waiting returns with the frame unfinished (the frame
+    /// counter unchanged); the next call carries on with it.
+    pub fn run_frame_linked(
+        &mut self,
+        link: &mut dyn FnMut(&mut crate::uart::Uart, u64) -> Option<u64>,
+    ) -> StopReason {
+        let end = vblank_cycle(self.machine.frame + 1);
+        while self.machine.cycles < end {
+            let now = self.machine.cycles;
+            let Some(next) = link(&mut self.machine.bus.uart, now) else {
+                return StopReason::Done;
+            };
+            if next <= now {
+                continue;
+            }
+            let reason = self.run_until(next.min(end));
+            if reason != StopReason::Done {
+                return reason;
+            }
+        }
+        StopReason::Done
+    }
+
     /// Renders VRAM into [`Self::framebuffer`] the way MAME's scanline timer does.
     ///
     /// The LCD scans columns: VRAM row `x` (40 bytes) holds the 160 vertical

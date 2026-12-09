@@ -7,6 +7,7 @@ mod fullscreen;
 mod game_library;
 mod gamepad;
 mod input;
+mod link_play;
 mod modem;
 mod options;
 mod player;

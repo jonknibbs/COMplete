@@ -1,0 +1,10 @@
+description = "Game.com Internet with nothing on the link port: Connect shows 'modem no response'. The cart reads P3.2 (CTS), which floats high with no cable; a modem holds it low."
+fixture = "internet-menu"
+press = ["20:a:5"]                # Connect To Delphi
+tap = ["200:126:54:4"]            # Connect
+
+[[check]]
+frame = 300    # the 'modem no response ..' dialog
+link_sent = ""
+not_blank = true
+hash = "B231DB97"

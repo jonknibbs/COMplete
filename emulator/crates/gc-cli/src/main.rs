@@ -60,6 +60,8 @@ enum Cmd {
     Disasm(cmd::disasm::DisasmArgs),
     /// Run headless for a number of frames.
     Run(cmd::run::RunArgs),
+    /// Run two consoles joined by a link cable, with an adjustable delay.
+    Link(cmd::link::LinkArgs),
     /// Run scenario files (tests/scenarios/*.toml) and report one line each.
     Check(cmd::check::CheckArgs),
     /// Boot every cartridge in the ROM dir and report one row each. With a
@@ -132,6 +134,7 @@ fn run(cli: Cli) -> AnyResult<()> {
         Cmd::State { file } => cmd::info::state(roms, &file),
         Cmd::Disasm(args) => cmd::disasm::run(roms, args),
         Cmd::Run(args) => cmd::run::run(roms, args),
+        Cmd::Link(args) => cmd::link::run(roms, args),
         Cmd::AudioProfile(args) => cmd::audio_profile::run(roms, args),
         Cmd::Trace(args) => cmd::trace::run(roms, args),
         Cmd::Dump(args) => cmd::dump::run(roms, args),

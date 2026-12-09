@@ -42,6 +42,14 @@ not a claim of cycle-perfect hardware emulation.
 
 ## Deliberate compatibility choices and limitations
 
+- The link-port handshake inputs P3.2 (CTS) and P3.3 (DSR) read the far end's
+  lines while P3C makes them inputs, high with no cable, as in the Analogue
+  Pocket core (`gamecom_input.v`, `pocket_link.sv`). MAME reads P3 back as the
+  latch, so it shows them low after the BIOS writes `73`. The Game.com
+  Internet cart needs the real behaviour: it reads P3.2 high as "modem no
+  response". Read-modify-write instructions on P3 then copy the high pins into
+  the latch, which changes BIOS Solitaire's deal: it seeds the shuffle by
+  summing on-chip RAM `00-FF` (kernel `4C59`).
 - Unknown opcodes are reported by the CPU and can be used as debugger stop
   points. Some unknown opcode values have only the behavior necessary to match
   MAME's current implementation.

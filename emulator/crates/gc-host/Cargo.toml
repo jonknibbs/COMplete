@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 gc-core = { version = "0.1.0", path = "../gc-core" }
+gc-link = { version = "0.1.0", path = "../gc-link" }
 toml_edit = "0.25.21"
 
 [dev-dependencies]

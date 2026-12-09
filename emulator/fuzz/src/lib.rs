@@ -1,5 +1,6 @@
 //! Fuzz targets: each feeds arbitrary bytes to a parser of a file the user
-//! opens and returns a short outcome signature. A target must never panic;
+//! opens, or of what a link-play peer sends, and returns a short outcome
+//! signature. A target must never panic;
 //! the signature lets the stable runner (`src/main.rs`) keep inputs that
 //! reach a new outcome. The cargo-fuzz entry points in `fuzz_targets/` call
 //! the same functions.
@@ -21,6 +22,7 @@ pub const TARGETS: &[Target] = &[
     Target { name: "colour_pack", run: colour_pack, seeds: colour_pack_seeds },
     Target { name: "cheats", run: cheats, seeds: cheats_seeds },
     Target { name: "patch_defs", run: patch_defs, seeds: patch_defs_seeds },
+    Target { name: "link", run: link, seeds: link_seeds },
 ];
 
 /// An error message reduced to its lower-case words, without numbers, CRCs
@@ -193,4 +195,41 @@ pub fn patch_defs(data: &[u8]) -> String {
 fn patch_defs_seeds() -> Vec<Vec<u8>> {
     let example = concat!(env!("CARGO_MANIFEST_DIR"), "/../tests/scenarios/patch-defs/lights-out-slow-title.toml");
     std::fs::read(example).map(|data| vec![data]).unwrap_or_default()
+}
+
+/// Does nothing with what the adapter asks of it.
+struct NullBoard;
+
+impl gc_link::adapter::Board for NullBoard {
+    fn send(&mut self, _: &[u8]) {}
+    fn set_format(&mut self, _: gc_link::protocol::Format) {}
+    fn write_console(&mut self, _: u8) {}
+    fn set_console_inputs(&mut self, _: gc_link::protocol::Lines) {}
+}
+
+/// What a link-play peer sends, as a joining adapter receives it: the
+/// protocol decoder and the adapter's handling of every message.
+pub fn link(data: &[u8]) -> String {
+    let mut adapter = gc_link::adapter::Adapter::joining();
+    adapter.connected(&mut NullBoard);
+    signature(&adapter.receive(data, &mut NullBoard))
+}
+
+fn link_seeds() -> Vec<Vec<u8>> {
+    use gc_link::protocol::{Format, HELLO, Lines, LinkMode, Message, Parity, encode};
+    let mut stream = HELLO.to_vec();
+    for message in [
+        Message::Mode(LinkMode::RealTime),
+        Message::Lines(Lines { dtr: false, rts: true }),
+        Message::Format(Format { baud: 11161, parity: Parity::None, two_stop: false }),
+        Message::Byte(0x5A),
+        Message::Ping(1),
+        Message::Pong(2),
+    ] {
+        stream.extend_from_slice(encode(message).as_bytes());
+    }
+    let mut lockstep = HELLO.to_vec();
+    lockstep.extend_from_slice(encode(Message::Mode(LinkMode::Lockstep { slice: 512, delay: 9 })).as_bytes());
+    lockstep.extend_from_slice(encode(Message::Tick).as_bytes());
+    vec![stream, lockstep]
 }

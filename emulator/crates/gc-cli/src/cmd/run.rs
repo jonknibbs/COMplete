@@ -162,8 +162,8 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         modem,
         state,
     } = args;
-    let mut modem = modem.then(ModemHost::default);
     let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
+    let mut modem = modem.then(|| ModemHost::plugged_into(&mut sys));
     let blit_log = open_blit_log(blit_log.as_deref(), &mut sys)?;
     if tags.is_some() || !origin_at.is_empty() || !sprite_frames.is_empty() {
         sys.set_colour_tracking(true);

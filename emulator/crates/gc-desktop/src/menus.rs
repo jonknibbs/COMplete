@@ -382,6 +382,7 @@ impl DesktopApp {
             ui.close_menu();
             // One device on the link cable at a time.
             self.modem.close();
+            self.link_play.close();
             self.web_link.open = true;
         }
         if ui
@@ -394,7 +395,21 @@ impl DesktopApp {
         {
             ui.close_menu();
             self.web_link.close();
+            self.link_play.close();
             self.modem.open = true;
+        }
+        if ui
+            .add_enabled(self.session.system.is_some(), egui::Button::new("Link play…"))
+            .on_hover_text(
+                "Link to another player's emulator over the network, as with a Compete.com cable",
+            )
+            .on_disabled_hover_text("Load a BIOS to use the link cable")
+            .clicked()
+        {
+            ui.close_menu();
+            self.web_link.close();
+            self.modem.close();
+            self.link_play.open = true;
         }
         ui.separator();
         self.settings_ctx().developer_mode_setting(ui, requests);

@@ -121,6 +121,10 @@ impl FpsCounter {
 /// Shortest and longest display refresh interval [`PresentClock`] will track.
 const PRESENT_INTERVAL_RANGE: (f64, f64) = (1.0 / 400.0, 1.0 / 20.0);
 
+/// Frames a lockstep link may fall behind while it waits for the other
+/// player and still catch up; past this it drops them, as after a pause.
+const LINK_CATCH_UP_FRAMES: f64 = 4.0;
+
 /// Smooths the times at which vsync-paced updates arrive onto a regular
 /// refresh grid.
 ///
@@ -381,6 +385,7 @@ impl DesktopApp {
         memory.show(ctx, &mut host);
         self.web_link.show(ctx, self.session.system.as_ref());
         self.modem.show(ctx, self.session.system.as_ref());
+        self.link_play.show(ctx);
         self.debugger.cpu.show(ctx, self.session.system.as_ref());
         self.show_palette_editor(ctx);
         self.about.show(ctx);
@@ -525,6 +530,7 @@ impl DesktopApp {
             || self.colourizer.blocks_pointer(ctx)
             || self.web_link.blocks_pointer(ctx)
             || self.modem.blocks_pointer(ctx)
+            || self.link_play.blocks_pointer(ctx)
             || self.palette_editor.blocks_pointer(ctx)
             || self.debugger.cpu.blocks_pointer(ctx)
             || self.library.open
@@ -596,7 +602,15 @@ impl DesktopApp {
             self.run_due_frames();
             let now = Instant::now();
             self.submit_audio();
-            if now >= self.session.next_frame_at {
+            // A lockstep link that waited a little catches up; one that
+            // waited longer (the other player paused) starts afresh.
+            let slack = if self.link_play.waiting() {
+                ctx.request_repaint();
+                Duration::from_secs_f64(LINK_CATCH_UP_FRAMES / TARGET_FPS)
+            } else {
+                Duration::ZERO
+            };
+            if now >= self.session.next_frame_at + slack {
                 // Too far behind (e.g. window was blocked): drop frames rather than spiral.
                 self.session.next_frame_at = now;
             }
@@ -625,6 +639,11 @@ impl DesktopApp {
             && present + lead >= self.session.next_frame_at
         {
             self.run_one_frame();
+            if self.link_play.waiting() {
+                // The frame stopped early for the other player: it carries on
+                // at the next update, and its deadline still stands.
+                break;
+            }
             self.session.next_frame_at += period;
             frames_run += 1;
         }

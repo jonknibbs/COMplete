@@ -61,6 +61,14 @@ cargo build --release -q -p gc-cli
   prints what it sent; scenarios use `link_send` and the `link_sent` check. `run --modem` /
   `modem = true` attach a Hayes modem with the mock online service (Game.com Internet cart).
   In Git Bash, build link bytes that contain CR with Python, not `$(printf ...)`: the CRs get lost.
+- Two consoles over a Compete.com cable: `gc-cli link --fixture F [--delay-ms MS] [--press-a/--press-b ..]
+  --sheet x.png --log x.txt` (A|B pairs on the sheet; `--log` lists every byte and line change). Stagger
+  A's and B's choices by a few frames: identical consoles pressing together deadlock. Outcomes can
+  depend on the consoles' relative phase (`--phase-b CYCLES`), so judge a delay over several phases,
+  not one run. Results and the per-game menu paths are in `emulator/docs/link-play-research.md` 4.1.
+  `--tcp` joins them through the network link code over localhost instead (protocol in 5.1);
+  `--tcp --lockstep --delay-ms N` must end in the same states as `--delay-ms N` (5.2).
+  `--adapter` wires A to the hardware adapter's logic (`gc-link`) on a simulated board (5.3).
 - To enter text on a cart's on-screen keyboard, use `run --type 'FRAME:text\n'` / scenario `type`
   instead of tap lists (needs a profile in `gc-host/src/typing/profiles.rs`). New profile: find each
   cell's key by tapping it (watch `modem: console sent` or the screen), then get detection CRCs with

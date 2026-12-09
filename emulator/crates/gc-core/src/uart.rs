@@ -16,6 +16,12 @@
 //! [`Uart::send_to_console`] and collects what the console sent from
 //! [`Uart::sent`]. The host's bytes arrive back to back at the console's baud
 //! rate; parity and framing are always correct.
+//!
+//! The cable also carries two handshake lines (the Pocket core's
+//! `pocket_link.sv`): the console drives P3.0 (DTR) and P3.1 (RTS), and reads
+//! the far end's DTR on P3.2 (CTS) and its RTS on P3.3 (DSR). With no cable
+//! both inputs read high. The console's own levels are [`Uart::handshake`];
+//! the host sets the far end's with [`Uart::set_far_handshake`].
 
 use std::collections::VecDeque;
 
@@ -31,7 +37,72 @@ pub const URTS_RX_BUSY: u8 = 0x20;
 pub const URTC_TX_ENABLE: u8 = 0x10;
 pub const URTC_RX_ENABLE: u8 = 0x08;
 const URTC_NO_PARITY: u8 = 0x04;
+const URTC_ODD_PARITY: u8 = 0x02;
 const URTC_TWO_STOP: u8 = 0x01;
+
+/// Levels of one side's two handshake outputs (`true` is high).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Handshake {
+    /// P3.0; the other side reads it on P3.2 (CTS).
+    pub dtr: bool,
+    /// P3.1; the other side reads it on P3.3 (DSR).
+    pub rts: bool,
+}
+
+impl Default for Handshake {
+    /// Both lines high: an undriven pin, or no cable.
+    fn default() -> Self {
+        Handshake {
+            dtr: true,
+            rts: true,
+        }
+    }
+}
+
+impl Handshake {
+    /// The console's outputs for a P3 latch and P3C direction byte. P3C bit 1
+    /// makes the P3.0/P3.1 pair outputs; as inputs the pins idle high.
+    fn from_port(p3: u8, p3c: u8) -> Self {
+        let output = p3c & 0x02 != 0;
+        Handshake {
+            dtr: !output || p3 & 0x01 != 0,
+            rts: !output || p3 & 0x02 != 0,
+        }
+    }
+}
+
+/// Parity of a UART frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Parity {
+    None,
+    Even,
+    Odd,
+}
+
+/// How the console frames its bytes (8 data bits always): what a real UART
+/// at the other end of the cable has to be set to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Format {
+    /// Bits per second, rounded.
+    pub baud: u32,
+    pub parity: Parity,
+    pub two_stop: bool,
+}
+
+/// Something the console put on the cable, as the wire log records it
+/// ([`Uart::record_wire`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WireEvent {
+    /// A byte, logged when it starts to go out: the far UART then finishes
+    /// receiving it when this one finishes sending it.
+    Byte(u8),
+    /// The console's DTR and RTS changed to these levels.
+    Lines(Handshake),
+    /// The console set its UART to this format (or changed it), logged
+    /// before the next byte goes out. Nothing on the wire: a real UART at
+    /// the far end needs it, an emulated one does not.
+    Format(Format),
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct Uart {
@@ -43,6 +114,18 @@ pub struct Uart {
     incoming: VecDeque<u8>,
     /// Bytes the console has transmitted, not yet collected by the host.
     outgoing: Vec<u8>,
+    /// The console's DTR and RTS, from P3 and P3C.
+    handshake: Handshake,
+    /// The far end's DTR and RTS, which the console reads as CTS and DSR.
+    far_handshake: Handshake,
+    /// URTC bit 3, kept here so the far end can tell whether a byte it sends
+    /// would be received at all.
+    receiver_on: bool,
+    /// Bytes and handshake changes in the order they happened, while a cable
+    /// to another console asks for them.
+    wire: Option<Vec<WireEvent>>,
+    /// The format last put in the wire log.
+    format: Option<Format>,
 }
 
 /// What a UART step asks of the bus.
@@ -68,6 +151,51 @@ impl Uart {
         self.incoming.drain(..).collect()
     }
 
+    /// Pretends the console has started sending `byte` (wire log only).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_send(&mut self, byte: u8) {
+        self.log_wire(WireEvent::Byte(byte));
+    }
+
+    /// Starts the wire log: from now on [`Self::take_wire`] returns every byte
+    /// and handshake change in order. Used by a cable to another console,
+    /// which needs short handshake pulses and their order with the bytes.
+    pub fn record_wire(&mut self) {
+        if self.wire.is_none() {
+            // A new log starts with the format, at the next chance.
+            self.format = None;
+        }
+        self.wire.get_or_insert_with(Vec::new);
+    }
+
+    /// The format the wire log last gave, which a new reader of the log
+    /// needs if it discards what came before it.
+    pub fn wire_format(&self) -> Option<Format> {
+        self.wire.as_ref().and(self.format)
+    }
+
+    /// Stops the wire log and drops what it held: the link that read it ended.
+    pub fn stop_wire(&mut self) {
+        self.wire = None;
+    }
+
+    /// Takes the wire log since the last call (empty unless recording).
+    pub fn take_wire(&mut self) -> Vec<WireEvent> {
+        self.wire.as_mut().map(std::mem::take).unwrap_or_default()
+    }
+
+    fn log_wire(&mut self, event: WireEvent) {
+        if let Some(wire) = &mut self.wire {
+            wire.push(event);
+        }
+    }
+
+    /// Whether the receiver is on (URTC bit 3). A byte that reaches a UART
+    /// whose receiver is off is lost on a real cable.
+    pub fn receiver_enabled(&self) -> bool {
+        self.receiver_on
+    }
+
     /// Takes the bytes the console has transmitted since the last call.
     pub fn take_sent(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.outgoing)
@@ -78,9 +206,46 @@ impl Uart {
         &self.outgoing
     }
 
-    /// Clears in-flight transfers and both queues (power-on).
+    /// The console's own handshake outputs (DTR on P3.0, RTS on P3.1).
+    pub fn handshake(&self) -> Handshake {
+        self.handshake
+    }
+
+    /// Sets the far end's DTR and RTS, which the console reads on P3.2 and
+    /// P3.3. `Handshake::default()` (both high) is an unplugged cable.
+    pub fn set_far_handshake(&mut self, far: Handshake) {
+        self.far_handshake = far;
+    }
+
+    /// Clears in-flight transfers and both queues (power-on). The far end is
+    /// another machine: its handshake lines stay as they are.
     pub fn reset(&mut self) {
-        *self = Uart::default();
+        *self = Uart {
+            far_handshake: self.far_handshake,
+            wire: self.wire.as_ref().map(|_| Vec::new()),
+            ..Uart::default()
+        };
+    }
+
+    /// A CPU write to P3 or P3C: updates the console's handshake outputs.
+    pub fn port3_written(&mut self, ram: &[u8]) {
+        let lines = Handshake::from_port(ram[regs::P3 as usize], ram[regs::P3C as usize]);
+        if lines != self.handshake {
+            self.handshake = lines;
+            self.log_wire(WireEvent::Lines(lines));
+        }
+    }
+
+    /// What the CPU reads from P3, given the port latch. While P3C makes the
+    /// P3.2/P3.3 pair inputs (bit 3 clear), they show the far end's DTR and
+    /// RTS. Other bits read back the latch, as in MAME.
+    pub fn read_p3(&self, ram: &[u8]) -> u8 {
+        let latch = ram[regs::P3 as usize];
+        if ram[regs::P3C as usize] & 0x08 != 0 {
+            return latch;
+        }
+        let far = self.far_handshake;
+        (latch & !0x0C) | (u8::from(far.dtr) << 2) | (u8::from(far.rts) << 3)
     }
 
     /// After a state load. In-flight transfers are not saved: a transmit the
@@ -92,23 +257,32 @@ impl Uart {
         ram[regs::URTS as usize] &= !URTS_RX_BUSY;
         self.incoming.clear();
         self.outgoing.clear();
+        self.take_wire();
+        self.receiver_on = ram[regs::URTC as usize] & URTC_RX_ENABLE != 0;
         let busy = ram[regs::URTS as usize] & URTS_TX_EMPTY == 0;
         let enabled = ram[regs::URTC as usize] & URTC_TX_ENABLE != 0;
         self.tx = (busy && enabled).then(|| (ram[regs::URTT as usize], u64::MAX));
+        self.port3_written(ram);
     }
 
     /// CPU cycles one frame (start, 8 data, parity, stop bits) takes at the
     /// baud rate timer 0 sets, or `None` while timer 0 is stopped.
     fn frame_cycles(ram: &[u8], tm0_reload: u8) -> Option<u64> {
+        let per_bit = Self::bit_clocks(ram, tm0_reload)?;
+        let urtc = ram[regs::URTC as usize];
+        let bits = 10 + u64::from(urtc & URTC_NO_PARITY == 0) + u64::from(urtc & URTC_TWO_STOP);
+        Some((bits * per_bit * CPU_HZ / PERIPHERAL_HZ).max(1))
+    }
+
+    /// Peripheral clocks per bit at the rate timer 0 sets, or `None` while
+    /// timer 0 is stopped.
+    fn bit_clocks(ram: &[u8], tm0_reload: u8) -> Option<u64> {
         let tm0c = ram[regs::TM0C as usize];
         if tm0c & 0x80 == 0 {
             return None;
         }
-        let urtc = ram[regs::URTC as usize];
-        let bits = 10 + u64::from(urtc & URTC_NO_PARITY == 0) + u64::from(urtc & URTC_TWO_STOP);
         let steps = u64::from(tm0_reload.max(1));
-        let peripheral = steps * u64::from(TIMER_LIMIT[(tm0c & 7) as usize]) * 64;
-        Some((bits * peripheral * CPU_HZ / PERIPHERAL_HZ).max(1))
+        Some(steps * u64::from(TIMER_LIMIT[(tm0c & 7) as usize]) * 64)
     }
 
     /// A CPU write to URTT, URTS or URTC. Returns the value to store.
@@ -136,7 +310,11 @@ impl Uart {
                     let byte = ram[regs::URTT as usize];
                     self.start_tx(ram, tm0_reload, byte);
                 }
-                if data & URTC_RX_ENABLE == 0 {
+                self.receiver_on = data & URTC_RX_ENABLE != 0;
+                if data & (URTC_TX_ENABLE | URTC_RX_ENABLE) != 0 {
+                    self.note_format(ram, tm0_reload);
+                }
+                if !self.receiver_on {
                     self.rx_left = None;
                     ram[urts] &= !URTS_RX_BUSY;
                 }
@@ -151,6 +329,38 @@ impl Uart {
         // with it running clamps the countdown to one frame.
         let left = Self::frame_cycles(ram, tm0_reload).unwrap_or(u64::MAX);
         self.tx = Some((byte, left));
+        self.note_format(ram, tm0_reload);
+        self.log_wire(WireEvent::Byte(byte));
+    }
+
+    /// Logs the UART's format if it changed since it was last logged.
+    fn note_format(&mut self, ram: &[u8], tm0_reload: u8) {
+        if self.wire.is_none() {
+            return;
+        }
+        let Some(format) = Self::format_of(ram, tm0_reload) else {
+            return;
+        };
+        if self.format != Some(format) {
+            self.format = Some(format);
+            self.log_wire(WireEvent::Format(format));
+        }
+    }
+
+    /// The format URTC and timer 0 set, or `None` while timer 0 is stopped.
+    fn format_of(ram: &[u8], tm0_reload: u8) -> Option<Format> {
+        let per_bit = Self::bit_clocks(ram, tm0_reload)?;
+        let urtc = ram[regs::URTC as usize];
+        Some(Format {
+            // At least 1 baud: the slowest timer settings round to 0.
+            baud: ((PERIPHERAL_HZ + per_bit / 2) / per_bit).max(1) as u32,
+            parity: match (urtc & URTC_NO_PARITY != 0, urtc & URTC_ODD_PARITY != 0) {
+                (true, _) => Parity::None,
+                (false, false) => Parity::Even,
+                (false, true) => Parity::Odd,
+            },
+            two_stop: urtc & URTC_TWO_STOP != 0,
+        })
     }
 
     /// Side effects of a CPU read of a UART register.
@@ -238,6 +448,45 @@ mod tests {
     }
 
     #[test]
+    fn the_wire_log_gives_the_format_before_the_bytes_it_frames() {
+        let mut ram = ram_8n1();
+        let mut uart = Uart::default();
+        uart.record_wire();
+        ram[regs::URTC as usize] = uart.write(&mut ram, 0x0F, regs::URTC, 0x1C);
+        uart.write(&mut ram, 0x0F, regs::URTT, 0x5A);
+        let n81 = Format {
+            baud: 5208, // 5 MHz / (15 * 64)
+            parity: Parity::None,
+            two_stop: false,
+        };
+        assert_eq!(
+            uart.take_wire(),
+            vec![WireEvent::Format(n81), WireEvent::Byte(0x5A)]
+        );
+        // The same format again is not repeated; a change is.
+        ram[regs::URTC as usize] = uart.write(&mut ram, 0x0F, regs::URTC, 0x1C);
+        assert_eq!(uart.take_wire(), vec![]);
+        ram[regs::URTC as usize] = uart.write(&mut ram, 0x0F, regs::URTC, 0x1B);
+        let o82 = Format {
+            parity: Parity::Odd,
+            two_stop: true,
+            ..n81
+        };
+        assert_eq!(uart.take_wire(), vec![WireEvent::Format(o82)]);
+    }
+
+    #[test]
+    fn the_format_is_inside_what_the_link_protocol_carries() {
+        // The fastest and slowest timer 0 settings.
+        for (tm0c, reload, baud) in [(0x80, 1, 78_125), (0x87, 255, 1)] {
+            let mut ram = ram_8n1();
+            ram[regs::TM0C as usize] = tm0c;
+            ram[regs::URTC as usize] = 0x1C;
+            assert_eq!(Uart::format_of(&ram, reload).unwrap().baud, baud);
+        }
+    }
+
+    #[test]
     fn receives_queued_bytes_and_reading_urtr_clears_full() {
         let mut ram = ram_8n1();
         let mut uart = Uart::default();
@@ -251,6 +500,58 @@ mod tests {
         assert!(uart.tick(&mut ram, 0x0F, frame).interrupt);
         assert_eq!(ram[regs::URTR as usize], 0xFE);
         assert_eq!(uart.pending_to_console(), 0);
+    }
+
+    #[test]
+    fn handshake_outputs_follow_p3_only_while_p3c_makes_them_outputs() {
+        let mut ram = ram_8n1();
+        let mut uart = Uart::default();
+        ram[regs::P3 as usize] = 0x02; // DTR low, RTS high
+        uart.port3_written(&ram);
+        assert_eq!(uart.handshake(), Handshake::default(), "inputs idle high");
+        ram[regs::P3C as usize] = 0xA2; // the BIOS setting: P3.0/P3.1 outputs
+        uart.port3_written(&ram);
+        assert_eq!(
+            uart.handshake(),
+            Handshake {
+                dtr: false,
+                rts: true
+            }
+        );
+    }
+
+    #[test]
+    fn p3_reads_the_far_lines_while_p32_p33_are_inputs() {
+        let mut ram = ram_8n1();
+        let mut uart = Uart::default();
+        ram[regs::P3 as usize] = 0x73;
+        ram[regs::P3C as usize] = 0xA2;
+        assert_eq!(uart.read_p3(&ram), 0x7F, "no cable: both high");
+        uart.set_far_handshake(Handshake {
+            dtr: false,
+            rts: true,
+        });
+        assert_eq!(uart.read_p3(&ram), 0x7B, "far DTR is CTS on P3.2");
+        uart.set_far_handshake(Handshake {
+            dtr: true,
+            rts: false,
+        });
+        assert_eq!(uart.read_p3(&ram), 0x77, "far RTS is DSR on P3.3");
+        ram[regs::P3C as usize] = 0xAA; // P3.2/P3.3 as outputs: the latch
+        assert_eq!(uart.read_p3(&ram), 0x73);
+    }
+
+    #[test]
+    fn two_consoles_cross_their_lines_and_reset_keeps_the_far_end() {
+        let (mut a, mut b) = (Uart::default(), Uart::default());
+        let mut ram = ram_8n1();
+        ram[regs::P3C as usize] = 0xA2;
+        ram[regs::P3 as usize] = 0x01; // A: DTR high, RTS low
+        a.port3_written(&ram);
+        b.set_far_handshake(a.handshake());
+        assert_eq!(b.read_p3(&ram) & 0x0C, 0x04);
+        b.reset();
+        assert_eq!(b.read_p3(&ram) & 0x0C, 0x04, "the cable is still in");
     }
 
     #[test]

@@ -24,6 +24,6 @@ hash = "411BD5FC"
 
 [[check]]
 frame = 900  # Solitaire after two taps
-rgba_hash = "B20124DE"
+rgba_hash = "9B1681C6"
 not_blank = true
-hash = "85ADF5E8"
+hash = "7459A723"

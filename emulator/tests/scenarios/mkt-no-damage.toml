@@ -6,4 +6,4 @@ cheats = ["mortal-kombat-trilogy/no-damage"]
 frame = 1000
 ram = ["0272=3F"]
 not_blank = true
-hash = "A3FE9583"
+hash = "0EA879FF"
