@@ -9,18 +9,17 @@ use egui_phosphor::regular as icon;
 
 use super::thumbs;
 use super::{
-    LibraryEntry, PlayStats, Sort, arrange, last_played_label, play_time_label, scan, unix_now,
+    Library, LibraryEntry, PlayStats, Sort, arrange, last_played_label, play_time_label, scan,
+    unix_now,
 };
 use crate::DesktopApp;
+use gc_core::Bios;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
 /// Tile size in the grid, and the thumbnail inside it (the console screen
 /// at 0.8x).
 const TILE_WIDTH: f32 = 176.0;
 const THUMB: egui::Vec2 = egui::vec2(160.0, 128.0);
-
-/// Save the play log at least this often while playing (about a minute).
-const SAVE_EVERY_FRAMES: u64 = 3600;
 
 /// Something done on the home screen this frame.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,38 +40,17 @@ pub(crate) enum LibraryAction {
     RetakeThumbnail(u32),
 }
 
+/// What opens, closes and launches from the home screen: these need the
+/// session and the settings as well as the library.
 impl DesktopApp {
-
     /// Reads the library folder again.
     pub(crate) fn rescan_library(&mut self) {
-        let folder = self.settings.games_folder();
-        let library = &mut self.library;
-        library.folder = folder.clone();
-        library.entries.clear();
-        library.message = None;
-        let Some(folder) = folder else {
-            library.message =
-                Some("Choose the folder your cartridges are in to see them here.".to_owned());
-            return;
-        };
         let settings = &self.settings;
         let settings_path = settings.path.as_ref().ok();
         let has_pack = |crc: u32| {
             settings_path.is_some_and(|path| settings.colour_pack_file(path, crc).is_file())
         };
-        match scan(&folder, has_pack, &mut library.scan_cache) {
-            Ok((entries, unreadable)) => {
-                library.message = match (entries.is_empty(), unreadable) {
-                    (true, 0) => Some(format!("No .tgc cartridges in {}.", folder.display())),
-                    (_, 0) => None,
-                    (_, count) => Some(format!(
-                        "{count} .tgc file(s) in the folder could not be read as cartridges."
-                    )),
-                };
-                library.entries = entries;
-            }
-            Err(error) => library.message = Some(error),
-        }
+        self.library.rescan(settings.games_folder(), has_pack);
     }
 
     /// Shows the home screen in place of the game screen, pausing emulation
@@ -162,7 +140,8 @@ impl DesktopApp {
             }
             LibraryAction::SetCover(crc, path) => {
                 let result = thumbs::read_png(&path).and_then(|picture| {
-                    self.save_cover(crc, &thumbs::fit_within(picture, thumbs::MAX_COVER_SIDE))
+                    let picture = thumbs::fit_within(picture, thumbs::MAX_COVER_SIDE);
+                    self.library.save_cover(crc, &picture)
                 });
                 self.library.message = result.err();
             }
@@ -173,47 +152,95 @@ impl DesktopApp {
                     rgba: system.framebuffer_rgba_with_bios_colour(self.settings.bios_colour),
                 });
                 if let Some(picture) = screen {
-                    self.library.message = self.save_cover(crc, &picture).err();
+                    self.library.message = self.library.save_cover(crc, &picture).err();
                 }
             }
-            LibraryAction::RemoveCover(crc) => {
-                if let Some(dir) = self.library.picture_dir.clone() {
-                    self.library.message = remove_picture(&thumbs::cover_path(&dir, crc)).err();
-                }
-                self.library.pictures.reload(crc);
-            }
+            LibraryAction::RemoveCover(crc) => self.library.remove_cover(crc),
             LibraryAction::RetakeThumbnail(crc) => {
-                let Some(dir) = self.library.picture_dir.clone() else {
-                    return;
-                };
-                self.library.message = remove_picture(&thumbs::thumbnail_path(&dir, crc))
-                    .and_then(|()| remove_picture(&thumbs::failed_path(&dir, crc)))
-                    .err();
-                self.library.pictures.failed.remove(&crc);
-                self.library.pictures.reload(crc);
-                // Asked for directly: box art would hide that none is shown.
-                let cart = self
-                    .library
-                    .entries
-                    .iter()
-                    .find(|entry| entry.crc == crc)
-                    .map(|entry| entry.path.clone());
-                if let Some(cart) = cart {
-                    self.request_thumbnail(crc, &cart, &dir);
-                }
+                let bios = self
+                    .session
+                    .system
+                    .as_ref()
+                    .map(|system| system.bus().bios());
+                self.library.retake_thumbnail(crc, bios);
             }
+        }
+    }
+
+    /// The home screen, filling the central area. Returns what was done.
+    pub(crate) fn show_library(&mut self, ui: &mut egui::Ui) -> Vec<LibraryAction> {
+        let bios = self
+            .session
+            .system
+            .as_ref()
+            .map(|system| system.bus().bios());
+        self.library.show(ui, bios)
+    }
+}
+
+impl Library {
+    /// Reads `folder` again (none: asks for one). `has_pack` says whether a
+    /// cartridge CRC has a colour pack.
+    pub(crate) fn rescan(&mut self, folder: Option<PathBuf>, has_pack: impl Fn(u32) -> bool) {
+        self.folder = folder.clone();
+        self.entries.clear();
+        self.message = None;
+        let Some(folder) = folder else {
+            self.message =
+                Some("Choose the folder your cartridges are in to see them here.".to_owned());
+            return;
+        };
+        match scan(&folder, has_pack, &mut self.scan_cache) {
+            Ok((entries, unreadable)) => {
+                self.message = match (entries.is_empty(), unreadable) {
+                    (true, 0) => Some(format!("No .tgc cartridges in {}.", folder.display())),
+                    (_, 0) => None,
+                    (_, count) => Some(format!(
+                        "{count} .tgc file(s) in the folder could not be read as cartridges."
+                    )),
+                };
+                self.entries = entries;
+            }
+            Err(error) => self.message = Some(error),
+        }
+    }
+
+    fn remove_cover(&mut self, crc: u32) {
+        if let Some(dir) = &self.picture_dir {
+            self.message = remove_picture(&thumbs::cover_path(dir, crc)).err();
+        }
+        self.pictures.reload(crc);
+    }
+
+    /// Deletes the thumbnail of `crc` and asks for a new one.
+    fn retake_thumbnail(&mut self, crc: u32, bios: Option<&Bios>) {
+        let Some(dir) = self.picture_dir.clone() else {
+            return;
+        };
+        self.message = remove_picture(&thumbs::thumbnail_path(&dir, crc))
+            .and_then(|()| remove_picture(&thumbs::failed_path(&dir, crc)))
+            .err();
+        self.pictures.failed.remove(&crc);
+        self.pictures.reload(crc);
+        // Asked for directly: box art would hide that none is shown.
+        let cart = self
+            .entries
+            .iter()
+            .find(|entry| entry.crc == crc)
+            .map(|entry| entry.path.clone());
+        if let Some(cart) = cart {
+            self.request_thumbnail(crc, &cart, &dir, bios);
         }
     }
 
     /// Writes `picture` as the box art of `crc`.
     fn save_cover(&mut self, crc: u32, picture: &thumbs::Picture) -> Result<(), String> {
         let dir = self
-            .library
             .picture_dir
             .as_ref()
             .ok_or("No configuration directory was found to keep box art in")?;
         thumbs::write_png(&thumbs::cover_path(dir, crc), picture)?;
-        self.library.pictures.reload(crc);
+        self.pictures.reload(crc);
         Ok(())
     }
 
@@ -224,31 +251,29 @@ impl DesktopApp {
         ctx: &egui::Context,
         crc: u32,
         path: &Path,
+        bios: Option<&Bios>,
     ) -> Option<egui::TextureHandle> {
-        let dir = self.library.picture_dir.clone()?;
-        let texture = self.library.pictures.texture(ctx, &dir, crc);
-        if texture.is_none()
-            && self.library.auto_thumbnails
-            && !self.library.pictures.failed.contains_key(&crc)
-        {
-            self.request_thumbnail(crc, path, &dir);
+        let dir = self.picture_dir.clone()?;
+        let texture = self.pictures.texture(ctx, &dir, crc);
+        if texture.is_none() && self.auto_thumbnails && !self.pictures.failed.contains_key(&crc) {
+            self.request_thumbnail(crc, path, &dir, bios);
         }
         texture
     }
 
     /// Asks the worker (started on first use) for a thumbnail of `cart`.
-    fn request_thumbnail(&mut self, crc: u32, cart: &Path, dir: &Path) {
-        let Some(bios) = self
-            .session.system
-            .as_ref()
-            .map(|system| system.bus().bios().clone())
-        else {
+    /// Needs the BIOS to start it; with none (no machine yet) it waits.
+    fn request_thumbnail(&mut self, crc: u32, cart: &Path, dir: &Path, bios: Option<&Bios>) {
+        let pictures = &mut self.pictures;
+        if pictures.worker.is_none() {
+            let Some(bios) = bios else {
+                return;
+            };
+            pictures.worker = Some(thumbs::ThumbnailWorker::start(bios.clone()));
+        }
+        let Some(worker) = &mut pictures.worker else {
             return;
         };
-        let pictures = &mut self.library.pictures;
-        let worker = pictures
-            .worker
-            .get_or_insert_with(|| thumbs::ThumbnailWorker::start(bios));
         if !worker.request(crc, cart, dir) {
             pictures.worker = None;
             pictures
@@ -259,7 +284,7 @@ impl DesktopApp {
 
     /// Takes in thumbnails the worker finished; returns how many are left.
     fn poll_thumbnails(&mut self, ctx: &egui::Context) -> usize {
-        let pictures = &mut self.library.pictures;
+        let pictures = &mut self.pictures;
         let Some(worker) = &mut pictures.worker else {
             return 0;
         };
@@ -284,7 +309,6 @@ impl DesktopApp {
     /// The right-click menu of a cartridge: its box art and thumbnail.
     fn picture_menu(&self, ui: &mut egui::Ui, crc: u32, actions: &mut Vec<LibraryAction>) {
         let has_cover = self
-            .library
             .picture_dir
             .as_ref()
             .is_some_and(|dir| thumbs::cover_path(dir, crc).is_file());
@@ -294,7 +318,7 @@ impl DesktopApp {
         }
         if ui
             .add_enabled(
-                self.library.playing == Some(crc),
+                self.playing == Some(crc),
                 egui::Button::new("Use the game screen as box art"),
             )
             .on_disabled_hover_text("Play the cartridge first, then use its screen")
@@ -307,7 +331,7 @@ impl DesktopApp {
             actions.push(LibraryAction::RemoveCover(crc));
             ui.close_menu();
         }
-        let failed = self.library.pictures.failed.get(&crc);
+        let failed = self.pictures.failed.get(&crc);
         if ui
             .button("Take thumbnail again")
             .on_hover_text(failed.map_or(
@@ -323,32 +347,17 @@ impl DesktopApp {
 
     /// Records that slot 1's cartridge (CRC `crc`) was just put in.
     pub(crate) fn mark_played(&mut self, crc: u32) {
-        self.library.playing = Some(crc);
-        self.library.log.stats_mut(crc).last_played = Some(unix_now());
-        self.library.save_log();
+        self.playing = Some(crc);
+        self.log.stats_mut(crc).last_played = Some(unix_now());
+        self.save_log();
     }
 
-    /// Adds `frames` emulated frames to slot 1's cartridge's play time,
-    /// saving the log about once a minute.
-    pub(crate) fn record_play(&mut self, frames: u64) {
-        let Some(crc) = self.library.playing else {
-            return;
-        };
-        if frames == 0 {
-            return;
-        }
-        self.library.log.stats_mut(crc).frames += frames;
-        self.library.unsaved_frames += frames;
-        if self.library.unsaved_frames >= SAVE_EVERY_FRAMES {
-            self.library.save_log();
-        }
-    }
-
-    /// The home screen, filling the central area. Returns what was done.
-    pub(crate) fn show_library(&mut self, ui: &mut egui::Ui) -> Vec<LibraryAction> {
+    /// The home screen, filling the central area, with `bios` to take
+    /// thumbnails. Returns what was done.
+    fn show(&mut self, ui: &mut egui::Ui, bios: Option<&Bios>) -> Vec<LibraryAction> {
         let mut actions = Vec::new();
         let left = self.poll_thumbnails(ui.ctx());
-        self.library_header(ui, &mut actions);
+        self.header(ui, &mut actions);
         if left > 0 {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -358,16 +367,11 @@ impl DesktopApp {
             });
         }
         ui.separator();
-        let shown = arrange(
-            &self.library.entries,
-            &self.library.log,
-            &self.library.filter,
-            self.library.sort,
-        );
+        let shown = arrange(&self.entries, &self.log, &self.filter, self.sort);
         if shown.is_empty() {
             ui.add_space(24.0);
             ui.vertical_centered(|ui| {
-                ui.weak(if self.library.entries.is_empty() {
+                ui.weak(if self.entries.is_empty() {
                     "No cartridges to show."
                 } else {
                     "No cartridges match the search and filters."
@@ -378,7 +382,7 @@ impl DesktopApp {
         egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
-                if self.library.grid {
+                if self.grid {
                     // Top-aligned rows: `horizontal_wrapped` centres items
                     // vertically, and a tile allocated at height 0 grows from
                     // the row's centre line, so each one landed lower than the
@@ -387,19 +391,19 @@ impl DesktopApp {
                     ui.with_layout(rows, |ui| {
                         ui.spacing_mut().item_spacing = egui::vec2(12.0, 12.0);
                         for &index in &shown {
-                            self.library_tile(ui, index, now, &mut actions);
+                            self.tile(ui, index, now, bios, &mut actions);
                         }
                     });
                 } else {
-                    self.library_list(ui, &shown, now, &mut actions);
+                    self.list(ui, &shown, now, &mut actions);
                 }
             });
         actions
     }
 
     /// Title, search, sort, filters, view and folder.
-    fn library_header(&mut self, ui: &mut egui::Ui, actions: &mut Vec<LibraryAction>) {
-        let library = &mut self.library;
+    fn header(&mut self, ui: &mut egui::Ui, actions: &mut Vec<LibraryAction>) {
+        let library = self;
         ui.horizontal(|ui| {
             ui.heading("Game library");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -478,21 +482,22 @@ impl DesktopApp {
 
     /// One cartridge as a tile: thumbnail, title, icons, last played and
     /// play time. Double-click launches it.
-    fn library_tile(
+    fn tile(
         &mut self,
         ui: &mut egui::Ui,
         index: usize,
         now: u64,
+        bios: Option<&Bios>,
         actions: &mut Vec<LibraryAction>,
     ) {
         let (crc, path) = {
-            let entry = &self.library.entries[index];
+            let entry = &self.entries[index];
             (entry.crc, entry.path.clone())
         };
-        let picture = self.entry_picture(ui.ctx(), crc, &path);
-        let entry = &self.library.entries[index];
-        let stats = self.library.log.stats(entry.crc);
-        let selected = self.library.selected == Some(entry.crc);
+        let picture = self.entry_picture(ui.ctx(), crc, &path, bios);
+        let entry = &self.entries[index];
+        let stats = self.log.stats(entry.crc);
+        let selected = self.selected == Some(entry.crc);
         let tokens = crate::theme::tokens(ui);
         let response = ui
             .allocate_ui(egui::vec2(TILE_WIDTH, 0.0), |ui| {
@@ -538,7 +543,7 @@ impl DesktopApp {
         } else if response.double_clicked() {
             actions.push(LibraryAction::Launch(entry.path.clone()));
         } else if response.clicked() {
-            self.library.selected = Some(entry.crc);
+            self.selected = Some(entry.crc);
         }
         response
             .on_hover_text("Double-click to play; right-click for box art")
@@ -546,7 +551,7 @@ impl DesktopApp {
     }
 
     /// The cartridges as a table.
-    fn library_list(
+    fn list(
         &mut self,
         ui: &mut egui::Ui,
         shown: &[usize],
@@ -565,8 +570,8 @@ impl DesktopApp {
                 ui.strong("Play time");
                 ui.end_row();
                 for &index in shown {
-                    let entry = &self.library.entries[index];
-                    let stats = self.library.log.stats(entry.crc);
+                    let entry = &self.entries[index];
+                    let stats = self.log.stats(entry.crc);
                     let colour = if stats.favourite {
                         crate::theme::tokens(ui).accent
                     } else {
@@ -583,14 +588,14 @@ impl DesktopApp {
                         actions.push(LibraryAction::ToggleFavourite(entry.crc));
                     }
                     let title = ui
-                        .selectable_label(self.library.selected == Some(entry.crc), entry.title())
+                        .selectable_label(self.selected == Some(entry.crc), entry.title())
                         .on_hover_text(format!("{}\nDouble-click to play", entry.path.display()));
                     let crc = entry.crc;
                     title.context_menu(|ui| self.picture_menu(ui, crc, actions));
                     if title.double_clicked() {
                         actions.push(LibraryAction::Launch(entry.path.clone()));
                     } else if title.clicked() {
-                        self.library.selected = Some(entry.crc);
+                        self.selected = Some(entry.crc);
                     }
                     ui.horizontal(|ui| entry_icons(ui, entry));
                     ui.label(last_played_label(stats.last_played, now));

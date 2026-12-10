@@ -73,6 +73,44 @@ fn ignore_runs_the_cartridge_as_it_is_on_disk() {
 }
 
 #[test]
+fn the_patch_applied_is_the_one_the_player_saw() {
+    let directory = test_directory("sibling-ask-swap");
+    let (cart, _) = cart_with_patch(&directory);
+    let mut app = test_app(directory.join("controls.txt"));
+    app.settings.sibling_patches = SiblingPatchMode::Ask;
+    app.insert_cart_file(0, &cart).unwrap();
+    assert!(app.session.carts.sibling.question().is_some());
+    // The file changes while the question is open: a different byte value.
+    let mut ips = b"PATCH".to_vec();
+    ips.extend_from_slice(&[0x00, 0x01, 0x00, 0x00, 0x01, 0x42]);
+    ips.extend_from_slice(b"EOF");
+    fs::write(directory.join("game.ips"), ips).unwrap();
+    app.answer_sibling_patch(true);
+    let rom = fs::read(&cart).unwrap();
+    let mut seen = rom.clone();
+    seen[0x100] = 0x99;
+    assert_eq!(inserted_crc(&app), gc_core::Cart::from_bytes(&seen).unwrap().file_crc);
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn step_waits_for_the_patch_question_too() {
+    let directory = test_directory("sibling-ask-step");
+    let (cart, _) = cart_with_patch(&directory);
+    let mut app = test_app(directory.join("controls.txt"));
+    app.settings.developer_mode = true;
+    app.settings.sibling_patches = SiblingPatchMode::Ask;
+    app.insert_cart_file(0, &cart).unwrap();
+    assert!(app.session.carts.sibling.question().is_some());
+    let cycles = app.session.system.as_ref().unwrap().cycles();
+    let ctx = egui::Context::default();
+    let f10 = |pressed| key_event(egui::Key::F10, pressed);
+    ui_frame(&ctx, &mut app, vec![f10(true), f10(false)]);
+    assert_eq!(app.session.system.as_ref().unwrap().cycles(), cycles);
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
 fn ask_shows_the_patch_and_waits_for_an_answer() {
     let directory = test_directory("sibling-ask");
     let (cart, crc) = cart_with_patch(&directory);

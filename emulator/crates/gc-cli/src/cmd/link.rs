@@ -14,11 +14,12 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use gc_core::crc32::crc32;
-use gc_core::system::{CPU_HZ, REFRESH_UHZ, StopReason, vblank_cycle};
+use gc_core::system::{CPU_HZ, REFRESH_UHZ, StopReason};
 use gc_core::uart::WireEvent;
 use gc_core::{SCREEN_HEIGHT, SCREEN_WIDTH, System};
 use gc_host::link::cable::{Cable, Sent};
 use gc_host::link::net::{NetHost, NetLink};
+use gc_host::link::pair::{PairClock, PairStop};
 use gc_host::link::protocol::LinkMode;
 
 use super::link_adapter::{AdapterJoint, describe};
@@ -108,7 +109,6 @@ const MAX_SHEET_PAIRS: usize = 32;
 struct Console {
     sys: System,
     start: u64,
-    base_cycles: u64,
     press: Vec<Press>,
     tap: Vec<Tap>,
     last_crc: u32,
@@ -118,27 +118,13 @@ struct Console {
 impl Console {
     fn new(sys: System, start: u64, press: Vec<Press>, tap: Vec<Tap>) -> Self {
         let last_crc = crc32(&sys.framebuffer()[..]);
-        let base_cycles = sys.cycles();
         Console {
             sys,
             start,
-            base_cycles,
             press,
             tap,
             last_crc,
             screen_changes: 0,
-        }
-    }
-
-    /// Cycles run since the cable was plugged in.
-    fn elapsed(&self) -> u64 {
-        self.sys.cycles() - self.base_cycles
-    }
-
-    fn run_to(&mut self, elapsed: u64) {
-        let reason = self.sys.run_until(self.base_cycles + elapsed);
-        if reason != StopReason::Done {
-            eprintln!("stopped: {reason:?}");
         }
     }
 
@@ -171,9 +157,11 @@ pub fn run(roms: &Option<PathBuf>, args: LinkArgs) -> AnyResult<()> {
         Console::new(sys_a, start_a, both(&args.press_a), taps(&args.tap_a)),
         Console::new(sys_b, start_b, both(&args.press_b), taps(&args.tap_b)),
     ];
-    let b = &mut consoles[1];
-    b.run_to(args.phase_b);
-    b.base_cycles = b.sys.cycles();
+    let b = &mut consoles[1].sys;
+    let reason = b.run_until(b.cycles() + args.phase_b);
+    if reason != StopReason::Done {
+        eprintln!("stopped: {reason:?}");
+    }
     let delay = (args.delay_ms.max(0.0) * CPU_HZ as f64 / 1000.0).round() as u64;
     let slice = args.slice.max(1);
     let mut joint = if args.adapter {
@@ -207,8 +195,8 @@ pub fn run(roms: &Option<PathBuf>, args: LinkArgs) -> AnyResult<()> {
     };
     // The cable is plugged in: the first exchange, before either runs.
     let [a, b] = &mut consoles;
+    let mut clock = PairClock::plug_in([&a.sys, &b.sys], slice);
     joint.exchange(0, a.sys.link_mut(), b.sys.link_mut())?;
-    let mut next_exchange = slice;
     let mut log = String::new();
     let every = args.every.unwrap_or(args.frames / 16).max(1);
     let mut sheet: Vec<Vec<u8>> = Vec::new();
@@ -217,8 +205,16 @@ pub fn run(roms: &Option<PathBuf>, args: LinkArgs) -> AnyResult<()> {
         for c in &mut consoles {
             apply_input(&mut c.sys, c.start, &c.press, &c.tap);
         }
-        let end = vblank_cycle(consoles[0].sys.frame() + 1) - consoles[0].base_cycles;
-        run_frame_linked(&mut consoles, &mut joint, end, slice, &mut next_exchange)?;
+        let [a, b] = &mut consoles;
+        match clock.run_frame([&mut a.sys, &mut b.sys], |now, [a, b]| {
+            joint.exchange(now, a, b)
+        }) {
+            Ok(()) => {}
+            Err(PairStop::Console { side, reason }) => {
+                eprintln!("{} stopped: {reason:?}", ["A", "B"][side]);
+            }
+            Err(PairStop::Exchange(error)) => return Err(error),
+        }
         for c in &mut consoles {
             c.frame_done();
         }
@@ -241,31 +237,6 @@ pub fn run(roms: &Option<PathBuf>, args: LinkArgs) -> AnyResult<()> {
     let [a, b] = &consoles;
     finish_state(&a.sys, &args.state)?;
     finish_state(&b.sys, &state_b)
-}
-
-/// Runs both consoles to `end` (cycles since the cable was plugged in),
-/// exchanging at each multiple of `slice` on the way. `next` is the next
-/// exchange's time: counted, not worked out from where A stopped, so an
-/// exchange that A's last instruction carried it past still happens.
-fn run_frame_linked(
-    consoles: &mut [Console; 2],
-    joint: &mut Joint,
-    end: u64,
-    slice: u64,
-    next: &mut u64,
-) -> AnyResult<()> {
-    while consoles[0].elapsed() < end {
-        let target = (*next).min(end);
-        for c in consoles.iter_mut() {
-            c.run_to(target);
-        }
-        if target == *next {
-            let [a, b] = consoles;
-            joint.exchange(target, a.sys.link_mut(), b.sys.link_mut())?;
-            *next += slice;
-        }
-    }
-    Ok(())
 }
 
 /// How long the localhost link may take to connect or to answer.
@@ -475,39 +446,4 @@ fn write_sheet(path: &Path, tiles: &[Vec<u8>], pairs: usize, every: u64) -> AnyR
         tiles.len() / 2
     );
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::harness::test_system;
-
-    #[test]
-    fn linked_frames_end_at_a_s_vblank_with_b_out_of_phase() {
-        let console = |sys: System| Console::new(sys, 0, Vec::new(), Vec::new());
-        let mut consoles = [console(test_system()), console(test_system())];
-        let b = &mut consoles[1];
-        b.run_to(37_000);
-        b.base_cycles = b.sys.cycles();
-        let mut joint = Joint::Cable(Cable::new(100));
-        let mut next = 512;
-        for frame in 1..=3 {
-            if frame == 2 {
-                consoles[0].sys.link_mut().test_send(0x42);
-            }
-            let end = vblank_cycle(consoles[0].sys.frame() + 1) - consoles[0].base_cycles;
-            run_frame_linked(&mut consoles, &mut joint, end, 512, &mut next).unwrap();
-            assert_eq!(consoles[0].sys.frame(), frame);
-            // Each console may overshoot by at most one instruction.
-            for c in &consoles {
-                assert!(
-                    c.elapsed() >= end && c.elapsed() < end + 64,
-                    "{}",
-                    c.elapsed()
-                );
-            }
-        }
-        assert_eq!(joint.side(0).0, 1);
-        assert_eq!(joint.side(0).1, 1, "B's receiver is off");
-    }
 }

@@ -1,13 +1,15 @@
-//! Reading files the user chooses, with a size limit.
+//! Reading files the user chooses, with a size limit, and writing files
+//! without risking the old copy.
 //!
 //! A cartridge, patch or record the user opens may be any file, so readers
 //! check its size before reading it and never read past their limit, even if
 //! the file grows while it is read.
 
 use std::fmt;
-use std::fs::File;
-use std::io::{self, Read};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug)]
 pub enum ReadError {
@@ -56,6 +58,47 @@ pub fn read_capped(path: &Path, limit: u64) -> Result<Vec<u8>, ReadError> {
 pub fn read_text_capped(path: &Path, limit: u64) -> Result<String, ReadError> {
     String::from_utf8(read_capped(path, limit)?)
         .map_err(|e| ReadError::Io(io::Error::new(io::ErrorKind::InvalidData, e)))
+}
+
+/// Writes `data` through a temporary file in the same directory and renames
+/// it into place, so a failed save never destroys an existing file. The
+/// directory must exist.
+pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
+    static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
+
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::other("path has no file name"))?;
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let mut temp_name = name.to_os_string();
+    temp_name.push(format!(
+        ".{}-{}.tmp",
+        std::process::id(),
+        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
+    ));
+    let temp_path = match parent {
+        Some(p) => p.join(temp_name),
+        None => temp_name.into(),
+    };
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp_path)?;
+    let result = file.write_all(data).and_then(|()| file.sync_all());
+    drop(file);
+    let result = result.and_then(|()| fs::rename(&temp_path, path));
+    if let Err(error) = result {
+        if let Err(cleanup) = fs::remove_file(&temp_path)
+            && cleanup.kind() != io::ErrorKind::NotFound
+        {
+            return Err(io::Error::other(format!(
+                "{error}; could not remove temporary file {}: {cleanup}",
+                temp_path.display()
+            )));
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

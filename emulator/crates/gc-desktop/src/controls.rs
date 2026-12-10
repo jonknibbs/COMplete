@@ -131,7 +131,7 @@ impl KeyBindings {
     }
 
     pub(crate) fn load(path: &Path) -> Result<Self, String> {
-        match fs::read_to_string(path) {
+        match crate::app_state::read_config_text(path) {
             Ok(contents) => Self::parse(&contents).map_err(|error| {
                 format!("Invalid keyboard settings in {}: {error}", path.display())
             }),

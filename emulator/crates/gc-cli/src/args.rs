@@ -228,7 +228,10 @@ pub fn parse_rect(s: &str) -> Result<(u8, u8, u8, u8), String> {
     let [x, y, w, h] = v[..] else {
         return Err(format!("'{s}' is not X,Y,W,H"));
     };
-    if w == 0 || h == 0 || x + w > SCREEN_WIDTH || y + h > SCREEN_HEIGHT {
+    let inside = |start: usize, len: usize, max: usize| {
+        len > 0 && start.checked_add(len).is_some_and(|end| end <= max)
+    };
+    if !inside(x, w, SCREEN_WIDTH) || !inside(y, h, SCREEN_HEIGHT) {
         return Err(format!(
             "'{s}' is not inside {SCREEN_WIDTH}x{SCREEN_HEIGHT}"
         ));
@@ -306,14 +309,21 @@ pub struct LinkSend {
 
 /// Parses hex bytes, ignoring spaces: `"01 FE"` or `"01FE"`.
 pub fn parse_hex_bytes(s: &str) -> Result<Vec<u8>, String> {
-    let digits: String = s.chars().filter(|c| !c.is_whitespace()).collect();
+    let digits: Vec<u8> = s.bytes().filter(|c| !c.is_ascii_whitespace()).collect();
+    if !digits.iter().all(u8::is_ascii_hexdigit) {
+        return Err(format!("bad hex in '{s}'"));
+    }
     if digits.is_empty() || !digits.len().is_multiple_of(2) {
         return Err(format!("'{s}' is not whole hex bytes"));
     }
-    (0..digits.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&digits[i..i + 2], 16).map_err(|_| format!("bad hex in '{s}'")))
-        .collect()
+    // Every byte is an ASCII hex digit, so each one has a value.
+    let nibble = |c: u8| char::from(c).to_digit(16).unwrap_or(0) as u8;
+    Ok(digits
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&[hi, lo]| nibble(hi) << 4 | nibble(lo))
+        .collect())
 }
 
 /// `FRAME:HEX`, e.g. `100:01FE` or `100:01 FE`.
@@ -370,6 +380,12 @@ pub fn parse_hex(s: &str) -> Result<u32, String> {
     u32::from_str_radix(t, 16).map_err(|e| format!("invalid hex number '{s}': {e}"))
 }
 
+/// A 16-bit CPU address in hex, such as a breakpoint.
+pub fn parse_addr(s: &str) -> Result<u16, String> {
+    let a = parse_hex(s)?;
+    u16::try_from(a).map_err(|_| format!("address '{s}' is above FFFF"))
+}
+
 pub fn parse_range(s: &str) -> Result<(u16, u16), String> {
     let (a, b) = s.split_once('-').unwrap_or((s, s));
     let lo = parse_hex(a)?;
@@ -421,6 +437,23 @@ pub fn parse_point(text: &str) -> Result<(usize, usize), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hex_bytes_reject_bad_input_without_panicking() {
+        assert_eq!(parse_hex_bytes("01 fe"), Ok(vec![0x01, 0xFE]));
+        for bad in ["", "1", "aé0", "é", "0g", "+1", "0x01"] {
+            assert!(parse_hex_bytes(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn addresses_and_rects_are_range_checked() {
+        assert_eq!(parse_addr("$FFFF"), Ok(0xFFFF));
+        assert!(parse_addr("12345").is_err());
+        assert_eq!(parse_rect("0,0,2,1"), Ok((0, 0, 2, 1)));
+        assert!(parse_rect("18446744073709551615,0,2,1").is_err());
+        assert!(parse_rect("0,0,0,1").is_err());
+    }
 
     #[test]
     fn press_repeats_every_n_frames() {

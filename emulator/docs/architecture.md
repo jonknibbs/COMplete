@@ -43,7 +43,7 @@ Five rules hold the design together:
          |       v                          v     |
          |  gc-enhance  ── Enhancement impls ──>  gc-core
          |  (BIOS colour, Sonic Jam,              (no third-party crates)
-         |   Batman)                                 ^
+         |   Batman, Williams, Robotron)             ^
          v                                           |
       gc-host: link peers, typing, cheats, colour --+
                packs, soft patches, audio output, PNG
@@ -55,20 +55,27 @@ Five rules hold the design together:
 
 | Crate | Lines | Tests | Role |
 |---|---:|---:|---|
-| `gc-core` | 12,638 | 131 | CPU, bus, peripherals, LCD, audio, save states, the patch mechanism, instrumentation (profiler, graphics trace, colour provenance), hook points for enhancements and colourisers, size-capped file reads. Names no game |
-| `gc-enhance` | 8,154 | 97 | Every per-game feature behind `Enhancement`, the built-in patch table and the compatibility database |
-| `gc-cli` | 5,153 | 21 | Inspection, headless runs, traces, scenario checks, smoke runs |
-| `gc-desktop` | 23,404 | 231 | Interactive frontend and debugger |
-| `gc-host` | 6,111 | 63 | What a frontend plugs in around the console: link-cable peers (`LinkPeer` with its handshake lines, `LinkPort`, modem and mock online service, Web Link PC, link play over the network), on-screen typing and its per-cart profiles, cheat definitions, colour packs and sprite-frame sheets, IPS/BPS soft patches, audio output stages, PNG encoding |
-| `gc-link` | 814 | 6 | The link-play event protocol (encoder, byte-at-a-time decoder) and the hardware adapter's logic behind a `Board` trait. `no_std` and dependency-free, so adapter firmware can use it |
+| `gc-core` | 13,307 | 144 | CPU, bus, peripherals, LCD, audio, save states, the patch mechanism, instrumentation (profiler, graphics trace, colour provenance), hook points for enhancements and colourisers, size-capped file reads. Names no game |
+| `gc-enhance` | 8,320 | 101 | Every per-game feature behind `Enhancement`, the built-in patch table and the compatibility database |
+| `gc-cli` | 6,389 | 29 | Inspection, headless runs, traces, scenario checks, smoke runs |
+| `gc-desktop` | 25,159 | 252 | Interactive frontend and debugger |
+| `gc-host` | 7,643 | 81 | What a frontend plugs in around the console: link-cable peers (`LinkPeer` with its handshake lines, `LinkPort`, modem and mock online service, Web Link PC, link play over the network), on-screen typing and its per-cart profiles, cheat definitions, colour packs and sprite-frame sheets, IPS/BPS soft patches, audio output stages, PNG encoding |
+| `gc-link` | 841 | 7 | The link-play event protocol (encoder, byte-at-a-time decoder) and the hardware adapter's logic behind a `Board` trait. `no_std` and dependency-free, so adapter firmware can use it |
 
-Lines are the `src/` line counts at 2026-12-08, inline `#[cfg(test)]` modules
+Lines are the `src/` line counts at 2026-12-10, test modules in `src/`
 included; `gc-desktop`'s `src/tests/` folder is left out. Tests are the
-`#[test]` functions in each crate, its `tests/` folder included (543 in all).
+`#[test]` functions in each crate, its `tests/` folder included (614 in all).
 
 `gc-core` depends on no other workspace crate, even for tests. The ROM
 helpers in `gc-core/tests/common/roms.rs` are shared with the `gc-enhance`
-and `gc-host` ROM tests via `#[path]`. `fuzz/` (`gc-fuzz`) has its own
+and `gc-host` ROM tests via `#[path]`; their `skip()` fails the test instead
+when `GC_REQUIRE_ROMS` is set, as fullcheck does when a ROM folder exists.
+The `gc-enhance` high-refresh ROM tests are one file per game
+(`batman_sonic_high_refresh.rs`, `williams_high_refresh.rs`,
+`robotron_high_refresh.rs`) sharing `tests/high_refresh_common/`, so nextest
+runs them in parallel. No crate uses `unsafe` (the workspace denies
+`unsafe_code`) except the Windows stderr redirect in `gc-desktop/src/app_log.rs`,
+which allows it at the one call. `fuzz/` (`gc-fuzz`) has its own
 `[workspace]`, so it is not a member: normal builds never compile it, and
 fullcheck lints it (section 7).
 
@@ -139,8 +146,9 @@ the other console's bytes and line changes from its UART wire log.
 | Carts and enhancements | `insert_cart`, `eject_cart`, `requested_enhancements`, `active_enhancements`, `patch_overclock` |
 | Host options | `set_overclock`, `set_dma_timing`, `set_irq_latch`, `set_auto_power_off_disabled`, `set_cheats`, `set_colouriser` (a colour pack: `gc_host::colour_pack::install`), colour-tracking methods |
 | Output | `framebuffer_rgba()`, `framebuffer_rgba_with_bios_colour(bool)`, `bios_colour_supported()` |
-| Save states | `save_state()`, `load_state(&[u8])` |
-| Files the user opens | `file::read_capped(path, limit)`: checks the size and reads through the limit. Used for carts, the BIOS, save states, remembered carts, IPS/BPS files and Web Link records; colour packs use it too. Patch definition files and the cheats file are read through `file::read_text_capped` |
+| Save states | `save_state()`, `load_state(&[u8])`, `twin()` (a second console in the same state, for local link play) |
+| Files the user opens | `file::read_capped(path, limit)`: checks the size and reads through the limit. Used for carts, the BIOS, save states, remembered carts, IPS/BPS files and Web Link records; colour packs use it too. Patch definition files and the cheats file are read through `file::read_text_capped`. `file::write_atomic(path, data)` writes through a temporary file and a rename; save states, the desktop's settings files and its PNGs use it |
+| Profiler rankings | `profiler::rank_by_self`, `rank_by_inclusive`, `rank_hot`: the orders the CLI and the desktop CPU window both show, with ties broken so a report is deterministic |
 | Escape hatch (tests only) | `cpu_mut()`, `bus_mut()`, `parts_mut()`: compiled only under `cfg(test)` or the `test-support` feature, which other crates enable as a dev-dependency |
 | Test support (doc-hidden) | `test_set_frame`, `test_set_cycles`, `test_framebuffer_mut` |
 
@@ -427,6 +435,10 @@ a BIOS software timer; Batman and the Williams games both use it.
 How each game's routines are found and what is interpolated stay in the
 game's module.
 
+`state_io.rs` holds the big-endian `Reader` and `put_option` that the
+Batman, Williams and Robotron state codecs share; each checks its own
+lengths and versions on top.
+
 `detect.rs` holds the shared frame-recognition helpers: one `Rect`, the
 `Palette` type and the block-CRC signature matching from the core. Both
 colour enhancements use them.
@@ -480,7 +492,8 @@ cmd/audio_profile.rs  audio-profile
 cmd/coverage.rs  coverage: which kernel (external BIOS) code runs, entry and exit
                  points from cartridge code; --map merges byte maps across runs
 cmd/profile.rs   profile: routines by cycles, syscalls, interrupts, hot instructions
-cmd/check.rs     check: scenario runner
+cmd/check/       check: scenario runner (mod.rs), fixture and scenario
+                 selection (select.rs), tests.rs
 cmd/smoke.rs     smoke: every cart against tests/smoke-baseline.tsv
 ```
 
@@ -516,7 +529,7 @@ games, which the core must not.
 
 | Module | What it does |
 |---|---|
-| `link/` | The far end of the link cable (section 2.1): `LinkPeer` (bytes and handshake lines), `LinkPort`, `ModemPeer`. `modem.rs` is a Hayes modem driven by AT commands, as the Game.com Internet cart expects; `online_service.rs` is the mock dial-up service behind it (login, mail, a small text web, news), offline and deterministic, with mail capped at 40 body lines a draft and 50 messages in the mailbox; `web_link.rs` is the PC end of Tiger Web Link; `cable.rs` joins two consoles (a Compete.com cable with an adjustable delay, driven by `gc-cli link`); `net.rs` is link play over the network (`NetLink` and `NetHost` over TCP, speaking `gc_link::protocol`) |
+| `link/` | The far end of the link cable (section 2.1): `LinkPeer` (bytes and handshake lines), `LinkPort`, `ModemPeer`. `modem.rs` is a Hayes modem driven by AT commands, as the Game.com Internet cart expects; `online_service.rs` is the mock dial-up service behind it (login, mail, a small text web, news), offline and deterministic, with mail capped at 40 body lines a draft and 50 messages in the mailbox; `web_link.rs` is the PC end of Tiger Web Link; `cable.rs` joins two consoles (a Compete.com cable with an adjustable delay) and `pair.rs` runs their frames, exchanging every slice (`gc-cli link`, and the desktop's Link play > Play both here); `net.rs` is link play over the network (`NetLink` and `NetHost` over TCP, speaking `gc_link::protocol`) |
 | `typing.rs`, `typing/profiles.rs` | Types text on a cart's on-screen keyboard: a per-cart `Profile` recognises each keyboard screen from small LCD regions and knows which touch cell types which character; a `Typist` drives the stylus. Used by `run --type`, scenario `type` and desktop keyboard typing |
 | `cheats.rs` | The cheat text format, its parser and the built-in list. The core only applies a `Cheat` (1 to 16 bytes frozen while cart code runs). See `docs/cheats.md` |
 | `colour_pack.rs`, `colour_pack/text.rs`, `sprite_frames.rs` | Colour packs: colour ramps attached to a cart's source artwork and drawing routines, applied through provenance tags (section 2.4); `install`, `coverage` and probes for the colouriser tooling. `colour_pack/text.rs` reads, parses and writes the pack text format. A pack file over 64 MiB is refused and never read past that limit. `sprite_frames.rs` groups a sprite's animation frames from the ROM blits the game makes, so a pack can colour every frame of a character at once |
@@ -597,7 +610,8 @@ input_indicator.rs Status bar indicator of held buttons and the stylus cell
 typing.rs          PC keyboard typed through the cart's on-screen keyboard
 cpu_window.rs      Tools > Developer mode > CPU Profiler (live gc_core::profiler view)
 modem_window.rs    Tools > Modem (Hayes modem and mock online service)
-link_play_window.rs Tools > Link play (host or join a network link cable, real time or lockstep; gc_host::link::net)
+link_play_window.rs Tools > Link play (host or join a network link cable, real time or lockstep; gc_host::link::net; Play both here)
+local_link.rs      Play both here: console B beside A, joined by the in-process cable (gc_host::link::pair)
 rewind.rs          rewind: in-memory save states every couple of seconds,
                    the last half minute kept; hold Backspace to step back
 web_link_window.rs Tools > Web Link PC (drives gc_host::link::web_link over the UART)
@@ -605,7 +619,8 @@ battery.rs         battery-backed extended RAM file (System::set_battery_ram)
 library/mod.rs     game library: cart list from the ROM folder, play
                    log (library.txt), search, filters and sorting
 library/view.rs    File > Game library home screen (Ctrl+L): grid and list, box art
-                   menu, launch, pausing, play-time counting
+                   menu, thumbnails (methods on Library); opening, closing and
+                   launching (DesktopApp, as they need the session too)
 library/thumbs.rs  thumbnail worker (boots carts without a picture on a background
                    thread), box art PNGs in library/covers and library/thumbnails
 tests/             egui harness (mod.rs) + one file per feature
@@ -647,12 +662,12 @@ tests/             egui harness (mod.rs) + one file per feature
 
 | Check | Command | Covers |
 |---|---|---|
-| Scenarios | `gc-cli check` (75 scenario files, 86 fixtures) | Among them: BIOS boot and colour (intro, menu, Solitaire, launch carry-over), every cart colour pack in use (skipped when the pack repository is absent; `rectangles.gcpack` covers the path), Sonic Jam and Batman high refresh, on-screen typing, the modem and Web Link, patch definition files |
+| Scenarios | `gc-cli check` (52 scenario files, 87 fixtures) | Among them: BIOS boot and colour (intro, menu, Solitaire, launch carry-over), every cart colour pack in use (skipped when the pack repository is absent; `rectangles.gcpack` covers the path), Sonic Jam and Batman high refresh, on-screen typing, the modem and Web Link, patch definition files |
 | Fixtures | `gc-cli check --fixtures` | Builds and restores every fixture, including ones no scenario uses, and checks each end state against the fixture's `[end]` table (about 7 min cold) |
 | Smoke | `gc-cli smoke` | All 23 carts against `tests/smoke-baseline.tsv` |
-| Unit and integration tests | `cargo nextest run --workspace --release` (or `cargo test`) | `#[test]` functions: core 131, enhance 97, CLI 21, desktop 231, host 63. A test running past 60 s is killed (`.config/nextest.toml`) |
+| Unit and integration tests | `cargo nextest run --workspace --release` (or `cargo test`) | `#[test]` functions: core 144, enhance 101, CLI 29, desktop 252, host 81, link 7. A test running past 60 s is killed (`.config/nextest.toml`) |
 | Quick check | `tools/quickcheck.sh` (Stop hook) | Build, `cargo check --workspace --all-targets`, check (without `slow = true` scenarios) and smoke after source changes |
-| Full check | `tools/fullcheck.sh` (before each commit) | Quickcheck, the tests in release under nextest, clippy with `-D warnings`, and a clippy pass on the `fuzz/` crate (`fuzz` stage) |
+| Full check | `tools/fullcheck.sh` (before each commit) | A source-size stage (no file over 1,000 lines before its tests), quickcheck, the tests in release under nextest (a skipped ROM test fails when a ROM folder exists), `check --fixtures` when a crate it builds on or a fixture changed since its last pass, clippy with `-D warnings`, and a clippy pass on the `fuzz/` crate (`fuzz` stage) |
 | Fuzzing | `fuzz/target/release/gc-fuzz run <target> --seconds 300` (see `technical-reference.md`) | Mutation runs of the five file parsers (savestate, softpatch, colour_pack, cheats, patch_defs) and the link protocol decoder (link), not part of fullcheck |
 
 Every refactor step kept all scenario hashes and the smoke baseline
@@ -682,6 +697,11 @@ unchanged. Each enhancement got a scenario before it moved.
 - **Desktop panels.** Many panels are still `impl DesktopApp` blocks. Since
   the desktop split, each one outside main.rs and ui.rs touches only one sub-state
   (session, input or display), and settings reach them through `SettingsContext`.
+  What needs only its own state is a method on that state: the library's home
+  screen and thumbnails are on `Library`, and save-state slot paths, the slot
+  preview, rewind capture, the fast-launch test, the cartridge prompt, the
+  cartridge title and the pause reason are on `Session`. New code follows that
+  (CLAUDE.md: no new fields on `DesktopApp`).
 - **Colour plans.** The per-game colour plans live in the pack repository
   ([COMplete-colour-packs](https://github.com/jonknibbs/COMplete-colour-packs), `docs/`), separate from `colour-pack-plan.md`.
 

@@ -69,6 +69,7 @@ pub(crate) fn open(dir: &Path) -> io::Result<(File, PathBuf)> {
 /// (release builds on Windows). Elsewhere stderr is left alone.
 pub(crate) fn redirect_stderr(dir: &Path) {
     #[cfg(all(windows, not(debug_assertions)))]
+    #[allow(unsafe_code, reason = "Win32 has no safe call to replace the stderr handle")]
     {
         use std::os::windows::io::IntoRawHandle;
         unsafe extern "system" {

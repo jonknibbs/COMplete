@@ -111,6 +111,27 @@ pub struct RoutineStats {
     pub calls: u64,
 }
 
+/// Sorts routines by own cycles, most first, then inclusive cycles. Ties
+/// break on the routine, so a profile always lists the same order.
+pub fn rank_by_self(rows: &mut [(Key, RoutineStats)]) {
+    rows.sort_by(|a, b| {
+        (b.1.self_cycles, b.1.incl_cycles, a.0).cmp(&(a.1.self_cycles, a.1.incl_cycles, b.0))
+    });
+}
+
+/// Sorts routines by inclusive cycles, most first, then own cycles; ties
+/// break on the routine.
+pub fn rank_by_inclusive(rows: &mut [(Key, RoutineStats)]) {
+    rows.sort_by(|a, b| {
+        (b.1.incl_cycles, b.1.self_cycles, a.0).cmp(&(a.1.incl_cycles, a.1.self_cycles, b.0))
+    });
+}
+
+/// Sorts instructions by cycles, most first; ties break on the location.
+pub fn rank_hot(rows: &mut [(Loc, HotSpot)]) {
+    rows.sort_by_key(|&(loc, h)| (std::cmp::Reverse(h.cycles), loc));
+}
+
 /// Machine cycles of one emulated frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FrameLoad {
@@ -456,6 +477,10 @@ impl Profiler {
     }
 }
 
+/// The largest symbol file read: far more than `gcs asm` writes for the
+/// largest cart.
+pub const MAX_SYMBOL_FILE: u64 = 16 << 20;
+
 /// Symbol names by location.
 #[derive(Default, Clone)]
 pub struct Symbols(BTreeMap<Loc, String>);
@@ -465,8 +490,11 @@ impl Symbols {
         self.0.is_empty()
     }
 
+    /// Adds the symbols in `path`. A `.sym` beside a cart is loaded without
+    /// asking, so the file is size-checked before it is read.
     pub fn load_file(&mut self, path: &Path) -> Result<(), String> {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let text = crate::file::read_text_capped(path, MAX_SYMBOL_FILE)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         self.parse(&text).map_err(|e| format!("{}:{e}", path.display()))
     }
 
@@ -736,5 +764,25 @@ mod tests {
         assert_eq!(s.name(Loc::Cart(0, 0x40014)), "main+4");
         assert_eq!(s.name(Loc::Kernel(0x40014)), "k:40014");
         assert!(s.parse("zz:1 x").is_err());
+    }
+
+    #[test]
+    fn corrupt_and_oversized_symbol_files_are_refused_without_panicking() {
+        let mut s = Symbols::default();
+        for bad in ["20:", "20:4010", ":4010 x", "--:FFFFFFFFF x", "123:0 x", "k:\u{e9} x", "\0\0\0"] {
+            assert!(s.parse(bad).is_err(), "{bad:?}");
+        }
+        // A file cut off mid-line is an error, not a panic.
+        assert!(s.parse("20:4010 main\n20:40").is_err());
+        let dir = std::env::temp_dir().join(format!("gc-core-sym-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("big.sym");
+        let file = std::fs::File::create(&big).unwrap();
+        file.set_len(MAX_SYMBOL_FILE + 1).unwrap();
+        assert!(s.load_file(&big).is_err());
+        let not_text = dir.join("bin.sym");
+        std::fs::write(&not_text, [0xFF, 0xFE, 0x00]).unwrap();
+        assert!(s.load_file(&not_text).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

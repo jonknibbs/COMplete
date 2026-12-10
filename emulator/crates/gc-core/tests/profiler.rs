@@ -1,18 +1,11 @@
 //! The CPU profiler watches without changing the machine.
 
-use gc_core::profiler::Key;
-use gc_core::{Bios, System};
+#[path = "common/roms.rs"]
+mod roms;
 
-fn bios() -> Option<Bios> {
-    let dir = gc_core::bios::default_rom_dir()?;
-    match Bios::find_in_dir(&dir) {
-        Ok(bios) => Some(bios),
-        Err(error) => {
-            eprintln!("skipping profiler ROM test: {error}");
-            None
-        }
-    }
-}
+use gc_core::profiler::Key;
+use gc_core::System;
+use roms::known_bios as bios;
 
 #[test]
 fn profiling_the_bios_boot_leaves_emulation_unchanged_and_accounts_every_cycle() {

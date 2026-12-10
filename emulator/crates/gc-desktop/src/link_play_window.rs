@@ -4,6 +4,8 @@
 //! exchange link bytes and handshake changes as on a cable. The host chooses
 //! real time (the network's latency is the cable's) or lockstep (a fixed
 //! cable delay; the game slows down when the network is slower).
+//! Play both here instead links a second console on this computer
+//! (`crate::local_link`), drawn beside the first.
 
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -14,6 +16,8 @@ use gc_core::System;
 use gc_core::system::{CPU_HZ, StopReason};
 use gc_host::link::net::{NetHost, NetLink};
 use gc_host::link::protocol::LinkMode;
+
+use crate::local_link::LocalLink;
 
 /// The port offered for hosting.
 const DEFAULT_PORT: u16 = 7457;
@@ -48,6 +52,8 @@ enum Connection {
     /// A background thread is connecting to the address.
     Joining(Receiver<Result<TcpStream, String>>),
     Connected(Box<NetLink>),
+    /// A second console on this computer.
+    Local(Box<LocalLink>),
 }
 
 pub(crate) struct LinkPlayWindow {
@@ -65,6 +71,9 @@ pub(crate) struct LinkPlayWindow {
     /// Whether a link turned on the console's wire log, which must be
     /// stopped once the link ends.
     recording: bool,
+    /// Play both here was clicked: the second console starts at the next
+    /// [`Self::show`], which has the first to copy.
+    start_local: bool,
 }
 
 impl Default for LinkPlayWindow {
@@ -79,6 +88,7 @@ impl Default for LinkPlayWindow {
             notice: None,
             rect: None,
             recording: false,
+            start_local: false,
         }
     }
 }
@@ -86,18 +96,47 @@ impl Default for LinkPlayWindow {
 impl LinkPlayWindow {
     /// Whether a link is up; frames then run through [`Self::run_frame`].
     pub(crate) fn connected(&self) -> bool {
-        matches!(self.connection, Connection::Connected(_))
+        matches!(self.connection, Connection::Connected(_) | Connection::Local(_))
+    }
+
+    /// The second console, while playing both here.
+    pub(crate) fn local_mut(&mut self) -> Option<&mut LocalLink> {
+        match &mut self.connection {
+            Connection::Local(local) => Some(local),
+            _ => None,
+        }
+    }
+
+    /// Splits the held buttons between the consoles while playing both
+    /// here (see [`LocalLink::route_buttons`]); otherwise A gets them all.
+    pub(crate) fn route_buttons(&mut self, keyboard: u16, pads: [u16; 2]) -> u16 {
+        match self.local_mut() {
+            Some(local) => local.route_buttons(keyboard, pads),
+            None => keyboard | pads[0] | pads[1],
+        }
     }
 
     /// Runs one frame with the link exchanging inside it, or `None` when no
     /// link is up. In lockstep the frame may stop early to wait for the
     /// other player; the next call carries on with it.
     pub(crate) fn run_frame(&mut self, system: &mut System) -> Option<StopReason> {
-        let Connection::Connected(link) = &mut self.connection else {
-            if std::mem::take(&mut self.recording) {
-                system.link_mut().stop_wire();
+        if let Connection::Local(local) = &self.connection
+            && !local.same_machine(system)
+        {
+            self.end("The first console's cartridge or BIOS changed, so the second was unplugged");
+        }
+        let link = match &mut self.connection {
+            Connection::Connected(link) => link,
+            Connection::Local(local) => {
+                self.recording = true;
+                return Some(local.run_frame(system));
             }
-            return None;
+            _ => {
+                if std::mem::take(&mut self.recording) {
+                    system.link_mut().stop_wire();
+                }
+                return None;
+            }
         };
         self.recording = true;
         let started = Instant::now();
@@ -149,7 +188,7 @@ impl LinkPlayWindow {
     /// Takes a waiting player, a finished join, or the end of the link.
     fn poll(&mut self) {
         let next = match &mut self.connection {
-            Connection::Idle => return,
+            Connection::Idle | Connection::Local(_) => return,
             Connection::Hosting(host) => match host.accept() {
                 Ok(Some(link)) => Connection::Connected(Box::new(link)),
                 Ok(None) => return,
@@ -176,6 +215,20 @@ impl LinkPlayWindow {
         };
         self.connection = next;
         self.notice = None;
+    }
+
+    /// Starts the second console as a twin of `system`.
+    fn start_local_link(&mut self, system: Option<&mut System>) {
+        let Some(system) = system else {
+            return self.fail("Start a game first: the second console copies it".into());
+        };
+        match LocalLink::start(system) {
+            Ok(local) => {
+                self.connection = Connection::Local(Box::new(local));
+                self.notice = None;
+            }
+            Err(e) => self.fail(e),
+        }
     }
 
     fn fail(&mut self, why: String) {
@@ -223,13 +276,16 @@ impl LinkPlayWindow {
             })
     }
 
-    pub(crate) fn show(&mut self, ctx: &egui::Context) {
+    pub(crate) fn show(&mut self, ctx: &egui::Context, system: Option<&mut System>) {
         if !self.open {
             self.rect = None;
             return;
         }
+        if std::mem::take(&mut self.start_local) {
+            self.start_local_link(system);
+        }
         self.poll();
-        if !matches!(self.connection, Connection::Idle | Connection::Connected(_)) {
+        if matches!(self.connection, Connection::Hosting(_) | Connection::Joining(_)) {
             // Keep polling while waiting for the other player.
             ctx.request_repaint_after(Duration::from_millis(50));
         }
@@ -246,8 +302,9 @@ impl LinkPlayWindow {
 
     fn ui(&mut self, ui: &mut egui::Ui) {
         ui.label(
-            "A link cable to another player's emulator over the network. Both players \
-             insert the same game and pick its two-player link mode once connected.",
+            "A link cable to another player's emulator over the network, or to a second \
+             console beside this one. Both consoles play the same game; pick its two-player \
+             link mode once connected.",
         );
         ui.weak(
             "In real time some games give up on a slow link: Mortal Kombat Trilogy needs a \
@@ -277,6 +334,23 @@ impl LinkPlayWindow {
                 });
                 if ui.button("Cancel").clicked() {
                     self.end("Cancelled");
+                }
+            }
+            Connection::Local(local) => {
+                let keyboard = match local.selected() {
+                    crate::local_link::Side::A => "left",
+                    crate::local_link::Side::B => "right",
+                };
+                ui.horizontal(|ui| {
+                    ui.colored_label(crate::theme::tokens(ui).ok, "●");
+                    ui.label("Two consoles linked on this computer");
+                });
+                ui.label(format!(
+                    "The keyboard plays the {keyboard} screen: click a screen to choose. \
+                     The first controller plays the left console and the second the right."
+                ));
+                if ui.button("Unplug").clicked() {
+                    self.end("Unplugged the second console");
                 }
             }
             Connection::Connected(link) => {
@@ -341,6 +415,17 @@ impl LinkPlayWindow {
                 self.join();
             }
         });
+        ui.separator();
+        if ui
+            .button("Play both here")
+            .on_hover_text(
+                "Start a second console beside this one, as it is now, joined by a link \
+                 cable: two players on one computer",
+            )
+            .clicked()
+        {
+            self.start_local = true;
+        }
     }
 }
 
@@ -431,6 +516,21 @@ mod tests {
             )
             .unwrap(),
         )
+    }
+
+    #[test]
+    fn playing_both_here_runs_frames_through_the_second_console_until_unplugged() {
+        let mut window = LinkPlayWindow::default();
+        window.start_local_link(None);
+        assert!(!window.connected(), "nothing to copy without a game");
+        let mut system = zero_bios_system();
+        window.start_local_link(Some(&mut system));
+        assert!(window.connected() && window.local_mut().is_some());
+        assert_eq!(window.run_frame(&mut system), Some(StopReason::Done));
+        assert_eq!(system.frame(), 1);
+        window.end("Unplugged");
+        assert_eq!(window.run_frame(&mut system), None);
+        assert_eq!(window.route_buttons(1, [2, 4]), 7);
     }
 
     #[test]

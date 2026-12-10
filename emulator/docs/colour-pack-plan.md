@@ -483,7 +483,7 @@ in motion.
 
 - Should the first packs live in the repository? They contain no ROM data, but
   confirm before publishing them.
-- Should a pack also be allowed to colour BIOS kernel artwork, and replace the
-  hand-coded BIOS colour, or should packs stay cartridge-only?
+- Settled: packs stay cartridge-only, and BIOS colour stays independent of them
+  (`bios-colour-plan.md`).
 - Is a 61-ramp limit with single-character indices enough, or should the format
   allow two-character indices from the start?

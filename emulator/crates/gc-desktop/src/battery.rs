@@ -7,6 +7,7 @@
 
 use gc_core::System;
 use gc_core::bus::EXT_RAM_SIZE;
+use gc_core::file::ReadError;
 use std::path::PathBuf;
 
 pub(crate) const FILE_NAME: &str = "battery-ram.bin";
@@ -41,10 +42,19 @@ impl BatteryRam {
     /// The RAM saved by an earlier session, if there is a valid file.
     pub(crate) fn load(&mut self) -> Option<ExtRam> {
         let path = self.path.as_ref().ok()?;
-        let bytes = match std::fs::read(path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(error) => {
+        // One byte past the RAM size is enough to tell that a file is too long.
+        let size = match gc_core::file::read_capped(path, EXT_RAM_SIZE as u64) {
+            Ok(bytes) => match <[u8; EXT_RAM_SIZE]>::try_from(bytes.as_slice()) {
+                Ok(ram) => {
+                    let ram = Box::new(ram);
+                    self.saved = Some(ram.clone());
+                    return Some(ram);
+                }
+                Err(_) => bytes.len().to_string(),
+            },
+            Err(ReadError::TooLarge { .. }) => format!("more than {EXT_RAM_SIZE}"),
+            Err(ReadError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(ReadError::Io(error)) => {
                 // Possibly a passing lock (sync tool, antivirus): saving zeroed
                 // RAM now would destroy the user's high scores and phone book.
                 self.read_only = true;
@@ -56,30 +66,20 @@ impl BatteryRam {
                 return None;
             }
         };
-        match <[u8; EXT_RAM_SIZE]>::try_from(bytes.as_slice()) {
-            Ok(ram) => {
-                let ram = Box::new(ram);
-                self.saved = Some(Box::new(*ram));
-                Some(ram)
+        let bad = path.with_extension("bin.bad");
+        let kept = match std::fs::rename(path, &bad) {
+            Ok(()) => format!("kept as {}", bad.display()),
+            Err(error) => {
+                self.read_only = true;
+                format!("could not move it aside ({error}), so it will not be saved over")
             }
-            Err(_) => {
-                let bad = path.with_extension("bin.bad");
-                let kept = match std::fs::rename(path, &bad) {
-                    Ok(()) => format!("kept as {}", bad.display()),
-                    Err(error) => {
-                        self.read_only = true;
-                        format!("could not move it aside ({error}), so it will not be saved over")
-                    }
-                };
-                self.error = Some(format!(
-                    "Ignored {}: {} bytes instead of {EXT_RAM_SIZE}; {kept}",
-                    path.display(),
-                    bytes.len()
-                ));
-                self.load_error = self.error.clone();
-                None
-            }
-        }
+        };
+        self.error = Some(format!(
+            "Ignored {}: {size} bytes instead of {EXT_RAM_SIZE}; {kept}",
+            path.display()
+        ));
+        self.load_error = self.error.clone();
+        None
     }
 
     /// Writes the machine's RAM if it differs from the file.

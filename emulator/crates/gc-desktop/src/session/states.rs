@@ -3,28 +3,9 @@
 use super::*;
 
 impl DesktopApp {
-    /// Slot files live in a per-game folder so slot numbers are not shared
-    /// between cartridges.
-    pub(crate) fn slot_path(&self) -> Result<PathBuf, String> {
-        self.slot_path_for(self.session.states.slot)
-    }
-
-    /// The file of state slot `slot` for the inserted game.
-    pub(crate) fn slot_path_for(&self, slot: u8) -> Result<PathBuf, String> {
-        let system = self
-            .session
-            .system
-            .as_ref()
-            .ok_or("Load a BIOS before using save states")?;
-        let dir = self.session.states.dir.as_ref().map_err(Clone::clone)?;
-        Ok(dir
-            .join(game_state_key(system))
-            .join(format!("slot{slot}.{}", savestate::EXTENSION)))
-    }
-
     pub(crate) fn quick_save(&mut self) {
         let label = format!("slot {}", self.session.states.slot);
-        match self.slot_path() {
+        match self.session.slot_path() {
             Ok(path) => {
                 if let Some(dir) = path.parent()
                     && let Err(error) = std::fs::create_dir_all(dir)
@@ -43,7 +24,7 @@ impl DesktopApp {
 
     pub(crate) fn quick_load(&mut self) {
         let label = format!("slot {}", self.session.states.slot);
-        match self.slot_path() {
+        match self.session.slot_path() {
             Ok(path) if !path.exists() => {
                 self.notify(ToastKind::Warn, format!("{label} is empty for this game"));
                 // Deleted outside the app: the Save states window catches up.
@@ -71,7 +52,7 @@ impl DesktopApp {
                 let image_path = path.with_extension("gcs.png");
                 let result = screenshot
                     .map_err(std::io::Error::other)
-                    .and_then(|data| savestate::write_file(&image_path, &data));
+                    .and_then(|data| gc_core::file::write_atomic(&image_path, &data));
                 match result {
                     Ok(()) => (
                         ToastKind::Ok,
@@ -103,66 +84,18 @@ impl DesktopApp {
         self.notify(kind, message);
     }
 
-    pub(crate) fn show_state_preview(&mut self, ui: &mut egui::Ui) {
-        let path = match self.slot_path() {
-            Ok(path) => path,
-            Err(error) => {
-                ui.label(error);
-                return;
-            }
-        };
-        if self
-            .session
-            .states
-            .preview
-            .as_ref()
-            .is_none_or(|(cached, _)| cached != &path)
-        {
-            let preview = state_preview::read(&path);
-            self.session.states.preview_texture = preview
-                .as_ref()
-                .ok()
-                .and_then(|preview| preview.as_ref())
-                .and_then(|preview| preview.image.clone())
-                .map(|image| {
-                    ui.ctx()
-                        .load_texture("state-preview", image, TextureOptions::NEAREST)
-                });
-            self.session.states.preview = Some((path, preview));
-        }
-        match &self.session.states.preview.as_ref().unwrap().1 {
-            Ok(Some(preview)) => {
-                ui.label(format!("Saved: {}", preview.saved_at));
-                if let Some(texture) = &self.session.states.preview_texture {
-                    ui.image((
-                        texture.id(),
-                        Vec2::new(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32),
-                    ));
-                } else {
-                    ui.label("No screenshot available");
-                }
-            }
-            Ok(None) => {
-                ui.label("Empty slot for this game");
-            }
-            Err(error) => {
-                ui.colored_label(ui.visuals().error_fg_color, error);
-            }
-        }
-    }
-
     pub(crate) fn load_state_file(&mut self, path: &std::path::Path, label: &str) -> bool {
         let Some(system) = &mut self.session.system else {
             self.notify(ToastKind::Warn, "Load a BIOS before using save states");
             return false;
         };
         let data = savestate::read_file(path);
-        if let Ok(data) = &data
-            && let Ok(info) = savestate::inspect(data)
-        {
-            self.session.carts.warning =
-                slot_layout_warning(&info.machine.carts, &system.machine_id().carts);
-        }
+        // A warning from an earlier load does not describe this file.
+        self.session.carts.warning = data
+            .as_ref()
+            .ok()
+            .and_then(|data| savestate::inspect(data).ok())
+            .and_then(|info| slot_layout_warning(&info.machine.carts, &system.machine_id().carts));
         let result = data.and_then(|data| system.load_state(&data));
         let loaded = result.is_ok();
         let (kind, message) = match result {
@@ -260,20 +193,6 @@ impl DesktopApp {
         }
     }
 
-    /// Takes a rewind snapshot when one is due.
-    pub(super) fn capture_rewind(&mut self) {
-        if self.fast_launching() {
-            return;
-        }
-        let Some(system) = &self.session.system else {
-            return;
-        };
-        let frame = system.frame();
-        if self.session.states.rewind.due(frame) {
-            self.session.states.rewind.push(frame, system.save_state());
-        }
-    }
-
     pub(crate) fn save_state_dialog(&mut self) {
         let Some(path) = rfd::FileDialog::new()
             .set_title("Save state as")
@@ -297,5 +216,86 @@ impl DesktopApp {
         };
         let label = path.display().to_string();
         self.load_state_from(&path, &label);
+    }
+}
+
+impl crate::app_state::Session {
+    /// Slot files live in a per-game folder so slot numbers are not shared
+    /// between cartridges.
+    pub(crate) fn slot_path(&self) -> Result<PathBuf, String> {
+        self.slot_path_for(self.states.slot)
+    }
+
+    /// The file of state slot `slot` for the inserted game.
+    pub(crate) fn slot_path_for(&self, slot: u8) -> Result<PathBuf, String> {
+        let system = self
+            .system
+            .as_ref()
+            .ok_or("Load a BIOS before using save states")?;
+        let dir = self.states.dir.as_ref().map_err(Clone::clone)?;
+        Ok(dir
+            .join(game_state_key(system))
+            .join(format!("slot{slot}.{}", savestate::EXTENSION)))
+    }
+
+    pub(crate) fn show_state_preview(&mut self, ui: &mut egui::Ui) {
+        let path = match self.slot_path() {
+            Ok(path) => path,
+            Err(error) => {
+                ui.label(error);
+                return;
+            }
+        };
+        if self
+            .states
+            .preview
+            .as_ref()
+            .is_none_or(|(cached, _)| cached != &path)
+        {
+            let preview = state_preview::read(&path);
+            self.states.preview_texture = preview
+                .as_ref()
+                .ok()
+                .and_then(|preview| preview.as_ref())
+                .and_then(|preview| preview.image.clone())
+                .map(|image| {
+                    ui.ctx()
+                        .load_texture("state-preview", image, TextureOptions::NEAREST)
+                });
+            self.states.preview = Some((path, preview));
+        }
+        match &self.states.preview.as_ref().unwrap().1 {
+            Ok(Some(preview)) => {
+                ui.label(format!("Saved: {}", preview.saved_at));
+                if let Some(texture) = &self.states.preview_texture {
+                    ui.image((
+                        texture.id(),
+                        Vec2::new(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32),
+                    ));
+                } else {
+                    ui.label("No screenshot available");
+                }
+            }
+            Ok(None) => {
+                ui.label("Empty slot for this game");
+            }
+            Err(error) => {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+        }
+    }
+
+    /// Takes a rewind snapshot when one is due.
+    pub(super) fn capture_rewind(&mut self) {
+        if self.fast_launching() {
+            return;
+        }
+        let Some(system) = &self.system else {
+            return;
+        };
+        let frame = system.frame();
+        if self.states.rewind.due(frame) {
+            self.states.rewind.push(frame, system.save_state());
+        }
     }
 }

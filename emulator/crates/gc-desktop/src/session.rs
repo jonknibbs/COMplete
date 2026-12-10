@@ -279,6 +279,27 @@ impl crate::app_state::Session {
         self.next_frame_at = Instant::now();
         self.status = "Selecting Cartridge on the BIOS menu".to_owned();
     }
+
+    /// Whether Boot into game is still fast-forwarding: until the BIOS has
+    /// jumped into the cartridge and the cartridge draws the frame. (Auto-launch
+    /// already counts the BIOS probing the cartridge as success, but the BIOS
+    /// still plays its own cartridge animation after that.)
+    pub(crate) fn fast_launching(&self) -> bool {
+        self.carts.fast_launch
+            && self.system.as_ref().is_some_and(|system| {
+                system.frame_owner() != FrameOwner::Cartridge
+                    && system.frame() < FAST_LAUNCH_FRAME_LIMIT
+            })
+    }
+
+    /// Holds the BIOS until the prompt is answered.
+    pub(crate) fn open_cart_prompt(&mut self, message: Option<String>) {
+        self.running = false;
+        self.status = message
+            .clone()
+            .unwrap_or_else(|| "Choose a cartridge to start".to_owned());
+        self.carts.prompt = Some(CartPrompt { message });
+    }
 }
 
 impl DesktopApp {
@@ -444,18 +465,6 @@ impl DesktopApp {
         self.session.status = "Booting into the cartridge…".to_owned();
     }
 
-    /// Whether Boot into game is still fast-forwarding: until the BIOS has
-    /// jumped into the cartridge and the cartridge draws the frame. (Auto-launch
-    /// already counts the BIOS probing the cartridge as success, but the BIOS
-    /// still plays its own cartridge animation after that.)
-    pub(crate) fn fast_launching(&self) -> bool {
-        self.session.carts.fast_launch
-            && self.session.system.as_ref().is_some_and(|system| {
-                system.frame_owner() != FrameOwner::Cartridge
-                    && system.frame() < FAST_LAUNCH_FRAME_LIMIT
-            })
-    }
-
     /// Runs frames unthrottled for up to `budget` while Boot into game is in
     /// progress; once the cartridge has taken over (or auto-launch gives up),
     /// normal pacing resumes from now with a clean audio buffer.
@@ -463,12 +472,12 @@ impl DesktopApp {
         let started = Instant::now();
         while self.session.running
             && self.session.carts.sibling.question().is_none()
-            && self.fast_launching()
+            && self.session.fast_launching()
             && started.elapsed() < budget
         {
             self.run_one_frame();
         }
-        if self.session.carts.fast_launch && !self.fast_launching() {
+        if self.session.carts.fast_launch && !self.session.fast_launching() {
             self.session.carts.fast_launch = false;
             if let Some(system) = &self.session.system
                 && system.frame_owner() == FrameOwner::Cartridge
@@ -554,7 +563,7 @@ impl DesktopApp {
             if system.frame() % battery::SAVE_EVERY_FRAMES == 0 {
                 self.session.battery.save(system);
             }
-            self.capture_rewind();
+            self.session.capture_rewind();
         }
         match reason {
             StopReason::Done => {}
@@ -595,7 +604,7 @@ impl DesktopApp {
             match loaded {
                 Ok(cart) => carts[slot] = cart,
                 Err(message) => {
-                    self.open_cart_prompt(Some(message));
+                    self.session.open_cart_prompt(Some(message));
                     return;
                 }
             }
@@ -636,17 +645,8 @@ impl DesktopApp {
         if self.library.entries.is_empty() {
             self.library.open = false;
             self.library.startup = false;
-            self.open_cart_prompt(None);
+            self.session.open_cart_prompt(None);
         }
-    }
-
-    /// Holds the BIOS until the prompt is answered.
-    pub(crate) fn open_cart_prompt(&mut self, message: Option<String>) {
-        self.session.running = false;
-        self.session.status = message
-            .clone()
-            .unwrap_or_else(|| "Choose a cartridge to start".to_owned());
-        self.session.carts.prompt = Some(CartPrompt { message });
     }
 
     /// Inserts `cart`, loaded from `path`, after applying a patch file found
@@ -667,7 +667,7 @@ impl DesktopApp {
             system.insert_cart(slot, cart);
             self.session.carts.warning = None;
             if slot == 0 {
-                self.mark_played(file_crc);
+                self.library.mark_played(file_crc);
             }
         }
         note

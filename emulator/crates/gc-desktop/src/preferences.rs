@@ -598,7 +598,10 @@ impl DesktopApp {
                     requests.push(ToolbarRequest::ToggleKeyboardTyping);
                 }
             }
-            Page::Paths => self.settings.library_folder = d.library_folder,
+            Page::Paths => {
+                self.settings.library_folder = d.library_folder;
+                requests.push(ToolbarRequest::GamesFolderChanged);
+            }
             Page::Enhancements => {
                 requests.push(ToolbarRequest::SetOverclock(OVERCLOCK_STOCK));
                 requests.push(ToolbarRequest::SetDmaTiming(d.dma_timing));

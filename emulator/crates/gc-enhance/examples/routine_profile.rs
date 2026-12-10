@@ -199,7 +199,8 @@ fn parse_entries(text: &str) -> Result<Vec<(u8, u16)>, Box<dyn Error>> {
 /// the save state, the CPU speed, DMA timing and the buttons held, with
 /// every write logged.
 fn start(args: &[String]) -> Result<System, Box<dyn Error>> {
-    let mut system = System::new(Bios::find_in_dir(Path::new(&args[1]))?);
+    let mut system =
+        System::with_registry(Bios::find_in_dir(Path::new(&args[1]))?, gc_enhance::REGISTRY);
     let patches = gc_enhance::patches::resolve(args.get(9..).unwrap_or_default())?;
     system.insert_cart(0, Cart::load(Path::new(&args[2]))?.with_patches(&patches)?);
     system.load_state(&std::fs::read(&args[3])?)?;

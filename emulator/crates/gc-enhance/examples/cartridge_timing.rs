@@ -96,7 +96,8 @@ fn start(args: &[String]) -> Result<System, Box<dyn Error>> {
         );
     }
 
-    let mut system = System::new(Bios::find_in_dir(Path::new(&args[1]))?);
+    let mut system =
+        System::with_registry(Bios::find_in_dir(Path::new(&args[1]))?, gc_enhance::REGISTRY);
     if let Some(percent) = args.get(5) {
         system.set_overclock(percent.parse()?);
     }

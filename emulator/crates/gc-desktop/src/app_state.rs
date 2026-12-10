@@ -13,6 +13,25 @@ use crate::{audio, rewind, state_preview};
 use crate::{fullscreen, gamepad, presentation, screen_frame, typing};
 use std::time::Instant;
 
+/// The largest file read from the configuration directory. The app writes
+/// these files and they stay small, so a larger one is damaged.
+pub(crate) const MAX_CONFIG_FILE: u64 = 4 << 20;
+
+/// Reads a configuration file, refusing one over [`MAX_CONFIG_FILE`]
+/// without reading it. A missing file keeps its `NotFound` kind.
+pub(crate) fn read_config(path: &Path) -> std::io::Result<Vec<u8>> {
+    gc_core::file::read_capped(path, MAX_CONFIG_FILE).map_err(|error| match error {
+        gc_core::file::ReadError::Io(error) => error,
+        too_large => std::io::Error::new(std::io::ErrorKind::InvalidData, too_large.to_string()),
+    })
+}
+
+/// [`read_config`] as UTF-8 text.
+pub(crate) fn read_config_text(path: &Path) -> std::io::Result<String> {
+    String::from_utf8(read_config(path)?)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+}
+
 /// A value loaded from (and saved to) a file in the configuration
 /// directory. It derefs to the value. `path` is an error when there is no
 /// configuration directory; `error` says why the file is not in use or
@@ -85,7 +104,7 @@ fn keep_bad_copy(file: &Path, error: String) -> String {
     }
     // An earlier copy is never overwritten: the next free `.bad`, `.bad2`, …
     // is used, unless one already holds this very file.
-    let contents = std::fs::read(file).ok();
+    let contents = read_config(file).ok();
     let mut number = 1;
     let bad = loop {
         let mut name = file.as_os_str().to_owned();
@@ -98,7 +117,7 @@ fn keep_bad_copy(file: &Path, error: String) -> String {
         if !bad.exists() {
             break bad;
         }
-        if contents.is_some() && std::fs::read(&bad).ok() == contents {
+        if contents.is_some() && read_config(&bad).ok() == contents {
             return format!("{error} The file was kept as {}.", bad.display());
         }
         number += 1;

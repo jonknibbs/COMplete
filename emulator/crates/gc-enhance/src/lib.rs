@@ -13,6 +13,7 @@ pub mod high_refresh;
 pub mod patches;
 pub mod robotron;
 pub mod sonic_jam;
+mod state_io;
 pub mod williams;
 
 use gc_core::enhance::{Enhancement, Registry, Request};

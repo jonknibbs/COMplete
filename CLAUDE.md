@@ -39,6 +39,11 @@ cargo build --release -q -p gc-cli
   clippy with `-D warnings`, and clippy on the `fuzz/` crate; one line per stage). Tests run under
   `cargo nextest` (all binaries share one pool, so the stage takes as long as the slowest test); it
   falls back to `cargo test` if nextest is missing. Keep each ROM test well under ~20 s: split long ones so they run in parallel.
+  With a ROM folder present it sets `GC_REQUIRE_ROMS=1`, so a ROM test that would skip (missing or renamed
+  dump) fails; ROM tests report skips through `skip()` in `gc-core/tests/common/roms.rs`. It also runs
+  `check --fixtures` when a crate it builds on (all but `gc-desktop`) or `tests/fixtures` changed since
+  its last pass
+  (stamp `target/.fixtures-stamp`).
 - `.github/workflows/ci.yml` runs on each push to `main` and on pull requests: clippy, tests, the open-BIOS
   `check`, MSRV (1.89), the 30 s fuzz run and `cargo audit`. It does not replace fullcheck, and the ROM
   scenarios stay local.
@@ -52,7 +57,8 @@ cargo build --release -q -p gc-cli
   rather than repeating long boot input. `check --fixtures` builds and restores every fixture, including
   ones no scenario uses, and checks each end state against the fixture's `[end]` table; run it after
   core changes (about 7 min cold, mostly `batman-hr-*`; instant once cached). It writes the end frames
-  to `target/check/fixtures.png`; view that before `check --fixtures --bless`. A new fixture needs
+  to `target/check/fixtures.png`; view that before `check --fixtures --bless`. Blessing records only the
+  hash: an `[end]` table's `ram` and `not_blank` checks must pass first. A new fixture needs
   an `[end]` (bless it after checking the sheet). See `tests/fixtures/` for the existing ones (one per cart state, named
   `<cart>-<state>`); `batman-hr-*` run with high refresh and are slow to build at 6x CPU.
 - To profile a game's routines (cycles, blits, RAM written outside interrupts), use the

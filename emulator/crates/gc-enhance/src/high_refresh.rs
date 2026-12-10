@@ -1,7 +1,7 @@
-//! The high-refresh technique shared by the Sonic Jam and Batman and Robin
-//! enhancements.
+//! The high-refresh technique shared by the Sonic Jam, Batman and Robin,
+//! Williams Arcade Classics and Robotron enhancements.
 //!
-//! Both games update their world at a low native rate and draw it in a
+//! Each game updates their world at a low native rate and draw it in a
 //! routine that can run again without advancing the game. With the CPU
 //! overclocked, an enhancement:
 //!

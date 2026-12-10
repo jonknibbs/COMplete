@@ -14,17 +14,43 @@ struct Queue {
     volume: f32,
     played: u64,
     stage: OutputStage,
+    /// Emulated samples per device sample when the device does not run at
+    /// [`SAMPLE_RATE`]; `None` plays them one for one.
+    step: Option<f64>,
+    /// How far the next device sample lies from `prev` towards `next`.
+    phase: f64,
+    prev: f32,
+    next: f32,
 }
 
 impl Queue {
-    fn next_sample(&mut self) -> i16 {
+    /// The next emulated sample, filtered; silence when there is none.
+    fn pop(&mut self) -> f32 {
         if self.active
             && let Some(sample) = self.samples.pop_front()
         {
             self.played += 1;
-            return (self.stage.process(sample) * self.volume).clamp(-32768.0, 32767.0) as i16;
+            return self.stage.process(sample);
         }
-        0
+        0.0
+    }
+
+    /// The next device sample: an emulated one, or (at another device
+    /// rate) a straight-line blend of the two around its time.
+    fn next_sample(&mut self) -> i16 {
+        let value = match self.step {
+            None => self.pop(),
+            Some(step) => {
+                self.phase += step;
+                while self.phase >= 1.0 {
+                    self.prev = self.next;
+                    self.next = self.pop();
+                    self.phase -= 1.0;
+                }
+                self.prev + (self.next - self.prev) * self.phase as f32
+            }
+        };
+        (value * self.volume).clamp(-32768.0, 32767.0) as i16
     }
 }
 
@@ -39,20 +65,36 @@ impl AudioOutput {
         let device = cpal::default_host()
             .default_output_device()
             .ok_or("No default audio output device")?;
-        let config = device
+        let usable = |format: cpal::SampleFormat| {
+            matches!(
+                format,
+                cpal::SampleFormat::F32 | cpal::SampleFormat::I16 | cpal::SampleFormat::U16
+            )
+        };
+        let at_48k = device
             .supported_output_configs()
             .map_err(|e| format!("Could not query audio formats: {e}"))?
             .find(|c| {
                 c.min_sample_rate().0 <= SAMPLE_RATE
                     && c.max_sample_rate().0 >= SAMPLE_RATE
-                    && matches!(
-                        c.sample_format(),
-                        cpal::SampleFormat::F32 | cpal::SampleFormat::I16 | cpal::SampleFormat::U16
-                    )
+                    && usable(c.sample_format())
             })
-            .ok_or("Audio device does not support 48 kHz f32/i16/u16 playback")?
-            .with_sample_rate(cpal::SampleRate(SAMPLE_RATE));
-        let queue = Arc::new(Mutex::new(Queue::default()));
+            .map(|c| c.with_sample_rate(cpal::SampleRate(SAMPLE_RATE)));
+        // A shared-mode device may offer only its mix rate (44.1 kHz, say):
+        // play at that rate and resample.
+        let config = match at_48k {
+            Some(config) => config,
+            None => device
+                .default_output_config()
+                .ok()
+                .filter(|c| usable(c.sample_format()))
+                .ok_or("Audio device offers no f32/i16/u16 playback format")?,
+        };
+        let rate = config.sample_rate().0;
+        let queue = Arc::new(Mutex::new(Queue {
+            step: (rate != SAMPLE_RATE).then(|| f64::from(SAMPLE_RATE) / f64::from(rate)),
+            ..Queue::default()
+        }));
         let (sender, errors) = mpsc::channel();
         let stream = match config.sample_format() {
             cpal::SampleFormat::F32 => build::<f32>(&device, &config.into(), &queue, sender),
@@ -188,6 +230,21 @@ mod tests {
         queue.active = false;
         queue.samples.push_back(1_000);
         assert_eq!(queue.next_sample(), 0);
+    }
+
+    #[test]
+    fn queue_resamples_for_a_device_at_another_rate() {
+        let mut queue = Queue {
+            active: true,
+            volume: 1.0,
+            step: Some(48_000.0 / 44_100.0),
+            ..Queue::default()
+        };
+        queue.samples.extend(std::iter::repeat_n(10_000, 4_800));
+        let out: Vec<i16> = (0..4_410).map(|_| queue.next_sample()).collect();
+        // 0.1 s of device time takes 0.1 s of emulated samples.
+        assert!((4_790..=4_800).contains(&queue.played), "{}", queue.played);
+        assert!(out.iter().any(|&s| s != 0), "the samples are heard");
     }
 
     #[test]

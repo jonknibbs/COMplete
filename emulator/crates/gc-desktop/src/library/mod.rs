@@ -68,7 +68,7 @@ pub(crate) struct PlayLog {
 impl PlayLog {
     /// A missing file is an empty log.
     pub(crate) fn load(path: &Path) -> Result<Self, String> {
-        match std::fs::read_to_string(path) {
+        match crate::app_state::read_config_text(path) {
             Ok(contents) => Self::parse(&contents),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(error) => Err(format!("Could not read {}: {error}", path.display())),
@@ -207,6 +207,9 @@ pub(crate) fn scan(
     Ok((entries, unreadable))
 }
 
+/// Save the play log at least this often while playing (about a minute).
+const SAVE_EVERY_FRAMES: u64 = 3600;
+
 /// The library's state: the home screen, what was found in the folder,
 /// and the play log.
 pub(crate) struct Library {
@@ -269,6 +272,24 @@ impl Library {
             pictures: thumbs::Pictures::default(),
             picture_dir,
             auto_thumbnails: !cfg!(test),
+        }
+    }
+
+    /// Adds `frames` emulated frames to slot 1's cartridge's play time,
+    /// saving the log about once a minute. The counts saturate: a damaged
+    /// log can hold any number.
+    pub(crate) fn record_play(&mut self, frames: u64) {
+        let Some(crc) = self.playing else {
+            return;
+        };
+        if frames == 0 {
+            return;
+        }
+        let stats = self.log.stats_mut(crc);
+        stats.frames = stats.frames.saturating_add(frames);
+        self.unsaved_frames = self.unsaved_frames.saturating_add(frames);
+        if self.unsaved_frames >= SAVE_EVERY_FRAMES {
+            self.save_log();
         }
     }
 
@@ -441,6 +462,15 @@ mod tests {
         ] {
             assert!(PlayLog::parse(bad).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn play_time_saturates_on_a_damaged_log() {
+        let mut library = Library::new(Err("no folder".into()));
+        *library.log = PlayLog::parse("cart=00000001 - 18446744073709551615 -").unwrap();
+        library.playing = Some(1);
+        library.record_play(60);
+        assert_eq!(library.log.stats(1).frames, u64::MAX);
     }
 
     #[test]

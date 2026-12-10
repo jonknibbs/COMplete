@@ -143,7 +143,7 @@ fn take(requests: &Path) -> Vec<Request> {
     if fs::rename(requests, &reading).is_err() {
         return Vec::new();
     }
-    let text = fs::read_to_string(&reading).unwrap_or_default();
+    let text = crate::app_state::read_config_text(&reading).unwrap_or_default();
     let _ = fs::remove_file(&reading);
     text.lines()
         .filter_map(|line| match line.split_once(' ') {

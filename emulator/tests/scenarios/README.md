@@ -110,8 +110,11 @@ named ones), including fixtures no scenario uses, and checks each restored
 state against its `[end]` table; a fixture with no `[end]` fails. It writes the
 end frames to `target/check/fixtures.png` (8 per row, in the order of the
 printed lines), so look at that sheet before `check --fixtures --bless`
-records new hashes. `[end]` is not part of the cache key, so blessing it does
-not rebuild the states. Ordinary scenario runs do not check `[end]`.
+records new hashes. Blessing writes only the hash, and refuses while the
+table's `ram` or `not_blank` checks fail. A fixture whose `type` text could
+not be entered fails to build instead of caching a wrong state. `[end]` is
+not part of the cache key, so blessing it does not rebuild the states.
+Ordinary scenario runs do not check `[end]`.
 
 The state is built on first use and cached in `target/fixtures/`. It is never
 committed (it is a dump of copyrighted game memory). The cache key covers the

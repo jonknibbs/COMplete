@@ -69,6 +69,10 @@ pub(crate) struct PatchQuestion {
     /// The cartridge as on disk, to patch if the player allows it.
     cart: Cart,
     pub(crate) patch: PathBuf,
+    /// The patch as read when the question was asked: these bytes, whose
+    /// CRC32 the player sees, are the ones applied, whatever the file holds
+    /// by the time they answer.
+    bytes: Vec<u8>,
     pub(crate) name: String,
     pub(crate) crc: u32,
 }
@@ -107,11 +111,12 @@ impl SiblingPatches {
         let name = file
             .file_name()
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let bytes = match gc_core::file::read_capped(&file, gc_host::softpatch::MAX_PATCH_FILE) {
+            Ok(bytes) => bytes,
+            Err(error) => return (cart, Some(format!("patch file {name} not applied: {error}"))),
+        };
         if mode == SiblingPatchMode::Ask {
-            let crc = match gc_core::file::read_capped(&file, gc_host::softpatch::MAX_PATCH_FILE) {
-                Ok(data) => crc32(&data),
-                Err(error) => return (cart, Some(format!("patch file {name} not applied: {error}"))),
-            };
+            let crc = crc32(&bytes);
             match self.answer_for(&file, crc) {
                 Some(true) => {}
                 Some(false) => return (cart, Some(format!("patch file {name} not applied"))),
@@ -120,6 +125,7 @@ impl SiblingPatches {
                         slot,
                         cart: cart.clone(),
                         patch: file,
+                        bytes,
                         name: name.clone(),
                         crc,
                     });
@@ -128,13 +134,21 @@ impl SiblingPatches {
                 }
             }
         }
-        self.patch(slot, cart, file, name)
+        self.patch(slot, cart, file, &bytes, name)
     }
 
-    /// Applies `file` to `cart`, recording it for `slot`; on failure keeps
-    /// the cartridge unpatched and says why.
-    fn patch(&mut self, slot: usize, cart: Cart, file: PathBuf, name: String) -> (Cart, Option<String>) {
-        let patched = gc_host::softpatch::apply_file(&file, cart.file_bytes())
+    /// Applies `bytes`, read from `file`, to `cart`, recording it for
+    /// `slot`; on failure keeps the cartridge unpatched and says why.
+    fn patch(
+        &mut self,
+        slot: usize,
+        cart: Cart,
+        file: PathBuf,
+        bytes: &[u8],
+        name: String,
+    ) -> (Cart, Option<String>) {
+        let patched = gc_host::softpatch::apply(bytes, cart.file_bytes())
+            .map_err(|e| e.to_string())
             .and_then(|data| Cart::from_bytes(&data).map_err(|e| e.to_string()));
         match patched {
             Ok(patched) => {
@@ -181,7 +195,13 @@ impl SiblingPatches {
         if !allow {
             return None;
         }
-        let (cart, note) = self.patch(question.slot, question.cart, question.patch, question.name);
+        let (cart, note) = self.patch(
+            question.slot,
+            question.cart,
+            question.patch,
+            &question.bytes,
+            question.name,
+        );
         Some((question.slot, cart, note))
     }
 

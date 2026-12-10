@@ -64,6 +64,11 @@ impl Enhancements {
         }
     }
 
+    /// What builds the enhancements.
+    pub(crate) fn registry(&self) -> Registry {
+        self.registry
+    }
+
     /// The enhancements currently built and active.
     pub(crate) fn active(&self) -> &[Box<dyn Enhancement>] {
         &self.active

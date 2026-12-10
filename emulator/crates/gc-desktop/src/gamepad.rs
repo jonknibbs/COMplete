@@ -133,7 +133,7 @@ impl PadBindings {
     }
 
     pub(crate) fn load(path: &Path) -> Result<Self, String> {
-        match std::fs::read_to_string(path) {
+        match crate::app_state::read_config_text(path) {
             Ok(contents) => Self::parse(&contents).map_err(|error| {
                 format!("Invalid controller settings in {}: {error}", path.display())
             }),
@@ -422,6 +422,9 @@ pub(crate) struct Gamepads {
     /// The pretend pad's right stick.
     #[cfg(test)]
     pub(crate) fake_stick: (f32, f32),
+    /// Two players: only the first pad moves and taps the stylus cursor
+    /// (the others play the second console in local link play).
+    pub(crate) first_pad_stylus: bool,
 }
 
 impl Default for Gamepads {
@@ -436,6 +439,7 @@ impl Default for Gamepads {
             fake_pressed: Vec::new(),
             #[cfg(test)]
             fake_stick: (0.0, 0.0),
+            first_pad_stylus: false,
         }
     }
 }
@@ -485,24 +489,30 @@ impl Gamepads {
 
     /// The console buttons held across all connected pads.
     pub(crate) fn buttons(&self, bindings: &PadBindings) -> u16 {
+        let [first, others] = self.buttons_per_player(bindings);
+        first | others
+    }
+
+    /// The console buttons held on the first connected pad, and across the
+    /// others: player 1's and player 2's in local link play.
+    pub(crate) fn buttons_per_player(&self, bindings: &PadBindings) -> [u16; 2] {
         #[cfg(test)]
         if let Some((_, held)) = &self.fake {
-            return held_buttons(|button| held.contains(&button), |_| 0.0, bindings);
+            return [held_buttons(|button| held.contains(&button), |_| 0.0, bindings), 0];
         }
         let Some(gilrs) = &self.gilrs else {
-            return 0;
+            return [0; 2];
         };
-        gilrs
-            .gamepads()
-            .filter(|(_, pad)| pad.is_connected())
-            .fold(0, |buttons, (_, pad)| {
-                buttons
-                    | held_buttons(
-                        |button| pad.is_pressed(button),
-                        |axis| pad.value(axis),
-                        bindings,
-                    )
-            })
+        let mut buttons = [0; 2];
+        let connected = gilrs.gamepads().filter(|(_, pad)| pad.is_connected());
+        for (n, (_, pad)) in connected.enumerate() {
+            buttons[n.min(1)] |= held_buttons(
+                |button| pad.is_pressed(button),
+                |axis| pad.value(axis),
+                bindings,
+            );
+        }
+        buttons
     }
 
     /// The right stick leaning furthest across the connected pads.
@@ -517,6 +527,7 @@ impl Gamepads {
         gilrs
             .gamepads()
             .filter(|(_, pad)| pad.is_connected())
+            .take(self.stylus_pads())
             .map(|(_, pad)| (pad.value(Axis::RightStickX), pad.value(Axis::RightStickY)))
             .fold((0.0, 0.0), |best: (f32, f32), stick| {
                 if stick.0.hypot(stick.1) > best.0.hypot(best.1) {
@@ -544,12 +555,18 @@ impl Gamepads {
         gilrs
             .gamepads()
             .filter(|(_, pad)| pad.is_connected())
+            .take(self.stylus_pads())
             .any(|(_, pad)| {
                 TAP_BUTTONS
                     .iter()
                     .filter(|b| free(b))
                     .any(|&b| pad.is_pressed(b))
             })
+    }
+
+    /// How many pads, in connection order, work the stylus cursor.
+    fn stylus_pads(&self) -> usize {
+        if self.first_pad_stylus { 1 } else { usize::MAX }
     }
 
     /// Whether controller support is open (a pad may be plugged in later).

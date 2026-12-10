@@ -47,6 +47,9 @@ pub(crate) enum ToolbarRequest {
     EditPalettes,
     /// Preferences > Paths > Games > Choose folder….
     ChooseGamesFolder,
+    /// The games folder setting changed (Preferences > Paths > Restore
+    /// defaults): an open library shows the new folder.
+    GamesFolderChanged,
 }
 
 pub(crate) type Requests = Vec<ToolbarRequest>;
@@ -216,7 +219,7 @@ impl DesktopApp {
                     ));
             }
             ui.separator();
-            self.show_state_preview(ui);
+            self.session.show_state_preview(ui);
         });
         if !slots_open {
             self.session.states.preview = None;
@@ -401,7 +404,8 @@ impl DesktopApp {
         if ui
             .add_enabled(self.session.system.is_some(), egui::Button::new("Link play…"))
             .on_hover_text(
-                "Link to another player's emulator over the network, as with a Compete.com cable",
+                "Link to another player's emulator over the network, or to a second console \
+                 here, as with a Compete.com cable",
             )
             .on_disabled_hover_text("Load a BIOS to use the link cable")
             .clicked()
@@ -727,6 +731,8 @@ impl DesktopApp {
                 system.set_write_watches(Vec::new());
                 system.set_profiling(false);
             }
+            // Leave them unarmed: none is reloaded until the viewer opens.
+            self.debugger.memory.watch_game = None;
         }
         self.save_settings();
     }

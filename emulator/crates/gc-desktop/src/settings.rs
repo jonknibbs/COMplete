@@ -2,10 +2,9 @@
 //! the recently used cartridge list.
 
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use gc_core::Cart;
 use gc_core::cart::CartError;
@@ -316,7 +315,7 @@ impl DesktopSettings {
     /// Like `load`, with a description of each line that was skipped (its
     /// setting keeps its default).
     pub(crate) fn load_reporting(path: &Path) -> Result<(Self, Vec<String>), String> {
-        match fs::read_to_string(path) {
+        match crate::app_state::read_config_text(path) {
             Ok(contents) => Self::read(&contents).map_err(|error| {
                 format!("Invalid desktop settings in {}: {error}", path.display())
             }),
@@ -499,43 +498,12 @@ fn storable(path: &Path) -> Option<&str> {
 /// Writes through a temporary file in the same directory and renames it, so a
 /// failed write leaves any existing file untouched.
 pub(crate) fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
-    static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
-
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .ok_or_else(|| io::Error::other("settings path has no parent directory"))?;
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::other("settings path has no file name"))?;
     fs::create_dir_all(parent)?;
-
-    let mut temp_name = name.to_os_string();
-    temp_name.push(format!(
-        ".{}-{}.tmp",
-        std::process::id(),
-        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let temp_path = parent.join(temp_name);
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp_path)?;
-    let result = file.write_all(data).and_then(|()| file.sync_all());
-    drop(file);
-    let result = result.and_then(|()| fs::rename(&temp_path, path));
-    if let Err(error) = result {
-        if let Err(cleanup) = fs::remove_file(&temp_path)
-            && cleanup.kind() != io::ErrorKind::NotFound
-        {
-            return Err(io::Error::other(format!(
-                "{error}; could not remove temporary file {}: {cleanup}",
-                temp_path.display()
-            )));
-        }
-        return Err(error);
-    }
-    Ok(())
+    gc_core::file::write_atomic(path, data)
 }
 
 #[cfg(test)]

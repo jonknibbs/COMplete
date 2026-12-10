@@ -344,7 +344,7 @@ fn state_preview_saves_exact_screen_and_timestamp_and_refreshes_slots() {
     );
     let before = chrono::Local::now().timestamp();
     app.quick_save();
-    let path = app.slot_path().unwrap();
+    let path = app.session.slot_path().unwrap();
     let preview = state_preview::read(&path).unwrap().unwrap();
     assert_eq!(preview.image.as_ref().unwrap(), &expected);
     let date =
@@ -401,12 +401,12 @@ fn state_preview_handles_legacy_replaced_and_corrupt_sidecars() {
     let directory = test_directory("legacy-state-preview");
     let mut app = test_app(directory.join("controls.txt"));
     assert!(
-        state_preview::read(&app.slot_path().unwrap())
+        state_preview::read(&app.session.slot_path().unwrap())
             .unwrap()
             .is_none()
     );
     app.quick_save();
-    let path = app.slot_path().unwrap();
+    let path = app.session.slot_path().unwrap();
     let screenshot = path.with_extension("gcs.png");
 
     app.session.system.as_mut().unwrap().run_frame();
@@ -504,20 +504,28 @@ fn cartridge_tap_is_held_for_completed_frames_and_released() {
     assert!(!tap.frame_completed(&mut input));
 }
 
+/// Skips a ROM test, or fails it with `GC_REQUIRE_ROMS` set: `skip()` in
+/// `gc-core/tests/common/roms.rs`. That file is shared by `#[path]` among
+/// the integration-test crates; this crate's tests are unit tests.
+fn skip_rom_test(why: &str) {
+    assert!(
+        !std::env::var("GC_REQUIRE_ROMS").is_ok_and(|v| v != "0"),
+        "GC_REQUIRE_ROMS is set, but {why}"
+    );
+    eprintln!("skipping: {why}");
+}
+
 #[test]
 fn cartridge_tap_enters_real_cartridge_code() {
     let dir = gc_core::bios::default_rom_dir().unwrap_or_else(|| PathBuf::from("Roms"));
     if !dir.is_dir() {
-        eprintln!(
-            "skipping cartridge integration test; {} is absent",
-            dir.display()
-        );
+        skip_rom_test(&format!("{} is absent", dir.display()));
         return;
     }
     let bios = match Bios::find_in_dir(&dir) {
         Ok(bios) => bios,
         Err(BiosError::NotFound { .. }) => {
-            eprintln!("skipping cartridge integration test; BIOS files are absent");
+            skip_rom_test("BIOS files are absent");
             return;
         }
         Err(error) => panic!("failed to load BIOS from {}: {error}", dir.display()),
@@ -531,7 +539,7 @@ fn cartridge_tap_enters_real_cartridge_code() {
     ] {
         let path = dir.join(name);
         if !path.exists() {
-            eprintln!("skipping missing cartridge: {}", path.display());
+            skip_rom_test(&format!("missing {}", path.display()));
             continue;
         }
         let cart = Cart::load(&path).expect("cartridge must load");
@@ -585,7 +593,7 @@ fn cartridge_tap_enters_real_cartridge_code() {
 fn boot_into_game_needs_a_slot_1_cartridge() {
     let mut app = test_app(test_directory("boot-into-game-empty").join("controls.txt"));
     app.boot_into_game();
-    assert!(!app.fast_launching());
+    assert!(!app.session.fast_launching());
     assert!(!app.session.running);
     assert!(app.session.status.contains("slot 1"), "{}", app.session.status);
 }
@@ -595,10 +603,12 @@ fn boot_into_game_needs_a_slot_1_cartridge() {
 #[test]
 fn boot_into_game_fast_forwards_into_the_cartridge() {
     let Some(dir) = gc_core::bios::default_rom_dir() else {
+        skip_rom_test("no ROM folder");
         return;
     };
     let cart_path = dir.join("Sonic Jam (1998) (71-734).tgc");
     let (Ok(bios), Ok(rom)) = (Bios::find_in_dir(&dir), fs::read(&cart_path)) else {
+        skip_rom_test(&format!("BIOS or {} missing", cart_path.display()));
         return;
     };
     let mut app = DesktopApp::with_settings(
@@ -612,14 +622,14 @@ fn boot_into_game_fast_forwards_into_the_cartridge() {
         .unwrap()
         .insert_cart(0, Cart::from_bytes(&rom).unwrap());
     app.boot_into_game();
-    assert!(app.fast_launching() && app.session.running);
+    assert!(app.session.fast_launching() && app.session.running);
     for _ in 0..1000 {
-        if !app.fast_launching() {
+        if !app.session.fast_launching() {
             break;
         }
         app.run_fast_launch(Duration::from_millis(25));
     }
-    assert!(!app.fast_launching(), "{}", app.session.status);
+    assert!(!app.session.fast_launching(), "{}", app.session.status);
     assert_eq!(app.session.status, "Booted into the cartridge");
     let system = app.session.system.as_ref().unwrap();
     assert_eq!(system.frame_owner(), FrameOwner::Cartridge);

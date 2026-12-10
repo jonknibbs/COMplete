@@ -123,6 +123,13 @@ impl AdapterJoint {
             a.take_wire();
             self.adapter
                 .console_lines(protocol_lines(a.handshake()), &mut self.board);
+            // A console set up before plug-in has its format already; a
+            // board would learn it from the first start bits.
+            if let Some(f) = a.wire_format() {
+                let format = protocol_format(f);
+                self.own_format = Some(format);
+                self.adapter.console_format(format, &mut self.board);
+            }
         }
         a.take_sent();
         for event in a.take_wire() {

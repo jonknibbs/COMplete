@@ -80,6 +80,23 @@ fn startup_without_a_cartridge_shows_the_library_instead_of_the_prompt() {
 }
 
 #[test]
+fn restoring_the_paths_defaults_rescans_the_open_library() {
+    let (directory, roms) = library_session("library-restore-paths");
+    let mut app = player_launch(&directory);
+    assert_eq!(app.library.folder.as_deref(), Some(roms.as_path()));
+    let ctx = egui::Context::default();
+    let mut requests = Vec::new();
+    app.restore_page_defaults(crate::preferences::Page::Paths, &mut requests);
+    for request in requests {
+        app.apply_toolbar_request(&ctx, request);
+    }
+    assert_eq!(app.library.folder, app.settings.games_folder());
+    assert_ne!(app.library.folder.as_deref(), Some(roms.as_path()));
+    assert!(app.library.entries.is_empty(), "the old folder's carts are gone");
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
 fn an_empty_library_folder_keeps_the_cartridge_prompt() {
     let directory = test_directory("library-empty");
     let app = launch(&directory, None);
@@ -223,7 +240,7 @@ fn play_time_counts_emulated_frames_with_the_cartridge_in() {
     assert_eq!(app.library.log.stats(crc).frames, frames);
 
     // Saved about once a minute of play.
-    app.record_play(3600);
+    app.library.record_play(3600);
     let log = crate::library::PlayLog::load(&directory.join(crate::library::FILE_NAME)).unwrap();
     assert_eq!(log.stats(crc).frames, frames + 3600);
     let _ = fs::remove_dir_all(directory);
@@ -278,7 +295,7 @@ fn a_patched_cartridge_keeps_its_play_time_under_its_file() {
         "the patch applied"
     );
     assert!(app.library.log.stats(file_crc).last_played.is_some());
-    app.record_play(10);
+    app.library.record_play(10);
     assert_eq!(app.library.log.stats(file_crc).frames, 10);
     let _ = fs::remove_dir_all(directory);
 }

@@ -128,6 +128,11 @@ pub fn prepare(roms: &Option<PathBuf>, name: &str) -> AnyResult<Setup> {
                 .into());
             }
         }
+        // Text the typist could not enter leaves the cart on the wrong
+        // screen: refuse to cache that state, as a scenario would fail.
+        if !typing.notices.is_empty() {
+            return Err(format!("fixture `{name}`: typing {}", typing.notices.join("; ")).into());
+        }
         fs::create_dir_all(&dir)?;
         // Drop states cached for older builds or edits of this fixture. The
         // current key's file is kept: another process (a background agent's

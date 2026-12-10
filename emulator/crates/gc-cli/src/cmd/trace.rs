@@ -8,7 +8,7 @@ use gc_core::System;
 use gc_core::cpu::{decode, format_instr};
 
 use crate::args::{
-    AnyResult, LinkSend, Press, StateArgs, Tap, parse_hex, parse_link_send, parse_press, parse_range,
+    AnyResult, LinkSend, Press, StateArgs, Tap, parse_addr, parse_link_send, parse_press, parse_range,
     parse_tap,
 };
 use crate::harness::{apply_input, apply_link, finish_state, start_system_with_carts};
@@ -27,8 +27,8 @@ pub struct TraceArgs {
     #[arg(long, default_value_t = 0)]
     pub skip: u64,
     /// Start printing when this PC is first executed (hex); combines with --skip.
-    #[arg(long, value_parser = parse_hex)]
-    pub from_pc: Option<u32>,
+    #[arg(long, value_parser = parse_addr)]
+    pub from_pc: Option<u16>,
     /// Start printing at this frame, counted from the start like `run --frames`.
     #[arg(long, default_value_t = 0)]
     pub from_frame: u64,
@@ -36,8 +36,8 @@ pub struct TraceArgs {
     #[arg(long, value_parser = parse_range)]
     pub until_write: Vec<(u16, u16)>,
     /// Stop when this PC is reached (hex, repeatable).
-    #[arg(long = "break", value_parser = parse_hex)]
-    pub breakpoints: Vec<u32>,
+    #[arg(long = "break", value_parser = parse_addr)]
+    pub breakpoints: Vec<u16>,
     /// Also print halted steps.
     #[arg(long)]
     pub show_halt: bool,
@@ -80,7 +80,6 @@ pub fn run(roms: &Option<PathBuf>, args: TraceArgs) -> AnyResult<()> {
     } = args;
     let (mut sys, start) = start_system_with_carts(roms, [cart, cart2], &state)?;
     sys.set_write_watches(until_write);
-    let breakpoints: Vec<u16> = breakpoints.iter().map(|&b| b as u16).collect();
     let mut w: Box<dyn Write> = match out {
         Some(p) => Box::new(BufWriter::new(File::create(p)?)),
         None => Box::new(BufWriter::new(io::stdout().lock())),
@@ -94,7 +93,7 @@ pub fn run(roms: &Option<PathBuf>, args: TraceArgs) -> AnyResult<()> {
             link_frame = Some(sys.frame());
             apply_link(&mut sys, start, &link_send);
         }
-        if !started && Some(sys.cpu().pc as u32) == from_pc {
+        if !started && Some(sys.cpu().pc) == from_pc {
             started = true;
         }
         let info = sys.step();

@@ -25,6 +25,7 @@ mod library;
 mod memory_viewer;
 mod menus;
 mod link_play_window;
+mod local_link;
 mod modem_window;
 mod options;
 mod palettes;
@@ -312,6 +313,11 @@ impl DesktopApp {
             ToolbarRequest::EditPalettes => self.palette_editor.open = true,
             ToolbarRequest::ChooseGamesFolder => {
                 self.apply_library_action(library::LibraryAction::ChooseFolder)
+            }
+            ToolbarRequest::GamesFolderChanged => {
+                if self.library.open && self.library.folder != self.settings.games_folder() {
+                    self.rescan_library();
+                }
             }
             ToolbarRequest::SetTheme(choice) => {
                 self.settings.theme = choice;
