@@ -15,6 +15,9 @@ publish = false
 # `gc_dist` is set by tools/package.sh for packaged builds, which must not
 # carry the build machine's paths (see `gc_core::bios::dev_checkout_root`).
 [workspace.lints.rust]
+# The one exception, the Windows stderr redirect in gc-desktop/src/app_log.rs,
+# allows it at the call.
+unsafe_code = "deny"
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(gc_dist)"] }
 
 [workspace.lints.clippy]

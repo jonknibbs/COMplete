@@ -5,6 +5,7 @@
 //! to differ from real hardware are marked `MAME-COMPAT:` and listed in
 //! `docs/mame-compat.md`.
 
+mod alu;
 mod decode;
 mod disasm;
 mod exec;

@@ -23,18 +23,18 @@ pub(crate) enum PauseReason {
     Background,
 }
 
-impl DesktopApp {
+impl crate::app_state::Session {
     /// The inserted cartridge's name: its file name without the extension,
     /// or the title in its header. Slot 1 first.
     pub(crate) fn cart_title(&self) -> Option<String> {
-        let system = self.session.system.as_ref()?;
+        let system = self.system.as_ref()?;
         let (slot, cart) = system
             .bus()
             .carts()
             .iter()
             .enumerate()
             .find_map(|(slot, cart)| cart.as_ref().map(|cart| (slot, cart)))?;
-        let name = self.session.carts.files[slot]
+        let name = self.carts.files[slot]
             .as_ref()
             .and_then(|(_, path)| path.file_stem())
             .map(|stem| stem.to_string_lossy().into_owned())
@@ -50,22 +50,24 @@ impl DesktopApp {
     /// Why emulation is paused, or `None` while it runs (or there is nothing
     /// to run, or a prompt or rewind has the screen).
     pub(crate) fn pause_reason(&self) -> Option<PauseReason> {
-        (self.session.system.is_some()
-            && !self.session.running
-            && self.session.carts.prompt.is_none()
-            && self.session.states.rewind_hold.is_none())
-        .then_some(if self.session.auto_paused {
+        (self.system.is_some()
+            && !self.running
+            && self.carts.prompt.is_none()
+            && self.states.rewind_hold.is_none())
+        .then_some(if self.auto_paused {
             PauseReason::Background
         } else {
             PauseReason::Player
         })
     }
+}
 
+impl DesktopApp {
     /// The cartridge title and the state icons, left of the status message,
     /// with the names of the controllers `pads` connected.
     pub(crate) fn status_badges(&self, ui: &mut egui::Ui, pads: &[String]) {
         let tokens = crate::theme::tokens(ui);
-        if let Some(title) = self.cart_title() {
+        if let Some(title) = self.session.cart_title() {
             ui.label(egui::RichText::new(format!("{}  {title}", icon::GAME_CONTROLLER)).strong())
                 .on_hover_text("The cartridge inserted");
             ui.separator();
@@ -89,7 +91,7 @@ impl DesktopApp {
                 );
             }
         }
-        match self.pause_reason() {
+        match self.session.pause_reason() {
             Some(PauseReason::Player) => badge(
                 ui,
                 format!("{} Paused", icon::PAUSE),
@@ -115,7 +117,7 @@ impl DesktopApp {
                 &format!("Rewinding while {} is held", Hotkey::Rewind.key().name()),
             );
         }
-        if self.session.running && self.fast_launching() {
+        if self.session.running && self.session.fast_launching() {
             badge(
                 ui,
                 format!("{} Fast", icon::FAST_FORWARD),
@@ -148,7 +150,7 @@ impl DesktopApp {
     /// readable for debugging. Drawn on the window only, never into the
     /// emulated frame, save states or captures.
     pub(crate) fn paint_paused_overlay(&self, ui: &egui::Ui, rect: egui::Rect) {
-        let Some(reason) = self.pause_reason() else {
+        let Some(reason) = self.session.pause_reason() else {
             return;
         };
         let painter = ui.painter_at(rect);

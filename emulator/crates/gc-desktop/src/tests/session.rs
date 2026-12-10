@@ -344,7 +344,7 @@ fn state_preview_saves_exact_screen_and_timestamp_and_refreshes_slots() {
     );
     let before = chrono::Local::now().timestamp();
     app.quick_save();
-    let path = app.slot_path().unwrap();
+    let path = app.session.slot_path().unwrap();
     let preview = state_preview::read(&path).unwrap().unwrap();
     assert_eq!(preview.image.as_ref().unwrap(), &expected);
     let date =
@@ -401,12 +401,12 @@ fn state_preview_handles_legacy_replaced_and_corrupt_sidecars() {
     let directory = test_directory("legacy-state-preview");
     let mut app = test_app(directory.join("controls.txt"));
     assert!(
-        state_preview::read(&app.slot_path().unwrap())
+        state_preview::read(&app.session.slot_path().unwrap())
             .unwrap()
             .is_none()
     );
     app.quick_save();
-    let path = app.slot_path().unwrap();
+    let path = app.session.slot_path().unwrap();
     let screenshot = path.with_extension("gcs.png");
 
     app.session.system.as_mut().unwrap().run_frame();
@@ -593,7 +593,7 @@ fn cartridge_tap_enters_real_cartridge_code() {
 fn boot_into_game_needs_a_slot_1_cartridge() {
     let mut app = test_app(test_directory("boot-into-game-empty").join("controls.txt"));
     app.boot_into_game();
-    assert!(!app.fast_launching());
+    assert!(!app.session.fast_launching());
     assert!(!app.session.running);
     assert!(app.session.status.contains("slot 1"), "{}", app.session.status);
 }
@@ -622,14 +622,14 @@ fn boot_into_game_fast_forwards_into_the_cartridge() {
         .unwrap()
         .insert_cart(0, Cart::from_bytes(&rom).unwrap());
     app.boot_into_game();
-    assert!(app.fast_launching() && app.session.running);
+    assert!(app.session.fast_launching() && app.session.running);
     for _ in 0..1000 {
-        if !app.fast_launching() {
+        if !app.session.fast_launching() {
             break;
         }
         app.run_fast_launch(Duration::from_millis(25));
     }
-    assert!(!app.fast_launching(), "{}", app.session.status);
+    assert!(!app.session.fast_launching(), "{}", app.session.status);
     assert_eq!(app.session.status, "Booted into the cartridge");
     let system = app.session.system.as_ref().unwrap();
     assert_eq!(system.frame_owner(), FrameOwner::Cartridge);

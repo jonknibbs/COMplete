@@ -1016,3 +1016,15 @@ it or press Escape to return to the game.
   [docs/hardware-reference-videos.md](docs/hardware-reference-videos.md).
 - The desktop app's visual style guide (theme colours, type, spacing, icons)
   is in [docs/ux-design.md](docs/ux-design.md).
+- How the workspace is built (crates, the core API, enhancements, the desktop's
+  structure, verification) is in [docs/architecture.md](docs/architecture.md).
+- The BIOS's routines and data are mapped in [docs/bios-map.md](docs/bios-map.md).
+- Matching the MiSTer/Pocket FPGA core is planned in
+  [docs/fpga-alignment-plan.md](docs/fpga-alignment-plan.md).
+- Frogger's timing and its vblank gate are in [docs/frogger-design.md](docs/frogger-design.md),
+  and the Sonic Jam physics patch plan is in
+  [docs/sonic-jam-physics-plan.md](docs/sonic-jam-physics-plan.md).
+- Link play: the research and per-game menu paths are in
+  [docs/link-play-research.md](docs/link-play-research.md), two consoles in one window
+  in [docs/local-link-play.md](docs/local-link-play.md), and online play for
+  homebrew in [docs/online-plan.md](docs/online-plan.md).

@@ -32,7 +32,11 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; *) exe= ;; esac
 gc_cli=./target/release/gc-cli$exe
 
 # The colour packs live in their own repository (see tests/scenarios/README.md).
-packs="${GC_COLOUR_PACKS:-../../Game.com colour packs/packs}"
+# Looked up the way fullcheck.sh and the scenarios do: $GC_COLOUR_PACKS, then
+# the published name, then the older local name.
+if [ -n "${GC_COLOUR_PACKS:-}" ]; then packs="$GC_COLOUR_PACKS"
+elif [ -d ../../COMplete-colour-packs/packs ]; then packs=../../COMplete-colour-packs/packs
+else packs="../../Game.com colour packs/packs"; fi
 
 changed() {
   [ "$force" = 1 ] || [ ! -f "$stamp" ] ||

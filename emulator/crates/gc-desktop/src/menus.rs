@@ -219,7 +219,7 @@ impl DesktopApp {
                     ));
             }
             ui.separator();
-            self.show_state_preview(ui);
+            self.session.show_state_preview(ui);
         });
         if !slots_open {
             self.session.states.preview = None;

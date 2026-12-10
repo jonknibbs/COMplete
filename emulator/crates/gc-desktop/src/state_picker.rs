@@ -72,11 +72,11 @@ impl DesktopApp {
             return;
         }
         let paths: Result<Vec<PathBuf>, String> = (1..=STATE_SLOTS)
-            .map(|slot| self.slot_path_for(slot))
+            .map(|slot| self.session.slot_path_for(slot))
             .collect();
         let mut open = true;
         let mut request = None;
-        let title = self.cart_title();
+        let title = self.session.cart_title();
         let current = self.session.states.slot;
         if let Ok(paths) = &paths
             && (self.state_picker.stale || *paths != self.state_picker.paths)

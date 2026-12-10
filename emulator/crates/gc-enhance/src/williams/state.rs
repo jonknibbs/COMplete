@@ -1,6 +1,7 @@
 //! The save-state section: encoding, decoding and its checks.
 
 use super::*;
+use crate::state_io::{Reader, put_option};
 
 pub(super) const STATE_VERSION: u8 = 2;
 /// Most items a game lists (Sinistar: up to 112, every record live); counts
@@ -154,8 +155,8 @@ impl WilliamsHighRefresh {
         {
             return None;
         }
-        restored.current = r.items()?;
-        restored.previous = r.items()?;
+        restored.current = items(r)?;
+        restored.previous = items(r)?;
         if version >= 2 {
             restored.after_still = r.flag()?;
             restored.native_moved = r.flag()?;
@@ -180,7 +181,7 @@ impl WilliamsHighRefresh {
             start_cycle: r.u64()?,
             draw_only: false,
         };
-        let truth = r.items()??;
+        let truth = items(r)??;
         let count = usize::from(r.u8()?);
         if count > MAX_ITEMS {
             return None;
@@ -228,11 +229,6 @@ impl WilliamsHighRefresh {
     }
 }
 
-pub(super) fn put_option(w: &mut Vec<u8>, value: Option<u64>) {
-    w.push(u8::from(value.is_some()));
-    w.extend_from_slice(&value.unwrap_or(0).to_be_bytes());
-}
-
 fn put_items(w: &mut Vec<u8>, items: Option<&[Item]>) {
     let Some(items) = items else {
         w.push(0xFF);
@@ -247,69 +243,29 @@ fn put_items(w: &mut Vec<u8>, items: Option<&[Item]>) {
     }
 }
 
-pub(super) struct Reader<'a>(&'a [u8]);
-
-impl Reader<'_> {
-    pub(super) fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
-        let (head, rest) = self.0.split_first_chunk::<N>()?;
-        self.0 = rest;
-        Some(*head)
+fn items(r: &mut Reader) -> Option<Option<Vec<Item>>> {
+    let count = r.u8()?;
+    if count == 0xFF {
+        return Some(None);
     }
-
-    pub(super) fn u8(&mut self) -> Option<u8> {
-        self.take::<1>().map(|[b]| b)
+    if usize::from(count) > MAX_ITEMS {
+        return None;
     }
-
-    pub(super) fn u16(&mut self) -> Option<u16> {
-        self.take().map(u16::from_be_bytes)
-    }
-
-    pub(super) fn u64(&mut self) -> Option<u64> {
-        self.take().map(u64::from_be_bytes)
-    }
-
-    pub(super) fn flag(&mut self) -> Option<bool> {
-        match self.u8()? {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        }
-    }
-
-    pub(super) fn option(&mut self) -> Option<Option<u64>> {
-        let present = self.flag()?;
-        let value = self.u64()?;
-        match (present, value) {
-            (false, 0) => Some(None),
-            (true, value) => Some(Some(value)),
-            (false, _) => None,
-        }
-    }
-
-    pub(super) fn items(&mut self) -> Option<Option<Vec<Item>>> {
-        let count = self.u8()?;
-        if count == 0xFF {
-            return Some(None);
-        }
-        if usize::from(count) > MAX_ITEMS {
-            return None;
-        }
-        let items = (0..count)
-            .map(|_| {
-                let addr = self.u16()?;
-                let wide = self.flag()?;
-                let modulus = self.u16()?;
-                let value = self.u16()?;
-                (usize::from(addr) + usize::from(wide) < RAM_SIZE).then_some(Item {
-                    addr,
-                    wide,
-                    modulus,
-                    value,
-                })
+    let items = (0..count)
+        .map(|_| {
+            let addr = r.u16()?;
+            let wide = r.flag()?;
+            let modulus = r.u16()?;
+            let value = r.u16()?;
+            (usize::from(addr) + usize::from(wide) < RAM_SIZE).then_some(Item {
+                addr,
+                wide,
+                modulus,
+                value,
             })
-            .collect::<Option<Vec<_>>>()?;
-        Some(Some(items))
-    }
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(Some(items))
 }
 
 #[cfg(test)]

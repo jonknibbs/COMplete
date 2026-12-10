@@ -26,6 +26,7 @@ use gc_core::enhance::{Enhancement, GameView, StateSection, StepAction, StepCtx}
 use crate::high_refresh::{
     self, DrawOnlyCall, GateTimer, TICK_PERIOD_RANGE, TickClock, cart_bank_mapped, offset_back,
 };
+use crate::state_io::{Reader, put_option};
 
 /// Enhancement id of the `batman-and-robin/high-refresh` patch.
 pub const ID: &str = "batman-and-robin/high-refresh";
@@ -492,11 +493,6 @@ impl Saved {
     }
 }
 
-fn put_option(data: &mut Vec<u8>, value: Option<u64>) {
-    data.push(u8::from(value.is_some()));
-    data.extend_from_slice(&value.unwrap_or(0).to_be_bytes());
-}
-
 fn put_positions(data: &mut Vec<u8>, positions: Option<&Positions>) {
     let Some(positions) = positions else {
         data.push(0xFF);
@@ -509,61 +505,21 @@ fn put_positions(data: &mut Vec<u8>, positions: Option<&Positions>) {
     }
 }
 
-struct Reader<'a>(&'a [u8]);
-
-impl Reader<'_> {
-    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
-        let (head, rest) = self.0.split_first_chunk::<N>()?;
-        self.0 = rest;
-        Some(*head)
+/// Positions with `count` words already read.
+fn words(r: &mut Reader, count: u8) -> Option<Positions> {
+    if usize::from(count) > MAX_WORDS {
+        return None;
     }
+    let words = (0..count)
+        .map(|_| Some((r.u16()?, r.u16()?)))
+        .collect::<Option<_>>()?;
+    Some(Positions { words })
+}
 
-    fn u8(&mut self) -> Option<u8> {
-        self.take::<1>().map(|[b]| b)
-    }
-
-    fn u16(&mut self) -> Option<u16> {
-        self.take().map(u16::from_be_bytes)
-    }
-
-    fn u64(&mut self) -> Option<u64> {
-        self.take().map(u64::from_be_bytes)
-    }
-
-    fn flag(&mut self) -> Option<bool> {
-        match self.u8()? {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        }
-    }
-
-    fn option(&mut self) -> Option<Option<u64>> {
-        let present = self.flag()?;
-        let value = self.u64()?;
-        match (present, value) {
-            (false, 0) => Some(None),
-            (true, value) => Some(Some(value)),
-            (false, _) => None,
-        }
-    }
-
-    /// Positions with `count` words already read.
-    fn words(&mut self, count: u8) -> Option<Positions> {
-        if usize::from(count) > MAX_WORDS {
-            return None;
-        }
-        let words = (0..count)
-            .map(|_| Some((self.u16()?, self.u16()?)))
-            .collect::<Option<_>>()?;
-        Some(Positions { words })
-    }
-
-    fn positions(&mut self) -> Option<Option<Positions>> {
-        match self.u8()? {
-            0xFF => Some(None),
-            count => self.words(count).map(Some),
-        }
+fn positions(r: &mut Reader) -> Option<Option<Positions>> {
+    match r.u8()? {
+        0xFF => Some(None),
+        count => words(r, count).map(Some),
     }
 }
 
@@ -604,7 +560,7 @@ fn decode_v1(r: &mut Reader, frame: u64, cycles: u64) -> Option<Saved> {
     let extra = r.u8()? != 0;
     let entry_sp = r.u16()?;
     let count = r.u8()?;
-    let truth = r.words(count)?;
+    let truth = words(r, count)?;
     Some(Saved {
         render: Some(Render {
             call: DrawOnlyCall {
@@ -635,7 +591,10 @@ fn decode_gate(r: &mut Reader, saved: Saved) -> Option<Saved> {
         slide_start: r.option()?,
     };
     // `observe` stores only periods in this range.
-    if gate.irq_period.is_some_and(|p| !TICK_PERIOD_RANGE.contains(&p)) {
+    if gate
+        .irq_period
+        .is_some_and(|p| !TICK_PERIOD_RANGE.contains(&p))
+    {
         return None;
     }
     Some(Saved { gate, ..saved })
@@ -649,14 +608,14 @@ fn decode_v2(r: &mut Reader) -> Option<Saved> {
         tick_cycle: r.option()?,
         period: r.option()?,
     };
-    let current = r.positions()?;
-    let previous = r.positions()?;
+    let current = positions(r)?;
+    let previous = positions(r)?;
     let render = if rendering {
         let draw_only = r.flag()?;
         let entry_sp = r.u16()?;
         let start_frame = r.u64()?;
         let start_cycle = r.u64()?;
-        let truth = r.positions()??;
+        let truth = positions(r)??;
         Some(Render {
             call: DrawOnlyCall {
                 entry_sp,

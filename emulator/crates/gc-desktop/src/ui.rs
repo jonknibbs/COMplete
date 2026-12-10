@@ -605,7 +605,7 @@ impl DesktopApp {
                 ctx.request_repaint();
             }
         } else if self.session.system.is_some() {
-            if self.fast_launching() {
+            if self.session.fast_launching() {
                 self.run_fast_launch(FAST_LAUNCH_BUDGET);
                 ctx.request_repaint();
             }
@@ -644,7 +644,7 @@ impl DesktopApp {
         while self.session.running
             && self.session.carts.sibling.question().is_none()
             && self.session.states.rewind_hold.is_none()
-            && !self.fast_launching()
+            && !self.session.fast_launching()
             && frames_run < MAX_FRAMES_PER_UPDATE
             && present + lead >= self.session.next_frame_at
         {
@@ -661,7 +661,7 @@ impl DesktopApp {
 
     /// Passes the samples made since the last call to the audio device.
     fn submit_audio(&mut self) {
-        let fast_launching = self.fast_launching();
+        let fast_launching = self.session.fast_launching();
         if let Some(system) = &mut self.session.system {
             let dropped = system.audio_mut().take_dropped_samples();
             if dropped != 0 {

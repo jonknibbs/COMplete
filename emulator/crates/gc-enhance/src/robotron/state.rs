@@ -2,6 +2,7 @@
 //! render in progress and the HUD.
 
 use super::*;
+use crate::state_io::{Reader, put_option};
 
 /// Version 2 added the HUD; version 1 (no HUD) still loads.
 pub(super) const STATE_VERSION: u8 = 2;
@@ -149,59 +150,6 @@ impl RobotronHighRefresh {
             return None;
         }
         Some(restored)
-    }
-}
-
-fn put_option(w: &mut Vec<u8>, value: Option<u64>) {
-    w.push(u8::from(value.is_some()));
-    w.extend_from_slice(&value.unwrap_or(0).to_be_bytes());
-}
-
-struct Reader<'a>(&'a [u8]);
-
-impl Reader<'_> {
-    fn take<const N: usize>(&mut self) -> Option<[u8; N]> {
-        let (head, rest) = self.0.split_first_chunk::<N>()?;
-        self.0 = rest;
-        Some(*head)
-    }
-
-    fn u8(&mut self) -> Option<u8> {
-        self.take::<1>().map(|[b]| b)
-    }
-
-    fn u16(&mut self) -> Option<u16> {
-        self.take().map(u16::from_be_bytes)
-    }
-
-    fn u32(&mut self) -> Option<u32> {
-        self.take().map(u32::from_be_bytes)
-    }
-
-    fn i32(&mut self) -> Option<i32> {
-        self.take().map(i32::from_be_bytes)
-    }
-
-    fn u64(&mut self) -> Option<u64> {
-        self.take().map(u64::from_be_bytes)
-    }
-
-    fn flag(&mut self) -> Option<bool> {
-        match self.u8()? {
-            0 => Some(false),
-            1 => Some(true),
-            _ => None,
-        }
-    }
-
-    fn option(&mut self) -> Option<Option<u64>> {
-        let present = self.flag()?;
-        let value = self.u64()?;
-        match (present, value) {
-            (false, 0) => Some(None),
-            (true, value) => Some(Some(value)),
-            (false, _) => None,
-        }
     }
 }
 
