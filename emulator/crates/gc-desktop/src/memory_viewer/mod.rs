@@ -361,11 +361,19 @@ impl Default for MemoryViewer {
 
 impl MemoryViewer {
     /// Closes the window and resets its heatmap. The game's write-watches
-    /// are reloaded when it opens again.
+    /// stay armed, and [`Self::follow_game`] keeps them the game's.
     pub(crate) fn close(&mut self) {
         self.open = false;
         self.heatmap.reset();
-        self.watch_game = None;
+    }
+
+    /// With the window closed, swaps the armed write-watches for the new
+    /// game's when the cartridge changes, so one game's watches never stop
+    /// another. Does nothing until the window has loaded a game's watches.
+    pub(crate) fn follow_game(&mut self, host: &mut MemoryHost) {
+        if self.watch_game.is_some() {
+            self.load_watches(host);
+        }
     }
 
     fn watches_path(&self, host: &MemoryHost) -> Result<PathBuf, String> {
@@ -395,7 +403,7 @@ impl MemoryViewer {
                 return;
             }
         };
-        match std::fs::read_to_string(&path) {
+        match crate::app_state::read_config_text(&path) {
             Ok(contents) => {
                 let mut lines = contents.lines();
                 if lines.next() != Some("version=1") {
@@ -501,6 +509,7 @@ impl MemoryViewer {
 
     pub(crate) fn show(&mut self, ctx: &egui::Context, host: &mut MemoryHost) {
         if !self.open {
+            self.follow_game(host);
             return;
         }
         self.load_watches(host);

@@ -71,6 +71,32 @@ fn named_memory_watches_persist_per_game_and_install_on_the_bus() {
 }
 
 #[test]
+fn memory_watches_follow_the_game_after_the_viewer_closes() {
+    let dir = test_directory("memory-watches-follow");
+    let mut app = test_app(dir.join("controls.txt"));
+    app.debugger.memory.watches.push(NamedMemoryWatch {
+        address: 0xA123,
+        name: "no cart".to_owned(),
+    });
+    let (memory, mut host) = app.memory_and_host();
+    memory.save_watches(&host).unwrap();
+    memory.watches.clear();
+    memory.load_watches(&mut host);
+    memory.close();
+    assert_eq!(app.session.system.as_ref().unwrap().write_watches(), [(0xA123, 0xA123)]);
+
+    // Another game goes in while the viewer is closed: its watches (none)
+    // replace the first's, so the first's cannot stop it.
+    let cart = gc_core::Cart::from_bytes(&[1; 0x8000]).unwrap();
+    app.session.system.as_mut().unwrap().insert_cart(0, cart);
+    let (memory, mut host) = app.memory_and_host();
+    memory.follow_game(&mut host);
+    assert!(app.session.system.as_ref().unwrap().write_watches().is_empty());
+    assert!(app.debugger.memory.watches.is_empty());
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn memory_native_viewport_opens_refreshes_closes_and_reopens() {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;

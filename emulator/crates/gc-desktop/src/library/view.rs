@@ -19,9 +19,6 @@ use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 const TILE_WIDTH: f32 = 176.0;
 const THUMB: egui::Vec2 = egui::vec2(160.0, 128.0);
 
-/// Save the play log at least this often while playing (about a minute).
-const SAVE_EVERY_FRAMES: u64 = 3600;
-
 /// Something done on the home screen this frame.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum LibraryAction {
@@ -326,22 +323,6 @@ impl DesktopApp {
         self.library.playing = Some(crc);
         self.library.log.stats_mut(crc).last_played = Some(unix_now());
         self.library.save_log();
-    }
-
-    /// Adds `frames` emulated frames to slot 1's cartridge's play time,
-    /// saving the log about once a minute.
-    pub(crate) fn record_play(&mut self, frames: u64) {
-        let Some(crc) = self.library.playing else {
-            return;
-        };
-        if frames == 0 {
-            return;
-        }
-        self.library.log.stats_mut(crc).frames += frames;
-        self.library.unsaved_frames += frames;
-        if self.library.unsaved_frames >= SAVE_EVERY_FRAMES {
-            self.library.save_log();
-        }
     }
 
     /// The home screen, filling the central area. Returns what was done.

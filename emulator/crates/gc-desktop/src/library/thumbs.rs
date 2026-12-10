@@ -406,7 +406,7 @@ impl Pictures {
             }
         }
         if texture.is_none()
-            && let Ok(reason) = std::fs::read_to_string(failed_path(dir, crc))
+            && let Ok(reason) = crate::app_state::read_config_text(&failed_path(dir, crc))
         {
             self.failed.insert(crc, reason);
         }

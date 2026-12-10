@@ -504,20 +504,28 @@ fn cartridge_tap_is_held_for_completed_frames_and_released() {
     assert!(!tap.frame_completed(&mut input));
 }
 
+/// Skips a ROM test, or fails it with `GC_REQUIRE_ROMS` set: `skip()` in
+/// `gc-core/tests/common/roms.rs`. That file is shared by `#[path]` among
+/// the integration-test crates; this crate's tests are unit tests.
+fn skip_rom_test(why: &str) {
+    assert!(
+        !std::env::var("GC_REQUIRE_ROMS").is_ok_and(|v| v != "0"),
+        "GC_REQUIRE_ROMS is set, but {why}"
+    );
+    eprintln!("skipping: {why}");
+}
+
 #[test]
 fn cartridge_tap_enters_real_cartridge_code() {
     let dir = gc_core::bios::default_rom_dir().unwrap_or_else(|| PathBuf::from("Roms"));
     if !dir.is_dir() {
-        eprintln!(
-            "skipping cartridge integration test; {} is absent",
-            dir.display()
-        );
+        skip_rom_test(&format!("{} is absent", dir.display()));
         return;
     }
     let bios = match Bios::find_in_dir(&dir) {
         Ok(bios) => bios,
         Err(BiosError::NotFound { .. }) => {
-            eprintln!("skipping cartridge integration test; BIOS files are absent");
+            skip_rom_test("BIOS files are absent");
             return;
         }
         Err(error) => panic!("failed to load BIOS from {}: {error}", dir.display()),
@@ -531,7 +539,7 @@ fn cartridge_tap_enters_real_cartridge_code() {
     ] {
         let path = dir.join(name);
         if !path.exists() {
-            eprintln!("skipping missing cartridge: {}", path.display());
+            skip_rom_test(&format!("missing {}", path.display()));
             continue;
         }
         let cart = Cart::load(&path).expect("cartridge must load");
@@ -595,10 +603,12 @@ fn boot_into_game_needs_a_slot_1_cartridge() {
 #[test]
 fn boot_into_game_fast_forwards_into_the_cartridge() {
     let Some(dir) = gc_core::bios::default_rom_dir() else {
+        skip_rom_test("no ROM folder");
         return;
     };
     let cart_path = dir.join("Sonic Jam (1998) (71-734).tgc");
     let (Ok(bios), Ok(rom)) = (Bios::find_in_dir(&dir), fs::read(&cart_path)) else {
+        skip_rom_test(&format!("BIOS or {} missing", cart_path.display()));
         return;
     };
     let mut app = DesktopApp::with_settings(

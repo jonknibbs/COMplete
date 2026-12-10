@@ -56,7 +56,11 @@ impl Colourizer {
         {
             match read_pack(&path, crc, self.key.map_or(0, |(_, size)| size)) {
                 Ok(Some(pack)) => {
-                    self.begin_edit();
+                    // A new file starts a new history, as loading a cart's
+                    // pack does: undoing into the old pack would save it
+                    // over this file.
+                    self.undo.clear();
+                    self.redo.clear();
                     self.pack = Some(pack);
                     self.path = Some(path.clone());
                     self.dirty = false;

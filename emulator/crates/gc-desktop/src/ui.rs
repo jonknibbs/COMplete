@@ -325,7 +325,7 @@ impl DesktopApp {
         if let (Some(before), Some(system)) = (frame_before, &self.session.system)
             && counting
         {
-            self.record_play(system.frame().saturating_sub(before));
+            self.library.record_play(system.frame().saturating_sub(before));
         }
 
         let now = Instant::now();
@@ -596,7 +596,11 @@ impl DesktopApp {
     /// feeds the audio device.
     fn advance_emulation(&mut self, ctx: &egui::Context, step: bool) {
         if step {
-            if let Some(system) = &mut self.session.system {
+            // As the frame loop does, wait for the patch question: stepping
+            // the unpatched cart would be thrown away when it is answered.
+            if self.session.carts.sibling.question().is_none()
+                && let Some(system) = &mut self.session.system
+            {
                 system.step();
                 ctx.request_repaint();
             }

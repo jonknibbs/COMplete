@@ -164,7 +164,7 @@ fn corrected_timer_clock_still_launches_representative_cartridges() {
     ] {
         let path = rom_dir().join(filename);
         if !path.exists() {
-            eprintln!("skipping cartridge regression; missing {}", path.display());
+            skip(&format!("missing {}", path.display()));
             continue;
         }
         let mut system = System::new(bios.clone());

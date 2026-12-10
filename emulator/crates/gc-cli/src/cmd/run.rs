@@ -12,7 +12,7 @@ use gc_core::{StopReason, System};
 use gc_host::png;
 
 use crate::args::{
-    AnyResult, LinkSend, Press, StateArgs, Tap, TypeText, parse_hex, parse_link_send, parse_point,
+    AnyResult, LinkSend, Press, StateArgs, Tap, TypeText, parse_addr, parse_link_send, parse_point,
     parse_press, parse_rect, parse_tap, parse_type,
 };
 use crate::harness::{
@@ -95,8 +95,8 @@ pub struct RunArgs {
     #[arg(long, requires = "audio_speaker", value_parser = parse_audio_output, default_value = "accurate")]
     pub audio_output: gc_host::audio_output::OutputProfile,
     /// Stop when this PC is reached (hex, repeatable).
-    #[arg(long = "break", value_parser = parse_hex)]
-    pub breakpoints: Vec<u32>,
+    #[arg(long = "break", value_parser = parse_addr)]
+    pub breakpoints: Vec<u16>,
     /// Scripted input `FRAME:BUTTON[:FRAMES[:EVERY:COUNT]]` (repeatable), e.g.
     /// `1200:a:5`; with EVERY:COUNT the press repeats COUNT times, EVERY
     /// frames apart (`0:d:4:20:100` taps D every 20 frames, 100 times).
@@ -188,7 +188,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
     };
     sys.audio_mut().set_capture(out.recording.is_some());
     sys.audio_mut().set_smooth_sample_starts(!hard_sample_starts);
-    sys.set_breakpoints(breakpoints.iter().map(|&b| b as u16).collect());
+    sys.set_breakpoints(breakpoints);
     let mut typing = ScriptedTyping::new(&sys, type_text)?;
     let mut reason = StopReason::Done;
     while sys.frame() - start < frames {

@@ -11,6 +11,16 @@ use gc_core::crc32::crc32;
 use gc_core::enhance::Registry;
 use gc_core::{Bios, StopReason, System};
 
+/// Reports a ROM test that cannot run because a ROM is missing. With
+/// `GC_REQUIRE_ROMS` set to anything but 0 (fullcheck sets it when a ROM
+/// folder exists) the skip is a failure, so a renamed or missing dump cannot pass silently.
+pub fn skip(why: &str) {
+    if std::env::var("GC_REQUIRE_ROMS").is_ok_and(|v| v != "0") {
+        panic!("GC_REQUIRE_ROMS is set, but {why}");
+    }
+    eprintln!("skipping: {why}");
+}
+
 pub fn rom_dir() -> PathBuf {
     gc_core::bios::default_rom_dir().unwrap_or_else(|| PathBuf::from("Roms"))
 }
@@ -18,20 +28,14 @@ pub fn rom_dir() -> PathBuf {
 pub fn known_bios() -> Option<Bios> {
     let dir = rom_dir();
     if !dir.is_dir() {
-        eprintln!(
-            "skipping ROM integration test; ROM directory not found: {}",
-            dir.display()
-        );
+        skip(&format!("ROM directory not found: {}", dir.display()));
         return None;
     }
 
     let bios = match Bios::find_in_dir(&dir) {
         Ok(bios) => bios,
         Err(BiosError::NotFound { .. }) => {
-            eprintln!(
-                "skipping ROM integration test; BIOS images are not present in {}",
-                dir.display()
-            );
+            skip(&format!("BIOS images are not present in {}", dir.display()));
             return None;
         }
         Err(error) => panic!("failed to load BIOS from {}: {error}", dir.display()),
@@ -80,7 +84,7 @@ pub fn lights_out() -> Option<(Bios, gc_core::Cart)> {
     let bios = known_bios()?;
     let path = rom_dir().join(LIGHTS_OUT);
     if !path.exists() {
-        eprintln!("skipping patch regression; missing {}", path.display());
+        skip(&format!("missing {}", path.display()));
         return None;
     }
     Some((bios, gc_core::Cart::load(&path).unwrap()))
@@ -124,7 +128,7 @@ pub fn batman_route(registry: Registry, dma_timing: bool) -> Option<System> {
     let bios = known_bios()?;
     let path = rom_dir().join(BATMAN);
     if !path.exists() {
-        eprintln!("skipping Batman regression; missing {}", path.display());
+        skip(&format!("missing {}", path.display()));
         return None;
     }
     let cart = gc_core::Cart::load(&path).unwrap();

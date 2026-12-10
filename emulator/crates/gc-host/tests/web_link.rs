@@ -1,8 +1,11 @@
 //! The emulated Web Link PC against the real Tiger Web Link cartridge.
 //! Skipped when the BIOS or the cartridge is not in the ROM directory.
 
+#[path = "../../gc-core/tests/common/roms.rs"]
+mod roms;
+
 use gc_host::link::web_link::{Command, Outcome, RECORD_SIZE, Record, WebLinkPc};
-use gc_core::{Bios, Cart, StopReason, System};
+use gc_core::{Cart, StopReason, System};
 
 const CART: &str = "Tiger Web Link (1997) (71-747).tgc";
 /// The BIOS high-score table, where the cart's records live.
@@ -17,9 +20,10 @@ fn system_on_linking_screen() -> Option<System> {
 }
 
 fn system_with_web_link() -> Option<System> {
-    let dir = gc_core::bios::default_rom_dir()?;
-    let (Ok(bios), Ok(cart)) = (Bios::find_in_dir(&dir), Cart::load(&dir.join(CART))) else {
-        eprintln!("skipping Web Link test; BIOS or {CART} not in {}", dir.display());
+    let bios = roms::known_bios()?;
+    let path = roms::rom_dir().join(CART);
+    let Ok(cart) = Cart::load(&path) else {
+        roms::skip(&format!("missing {}", path.display()));
         return None;
     };
     let mut system = System::new(bios);

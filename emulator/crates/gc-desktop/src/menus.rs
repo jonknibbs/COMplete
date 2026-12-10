@@ -47,6 +47,9 @@ pub(crate) enum ToolbarRequest {
     EditPalettes,
     /// Preferences > Paths > Games > Choose folder….
     ChooseGamesFolder,
+    /// The games folder setting changed (Preferences > Paths > Restore
+    /// defaults): an open library shows the new folder.
+    GamesFolderChanged,
 }
 
 pub(crate) type Requests = Vec<ToolbarRequest>;
@@ -728,6 +731,8 @@ impl DesktopApp {
                 system.set_write_watches(Vec::new());
                 system.set_profiling(false);
             }
+            // Leave them unarmed: none is reloaded until the viewer opens.
+            self.debugger.memory.watch_game = None;
         }
         self.save_settings();
     }

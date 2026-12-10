@@ -314,6 +314,11 @@ impl DesktopApp {
             ToolbarRequest::ChooseGamesFolder => {
                 self.apply_library_action(library::LibraryAction::ChooseFolder)
             }
+            ToolbarRequest::GamesFolderChanged => {
+                if self.library.open && self.library.folder != self.settings.games_folder() {
+                    self.rescan_library();
+                }
+            }
             ToolbarRequest::SetTheme(choice) => {
                 self.settings.theme = choice;
                 theme::set_choice(ctx, choice);

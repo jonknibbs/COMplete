@@ -133,7 +133,7 @@ impl PadBindings {
     }
 
     pub(crate) fn load(path: &Path) -> Result<Self, String> {
-        match std::fs::read_to_string(path) {
+        match crate::app_state::read_config_text(path) {
             Ok(contents) => Self::parse(&contents).map_err(|error| {
                 format!("Invalid controller settings in {}: {error}", path.display())
             }),

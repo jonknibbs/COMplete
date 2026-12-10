@@ -270,13 +270,28 @@ fn fixture_line(
 
 /// Checks a restored fixture against its `[end]` table, or with `bless`
 /// writes the end frame's hash into it. Returns the failures and whether the
-/// file was changed.
+/// file was changed. Blessing records only the hash: the table's `ram` and
+/// `not_blank` checks must still pass, or nothing is written.
 fn fixture_end(name: &str, sys: &gc_core::System, bless: bool) -> AnyResult<(Vec<String>, bool)> {
     let path = crate::fixture::file(name);
     let mut doc: DocumentMut = fs::read_to_string(&path)?.parse()?;
     let fb = &sys.framebuffer()[..];
     let crc = crc32(fb);
+    let (hash, checks_more, mut errs) = match doc.get("end") {
+        Some(end) => end_checks(end.as_table().ok_or("`end` must be a table")?, sys)?,
+        None if bless => (None, false, Vec::new()),
+        None => {
+            return Ok((
+                vec!["no [end] check; run check --fixtures --bless".into()],
+                false,
+            ));
+        }
+    };
     if bless {
+        if !errs.is_empty() {
+            errs.push("not blessed: fix the failures above first".into());
+            return Ok((errs, false));
+        }
         let new = format!("{crc:08X}");
         if doc.get("end").is_none() {
             doc["end"] = toml_edit::table();
@@ -293,13 +308,22 @@ fn fixture_end(name: &str, sys: &gc_core::System, bless: bool) -> AnyResult<(Vec
         fs::rename(&tmp, &path)?;
         return Ok((Vec::new(), true));
     }
-    let Some(end) = doc.get("end") else {
-        return Ok((
-            vec!["no [end] check; run check --fixtures --bless".into()],
-            false,
-        ));
-    };
-    let end = end.as_table().ok_or("`end` must be a table")?;
+    match hash {
+        Some(h) if h != crc => errs.push(format!("end hash {crc:08X} != {h:08X}")),
+        None if !checks_more => {
+            errs.push("[end] checks nothing; run check --fixtures --bless".into());
+        }
+        _ => {}
+    }
+    Ok((errs, false))
+}
+
+/// Runs an `[end]` table's RAM and blank-screen checks. Returns its expected
+/// hash, if any, whether it has checks besides the hash, and the failures.
+fn end_checks(
+    end: &toml_edit::Table,
+    sys: &gc_core::System,
+) -> AnyResult<(Option<u32>, bool, Vec<String>)> {
     reject_unknown(end, END_KEYS, "[end]")?;
     let hash = hex_hash(end, "hash")?;
     let ram: Vec<(u16, u8)> = strings(end, "ram")?
@@ -307,25 +331,19 @@ fn fixture_end(name: &str, sys: &gc_core::System, bless: bool) -> AnyResult<(Vec
         .map(|s| parse_ram(s))
         .collect::<AnyResult<_>>()?;
     let not_blank = flag(end, "not_blank")?;
+    let checks_more = !ram.is_empty() || not_blank;
     let mut errs = Vec::new();
-    if hash.is_none() && ram.is_empty() && !not_blank {
-        errs.push("[end] checks nothing; run check --fixtures --bless".into());
-    }
-    if let Some(h) = hash
-        && h != crc
-    {
-        errs.push(format!("end hash {crc:08X} != {h:08X}"));
-    }
     for (a, v) in ram {
         let got = sys.peek(a);
         if got != v {
             errs.push(format!("[{a:04X}]={got:02X} want {v:02X}"));
         }
     }
+    let fb = &sys.framebuffer()[..];
     if not_blank && fb.iter().all(|&p| p == fb[0]) {
         errs.push("blank screen".into());
     }
-    Ok((errs, false))
+    Ok((hash, checks_more, errs))
 }
 
 /// Where `check` keeps the longest time each scenario or fixture has taken.

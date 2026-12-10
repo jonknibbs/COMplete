@@ -58,6 +58,17 @@ fn battery_file_of_the_wrong_size_is_ignored_with_a_notice() {
         "{}",
         app.session.status
     );
+    // A huge file is refused without reading it all, and moved aside too.
+    let file = directory.join(crate::battery::FILE_NAME);
+    fs::File::create(&file).unwrap().set_len(1 << 30).unwrap();
+    let app = launch(&directory, None);
+    assert!(ext_ram(&app).iter().all(|&b| b == 0));
+    assert!(
+        app.session.status.contains("more than 8192 bytes instead of 8192"),
+        "{}",
+        app.session.status
+    );
+    assert!(!file.exists());
     let _ = fs::remove_dir_all(directory);
 }
 

@@ -295,12 +295,18 @@ pub fn run(roms: &Option<PathBuf>, o: Options) -> AnyResult<()> {
             let s = if changed == 1 { "" } else { "s" };
             return Err(format!("{changed} cart{s} differ from the smoke baseline").into());
         }
-    } else {
+    } else if baseline.is_empty() {
         println!(
             "{} carts ({}) in {elapsed:.1}s; no baseline (use --bless)",
             rows.len(),
             counts.join(", ")
         );
+    } else {
+        // Nothing was compared, so this run cannot count as a pass.
+        println!("{} carts ({}) in {elapsed:.1}s", rows.len(), counts.join(", "));
+        return Err("not compared: the baseline was recorded with other --frames/input \
+                    (rerun with those, or --bless if the new settings are intended)"
+            .into());
     }
     Ok(())
 }

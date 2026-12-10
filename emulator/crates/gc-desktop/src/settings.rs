@@ -316,7 +316,7 @@ impl DesktopSettings {
     /// Like `load`, with a description of each line that was skipped (its
     /// setting keeps its default).
     pub(crate) fn load_reporting(path: &Path) -> Result<(Self, Vec<String>), String> {
-        match fs::read_to_string(path) {
+        match crate::app_state::read_config_text(path) {
             Ok(contents) => Self::read(&contents).map_err(|error| {
                 format!("Invalid desktop settings in {}: {error}", path.display())
             }),

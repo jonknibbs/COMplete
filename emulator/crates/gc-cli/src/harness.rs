@@ -129,7 +129,7 @@ pub fn start_system_with_carts(
         fixed.cheats_file = state.cheats_file.clone();
         // Timing options apply on top of the fixture, so before/after profiles
         // of a core change can use one.
-        if state.overclock != 1 {
+        if state.overclock != gc_core::system::OVERCLOCK_STOCK {
             fixed.overclock = state.overclock;
         }
         fixed.dma_timing |= state.dma_timing;

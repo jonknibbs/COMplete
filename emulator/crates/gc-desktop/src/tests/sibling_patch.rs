@@ -73,6 +73,23 @@ fn ignore_runs_the_cartridge_as_it_is_on_disk() {
 }
 
 #[test]
+fn step_waits_for_the_patch_question_too() {
+    let directory = test_directory("sibling-ask-step");
+    let (cart, _) = cart_with_patch(&directory);
+    let mut app = test_app(directory.join("controls.txt"));
+    app.settings.developer_mode = true;
+    app.settings.sibling_patches = SiblingPatchMode::Ask;
+    app.insert_cart_file(0, &cart).unwrap();
+    assert!(app.session.carts.sibling.question().is_some());
+    let cycles = app.session.system.as_ref().unwrap().cycles();
+    let ctx = egui::Context::default();
+    let f10 = |pressed| key_event(egui::Key::F10, pressed);
+    ui_frame(&ctx, &mut app, vec![f10(true), f10(false)]);
+    assert_eq!(app.session.system.as_ref().unwrap().cycles(), cycles);
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
 fn ask_shows_the_patch_and_waits_for_an_answer() {
     let directory = test_directory("sibling-ask");
     let (cart, crc) = cart_with_patch(&directory);

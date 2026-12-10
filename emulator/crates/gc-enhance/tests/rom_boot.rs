@@ -631,7 +631,7 @@ fn williams_route(
     let bios = known_bios()?;
     let path = rom_dir().join(WILLIAMS);
     if !path.exists() {
-        eprintln!("skipping Williams test; missing {}", path.display());
+        skip(&format!("missing {}", path.display()));
         return None;
     }
     let cart = Cart::load(&path).unwrap();
