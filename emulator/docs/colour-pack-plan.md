@@ -481,8 +481,9 @@ in motion.
 
 ## Open questions
 
-- Should the first packs live in the repository? They contain no ROM data, but
-  confirm before publishing them.
+- ~~Should the first packs live in the repository?~~ Answered 2026-12-08: they
+  live in their own repository, COMplete-colour-packs, and since 2026-12-09 so
+  do their per-game scenarios.
 - Should a pack also be allowed to colour BIOS kernel artwork, and replace the
   hand-coded BIOS colour, or should packs stay cartridge-only?
 - Is a 61-ramp limit with single-character indices enough, or should the format

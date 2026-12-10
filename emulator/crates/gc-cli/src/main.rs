@@ -269,10 +269,21 @@ mod tests {
         let Cmd::AudioProfile(args) = cli.cmd else {
             panic!("expected audio-profile");
         };
-        assert_eq!(args.cart, PathBuf::from("game.tgc"));
+        assert_eq!(args.cart, Some(PathBuf::from("game.tgc")));
         assert_eq!(args.frames, 2400);
         assert_eq!(args.from_frame, 1200);
         assert_eq!(args.press.len(), 1);
         assert_eq!(args.tap.len(), 1);
+    }
+
+    #[test]
+    fn audio_profile_takes_a_fixture_without_a_cart() {
+        let cli =
+            Cli::try_parse_from(["gc-cli", "audio-profile", "--fixture", "mkt-street"]).unwrap();
+        let Cmd::AudioProfile(args) = cli.cmd else {
+            panic!("expected audio-profile");
+        };
+        assert_eq!(args.cart, None);
+        assert_eq!(args.state.fixture.as_deref(), Some("mkt-street"));
     }
 }

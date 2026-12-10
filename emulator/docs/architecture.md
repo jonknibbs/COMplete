@@ -480,7 +480,7 @@ cmd/audio_profile.rs  audio-profile
 cmd/coverage.rs  coverage: which kernel (external BIOS) code runs, entry and exit
                  points from cartridge code; --map merges byte maps across runs
 cmd/profile.rs   profile: routines by cycles, syscalls, interrupts, hot instructions
-cmd/check.rs     check: scenario runner
+cmd/check/       check: scenario runner (mod.rs; select.rs and tests.rs beside it)
 cmd/smoke.rs     smoke: every cart against tests/smoke-baseline.tsv
 ```
 
@@ -647,7 +647,7 @@ tests/             egui harness (mod.rs) + one file per feature
 
 | Check | Command | Covers |
 |---|---|---|
-| Scenarios | `gc-cli check` (75 scenario files, 86 fixtures) | Among them: BIOS boot and colour (intro, menu, Solitaire, launch carry-over), every cart colour pack in use (skipped when the pack repository is absent; `rectangles.gcpack` covers the path), Sonic Jam and Batman high refresh, on-screen typing, the modem and Web Link, patch definition files |
+| Scenarios | `gc-cli check` (50 scenario files, 86 fixtures) | Among them: BIOS boot and colour (intro, menu, Solitaire, launch carry-over), the Batman, Lights Out and MKT colour packs (skipped when the pack repository is absent; `rectangles.gcpack` covers the path; the per-game colour scenarios are in the pack repository), Sonic Jam and Batman high refresh, on-screen typing, the modem and Web Link, patch definition files |
 | Fixtures | `gc-cli check --fixtures` | Builds and restores every fixture, including ones no scenario uses, and checks each end state against the fixture's `[end]` table (about 7 min cold) |
 | Smoke | `gc-cli smoke` | All 23 carts against `tests/smoke-baseline.tsv` |
 | Unit and integration tests | `cargo nextest run --workspace --release` (or `cargo test`) | `#[test]` functions: core 131, enhance 97, CLI 21, desktop 231, host 63. A test running past 60 s is killed (`.config/nextest.toml`) |
