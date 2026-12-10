@@ -3,7 +3,8 @@
 use super::*;
 
 pub(super) const STATE_VERSION: u8 = 2;
-/// Most items a game lists (Sinistar: 80); counts are stored in a byte.
+/// Most items a game lists (Sinistar: up to 112, every record live); counts
+/// are stored in a byte. `every_list_fits_the_state` checks each game.
 const MAX_ITEMS: usize = 128;
 
 impl WilliamsHighRefresh {
@@ -308,5 +309,29 @@ impl Reader<'_> {
             })
             .collect::<Option<Vec<_>>>()?;
         Some(Some(items))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every record live: the longest list each game can give. Games mark
+    /// an empty record differently (Joust with `FF`), so both fills are tried.
+    #[test]
+    fn every_list_fits_the_state() {
+        for spec in [&games::DEFENDER, &games::JOUST, &games::SINISTAR] {
+            let longest = [0xFF, 0x01]
+                .map(|fill| {
+                    let mut items = Vec::new();
+                    (spec.positions)(&[fill; RAM_SIZE], &mut items);
+                    items.len()
+                })
+                .into_iter()
+                .max()
+                .unwrap();
+            assert!(longest > 0);
+            assert!(longest <= MAX_ITEMS, "{longest} items");
+        }
     }
 }

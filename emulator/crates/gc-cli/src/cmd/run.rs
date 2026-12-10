@@ -53,7 +53,7 @@ pub struct RunArgs {
     /// (unknown origin grey) and print its most common origins.
     #[arg(long, value_name = "FILE")]
     pub tags: Option<PathBuf>,
-    /// Append every blit from ROM or extended RAM to FILE as tab-separated
+    /// Write every blit from ROM or extended RAM to FILE as tab-separated
     /// lines (frame, source, file offset, first pixel, width, height,
     /// transparent, destination x/y, reversed x/y), for colour-pack tools.
     #[arg(long, value_name = "FILE")]
@@ -67,14 +67,15 @@ pub struct RunArgs {
     /// colour-pack group would hold.
     #[arg(long, value_name = "X,Y", value_parser = parse_point)]
     pub sprite_frames: Vec<(usize, usize)>,
-    /// Append every frame's raw pen indices (200x160 bytes, 0-4, row-major) to FILE,
+    /// Write every frame's raw pen indices (200x160 bytes, 0-4, row-major) to FILE,
     /// for frame-accurate timing analysis.
     #[arg(long, value_name = "FILE")]
     pub dump_frames: Option<PathBuf>,
-    /// First frame (counted like --frames) written by --dump-frames and --record.
+    /// Frames up to and including this one (counted like --frames) are left
+    /// out of --dump-frames and --record; 0 writes every frame.
     #[arg(long, value_name = "FRAME", default_value_t = 0)]
     pub dump_from: u64,
-    /// Append every displayed frame after --dump-from as raw 200x160 RGBA
+    /// Write every displayed frame after --dump-from as raw 200x160 RGBA
     /// (128,000 bytes per frame, with BIOS colour and colour packs applied),
     /// for encoding gameplay video, e.g. with ffmpeg `-f rawvideo -pix_fmt rgba`.
     #[arg(long, value_name = "FILE")]

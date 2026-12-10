@@ -89,6 +89,35 @@ pub(crate) struct ActiveHold {
     since_frame: u64,
 }
 
+impl ActiveHold {
+    /// The save-state section a hold in progress is kept in, so a loaded
+    /// state (or a twin) keeps showing the held frame as the run that saved
+    /// it does.
+    pub(crate) const TAG: &'static str = "core/display-hold";
+
+    pub(crate) fn encode(self) -> Vec<u8> {
+        let mut out = self.sp.to_le_bytes().to_vec();
+        out.extend_from_slice(&self.since_frame.to_le_bytes());
+        out
+    }
+
+    /// The hold in a section, or an error if the bytes are not one that
+    /// started by `frame`.
+    pub(crate) fn decode(data: &[u8], frame: u64) -> Result<Self, &'static str> {
+        let (Ok(sp), Ok(since)) = (
+            <[u8; 2]>::try_from(data.get(..2).unwrap_or_default()),
+            <[u8; 8]>::try_from(data.get(2..).unwrap_or_default()),
+        ) else {
+            return Err("display hold section has the wrong length");
+        };
+        let since_frame = u64::from_le_bytes(since);
+        if since_frame > frame {
+            return Err("display hold starts after the state's frame");
+        }
+        Ok(ActiveHold { sp: u16::from_le_bytes(sp), since_frame })
+    }
+}
+
 /// The emulated hardware: everything a save state records.
 pub(crate) struct Machine {
     pub(crate) cpu: Cpu,
@@ -557,6 +586,11 @@ impl System {
             self.display_hold = None;
         }
         self.display_holds = display_holds;
+    }
+
+    /// Whether an inserted cart's patch holds the display.
+    pub(crate) fn display_hold_patched(&self) -> bool {
+        !self.display_holds.is_empty()
     }
 
     /// Whether a patch is currently holding the last completed frame on screen.
@@ -1229,6 +1263,37 @@ mod tests {
             assert!(system.eject_cart(slot).is_some());
             assert!(requested(&system).is_empty());
         }
+    }
+
+    #[test]
+    fn an_active_display_hold_is_saved_and_restored() {
+        let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
+        let mut system = System::with_registry(bios, STUB_REGISTRY);
+        let no_flicker = patch("lights-out/no-flicker");
+        let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
+        cart.original_crc = no_flicker.cart_crc;
+        cart.patches.push(no_flicker);
+        system.insert_cart(0, cart);
+        let hold = ActiveHold { sp: 0x100, since_frame: 0 };
+        system.display_hold = Some(hold);
+        let state = system.save_state();
+        system.display_hold = None;
+        system.load_state(&state).unwrap();
+        assert_eq!(system.display_hold, Some(hold));
+        assert_eq!(system.twin().unwrap().display_hold, Some(hold));
+    }
+
+    #[test]
+    fn display_hold_sections_are_checked() {
+        let hold = ActiveHold { sp: 0x1234, since_frame: 7 };
+        let bytes = hold.encode();
+        assert_eq!(ActiveHold::decode(&bytes, 7), Ok(hold));
+        assert!(ActiveHold::decode(&bytes, 6).is_err(), "starts after the state's frame");
+        assert!(ActiveHold::decode(&bytes[..9], 7).is_err());
+        let mut long = bytes.clone();
+        long.push(0);
+        assert!(ActiveHold::decode(&long, 7).is_err());
+        assert!(ActiveHold::decode(&[], 7).is_err());
     }
 
     #[test]

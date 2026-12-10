@@ -38,6 +38,9 @@ const FEED_AHEAD: usize = 32;
 /// Longest command line the modem keeps.
 const COMMAND_LIMIT: usize = 64;
 const LOG_LIMIT: usize = 400;
+/// The most bytes merged into one log entry; more data starts a new entry,
+/// so a one-way stream cannot grow the log without bound.
+const LOG_ENTRY_BYTES: usize = 4096;
 
 /// The far end of a call.
 pub trait Remote {
@@ -405,7 +408,9 @@ impl Modem {
     fn log_data(&mut self, entry: LogEntry) {
         match (self.log.back_mut(), entry) {
             (Some(LogEntry::FromConsole(prev)), LogEntry::FromConsole(new))
-            | (Some(LogEntry::ToConsole(prev)), LogEntry::ToConsole(new)) => {
+            | (Some(LogEntry::ToConsole(prev)), LogEntry::ToConsole(new))
+                if prev.len() + new.len() <= LOG_ENTRY_BYTES =>
+            {
                 prev.extend(new);
             }
             (_, entry) => self.push_log(entry),

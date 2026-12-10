@@ -527,24 +527,11 @@ fn ranges(set: &std::collections::BTreeSet<u16>) -> String {
     out.join(",")
 }
 
+/// A register's name; each wave RAM's 16 bytes share one name per channel.
 fn reg_name(r: u8) -> String {
-    const NAMES: &[(u8, &str)] = &[
-        (0x10, "IE0"), (0x11, "IE1"), (0x12, "IR0"), (0x13, "IR1"), (0x14, "P0"), (0x15, "P1"),
-        (0x16, "P2"), (0x17, "P3"), (0x19, "SYS"), (0x1A, "CKC"), (0x1C, "SPH"), (0x1D, "SPL"),
-        (0x1E, "PS0"), (0x1F, "PS1"), (0x20, "P0C"), (0x21, "P1C"), (0x22, "P2C"), (0x23, "P3C"),
-        (0x24, "MMU0"), (0x25, "MMU1"), (0x26, "MMU2"), (0x27, "MMU3"), (0x28, "MMU4"),
-        (0x2B, "URTT"), (0x2C, "URTR"), (0x2D, "URTS"), (0x2E, "URTC"), (0x30, "LCDC"),
-        (0x31, "LCH"), (0x32, "LCV"), (0x34, "DMC"), (0x35, "DMX1"), (0x36, "DMY1"),
-        (0x37, "DMDX"), (0x38, "DMDY"), (0x39, "DMX2"), (0x3A, "DMY2"), (0x3B, "DMPL"),
-        (0x3C, "DMBR"), (0x3D, "DMVP"), (0x40, "SGC"), (0x42, "SG0L"), (0x44, "SG1L"),
-        (0x46, "SG0TH"), (0x47, "SG0TL"), (0x48, "SG1TH"), (0x49, "SG1TL"), (0x4A, "SG2L"),
-        (0x4C, "SG2TH"), (0x4D, "SG2TL"), (0x4E, "SGDA"), (0x50, "TM0C"), (0x51, "TM0D"),
-        (0x52, "TM1C"), (0x53, "TM1D"), (0x54, "CLKT"), (0x5E, "WDT"), (0x5F, "WDTC"),
-    ];
-    match NAMES.iter().find(|(a, _)| *a == r) {
-        Some((_, n)) => (*n).to_owned(),
-        None if (0x60..0x70).contains(&r) => "SG0W".into(),
-        None if (0x70..0x80).contains(&r) => "SG1W".into(),
+    match gc_core::regs::name(r.into()) {
+        Some(n) if n.starts_with("SG0W") || n.starts_with("SG1W") => n[..4].to_owned(),
+        Some(n) => n.to_owned(),
         None => format!("R{r:02X}"),
     }
 }

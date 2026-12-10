@@ -111,6 +111,27 @@ pub struct RoutineStats {
     pub calls: u64,
 }
 
+/// Sorts routines by own cycles, most first, then inclusive cycles. Ties
+/// break on the routine, so a profile always lists the same order.
+pub fn rank_by_self(rows: &mut [(Key, RoutineStats)]) {
+    rows.sort_by(|a, b| {
+        (b.1.self_cycles, b.1.incl_cycles, a.0).cmp(&(a.1.self_cycles, a.1.incl_cycles, b.0))
+    });
+}
+
+/// Sorts routines by inclusive cycles, most first, then own cycles; ties
+/// break on the routine.
+pub fn rank_by_inclusive(rows: &mut [(Key, RoutineStats)]) {
+    rows.sort_by(|a, b| {
+        (b.1.incl_cycles, b.1.self_cycles, a.0).cmp(&(a.1.incl_cycles, a.1.self_cycles, b.0))
+    });
+}
+
+/// Sorts instructions by cycles, most first; ties break on the location.
+pub fn rank_hot(rows: &mut [(Loc, HotSpot)]) {
+    rows.sort_by_key(|&(loc, h)| (std::cmp::Reverse(h.cycles), loc));
+}
+
 /// Machine cycles of one emulated frame.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FrameLoad {

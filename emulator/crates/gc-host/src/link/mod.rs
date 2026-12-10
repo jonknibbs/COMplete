@@ -12,6 +12,8 @@
 //! [`cable`] is not a peer: it joins two emulated consoles directly (a
 //! Compete.com cable, for `gc-cli link` and local two-player play), and
 //! [`pair`] runs those two consoles' frames, exchanging between slices.
+//! [`net`] joins two consoles over a network instead, speaking
+//! [`protocol`] (from `gc-link`, which the hardware adapter shares).
 
 pub mod cable;
 pub mod modem;

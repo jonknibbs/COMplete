@@ -81,14 +81,6 @@ impl PairClock {
         }
         Ok(())
     }
-
-    /// The machines' cycle counts jumped (a reset or state load): link time
-    /// carries on from where it was, so the far end does not emulate the gap.
-    pub fn rebase(&mut self, systems: [&System; 2], now: u64) {
-        for (side, system) in systems.into_iter().enumerate() {
-            self.base[side] = system.cycles().saturating_sub(now);
-        }
-    }
 }
 
 #[cfg(test)]
@@ -130,17 +122,5 @@ mod tests {
         }
         assert_eq!(cable.bytes_sent(0), 1);
         assert_eq!(cable.dropped(0), 1, "B's receiver is off");
-    }
-
-    #[test]
-    fn rebasing_keeps_link_time() {
-        let (mut a, mut b) = (system(), system());
-        let mut clock = PairClock::plug_in([&a, &b], 512);
-        a.run_until(10_000);
-        b.run_until(10_000);
-        a.run_until(50_000);
-        clock.rebase([&a, &b], 10_000);
-        assert_eq!(clock.elapsed(0, &a), 10_000);
-        assert_eq!(clock.elapsed(1, &b), 10_000);
     }
 }

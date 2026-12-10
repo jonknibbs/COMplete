@@ -1,15 +1,17 @@
 //! What a frontend plugs in around the emulated Game.com. None of it is
 //! console hardware, so it stays out of `gc-core`, which gives it hooks:
 //!
-//! - [`link`]: peers on the link cable (modem and mock online service, Web
-//!   Link PC) and [`link::LinkPort`], which unplugs them on a rewind
+//! - [`link`]: the far end of the link cable: peers (modem and mock online
+//!   service, Web Link PC) with [`link::LinkPort`], which unplugs them on a
+//!   rewind; two consoles joined by a cable ([`link::cable`], [`link::pair`]);
+//!   and link play over a network ([`link::net`], [`link::protocol`])
 //! - [`colour_pack`], [`sprite_frames`]: colour packs, applied through the
 //!   core's `Colouriser` hook, and the sprite-frame sheets they are edited on
 //! - [`cheats`]: cheat definitions, their file format and the built-in list
 //! - [`typing`]: typing text on a cartridge's on-screen keyboard
 //! - [`softpatch`]: IPS/BPS patch files applied to ROM bytes before loading
 //! - [`patch_defs`]: built-in style patch definitions read from TOML files
-//! - [`audio_output`]: resampling and filtering sound for a host device
+//! - [`audio_output`]: filtering and limiting sound for a host device
 //! - [`png`]: a minimal PNG encoder
 
 pub mod audio_output;

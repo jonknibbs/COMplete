@@ -71,7 +71,7 @@ impl DesktopApp {
                 let image_path = path.with_extension("gcs.png");
                 let result = screenshot
                     .map_err(std::io::Error::other)
-                    .and_then(|data| savestate::write_file(&image_path, &data));
+                    .and_then(|data| gc_core::file::write_atomic(&image_path, &data));
                 match result {
                     Ok(()) => (
                         ToastKind::Ok,
@@ -157,12 +157,12 @@ impl DesktopApp {
             return false;
         };
         let data = savestate::read_file(path);
-        if let Ok(data) = &data
-            && let Ok(info) = savestate::inspect(data)
-        {
-            self.session.carts.warning =
-                slot_layout_warning(&info.machine.carts, &system.machine_id().carts);
-        }
+        // A warning from an earlier load does not describe this file.
+        self.session.carts.warning = data
+            .as_ref()
+            .ok()
+            .and_then(|data| savestate::inspect(data).ok())
+            .and_then(|info| slot_layout_warning(&info.machine.carts, &system.machine_id().carts));
         let result = data.and_then(|data| system.load_state(&data));
         let loaded = result.is_ok();
         let (kind, message) = match result {

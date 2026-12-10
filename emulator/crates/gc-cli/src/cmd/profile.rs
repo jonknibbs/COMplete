@@ -12,7 +12,7 @@ use gc_core::System;
 use gc_core::cpu::disasm;
 use gc_core::regs;
 use gc_core::system::REFRESH_UHZ;
-use gc_core::profiler::{Key, Profiler, Symbols};
+use gc_core::profiler::{Key, Profiler, Symbols, rank_by_inclusive, rank_by_self, rank_hot};
 
 use crate::args::{AnyResult, Press, StateArgs, Tap, parse_press, parse_tap};
 use crate::QUIET;
@@ -239,12 +239,8 @@ fn report(
         writeln!(w, "# stack switches seen: {} (callers above them are lost)", prof.discontinuities())?;
     }
 
-    let routines = prof.routines();
-    let mut rows: Vec<_> = routines.iter().collect();
-    // Ties break on the routine, so the same run always prints the same report.
-    rows.sort_by(|a, b| {
-        (b.1.self_cycles, b.1.incl_cycles, a.0).cmp(&(a.1.self_cycles, a.1.incl_cycles, b.0))
-    });
+    let mut rows: Vec<_> = prof.routines().into_iter().collect();
+    rank_by_self(&mut rows);
     writeln!(w, "\n[self]  self%  incl%     calls  routine")?;
     for (k, r) in rows.iter().take(top) {
         writeln!(
@@ -253,13 +249,11 @@ fn report(
             pct(r.self_cycles),
             pct(r.incl_cycles),
             r.calls,
-            syms.key(**k)
+            syms.key(*k)
         )?;
     }
     rows.retain(|(k, _)| !matches!(k, Key::Top | Key::Halt));
-    rows.sort_by(|a, b| {
-        (b.1.incl_cycles, b.1.self_cycles, a.0).cmp(&(a.1.incl_cycles, a.1.self_cycles, b.0))
-    });
+    rank_by_inclusive(&mut rows);
     writeln!(w, "\n[inclusive]  incl%  self%     calls  routine")?;
     for (k, r) in rows.iter().take(top) {
         writeln!(
@@ -268,12 +262,12 @@ fn report(
             pct(r.incl_cycles),
             pct(r.self_cycles),
             r.calls,
-            syms.key(**k)
+            syms.key(*k)
         )?;
     }
 
     let mut hot: Vec<_> = prof.hot_spots().map(|(loc, h)| (loc, *h)).collect();
-    hot.sort_by_key(|&(loc, h)| (std::cmp::Reverse(h.cycles), loc));
+    rank_hot(&mut hot);
     hot.truncate(top);
     writeln!(w, "\n[hot]  cycles%     count  location             instruction           in")?;
     for (loc, h) in hot {
@@ -361,13 +355,13 @@ fn cart_row(
     let prof = sys.profiler().expect("profiling");
     let total = prof.total_cycles().max(1) as f64;
     let s = prof.frame_summary();
-    let top = prof
+    let mut rows: Vec<_> = prof
         .routines()
         .into_iter()
         .filter(|(k, _)| !matches!(k, Key::Top | Key::Halt))
-        .max_by_key(|(_, r)| r.self_cycles)
-        .map(|(k, _)| Symbols::default().key(k))
-        .unwrap_or_default();
+        .collect();
+    rank_by_self(&mut rows);
+    let top = rows.first().map(|&(k, _)| Symbols::default().key(k)).unwrap_or_default();
     Ok(format!(
         "{:>5.1} {:>5.1} {:>5} {:>6.1} {:>4} {:>4} {:<20}",
         100.0 * (prof.total_cycles() - prof.idle_cycles()) as f64 / total,

@@ -297,6 +297,30 @@ fn lights_out_no_flicker_hides_half_drawn_boards_only() {
 }
 
 #[test]
+fn lights_out_twin_taken_mid_hold_keeps_the_held_frame() {
+    let Some((bios, cart)) = lights_out() else {
+        return;
+    };
+    let patch = gc_enhance::patches::find("lights-out/no-flicker").unwrap();
+    let cart = cart.with_patches(&[patch]).unwrap();
+    let (mut system, _) = run_lights_out(gc_enhance::REGISTRY, &bios, cart, 2600, 0..0);
+    // The board redraws in this window (see the test above); stop at a
+    // vblank that falls inside a hold.
+    while !system.display_hold_active() {
+        assert!(system.frame() < 3000, "no hold spans a vblank");
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+    let mut twin = system.twin().unwrap();
+    assert!(twin.display_hold_active());
+    for _ in 0..10 {
+        assert_eq!(system.run_frame(), StopReason::Done);
+        assert_eq!(twin.run_frame(), StopReason::Done);
+        assert_eq!(twin.framebuffer()[..], system.framebuffer()[..]);
+        assert!(twin.save_state() == system.save_state());
+    }
+}
+
+#[test]
 fn batman_high_refresh_state_resumes_identically() {
     let Some(stock) = batman_route(gc_enhance::REGISTRY, true) else {
         return;

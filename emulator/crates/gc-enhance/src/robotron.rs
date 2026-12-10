@@ -97,6 +97,8 @@ const FORGET: u64 = 60;
 const OVERCLOCK: u32 = 400;
 /// Most sprites tracked (the busiest waves draw well under this).
 const MAX_TRACKS: usize = 255;
+/// Most distinct callers of the draw routine tracked in one render.
+const MAX_CALLERS: usize = 255;
 
 /// One sprite: the draw that shows it is `key` (caller, ordinal). It is
 /// shown chasing the position the game draws it at, at a steady speed of a
@@ -329,6 +331,19 @@ impl RobotronHighRefresh {
         ctx.game.ram_mut()[n] = value;
     }
 
+    /// The track key of `caller`'s next draw this render: the caller and how
+    /// many times it has drawn. `None` past [`MAX_CALLERS`] distinct callers,
+    /// since the save state stores their count in a byte.
+    fn next_key(&mut self, caller: u16) -> Option<(u16, u8)> {
+        if !self.ordinals.contains_key(&caller) && self.ordinals.len() == MAX_CALLERS {
+            return None;
+        }
+        let ordinal = self.ordinals.entry(caller).or_insert(0);
+        let key = (caller, *ordinal);
+        *ordinal = ordinal.saturating_add(1);
+        Some(key)
+    }
+
     /// At `717F`: tracks the sprite about to be drawn and moves it to where
     /// it is shown.
     fn draw(&mut self, ctx: &mut StepCtx) {
@@ -340,10 +355,9 @@ impl RobotronHighRefresh {
         let (Some(&hi), Some(&lo)) = (ram.get(sp), ram.get(sp + 1)) else {
             return;
         };
-        let caller = u16::from_be_bytes([hi, lo]);
-        let ordinal = self.ordinals.entry(caller).or_insert(0);
-        let key = (caller, *ordinal);
-        *ordinal = ordinal.saturating_add(1);
+        let Some(key) = self.next_key(u16::from_be_bytes([hi, lo])) else {
+            return;
+        };
         let raw = (Self::register(ctx, 8), Self::register(ctx, 9));
         let frame = ctx.frame;
         let found = self.tracks.iter().position(|t| t.key == key);
@@ -692,6 +706,18 @@ mod tests {
         // A HUD draw whose return address is not in RAM.
         hud.hud.drawing.as_mut().unwrap().sp = 0xFFFF;
         assert!(hud.decode(&hud.encode(), 100, 1_000).is_err());
+    }
+
+    #[test]
+    fn distinct_callers_stop_at_what_a_state_can_hold() {
+        let mut hr = RobotronHighRefresh::new(0);
+        for caller in 0..MAX_CALLERS as u16 {
+            assert_eq!(hr.next_key(caller), Some((caller, 0)));
+        }
+        assert_eq!(hr.next_key(0xFFFF), None, "one caller too many");
+        assert_eq!(hr.next_key(3), Some((3, 1)), "known callers still count");
+        let data = hr.encode();
+        assert_eq!(hr.decode(&data, 100, 1_000).unwrap().encode(), data);
     }
 
     #[test]

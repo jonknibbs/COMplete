@@ -50,6 +50,17 @@ not a claim of cycle-perfect hardware emulation.
   response". Read-modify-write instructions on P3 then copy the high pins into
   the latch, which changes BIOS Solitaire's deal: it seeds the shuffle by
   summing on-chip RAM `00-FF` (kernel `4C59`).
+- The link-port UART transmitter has no holding register. A URTT write while
+  a byte is still shifting out (URTS bit 1, TX empty, clear) stores the new
+  value in URTT but does not queue it or restart the shift; when the first
+  byte ends, TX empty goes high and the second byte is never sent (`uart.rs`,
+  `Uart::write` and `Uart::tick`). The Analogue Pocket core does the same
+  (`sm8521.v` lines 3630-3636: it starts a frame only when no frame is
+  active; 6210-6223: the end of a frame sets TX empty and starts nothing). MAME
+  has no UART: a URTT write only stores the byte, and URTS keeps its reset
+  value `42`. The Sharp manual and hardware were not checked. Software that
+  waits for TX empty or the UART interrupt before each write is not affected;
+  no cart has yet been checked for back-to-back URTT writes.
 - Unknown opcodes are reported by the CPU and can be used as debugger stop
   points. Some unknown opcode values have only the behavior necessary to match
   MAME's current implementation.

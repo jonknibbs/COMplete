@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use gc_core::System;
 use gc_core::cpu::disasm;
-use gc_core::profiler::{FrameLoad, Key, Loc, RoutineStats, Symbols};
+use gc_core::profiler::{FrameLoad, Key, Loc, RoutineStats, Symbols, rank_by_self, rank_hot};
 
 /// Emulated frames between table refreshes.
 const REFRESH_FRAMES: u64 = 15;
@@ -193,11 +193,7 @@ impl CpuWindow {
             })
             .filter(|(_, r)| r.self_cycles > 0)
             .collect();
-        rows.sort_by(|a, b| {
-            b.1.self_cycles
-                .cmp(&a.1.self_cycles)
-                .then(b.1.incl_cycles.cmp(&a.1.incl_cycles))
-        });
+        rank_by_self(&mut rows);
         self.rows = rows
             .into_iter()
             .take(ROWS)
@@ -210,7 +206,7 @@ impl CpuWindow {
             .collect();
         self.snapshots.push_back(snap);
 
-        hot.sort_by_key(|(_, h)| std::cmp::Reverse(h.cycles));
+        rank_hot(&mut hot);
         hot.truncate(HOT_ROWS);
         let all = system.profiler().map_or(1, |p| p.total_cycles().max(1));
         self.hot = hot

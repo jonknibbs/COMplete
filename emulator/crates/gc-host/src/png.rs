@@ -8,6 +8,7 @@ use gc_core::crc32::crc32;
 /// Encodes `rgba` (row-major, 4 bytes per pixel) as an RGB PNG.
 pub fn encode_rgba(width: usize, height: usize, rgba: &[u8]) -> Vec<u8> {
     assert_eq!(rgba.len(), width * height * 4, "RGBA buffer size mismatch");
+    assert!(width > 0 && height > 0, "a PNG has at least one pixel");
     // Raw scanlines: filter byte 0 followed by RGB triples.
     let mut raw = Vec::with_capacity(height * (1 + width * 3));
     for row in rgba.chunks_exact(width * 4) {

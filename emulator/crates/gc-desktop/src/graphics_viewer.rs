@@ -1,6 +1,4 @@
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::BufWriter;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -586,7 +584,7 @@ impl GraphicsViewer {
                 self.error = None;
             }
             Err(error) => {
-                self.error = Some(format!("Could not save {}: {error}", path.display()));
+                self.error = Some(error);
                 self.notice = None;
             }
         }
@@ -758,23 +756,12 @@ fn blit_image(blit: &DmaBlit, lcdc: u8, palette: Option<&LcdPens>) -> Option<Col
 }
 
 fn save_png(path: &Path, image: &ColorImage) -> Result<(), String> {
-    let file = File::create(path).map_err(|error| error.to_string())?;
-    let mut encoder = png::Encoder::new(
-        BufWriter::new(file),
-        image.size[0] as u32,
-        image.size[1] as u32,
-    );
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut writer = encoder.write_header().map_err(|error| error.to_string())?;
-    let mut pixels = Vec::with_capacity(image.pixels.len() * 4);
-    for colour in &image.pixels {
-        pixels.extend_from_slice(&colour.to_array());
-    }
-    writer
-        .write_image_data(&pixels)
-        .and_then(|()| writer.finish())
-        .map_err(|error| error.to_string())
+    let picture = crate::library::thumbs::Picture {
+        width: image.size[0],
+        height: image.size[1],
+        rgba: image.pixels.iter().flat_map(|colour| colour.to_array()).collect(),
+    };
+    crate::library::thumbs::write_png(path, &picture)
 }
 
 #[cfg(test)]
@@ -784,6 +771,7 @@ mod tests {
     use gc_core::bios::{Bios, INTERNAL_SIZE, KERNEL_SIZE};
     use gc_core::cpu::Bus;
     use gc_core::graphics_trace::DmaSurface;
+    use std::fs::File;
     use std::io::BufReader;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -1061,9 +1049,10 @@ mod tests {
             .collect();
         assert_eq!(&bytes[..info.buffer_size()], expected);
         std::fs::remove_file(path).unwrap();
-        let missing = std::env::temp_dir()
-            .join(format!("gamecom-missing-{}-{unique}", std::process::id()))
-            .join("image.png");
-        assert!(save_png(&missing, &image).is_err());
+        // A file where the folder should be.
+        let blocker = std::env::temp_dir().join(format!("gamecom-blocker-{}-{unique}", std::process::id()));
+        std::fs::write(&blocker, b"").unwrap();
+        assert!(save_png(&blocker.join("image.png"), &image).is_err());
+        std::fs::remove_file(blocker).unwrap();
     }
 }

@@ -350,11 +350,26 @@ impl ThumbnailWorker {
         self.paused.store(paused, Ordering::Relaxed);
     }
 
-    /// Thumbnails finished since the last call.
+    /// Thumbnails finished since the last call. If the thread has stopped
+    /// (a take panicked), every one still waiting fails, so the home screen
+    /// does not wait for them forever.
     pub(crate) fn finished(&mut self) -> Vec<Done> {
-        let done: Vec<Done> = self.done.try_iter().collect();
-        for job in &done {
-            self.pending.remove(&job.crc);
+        let mut done = Vec::new();
+        loop {
+            match self.done.try_recv() {
+                Ok(job) => {
+                    self.pending.remove(&job.crc);
+                    done.push(job);
+                }
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    done.extend(self.pending.drain().map(|crc| Done {
+                        crc,
+                        result: Err("the thumbnail thread stopped".to_owned()),
+                    }));
+                    break;
+                }
+            }
         }
         done
     }

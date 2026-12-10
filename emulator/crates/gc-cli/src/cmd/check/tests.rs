@@ -76,3 +76,50 @@ fn times_file_round_trips_and_skips_bad_lines() {
     assert!(read_times(&dir.join("missing.tsv")).is_empty());
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn a_hash_mismatch_fails_unless_blessing_but_a_ram_check_always_can() {
+    let sys = crate::harness::test_system();
+    let good = crc32(&sys.framebuffer()[..]);
+    let ck = parse_check(&table(&format!(
+        "frame = 1\nhash = \"{:08X}\"\nram = [\"0030=A5\"]",
+        good ^ 1
+    )))
+    .unwrap();
+    let errs = check_errors(&ck, &sys, None, (good, 0), false, 0);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(errs[0].starts_with("hash"), "{errs:?}");
+    assert!(check_errors(&ck, &sys, None, (good, 0), true, 0).is_empty());
+
+    let wrong_ram = parse_check(&table("frame = 1\nram = [\"0030=00\"]")).unwrap();
+    for bless in [false, true] {
+        let errs = check_errors(&wrong_ram, &sys, None, (good, 0), bless, 0);
+        assert!(errs.iter().any(|e| e.contains("[0030]=A5 want 00")), "{errs:?}");
+    }
+}
+
+#[test]
+fn a_check_that_asserts_nothing_fails_until_blessed() {
+    let sys = crate::harness::test_system();
+    let ck = parse_check(&table("frame = 1")).unwrap();
+    let errs = check_errors(&ck, &sys, None, (0, 0), false, 0);
+    assert!(errs.iter().any(|e| e.contains("checks nothing")), "{errs:?}");
+    assert!(check_errors(&ck, &sys, None, (0, 0), true, 0).is_empty());
+}
+
+#[test]
+fn blessing_writes_reached_hashes_and_keeps_rgba_opt_in() {
+    let mut doc: DocumentMut = "[[check]]\nframe = 1\n\n[[check]]\nframe = 2\nrgba_hash = \"0\"\n\n\
+                                [[check]]\nframe = 3\nhash = \"00000007\"\n"
+        .parse()
+        .unwrap();
+    let changed = bless_hashes(&mut doc, &[Some((0xA, 0xB)), Some((0xC, 0xD)), None]);
+    assert!(changed);
+    let checks = doc["check"].as_array_of_tables().unwrap();
+    let get = |i: usize, key: &str| checks.get(i).unwrap().get(key).and_then(Item::as_str);
+    assert_eq!(get(0, "hash"), Some("0000000A"));
+    assert_eq!(get(0, "rgba_hash"), None, "rgba_hash is only updated where it exists");
+    assert_eq!(get(1, "rgba_hash"), Some("0000000D"));
+    assert_eq!(get(2, "hash"), Some("00000007"), "an unreached check keeps its hash");
+    assert!(!bless_hashes(&mut doc, &[Some((0xA, 0xB)), Some((0xC, 0xD)), None]));
+}

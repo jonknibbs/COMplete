@@ -9,7 +9,11 @@
 //! are kept by [`System::load_state`]. Active enhancements with state (such
 //! as Sonic Jam's physics) add tagged sections after the machine fields:
 //! `u8` count, then per section a `u8`-length tag, a `u32` length and the
-//! bytes. Unknown tags are ignored on load.
+//! bytes. Unknown tags are ignored on load. The core adds one section of its
+//! own, `core/display-hold`, while a patch holds the display: the routine's
+//! `u16` SP and the `u64` frame the hold began, little-endian (10 bytes, the
+//! frame no later than the state's); it is restored only if an inserted cart's
+//! patch holds the display.
 //!
 //! File layout (little-endian):
 //!
@@ -22,10 +26,8 @@
 //! | 16 + n | 4 | CRC-32 of all preceding bytes |
 
 use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::cpu::{Cpu, REGISTER_RAM_SIZE};
 use crate::crc32::crc32;
@@ -35,7 +37,9 @@ use crate::bus::{
     Timer, VRAM_SIZE,
 };
 use crate::presentation::FrameOwner;
-use crate::system::{CPU_HZ, LaunchState, PENS, REFRESH_UHZ, SCREEN_HEIGHT, SCREEN_WIDTH, System};
+use crate::system::{
+    ActiveHold, CPU_HZ, LaunchState, PENS, REFRESH_UHZ, SCREEN_HEIGHT, SCREEN_WIDTH, System,
+};
 
 pub const MAGIC: [u8; 8] = *b"GCSTATE\x1A";
 pub const VERSION: u32 = 15;
@@ -388,7 +392,11 @@ impl System {
         }
         w.u16(bus.input_mux);
         w.input(&bus.latched_input);
-        w.sections(self.enhancements().sections());
+        let mut sections = self.enhancements().sections();
+        if let Some(hold) = self.display_hold {
+            sections.push((ActiveHold::TAG.to_owned(), hold.encode()));
+        }
+        w.sections(sections);
 
         let mut out = w.0;
         let payload_len = (out.len() - HEADER_LEN) as u32;
@@ -407,6 +415,10 @@ impl System {
     pub fn load_state(&mut self, data: &[u8]) -> Result<(), StateError> {
         let snap = parse(data)?;
         check_machine(&snap.machine, &self.machine_id())?;
+        let hold = match snap.sections.iter().find(|s| s.tag == ActiveHold::TAG) {
+            Some(section) => Some(ActiveHold::decode(&section.data, snap.frame).map_err(invalid)?),
+            None => None,
+        };
         let sections = self.enhancements().sections_for_active(&snap.sections);
         for enhancement in self.enhancements().active() {
             enhancement
@@ -449,7 +461,8 @@ impl System {
         self.machine.cycles = snap.cycles;
         self.machine.frame = snap.frame;
         self.machine.framebuffer = snap.framebuffer;
-        self.display_hold = None;
+        // Only a cart patched with the hold can be inside one.
+        self.display_hold = hold.filter(|_| self.display_hold_patched());
         self.load_enhancement_states(&sections, snap.frame, snap.cycles);
         // The overclock is a host (or patch) setting and is kept. Its sub-cycle
         // remainder carries into the next step; it only means something at the
@@ -534,44 +547,9 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>, StateError> {
     })
 }
 
-/// Writes `data` through a temporary file in the same directory and renames
-/// it into place, so a failed save never destroys an existing file.
+/// Writes a state file; see [`crate::file::write_atomic`].
 pub fn write_file(path: &Path, data: &[u8]) -> io::Result<()> {
-    static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
-
-    let name = path
-        .file_name()
-        .ok_or_else(|| io::Error::other("save state path has no file name"))?;
-    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
-    let mut temp_name = name.to_os_string();
-    temp_name.push(format!(
-        ".{}-{}.tmp",
-        std::process::id(),
-        NEXT_TEMP_FILE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let temp_path = match parent {
-        Some(p) => p.join(temp_name),
-        None => temp_name.into(),
-    };
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp_path)?;
-    let result = file.write_all(data).and_then(|()| file.sync_all());
-    drop(file);
-    let result = result.and_then(|()| fs::rename(&temp_path, path));
-    if let Err(error) = result {
-        if let Err(cleanup) = fs::remove_file(&temp_path)
-            && cleanup.kind() != io::ErrorKind::NotFound
-        {
-            return Err(io::Error::other(format!(
-                "{error}; could not remove temporary file {}: {cleanup}",
-                temp_path.display()
-            )));
-        }
-        return Err(error);
-    }
-    Ok(())
+    crate::file::write_atomic(path, data)
 }
 
 #[cfg(test)]

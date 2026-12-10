@@ -63,6 +63,9 @@ pub struct Adapter {
     running: bool,
     /// The console's lines as the board last reported them.
     console_lines: Lines,
+    /// The console's UART format as the board last reported it; sent when
+    /// the link starts, as the lines are.
+    console_format: Option<Format>,
     /// The lines last sent to the other end.
     sent_lines: Option<Lines>,
     /// The other console's UART format, once it has said.
@@ -90,6 +93,7 @@ impl Adapter {
             hosting,
             running: false,
             console_lines: Lines::default(),
+            console_format: None,
             sent_lines: None,
             format: None,
             unformatted: 0,
@@ -100,10 +104,11 @@ impl Adapter {
     /// The connection is up: sends the hello (and the mode, when hosting).
     /// The console reads an unplugged cable until the other end's lines
     /// arrive. Everything from an earlier connection is forgotten, except
-    /// the console's lines.
+    /// the console's lines and format.
     pub fn connected(&mut self, board: &mut impl Board) {
         *self = Adapter {
             console_lines: self.console_lines,
+            console_format: self.console_format,
             ..Self::new(self.hosting)
         };
         board.set_console_inputs(Lines::default());
@@ -139,7 +144,9 @@ impl Adapter {
     /// The board found the rate its console uses (for example by timing
     /// its start bits): tells the other end, which may be another adapter
     /// that has to send to its own console at that rate.
+    /// Reported before the link runs, it is sent when it starts.
     pub fn console_format(&mut self, format: Format, board: &mut impl Board) {
+        self.console_format = Some(format);
         if self.live() {
             board.send(encode(Message::Format(format)).as_bytes());
         }
@@ -187,10 +194,14 @@ impl Adapter {
         Ok(())
     }
 
-    /// The mode is real time: puts the console's lines on the link first.
+    /// The mode is real time: puts the console's format and lines on the
+    /// link first.
     fn start(&mut self, board: &mut impl Board) {
         self.running = true;
         self.sent_lines = None;
+        if let Some(format) = self.console_format {
+            board.send(encode(Message::Format(format)).as_bytes());
+        }
         self.console_lines(self.console_lines, board);
     }
 
@@ -300,6 +311,22 @@ mod tests {
             board.sent,
             bytes(&[Message::Byte(0x5A), Message::Lines(Lines::default())]),
             "an unchanged level is not resent"
+        );
+    }
+
+    #[test]
+    fn a_format_reported_before_the_link_runs_is_sent_when_it_starts() {
+        let mut board = Recorder::default();
+        let mut adapter = Adapter::joining();
+        adapter.console_format(FORMAT, &mut board);
+        adapter.connected(&mut board);
+        board.sent.clear();
+        let mut stream = HELLO.to_vec();
+        stream.extend(bytes(&[Message::Mode(LinkMode::RealTime)]));
+        adapter.receive(&stream, &mut board).unwrap();
+        assert_eq!(
+            board.sent,
+            bytes(&[Message::Format(FORMAT), Message::Lines(Lines::default())])
         );
     }
 

@@ -3,7 +3,7 @@
 //! With a baseline file (written by `--bless`), only carts whose row changed
 //! are printed, so a no-regression run costs a single summary line.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -72,9 +72,21 @@ pub fn carts(dir: &Path) -> AnyResult<Vec<(String, PathBuf)>> {
         }
         let stem = p.file_stem().unwrap_or_default().to_string_lossy();
         let name = stem.split(" (").next().unwrap_or(&stem).trim().to_owned();
-        out.push((name, p));
+        out.push((name, p, cart.file_crc));
     }
-    Ok(out)
+    // Two different dumps of one game share a short name: give each its CRC,
+    // so neither is compared with the other's baseline row.
+    let mut count = HashMap::new();
+    for (name, ..) in &out {
+        *count.entry(name.clone()).or_insert(0) += 1;
+    }
+    Ok(out
+        .into_iter()
+        .map(|(name, p, crc)| {
+            let name = if count[&name] > 1 { format!("{name} [{crc:08X}]") } else { name };
+            (name, p)
+        })
+        .collect())
 }
 
 /// Default script: tap the cartridge icon, then press A every 300 frames to
