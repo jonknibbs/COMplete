@@ -26,7 +26,7 @@ you do not implement patches.
   outside interrupts.
 - `run ... --sheet out.png --every K` to see behaviour; never upscale, never use many screenshots.
 - Full `trace` only with `-o` to a file, then grep it.
-- Existing fixtures (listed in the repo's CLAUDE.md) to start deep in a game.
+- Existing fixtures (`emulator/tests/fixtures/`, see `emulator/docs/testing.md` 2) to start deep in a game.
 
 ## What to find
 
