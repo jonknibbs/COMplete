@@ -164,10 +164,10 @@ run_start_check() {
     run=(with_timeout 60)
   fi
   # Release builds log to settings/logs only on Windows; elsewhere the log
-  # lines go to stderr.
+  # lines go to stderr, which xvfb-run sends on to stdout: keep both.
   local log="$dir/start.log"
   [ "$platform" = windows ] && log="$dir/settings/logs/gc-desktop.log"
-  "${run[@]}" "$exe" --exit-after-start 2>"$dir/start.log" || {
+  "${run[@]}" "$exe" --exit-after-start >"$dir/start.log" 2>&1 || {
     echo "the packaged app failed to start; log:"; cat "$log" 2>/dev/null
     exit 1
   }
