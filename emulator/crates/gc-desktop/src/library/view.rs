@@ -610,16 +610,8 @@ impl Library {
 fn entry_icons(ui: &mut egui::Ui, entry: &LibraryEntry) {
     let tokens = crate::theme::tokens(ui);
     if let Some(compat) = entry.compat {
-        let mut hint = format!(
-            "In the compatibility list ({} pacing)",
-            compat.pacing.label()
-        );
-        for note in compat.notes {
-            hint.push_str("\n• ");
-            hint.push_str(note);
-        }
         ui.colored_label(tokens.ok, icon::CHECK_CIRCLE)
-            .on_hover_text(hint);
+            .on_hover_text(format!("In the compatibility list\n{}", compat.summary()));
     }
     if entry.has_colour_pack {
         ui.colored_label(tokens.accent, icon::PALETTE)

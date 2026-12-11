@@ -1,0 +1,8 @@
+description = "Henry's game board in single-player game mode, on player one's first turn, after tapping HENRY (top right) to show the visual clue; the tiles take taps from here."
+cart = "Henry (1997) (71-728).tgc"
+frames = 3400
+tap = ["1200:30:40:60", "3160:180:20:8"]
+press = ["2860:a:5"]
+
+[end]
+hash = "4627A42F"

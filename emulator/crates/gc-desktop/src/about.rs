@@ -126,9 +126,9 @@ impl AboutWindow {
                 ui.add_space(space::M);
                 ui.separator();
                 ui.strong("Licences");
-                ui.label(
-                    "The app's own licence has not been chosen yet. Bundled third-party assets:",
-                );
+                ui.label(format!(
+                    "{APP_NAME} is released under the MIT licence. Bundled third-party assets:"
+                ));
                 for notice in &NOTICES {
                     egui::CollapsingHeader::new(format!("{} — {}", notice.name, notice.licence))
                         .id_salt(notice.name)

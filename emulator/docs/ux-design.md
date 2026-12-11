@@ -198,8 +198,8 @@ only when the checked-out commit changes.
 
 Help > About shows the icon, the version, the build commit (with a copy
 button), a one-line description, the independence notice, and the licences
-of the bundled fonts and icons. The app's own licence is still to be chosen
-(item 13); the dialog says so until then.
+of the bundled fonts and icons. The dialog states that the app itself is
+released under the MIT licence (item 13).
 
 ## Game library
 

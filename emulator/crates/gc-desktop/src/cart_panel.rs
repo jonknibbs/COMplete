@@ -235,12 +235,7 @@ impl DesktopApp {
                                 let title = ui.label(cart.title());
                                 match gc_enhance::compat::for_cart(cart) {
                                     Some(entry) => {
-                                        let mut text = format!("Pacing: {}", entry.pacing.label());
-                                        for note in entry.notes {
-                                            text.push('\n');
-                                            text.push_str(note);
-                                        }
-                                        title.on_hover_text(text);
+                                        title.on_hover_text(entry.summary());
                                     }
                                     None => {
                                         title.on_hover_text("Not in the compatibility database");
