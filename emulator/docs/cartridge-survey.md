@@ -268,15 +268,58 @@ helped too, but runs that wander down different random paths make it noisy.
 | Duke Nukem 3D | First level, under attack | Per-update routine `cart1:040389` called 169 times in 600 frames at 1x, 172 at 2x | Paced |
 | Fighters MegaMix | 1P fight, stage 1 | 22.2 flips/s at 1x and 4x, 23.3 at 2x; fight clock identical | Paced |
 | Game.com Internet | Dialling the mock service | Same timeline at 1x and 4x; cursor blinks 2.0/s at every speed | Paced |
-| Henry | Game board | Taps and buttons got no response; not measured | Unknown |
+| Henry | Game board, first turns (fixture `henry-board`) | Tile and clue animations step every 9 frames at 1x, 2x and 4x | Paced |
 | Indy 500 | Race, accelerating | 10.2 flips/s (every sixth vblank) at 1x, 2x and 4x | Paced |
 | Jeopardy! | Clue left to time out | Identical screen sequence and change rate at 1x, 2x and 4x | Paced |
 | The Lost World | First trail stage | 28.6 flips/s at 1x, 44.1 at 1.5x, 53.8 at 2x; the player is worn down sooner | CPU-bound |
+| Mortal Kombat Trilogy | Street fight (fixture `mkt-street`) | Fight clock reads the same at the same frame at 1x and 4x | Paced |
 | Quiz Wiz | First question | Timer counts down at the same rate at 1x and 4x | Paced |
 | Tiger Web Link | Linking animation | 5.4, 10.7 and 21.2 screen changes/s at 1x, 2x and 4x | CPU-bound |
 | Wheel of Fortune (1 and 2) | Spin | The spin settles at the same frame at 1x and 4x; where it stops is random | Paced |
+
+Henry looked unresponsive at first: on each turn the game waits for a tap on
+HENRY (the top-right panel), which shows and speaks the clue; only then do the
+tiles take taps. Its touch table at `6B7E` maps the BIOS's 16-pixel touch
+cells (13 across) to tiles `01`-`10`, HENRY `11` and EXIT `12`.
+
+Page flips are a poor measure for the fighting games: the fixtures run
+without input, so the fights take different paths at each speed and the flip
+count swings (MKT's street fight: 17.7 to 29.9 flips/s). Their fight clocks
+are the reliable measure.
 
 The Lost World at 3x and 4x reached other scenes (a death, the vehicle screen)
 within the window, so those rows were left out. In Duke Nukem 3D the screen
 changes less often at higher speeds (19.7/s at 1x, 12.6/s at 4x) because fewer
 half-drawn frames are caught, not because the game updates less often.
+
+## Recommended CPU speeds (DMA timing)
+
+A recommended speed is the lowest CPU speed at which a paced game keeps its
+own pace in demanding gameplay. Only paced games get one: overclocking a
+CPU-bound game makes it play faster than on hardware. The measurements use
+DMA timing (`--dma-timing`, the desktop's default), because bus contention is
+what pushes a paced game below its pace. Each gameplay fixture was profiled
+for 600 frames at 1x, 1.25x, 1.5x, 2x, 3x and 4x:
+
+```
+gc-cli profile --fixture F --frames 600 --dma-timing --overclock X
+```
+
+| Cartridge | Fixture | 1x | 1.25x | 1.5x and up | Recommended |
+|---|---|---:|---:|---:|---|
+| CastleVania | `castlevania-level1` | 13.1 flips/s | 16.6 | 16.9-17.0 | 1.5x |
+| CastleVania | `castlevania-corridor` | 16.9 | 16.9 | 16.9-17.0 | |
+| Duke Nukem 3D | `duke-level1` | 156 updates | 174 | 175-177 | 1.5x |
+| Duke Nukem 3D | `duke-shrapnel-city` | 204 updates | 204 | 204 | |
+| Batman and Robin | `batman-level1` | 21.3 flips/s | 21.3 | 21.3-21.4 | stock |
+| Indy 500 | `indy-500-race` | 10.0 | 10.1 | 10.1-10.2 | stock |
+| Resident Evil 2 | `re2-intro` | 3.7 | 3.7 | 3.7 | stock |
+| Scrabble | `scrabble-first-word` | 8.5 | 8.5 | 8.5 | stock |
+| Tiger Casino | `tiger-casino-slots`, `-poker` | 2.1, 10.3 | same | same | stock |
+
+Duke Nukem 3D draws in place, so its column counts calls of the per-update
+routine `cart1:040389` in the 600 frames instead of flips. Both recommended
+games are paced by a timer, so 1.5x restores their pace without making them
+faster than intended. Mortal Kombat Trilogy and Fighters MegaMix are paced by
+their fight clocks (above); their flip counts are too noisy to show whether
+an overclock helps, so they keep stock speed.

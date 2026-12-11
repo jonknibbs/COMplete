@@ -269,10 +269,20 @@ mod tests {
         let Cmd::AudioProfile(args) = cli.cmd else {
             panic!("expected audio-profile");
         };
-        assert_eq!(args.cart, PathBuf::from("game.tgc"));
+        assert_eq!(args.cart, Some(PathBuf::from("game.tgc")));
         assert_eq!(args.frames, 2400);
         assert_eq!(args.from_frame, 1200);
         assert_eq!(args.press.len(), 1);
         assert_eq!(args.tap.len(), 1);
+    }
+
+    #[test]
+    fn audio_profile_takes_a_fixture_instead_of_a_cart() {
+        let cli = Cli::try_parse_from(["gc-cli", "audio-profile", "--fixture", "x"]).unwrap();
+        let Cmd::AudioProfile(args) = cli.cmd else {
+            panic!("expected audio-profile");
+        };
+        assert_eq!(args.cart, None);
+        assert!(Cli::try_parse_from(["gc-cli", "audio-profile"]).is_err());
     }
 }

@@ -57,6 +57,23 @@ impl Entry {
         patches::for_cart(self.cart_crc, self.cart_size)
     }
 
+    /// The pacing, the recommended speed and the notes, one per line, for
+    /// hover text.
+    pub fn summary(&self) -> String {
+        let mut text = format!("Pacing: {}", self.pacing.label());
+        if let Some(percent) = self.overclock {
+            text.push_str(&format!(
+                "\nRecommended CPU speed: {}x",
+                f64::from(percent) / 100.0
+            ));
+        }
+        for note in self.notes {
+            text.push('\n');
+            text.push_str(note);
+        }
+        text
+    }
+
     /// A warning for running this game at `percent` CPU speed, or `None` when
     /// that speed is not expected to change how the game plays.
     pub fn overclock_warning(&self, percent: u32) -> Option<String> {
@@ -99,10 +116,11 @@ pub static ENTRIES: &[Entry] = &[
         cart_crc: 0xEEC4_E8E3,
         cart_size: 2 * MIB,
         pacing: Pacing::Paced,
-        overclock: None,
+        overclock: Some(150),
         notes: &[
             "Unreleased prototype.",
             "Gameplay runs about 17 updates/s (every 3-4 vblanks) at 1x to 4x.",
+            "With DMA timing the first stage drops to about 13 updates/s at 1x; 1.5x keeps it at 17.",
         ],
     },
     Entry {
@@ -118,9 +136,10 @@ pub static ENTRIES: &[Entry] = &[
         cart_crc: 0x8845_68D1,
         cart_size: 2 * MIB,
         pacing: Pacing::Paced,
-        overclock: None,
+        overclock: Some(150),
         notes: &[
-            "Gameplay runs about 17 updates/s at 1x and 2x; draws in place without page flips.",
+            "Gameplay runs about 17 updates/s at 1x to 4x; draws in place without page flips.",
+            "With DMA timing the first level drops to about 15.6 updates/s at 1x; 1.5x keeps it at 17.5.",
         ],
     },
     Entry {
@@ -155,10 +174,11 @@ pub static ENTRIES: &[Entry] = &[
         title: "Henry",
         cart_crc: 0x75D3_C8D8,
         cart_size: MIB,
-        pacing: Pacing::Unknown,
+        pacing: Pacing::Paced,
         overclock: None,
         notes: &[
-            "The game board ignored taps and buttons in testing, so pacing is unmeasured.",
+            "On your turn, tap HENRY (top right) to hear and see the clue; the tiles take taps after that.",
+            "Board animations keep the same timing at 1x to 4x.",
         ],
     },
     Entry {
@@ -211,7 +231,7 @@ pub static ENTRIES: &[Entry] = &[
         cart_size: 1792 * KIB,
         pacing: Pacing::Paced,
         overclock: None,
-        notes: &[],
+        notes: &["The fight clock keeps real time at 1x to 4x."],
     },
     Entry {
         title: "Quiz Wiz - Cyber Trivia",
@@ -353,5 +373,24 @@ mod tests {
         let lost_world = lookup(0xB422_C5F8, 2 * MIB).unwrap();
         assert!(lost_world.overclock_warning(200).unwrap().contains("faster"));
         assert!(lookup(0, 0).is_none());
+        // Henry was measured from its game board; CastleVania's recommended speed
+        // raises no warning.
+        let henry = lookup(0x75D3_C8D8, MIB).unwrap();
+        assert!(henry.overclock_warning(400).is_none());
+        let castlevania = lookup(0xEEC4_E8E3, 2 * MIB).unwrap();
+        assert!(castlevania.overclock_warning(150).is_none());
+        assert!(castlevania.summary().contains("Recommended CPU speed: 1.5x"));
+    }
+
+    #[test]
+    fn recommended_speeds_only_for_paced_games() {
+        // Overclocking a CPU-bound or unmeasured game makes it play faster than
+        // on hardware, so only a paced game can have a recommended speed.
+        for e in ENTRIES {
+            if let Some(percent) = e.overclock {
+                assert_eq!(e.pacing, Pacing::Paced, "{}", e.title);
+                assert!(percent > OVERCLOCK_STOCK, "{}", e.title);
+            }
+        }
     }
 }
