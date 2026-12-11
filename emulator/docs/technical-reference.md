@@ -31,7 +31,7 @@ The core never names a game: a cartridge patch names an enhancement id, and
 fields. The core has no third-party crate dependencies. The CLI uses `clap`; the
 desktop frontend uses `eframe`/egui and `rfd` for native file dialogs.
 
-The project uses Rust edition 2024. The workspace version is `0.1.0`, and
+The project uses Rust edition 2024. The workspace version is `0.2.0`, and
 publishing is disabled.
 
 ## 2. System configuration
