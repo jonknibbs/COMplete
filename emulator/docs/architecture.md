@@ -586,7 +586,7 @@ settings.rs        settings file; settings/parse.rs reads it line by line (a bad
 preferences.rs     File > Preferences: seven pages, search, Restore defaults
 setting_widgets.rs one widget per setting, shared by the menus and Preferences
 sibling_patch.rs   patch files beside a cartridge: apply, ask or ignore; the status-bar badge
-app_log.rs         release builds: stderr goes to logs/gc-desktop.log
+app_log.rs         Windows release builds: stderr goes to logs/gc-desktop.log
 crash.rs           panic reports in crashes/, and the offer to open that folder
 instance.rs        one window: a second launch hands its cartridge to the running one
 memory_viewer/     MemoryViewer (own state), heatmap.rs, tabs.rs (heat map,
