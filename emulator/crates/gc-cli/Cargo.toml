@@ -10,10 +10,10 @@ publish.workspace = true
 [dependencies]
 hound = "3.5"
 clap = { version = "4.6.9", features = ["derive", "env"] }
-gc-core = { version = "0.1.0", path = "../gc-core" }
-gc-enhance = { version = "0.1.0", path = "../gc-enhance" }
-gc-host = { version = "0.1.0", path = "../gc-host" }
-gc-link = { version = "0.1.0", path = "../gc-link" }
+gc-core = { version = "0.2.0", path = "../gc-core" }
+gc-enhance = { version = "0.2.0", path = "../gc-enhance" }
+gc-host = { version = "0.2.0", path = "../gc-host" }
+gc-link = { version = "0.2.0", path = "../gc-link" }
 toml_edit = "0.25.21"
 
 [dev-dependencies]

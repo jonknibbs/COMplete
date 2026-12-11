@@ -1498,7 +1498,7 @@ dependencies = [
 
 [[package]]
 name = "gc-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "gc-core",
@@ -1511,14 +1511,14 @@ dependencies = [
 
 [[package]]
 name = "gc-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gc-core",
 ]
 
 [[package]]
 name = "gc-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "cpal",
@@ -1535,14 +1535,14 @@ dependencies = [
 
 [[package]]
 name = "gc-enhance"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gc-core",
 ]
 
 [[package]]
 name = "gc-host"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "gc-core",
  "gc-link",
@@ -1551,7 +1551,7 @@ dependencies = [
 
 [[package]]
 name = "gc-link"
-version = "0.1.0"
+version = "0.2.0"
 
 [[package]]
 name = "generic-array"
