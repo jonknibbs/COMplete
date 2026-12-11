@@ -274,7 +274,7 @@ Each step needs a scenario that checks two things. With the enhancement off, sta
 must be identical to stock. With it on, the native logic state at matching times must be
 unchanged, there must be genuine intermediate positions during motion, and there must be 60
 distinct presented frames per second under load. Profile before and after each change, as
-`CLAUDE.md` describes.
+`testing.md` 4.2 describes.
 
 ## Limits of the 60 fps result
 
