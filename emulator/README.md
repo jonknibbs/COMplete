@@ -239,7 +239,8 @@ cargo build --release -q -p gc-cli
 (`./target/release/gc-cli` works as written in PowerShell, Git Bash, Linux and
 macOS.) Without a ROM folder, `check` runs only the `open_bios` scenarios, which
 boot the homebrew studio's demo cart on its open BIOS ([demo/](demo/README.md)),
-and says how many it skipped; `smoke` is skipped.
+and says how many it skipped; `smoke` is skipped. The check scripts, fixtures and
+profiling workflow are described in [docs/testing.md](docs/testing.md).
 
 **Scenarios.** Each file in [tests/scenarios](tests/scenarios/README.md) is one
 scripted run: a cartridge (or none, for the BIOS), optional save state, patches,
@@ -1018,6 +1019,9 @@ it or press Escape to return to the game.
   is in [docs/ux-design.md](docs/ux-design.md).
 - How the workspace is built (crates, the core API, enhancements, the desktop's
   structure, verification) is in [docs/architecture.md](docs/architecture.md).
+- The testing and investigation tools (check scripts, scenarios and fixtures,
+  blessing, profiling, the link port, modem, two-console play, typing and the
+  reference videos) are in [docs/testing.md](docs/testing.md).
 - The BIOS's routines and data are mapped in [docs/bios-map.md](docs/bios-map.md).
 - Matching the MiSTer/Pocket FPGA core is planned in
   [docs/fpga-alignment-plan.md](docs/fpga-alignment-plan.md).

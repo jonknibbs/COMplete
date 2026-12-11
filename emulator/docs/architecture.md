@@ -660,6 +660,8 @@ tests/             egui harness (mod.rs) + one file per feature
 
 ## 7. Verification
 
+How to run these checks, when, and how to investigate a failure is in [testing.md](testing.md).
+
 | Check | Command | Covers |
 |---|---|---|
 | Scenarios | `gc-cli check` (52 scenario files, 87 fixtures) | Among them: BIOS boot and colour (intro, menu, Solitaire, launch carry-over), every cart colour pack in use (skipped when the pack repository is absent; `rectangles.gcpack` covers the path), Sonic Jam and Batman high refresh, on-screen typing, the modem and Web Link, patch definition files |

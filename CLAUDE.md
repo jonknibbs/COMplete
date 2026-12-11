@@ -63,6 +63,7 @@ large `DesktopApp`, because each feature added a few fields to it. These rules s
   dispatch table that reads best whole takes `#[expect(clippy::too_many_lines, reason = "...")]`.
 - **Core rules stay.** `gc-core` names no game and takes no third-party crate. `GameComBus` gets no `pub`
   fields. Frontends don't use `bus_mut()`/`cpu_mut()` outside tests; add a narrow `System` method instead.
+  New identifiers spell it `colour` (third-party APIs such as egui's `color` stay as they are).
 - **One way to do a thing.** Before adding a helper, look for an existing one and reuse or extend it. When
   two features need the same technique, share it rather than copy it.
 - **Untrusted input.** Code that reads a file the user opens (carts, states, patches, packs, cheats,
