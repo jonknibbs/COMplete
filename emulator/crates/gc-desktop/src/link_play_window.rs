@@ -25,8 +25,8 @@ const DEFAULT_PORT: u16 = 7457;
 /// How long joining waits for the host to answer.
 const JOIN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// CPU cycles between lockstep exchanges: about one bit at the fastest BIOS
-/// rate, as `gc-cli link` measured the games with.
+/// CPU cycles between lockstep exchanges (about 0.09 ms, a fifth of a byte at
+/// the fastest BIOS rate), as `gc-cli link` measured the games with.
 const LOCKSTEP_SLICE: u32 = 512;
 
 /// The lockstep cable delay offered: short enough for every link game

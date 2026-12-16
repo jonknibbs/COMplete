@@ -15,7 +15,7 @@ for real hardware (the parked firmware of `link-play-research.md` 5.3, picked up
 
 A Game.com's only way out is the link port: the UART (`gc-core/src/uart.rs`) and two
 handshake lines each way (`link-play-research.md` section 1). At the BIOS's fastest rate,
-about 11 kbaud, that is **about 1,100 bytes a second each way, 18 a frame**. The Game.com
+about 22 kbaud, that is **about 2,200 bytes a second each way, 37 a frame**. The Game.com
 Internet cart went online the same way, through a Hayes modem.
 
 So:

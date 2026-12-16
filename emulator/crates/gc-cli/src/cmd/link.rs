@@ -56,8 +56,8 @@ pub struct LinkArgs {
     /// localhost socket to a real-time network link end for B.
     #[arg(long, conflicts_with_all = ["tcp", "log"])]
     pub adapter: bool,
-    /// CPU cycles each console runs between cable exchanges (553 is about
-    /// one bit at the fastest BIOS rate).
+    /// CPU cycles each console runs between cable exchanges (531 is one bit
+    /// at the BIOS's 9600-baud rate, 248 at the 22-kbaud rate MKT and Joust use).
     #[arg(long, value_name = "CYCLES", default_value_t = 512)]
     pub slice: u64,
     /// CPU cycles B runs ahead of A before the cable is plugged in. Two real
