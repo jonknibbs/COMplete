@@ -99,7 +99,9 @@ cargo run --release -p gc-cli -- --roms demo run --cart demo/carts/demo.tgc --fr
 ## Getting started
 
 Ready-built apps for Windows, macOS and Linux are on the
-[releases page](https://github.com/jonknibbs/COMplete/releases). To build from
+[releases page](https://github.com/jonknibbs/COMplete/releases). From 0.2.2 on, each release
+has a `SHA256SUMS` file and a build attestation for checking a download (see
+[SECURITY.md](SECURITY.md), which also says how to report a security problem). To build from
 source, you need [Rust](https://rustup.rs) 1.89 or newer. On Linux, the desktop app
 also needs `libudev-dev`, `libasound2-dev` and `pkg-config`.
 
