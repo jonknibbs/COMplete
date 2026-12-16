@@ -34,8 +34,11 @@ renamed dump) fails instead. ROM tests report skips through `skip()` in `gc-core
 ### 1.3 CI (`.github/workflows/ci.yml`)
 
 Runs on each push to `main` and on pull requests: clippy, tests, the open-BIOS `check`, the MSRV
-build (see `rust-version` in `Cargo.toml`), a 30 s fuzz run and `cargo audit`. It has no ROMs, so it
-does not replace fullcheck.
+build (see `rust-version` in `Cargo.toml`), a 30 s fuzz run and `cargo audit` (weekly too). The audit
+fails on an advisory or a yanked crate in `Cargo.lock` or a fresh `fuzz/Cargo.lock`; ignored
+advisories, each with its reason, are in `.cargo/audit.toml`. Third-party actions are pinned to commit
+SHAs: to update one, replace the SHA and its version comment together. It has no ROMs, so it does not
+replace fullcheck.
 
 ## 2. Scenarios, fixtures and smoke
 

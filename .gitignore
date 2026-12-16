@@ -9,6 +9,7 @@ __pycache__/
 /emulator/PLAN.md
 /emulator/docs/architecture-review.md
 /emulator/docs/design-security-review.md
+/emulator/docs/security-review-*.md
 /emulator/docs/release-readiness-review.md
 /emulator/docs/enhancement-status.md
 /emulator/docs/memory-visualizer-mockup.svg
