@@ -176,10 +176,11 @@ listed; the duplicate Sonic Jam image and Lights Out are excluded as above.
 - In the measured scenes, 11 of 22 games enabled at least one wavetable
   channel. None enabled SG2 with a valid period. This does not rule out other
   channels or content in scenes that were not reached.
-- Direct DAC streams mostly have a median write interval of 831-832 CPU cycles
-  (about 6.65 kHz); Quiz Wiz was 626 cycles (about 8.83 kHz). The 95th-percentile
-  intervals are roughly 837-1,038 cycles. Much larger maximum intervals are
-  pauses between sample bursts, not a sustained jitter measurement.
+- The first pass measured direct DAC streams at a median write interval of
+  831-832 CPU cycles (about 6.65 kHz). That was before timers moved to the
+  fitted 5 MHz peripheral clock (commit `8797355`, 2026-11-22). The same probe
+  now gives 690 CPU cycles, which is 625 peripheral cycles: exactly 8,000 Hz.
+  The second pass below uses the current timing.
 - Mortal Kombat Trilogy's dominant cart writer is at `Cart1+0x041B7D`. Its
   disassembly selects between `@rr2` and `(rr2)+` reads, then uses `swap` and
   shifts before writing SGDA. At this site, consecutive DAC writes use the
@@ -204,6 +205,74 @@ listed; the duplicate Sonic Jam image and Lights Out are excluded as above.
   reconstruct missing source detail. The other titles still need targeted
   sample-loop traces and scene-specific input before their source encoding can
   be classified.
+
+## Sound-source audit (second pass: in-game scenes)
+
+The first pass only measured startup. The second starts from each fixture's
+end state (`tests/fixtures/`), which reaches menus, levels, fights and races,
+and measures 1200 frames (20.1 s) with no further input:
+
+```sh
+gc-cli audio-profile --fixture <name> --frames 1200
+```
+
+The table lists the busiest scene for each cart. `SG0 / SG1` is the share of
+cycles with that generator on and a valid period; the rate is the median
+direct-DAC write interval.
+
+| Cartridge (fixture) | SG0 / SG1 active | Direct SGDA writes | DAC rate | Source |
+|---|---:|---:|---:|---|
+| Batman and Robin (`batman-level1`) | 98.5% / 98.5% | 1,562 | — | Wavetable streaming (below) |
+| CastleVania (`castlevania-entrance`) | 85.8% / 81.7% | 11,903 | 8.0 kHz | |
+| Centipede (`centipede-classic-play`) | 15.2% / — | 8,997 | 8.0 kHz | |
+| Duke Nukem 3D (`duke-level1`) | 45.7% / 22.7% | 79,652 | 8.0 kHz | |
+| Fighters MegaMix (`fighters-megamix-fight`) | 27.7% / 36.5% | 98,832 | 8.0 kHz | |
+| Frogger (`frogger-gate-play`) | 62.3% / 4.8% | 7,414 | 8.0 kHz | |
+| Henry (`henry-menu`) | — / — | 162,731 | 8.0 kHz | |
+| Indy 500 (`indy-500-race`) | 88.2% / 88.2% | 15,433 | 8.0 kHz | |
+| Lost World (`lost-world-level1`) | 53.4% / 54.6% | 89,443 | 9.8 kHz | 8-bit PCM, one byte per sample |
+| Monopoly (`monopoly-board`) | 73.6% / 65.7% | 15 | — | |
+| Mortal Kombat Trilogy (`mkt-street`) | — / — | 67,753 | 8.0 kHz | Packed 4-bit (first pass) |
+| Quiz Wiz (`quiz-wiz-question`) | — / — | 4,000 | 8.0 kHz | |
+| Resident Evil 2 (`re2-intro`) | — / — | 8,471 | 8.0 kHz | Packed 4-bit (first pass) |
+| Sonic Jam (`sonic-jam-level1`) | 98.6% / 88.8% | 1 | — | |
+| Tiger Casino (`tiger-casino-menu`) | 99.4% / 97.0% | 2 | — | |
+| Williams: Defender (`williams-defender-play`) | 68.3% / — | 38,715 | 8.0 kHz | |
+| Williams: Joust (`williams-joust-play`) | 47.8% / 47.8% | 2,294 | — | Wavetable streaming (below) |
+| Williams: Robotron (`williams-robotron-play`) | — / — | 84,302 | 8.0 kHz | |
+
+Scenes that made no sound-register writes at all in 1200 frames, because
+they wait for input: every Scrabble and Wheel of Fortune (1 and 2) fixture,
+`jeopardy-board`, `quiz-wiz-menu`, the Tiger Casino tables, `internet-menu`,
+`web-link-linking`, `mkt-select`, `indy-500-menu`, `re2-title`,
+`centipede-menu`, `fighters-megamix-mode` and the CastleVania title and menu.
+
+### Findings
+
+- **8 kHz is the common rate.** Nearly every direct-DAC stream runs at a
+  625-peripheral-cycle timer period (8,000 Hz). Lost World uses 510
+  (9,804 Hz).
+- **Lost World stores 8-bit PCM.** Its writer at `Cart1+0x0416E5` reads
+  `mov r0,(rr2)+` and writes `r0` straight to SGDA, stepping `MMU3` to the
+  next bank when `rr2` leaves the 8 KiB window. `rr2` advanced by one byte on
+  89,373 of 89,413 writes, and the stream used 228 distinct codes. This is the
+  first title found with one full byte per sample, so it gains the most from
+  PCM upsampling (item 27); MKT and RE2 hold only 4 bits per sample.
+- **Batman and Joust stream sound through the wavetables.** The same driver is
+  in both (`Cart1+0x041E3F` in Batman, `Cart1+0x100C75` in Williams). On each
+  timer tick it writes `SGC`, one SGDA byte, then 32 bytes from ROM into SG0
+  and SG1 wave RAM (`SG0W0..SG1W14`), with both generators on the same period
+  (`0x278`). The wave RAM holds a moving window of 4-bit samples, not a fixed
+  instrument. Two consequences: the emulator's result depends on when the
+  wave RAM writes land relative to each generator's step position, and the
+  "wavetable smoothing" idea in item 27 would blur this audio, so it must stay
+  off for these carts.
+- **SG2 stayed silent.** No fixture enabled SG2 with a valid period, so there
+  is still no game data for checking the noise generator.
+- **Wavetable-only scenes.** CastleVania's corridor, level 1 and lower room,
+  Sonic Jam level 1, Monopoly and Tiger Casino play almost entirely through
+  SG0/SG1, so their sound is note data played on the two tone generators.
+  These are the candidates for the "wavetable sources" study in item 26.
 
 The survey is not yet a real-hardware calibration. No source waveform has been
 compared against a line/headphone capture, and SG2 noise or the original
