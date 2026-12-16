@@ -1,0 +1,45 @@
+# Security policy
+
+## Supported versions
+
+Only the latest release on the [releases page](https://github.com/jonknibbs/COMplete/releases)
+gets fixes. Please check a problem against it, or against `main`, before reporting it.
+
+## Reporting a problem
+
+Please report a vulnerability privately rather than in a public issue: use
+**[Report a vulnerability](https://github.com/jonknibbs/COMplete/security/advisories/new)** on the
+repository's Security tab. Describe what an attacker could do, and include the file, input or steps
+that show it, if you can.
+
+This is a hobby project, so there is no fixed response time. You should hear back within two weeks.
+Once a fix is released, the advisory is published, crediting you unless you would rather not be named.
+
+## What is in scope
+
+COMplete is an offline desktop emulator. The parts that handle input someone else could have
+crafted:
+
+- **Files the user opens:** cartridges, save states, soft patches, colour packs, cheat lists and
+  images. A file that crashes the app, hangs it, or makes it use unbounded memory is a bug worth
+  reporting; one that runs code or reads or writes files it should not is a vulnerability.
+- **Link play over the network:** while a player hosts or joins a link session, the other end can
+  send link-cable messages (`emulator/crates/gc-link/src/protocol.rs`). Anything beyond spoiling
+  that session is a vulnerability.
+- **Release packages:** a download that differs from what the release workflow built.
+
+Out of scope: what an emulated game does inside the emulated console, and problems that need an
+attacker who can already change the user's files or settings.
+
+## Checking a download
+
+Each release from 0.2.2 on includes `SHA256SUMS` and a build provenance attestation. To check
+a download:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing           # the file is the one released
+gh attestation verify <file> --repo jonknibbs/COMplete   # GitHub Actions built it from this repo
+```
+
+On Windows without `sha256sum`, compare `Get-FileHash <file>` (PowerShell) with the line in
+`SHA256SUMS`.

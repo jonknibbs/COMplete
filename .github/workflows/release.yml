@@ -1,8 +1,9 @@
 # Builds the desktop app for Windows, Linux and macOS with tools/package.sh.
 # Pushing a tag v<version> (it must match Cargo.toml) puts the three packages
-# on a draft GitHub release, made if the tag has none yet: check them, then
-# publish it by hand. Run by hand (Actions > Release > Run workflow), it only
-# keeps the packages as workflow artifacts, for trying a build before tagging.
+# on a draft GitHub release, made if the tag has none yet, with a SHA256SUMS
+# file and a build provenance attestation: check them, then publish it by
+# hand. Run by hand (Actions > Release > Run workflow), it only keeps the
+# packages as workflow artifacts, for trying a build before tagging.
 name: Release
 
 on:
@@ -91,6 +92,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # For the build provenance attestation.
+      id-token: write
+      attestations: write
     defaults:
       run:
         working-directory: .
@@ -103,6 +107,13 @@ jobs:
           pattern: package-*
           path: dist
           merge-multiple: true
+      # Players can check a download with `sha256sum -c SHA256SUMS`, and that
+      # this workflow built it with `gh attestation verify <file> --repo <owner/repo>`.
+      - name: Checksums
+        run: cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
       - name: Attach the packages
         run: |
           ls -l dist

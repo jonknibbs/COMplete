@@ -998,7 +998,8 @@ log file; about 0.4 s to the first frame on the development machine). On Linux w
 
 Releases are built by `.github/workflows/release.yml`: pushing a tag `v<version>` (matching
 `Cargo.toml`) runs `package.sh` on Windows (GNU toolchain), Ubuntu 22.04 and macOS and puts
-the three packages on a draft release to check and publish by hand. The Windows runner skips
+the three packages on a draft release to check and publish by hand, with a `SHA256SUMS` file and
+a build provenance attestation covering them (checking a download is in `SECURITY.md`). The Windows runner skips
 the start check (no usable OpenGL), so start that zip once before publishing. Running the
 workflow by hand builds the packages as artifacts only. A window that does not fit its screen at startup (a
 small or high-DPI one) is maximised; fullscreen uses the monitor the window is
