@@ -369,8 +369,10 @@ over, which is why that fixture measured silent.
   overshoot and lag on fast edges (slope overload) and add small steps on
   quiet passages (granular noise). That is how the games sounded on hardware;
   any de-noising is an enhancement, off by default.
-- **Coverage:** every cart now has a fixture in a scene that plays sound.
-  SG2 has still not been seen in use, so the noise generator remains
+- **Coverage:** every game in the survey now has a fixture in a scene that
+  plays sound. The two utility carts, Game.com Internet and Tiger Web Link,
+  have none (their fixtures measured silent), and Lights Out is outside the
+  survey. SG2 has still not been seen in use, so the noise generator remains
   unchecked against game data.
 
 The survey is not yet a real-hardware calibration. No source waveform has been
