@@ -412,6 +412,31 @@ impl NetLink {
         }
     }
 
+    /// Blocks until the other end has sent something or `timeout` passes.
+    /// An end waiting in lockstep calls it between steps, so it wakes as
+    /// soon as the other end's slice arrives. A plain sleep would depend on
+    /// the system's timer: macOS runners stretch a 250 µs sleep to about
+    /// 1.5 ms, which slowed a short lockstep delay to about half speed.
+    pub fn wait_for_data(&mut self, timeout: Duration) {
+        if self.closed.is_some() || timeout.is_zero() {
+            return;
+        }
+        if let Err(e) = self
+            .stream
+            .set_nonblocking(false)
+            .and_then(|()| self.stream.set_read_timeout(Some(timeout)))
+        {
+            return self.close(format!("waiting failed: {e}"));
+        }
+        // Returns at once if bytes are waiting or the other end has closed
+        // (the next step reads either); otherwise when the timeout passes.
+        let _ = self.stream.peek(&mut [0u8; 1]);
+        // Everything else here assumes a non-blocking socket.
+        if let Err(e) = self.stream.set_nonblocking(true) {
+            self.close(format!("waiting failed: {e}"));
+        }
+    }
+
     /// Ends the link; the console sees an unplugged cable at the next step.
     pub fn disconnect(&mut self) {
         self.close("disconnected");
@@ -740,6 +765,48 @@ mod tests {
             "still waiting, nothing resent"
         );
         assert_eq!(link.stats().bytes_sent, 0);
+    }
+
+    #[test]
+    fn waiting_for_data_wakes_when_it_arrives_and_leaves_the_socket_non_blocking() {
+        let host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime).unwrap();
+        let mut joiner = TcpStream::connect(host.local_addr().unwrap()).unwrap();
+        let start = Instant::now();
+        let mut link = loop {
+            if let Some(link) = host.accept().unwrap() {
+                break link;
+            }
+            assert!(start.elapsed() < Duration::from_secs(2));
+        };
+        // Nothing sent: the wait lasts its timeout, and reading after it
+        // does not block.
+        let start = Instant::now();
+        link.wait_for_data(Duration::from_millis(20));
+        assert!(
+            start.elapsed() >= Duration::from_millis(15),
+            "{:?}",
+            start.elapsed()
+        );
+        link.poll();
+        assert!(link.closed().is_none());
+
+        // Bytes sent a little later end a long wait.
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            joiner.write_all(&HELLO).unwrap();
+            joiner
+        });
+        let start = Instant::now();
+        link.wait_for_data(Duration::from_secs(5));
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            start.elapsed()
+        );
+        let _joiner = sender.join().unwrap();
+        link.poll();
+        link.poll();
+        assert!(link.closed().is_none(), "{:?}", link.closed());
     }
 
     #[test]
