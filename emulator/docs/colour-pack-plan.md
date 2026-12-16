@@ -481,8 +481,8 @@ in motion.
 
 ## Open questions
 
-- Should the first packs live in the repository? They contain no ROM data, but
-  confirm before publishing them.
+- Settled (2026-12-08): packs live in their own repository,
+  COMplete-colour-packs, and since 2026-12-09 so do their per-game scenarios.
 - Settled: packs stay cartridge-only, and BIOS colour stays independent of them
   (`bios-colour-plan.md`).
 - Is a 61-ramp limit with single-character indices enough, or should the format
