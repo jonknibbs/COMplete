@@ -125,7 +125,7 @@ arrived during the routine.
 | `23:64EA` | 17.2% | 1 | |
 | `24:6245` | 13.6% | 1 | |
 | `20:4C13` | 13.1% | 62 | DMA wrapper: calls service `1D`, programs `DMC`, halts until the DMA interrupt, and restores `IE0`/`IE1`. |
-| Timer 1 interrupt (`1012`) | 12.4% | 440 | `20:5D68`: streams PCM bytes to `SGDA`. |
+| Timer 1 interrupt (`1012`) | 12.4% | 440 | `20:5D68`: streams raw 8-bit PCM bytes to `SGDA` (one byte per sample, every other tick; `cartridge-survey.md` third pass). |
 | `24:6494` | 10.8% | 1 | |
 | `20:4C9A` | 8.9% | 1 | Calls `24:67D6` and conditionally `25:6E71`. |
 | `20:4466` | 5.2% | 5 | |

@@ -186,14 +186,14 @@ listed; the duplicate Sonic Jam image and Lights Out are excluded as above.
   shifts before writing SGDA. At this site, consecutive DAC writes use the
   same `rr2` address 25,144 times and the next byte 25,143 times, with no other
   pointer movement. The pointer spans `Cart1+0x093038..0x09926F`. This is strong
-  evidence of two packed 4-bit source samples per byte, expanded/converted to
-  DAC values. That writer emits 256 distinct DAC codes in the measured window.
+  evidence of two 4-bit codes per byte. The third pass showed these codes are
+  ADPCM steps, not samples (see below). That writer emits 256 distinct DAC
+  codes in the measured window.
 - Resident Evil 2 has a similar cart-side writer at `Cart1+0x04134E`. Its
   pointer spans `Cart1+0x0E4ABD..0x0E8C0B`; same-address and next-byte
   transitions were 16,719 and 16,718, with no other movement. It emits 180
-  distinct DAC codes (`0x3C..0xFF`). This again fits packed 4-bit source
-  samples converted before reaching the 8-bit DAC; the higher DAC code count
-  is not evidence that the stored sample has 8-bit resolution.
+  distinct DAC codes (`0x3C..0xFF`). Like MKT's, these are 4-bit ADPCM codes
+  decoded to 8-bit levels (third pass), not packed 4-bit samples.
 - The kernel writer at `Kernel+0x00558E` appears in all profiles, and several
   games contain closely matching cart-side playback routines. Whole-window
   DAC value diversity therefore mixes BIOS and game sources. The per-writer
@@ -324,7 +324,10 @@ tick (`Cart1+0x041764`) and the Wheel of Fortune writers (`Cart1+0x081DFD`,
 **Raw 8-bit PCM.** Two writers send one ROM byte per sample straight to SGDA:
 Lost World's (second pass) and Quiz Wiz's startup sound at `Cart1+0x101FAA`
 (`mov r0,(rr2)+`, `mov SGDA,r0`; 14,487 of 14,493 writes stepped `rr2` by one
-byte in the first-pass startup window).
+byte in the first-pass startup window). Sonic Jam's Timer 1 player
+(`20:5D68`, `docs/sonic-jam-design.md`) is a third, by disassembly: it reads
+`(rr2)+` and writes the byte to SGDA on every other tick. No fixture has
+reached a scene that plays it yet (`sonic-jam-level1` made one SGDA write).
 
 **Quiz, game-show, word, board and casino scenes.** Their earlier fixtures all wait
 for input, so sixteen fixtures now end just after the input that starts a sound,
@@ -352,7 +355,8 @@ and were measured the same way (1200 frames, no further input):
 Quiz Wiz's voice clips are its 8-bit PCM player, the same one as its startup
 sound (`rr2` +1 on every write). The others use their copies of the ADPCM
 decoder. Monopoly plays its music on SG0/SG1 (about 60-70% of cycles) under
-the samples; no other scene used SG0 or SG1, and none used SG2. Scrabble's sound is all
+the samples; none of the other fifteen used SG0 or SG1, and none of the
+sixteen used SG2. Scrabble's sound is all
 around the submitted word: by `scrabble-first-word`'s end (CONTINUE?) it is
 over, which is why that fixture measured silent.
 
