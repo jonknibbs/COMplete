@@ -1,0 +1,7 @@
+description = "Jeopardy!: the first $100 clue just opened from the board. Left alone, it times out, a computer player buzzes in and is judged CORRECT! with a voice."
+fixture = "jeopardy-board"
+frames = 50
+tap = ["10:16:33:6", "40:100:150:6"]
+
+[end]
+hash = "A0FC58CF"

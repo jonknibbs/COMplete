@@ -1,0 +1,7 @@
+description = "Quiz Wiz: the first question answered correctly (C), just after ENTER, as the right-answer animation and voice start."
+fixture = "quiz-wiz-question"
+frames = 70
+tap = ["10:60:84:6", "60:75:152:6"]
+
+[end]
+hash = "D90CE61D"

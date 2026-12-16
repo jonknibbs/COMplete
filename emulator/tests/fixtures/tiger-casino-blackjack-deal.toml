@@ -1,0 +1,7 @@
+description = "Tiger Casino: Video Black Jack with one coin bet, just after DEAL, as the cards go out."
+fixture = "tiger-casino-blackjack"
+frames = 50
+tap = ["10:178:150:6", "40:178:56:6"]
+
+[end]
+hash = "B703B26E"

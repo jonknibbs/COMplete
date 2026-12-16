@@ -326,6 +326,22 @@ Lost World's (second pass) and Quiz Wiz's startup sound at `Cart1+0x101FAA`
 (`mov r0,(rr2)+`, `mov SGDA,r0`; 14,487 of 14,493 writes stepped `rr2` by one
 byte in the first-pass startup window).
 
+**Quiz and casino scenes.** Their earlier fixtures all wait for input, so five
+fixtures now end just after the input that starts a sound, and were measured
+the same way (1200 frames, no further input):
+
+| Fixture | Scene | Writer | Writes | Source |
+|---|---|---|---:|---|
+| `quiz-wiz-right` | Right answer: animation and voice | `Cart1+0x101FAA` | 15,671 | 8-bit PCM |
+| `quiz-wiz-wrong` | Wrong answer: animation and voice | `Cart1+0x101FAA` | 10,965 | 8-bit PCM |
+| `jeopardy-clue` | Clue, computer player buzzes in, CORRECT! | `Cart1+0x1017C2` | 24,408 | 4-bit ADPCM |
+| `tiger-casino-trex-spin` | T-Rex Slots reels spinning and stopping | `Cart1+0x04199A` | 23,202 | 4-bit ADPCM |
+| `tiger-casino-blackjack-deal` | Black Jack deal | `Cart1+0x04199A` | 6,024 | 4-bit ADPCM |
+
+Quiz Wiz's voice clips are its 8-bit PCM player, the same one as its startup
+sound (`rr2` +1 on every write). Jeopardy! and Tiger Casino use their copies of
+the ADPCM decoder. None of the five scenes used SG0, SG1 or SG2.
+
 ### Findings
 
 - **No direct-DAC stream holds 4-bit samples.** Every stream measured is
@@ -339,8 +355,10 @@ byte in the first-pass startup window).
   overshoot and lag on fast edges (slope overload) and add small steps on
   quiet passages (granular noise). That is how the games sounded on hardware;
   any de-noising is an enhancement, off by default.
-- **Remaining:** the voice, quiz, board and casino scenes the fixtures never
-  reach, and Wheel of Fortune's streams in play (its fixtures wait for input).
+- **Remaining:** Wheel of Fortune (1 and 2) and Scrabble in play, Monopoly's
+  voice and effects beyond the board, and the other casino tables. Their
+  fixtures wait for input; each needs a fixture that ends just after a
+  sound starts, like the five above.
 
 The survey is not yet a real-hardware calibration. No source waveform has been
 compared against a line/headphone capture, and SG2 noise or the original
