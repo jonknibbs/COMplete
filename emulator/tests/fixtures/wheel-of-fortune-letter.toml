@@ -1,0 +1,7 @@
+description = "Wheel of Fortune: after a $300 spin, B just called; two Bs are revealed (600) with their sound."
+fixture = "wheel-of-fortune-spin"
+frames = 390
+tap = ["380:75:152:6"]
+
+[end]
+hash = "32EB989E"

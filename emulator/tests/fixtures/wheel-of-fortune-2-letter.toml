@@ -1,0 +1,7 @@
+description = "Wheel of Fortune 2: after a FREE SPIN, B just called. It is not in the puzzle, so play passes to PLAYER TWO, who spins and calls S."
+fixture = "wheel-of-fortune-2-spin"
+frames = 390
+tap = ["380:75:152:6"]
+
+[end]
+hash = "78FA9840"

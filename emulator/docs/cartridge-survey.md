@@ -326,9 +326,9 @@ Lost World's (second pass) and Quiz Wiz's startup sound at `Cart1+0x101FAA`
 (`mov r0,(rr2)+`, `mov SGDA,r0`; 14,487 of 14,493 writes stepped `rr2` by one
 byte in the first-pass startup window).
 
-**Quiz and casino scenes.** Their earlier fixtures all wait for input, so five
-fixtures now end just after the input that starts a sound, and were measured
-the same way (1200 frames, no further input):
+**Quiz, game-show, word and casino scenes.** Their earlier fixtures all wait
+for input, so ten fixtures now end just after the input that starts a sound,
+and were measured the same way (1200 frames, no further input):
 
 | Fixture | Scene | Writer | Writes | Source |
 |---|---|---|---:|---|
@@ -337,10 +337,17 @@ the same way (1200 frames, no further input):
 | `jeopardy-clue` | Clue, computer player buzzes in, CORRECT! | `Cart1+0x1017C2` | 24,408 | 4-bit ADPCM |
 | `tiger-casino-trex-spin` | T-Rex Slots reels spinning and stopping | `Cart1+0x04199A` | 23,202 | 4-bit ADPCM |
 | `tiger-casino-blackjack-deal` | Black Jack deal | `Cart1+0x04199A` | 6,024 | 4-bit ADPCM |
+| `wheel-of-fortune-spin` | Wheel spin, lands on $300 | `Cart1+0x081DFD` | 9,945 | 4-bit ADPCM |
+| `wheel-of-fortune-letter` | B called, two revealed | `Cart1+0x081DFD` | 9,968 | 4-bit ADPCM |
+| `wheel-of-fortune-2-spin` | Wheel spin, lands on FREE SPIN | `Cart1+0x081CCC` | 11,518 | 4-bit ADPCM |
+| `wheel-of-fortune-2-letter` | B called (a miss), computer player spins and calls S | `Cart1+0x081CCC` | 16,054 | 4-bit ADPCM |
+| `scrabble-word-submit` | LIFT submitted and scored | `Cart1+0x0415BC` | 25,051 | 4-bit ADPCM |
 
 Quiz Wiz's voice clips are its 8-bit PCM player, the same one as its startup
-sound (`rr2` +1 on every write). Jeopardy! and Tiger Casino use their copies of
-the ADPCM decoder. None of the five scenes used SG0, SG1 or SG2.
+sound (`rr2` +1 on every write). The others use their copies of the ADPCM
+decoder. None of the ten scenes used SG0, SG1 or SG2. Scrabble's sound is all
+around the submitted word: by `scrabble-first-word`'s end (CONTINUE?) it is
+over, which is why that fixture measured silent.
 
 ### Findings
 
@@ -355,10 +362,9 @@ the ADPCM decoder. None of the five scenes used SG0, SG1 or SG2.
   overshoot and lag on fast edges (slope overload) and add small steps on
   quiet passages (granular noise). That is how the games sounded on hardware;
   any de-noising is an enhancement, off by default.
-- **Remaining:** Wheel of Fortune (1 and 2) and Scrabble in play, Monopoly's
-  voice and effects beyond the board, and the other casino tables. Their
-  fixtures wait for input; each needs a fixture that ends just after a
-  sound starts, like the five above.
+- **Remaining:** Monopoly's voice and effects beyond the board, and the other
+  casino tables. Their fixtures wait for input; each needs a fixture that
+  ends just after a sound starts, like the ten above.
 
 The survey is not yet a real-hardware calibration. No source waveform has been
 compared against a line/headphone capture, and SG2 noise or the original
