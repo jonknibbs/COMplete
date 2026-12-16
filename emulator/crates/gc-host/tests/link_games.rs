@@ -193,8 +193,8 @@ fn jeopardy_consoles_acknowledge_each_other_s_sign_in() {
 }
 
 /// From Monopoly's title, with `monopoly/compete-menu`: START and
-/// COMPETE.COM on each (B 30 frames after A: chosen in the same frame, the
-/// consoles never connect and both fall back to the BIOS menu), then on A
+/// COMPETE.COM on each (B 30 frames after A: when both consoles' waits run
+/// out in the same frame, both become receivers and never connect), then on A
 /// alone 2 players, HUMAN twice, a name each, a token each and the dice.
 /// The dice follow the inputs' timing to the frame: player one rolls 2 and
 /// 2 to Income Tax, and B answers PAY 10% OR $200.

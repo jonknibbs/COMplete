@@ -270,13 +270,27 @@ taps and once with them held for 20 frames:
   Monopoly as it is. Real-time play over the internet needs about 50 ms round trip or
   less.
 
-**Choosing COMPETE.COM together.** When both consoles choose COMPETE.COM in the same frame
-(at `gc-cli link`'s default 0.4-frame phase), both show CONNECTION SUCCESSFUL but no byte
-crosses the cable: the screens go blank and both drop back to the BIOS menu. The same happens
-on the build from before the UART rate change (4.4), so the rate isn't the cause. Probably
-both take the same role, but that hasn't been traced. With B choosing 30 frames or more after
-A they connect and play. Two people are unlikely to choose within a frame of each other, but
-a script has to stagger the taps.
+**The connection handshake** (bank `$27`, `6000`-`6160`, sub-state `$DD`, timer `$E4`). The
+cable takes each console's DTR (P3.0) to the other's CTS (P3.2) and RTS (P3.1) to DSR (P3.3).
+
+1. Choosing COMPETE.COM sets `$DD=5` and `$E4=$20`. Each frame (`62C4`) the console checks
+   the lines. DSR low means no cable: COMPETE.COM CABLE REQUIRED. CTS low means the other
+   console is already waiting, so this one drops its DTR and connects as the **host** (`611A`:
+   `$D2` bit 0 set, `$CF` bit 3 clear). It sends the `A6` packets.
+2. When `$E4` runs out first, the console drops its DTR and waits (`$DD=4`, `$E4=$FF`). When
+   its CTS goes low (the other console answered as in step 1), it connects as the
+   **receiver** (`60E8`: `$CF` bit 3 set).
+
+Nothing breaks the tie when both waits run out in the same frame. Both drop DTR and move to
+`$DD=4` together, so on the next frame each sees the other's DTR low and both become
+receivers. Both show CONNECTION SUCCESSFUL, but neither sends a packet: in the `gc-cli link`
+run the screens went blank and both dropped back to the BIOS menu. Traced on two consoles
+started from the patched title: B choosing at frame 99 and A at 100 both time out in frame
+122 and both end with `$CF=28`. B choosing one frame later, A's wait runs out a frame first
+and B connects as host. The UART's rate plays no part (the build from before 4.4 fails the
+same way). Whether two consoles collide depends on the sub-frame phase, not only on the
+frame of the taps. It takes two choices whose waits run out within about a frame (17 ms) of
+each other: rare for two players pressing independently, but a script has to stagger the taps.
 
 **Test.** `monopoly_consoles_play_one_game` (`gc-host/tests/link_games.rs`) runs two consoles
 from the patched title over a zero-delay cable. A (the receiver) sets up the game alone and
