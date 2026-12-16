@@ -1,0 +1,7 @@
+description = "Monopoly: player one (the car) has just tapped the dice. It rolls 2 and 2, moves to Income Tax and waits at PAY 10% OR $200."
+fixture = "monopoly-board"
+frames = 20
+tap = ["10:100:45:6"]
+
+[end]
+hash = "20340D52"

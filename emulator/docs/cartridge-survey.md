@@ -326,8 +326,8 @@ Lost World's (second pass) and Quiz Wiz's startup sound at `Cart1+0x101FAA`
 (`mov r0,(rr2)+`, `mov SGDA,r0`; 14,487 of 14,493 writes stepped `rr2` by one
 byte in the first-pass startup window).
 
-**Quiz, game-show, word and casino scenes.** Their earlier fixtures all wait
-for input, so ten fixtures now end just after the input that starts a sound,
+**Quiz, game-show, word, board and casino scenes.** Their earlier fixtures all wait
+for input, so sixteen fixtures now end just after the input that starts a sound,
 and were measured the same way (1200 frames, no further input):
 
 | Fixture | Scene | Writer | Writes | Source |
@@ -342,10 +342,17 @@ and were measured the same way (1200 frames, no further input):
 | `wheel-of-fortune-2-spin` | Wheel spin, lands on FREE SPIN | `Cart1+0x081CCC` | 11,518 | 4-bit ADPCM |
 | `wheel-of-fortune-2-letter` | B called (a miss), computer player spins and calls S | `Cart1+0x081CCC` | 16,054 | 4-bit ADPCM |
 | `scrabble-word-submit` | LIFT submitted and scored | `Cart1+0x0415BC` | 25,051 | 4-bit ADPCM |
+| `monopoly-roll` | Dice roll, car moves to Income Tax | `Cart1+0x04191D` | 6,839 | 4-bit ADPCM, with SG0/SG1 music |
+| `monopoly-pay-tax` | PAYING TAX $200 animation | `Cart1+0x04191D` | 12,660 | 4-bit ADPCM, with SG0/SG1 music |
+| `tiger-casino-fruit-spin` | Slots O'Fruit reels spinning and stopping | `Cart1+0x04199A` | 21,998 | 4-bit ADPCM |
+| `tiger-casino-poker-deal` | Video Poker deal | `Cart1+0x04199A` | 8,680 | 4-bit ADPCM |
+| `tiger-casino-war-deal` | Video War deal, You Lose! | `Cart1+0x04199A` | 11,784 | 4-bit ADPCM |
+| `tiger-casino-roulette-spin` | Roulette spin, lands on 21 | `Cart1+0x04199A` | 51,723 | 4-bit ADPCM |
 
 Quiz Wiz's voice clips are its 8-bit PCM player, the same one as its startup
 sound (`rr2` +1 on every write). The others use their copies of the ADPCM
-decoder. None of the ten scenes used SG0, SG1 or SG2. Scrabble's sound is all
+decoder. Monopoly plays its music on SG0/SG1 (about 60-70% of cycles) under
+the samples; no other scene used SG0 or SG1, and none used SG2. Scrabble's sound is all
 around the submitted word: by `scrabble-first-word`'s end (CONTINUE?) it is
 over, which is why that fixture measured silent.
 
@@ -362,9 +369,9 @@ over, which is why that fixture measured silent.
   overshoot and lag on fast edges (slope overload) and add small steps on
   quiet passages (granular noise). That is how the games sounded on hardware;
   any de-noising is an enhancement, off by default.
-- **Remaining:** Monopoly's voice and effects beyond the board, and the other
-  casino tables. Their fixtures wait for input; each needs a fixture that
-  ends just after a sound starts, like the ten above.
+- **Coverage:** every cart now has a fixture in a scene that plays sound.
+  SG2 has still not been seen in use, so the noise generator remains
+  unchecked against game data.
 
 The survey is not yet a real-hardware calibration. No source waveform has been
 compared against a line/headphone capture, and SG2 noise or the original

@@ -1,0 +1,7 @@
+description = "Monopoly: at Income Tax, $200 just chosen; the PAYING TAX $200 animation plays and the board returns (AA $1300)."
+fixture = "monopoly-roll"
+frames = 390
+tap = ["380:110:51:6"]
+
+[end]
+hash = "BC6877E6"

@@ -1,0 +1,7 @@
+description = "Tiger Casino: Video War with one coin bet, just after DEAL. The player draws 6 against the dealer's 10: You Lose!"
+fixture = "tiger-casino-war"
+frames = 50
+tap = ["10:178:150:6", "40:178:56:6"]
+
+[end]
+hash = "CC6373BE"
