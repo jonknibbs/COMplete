@@ -1,0 +1,7 @@
+description = "Sonic Jam level 1: A just pressed, as Sonic jumps and the raw 8-bit PCM jump sound starts (9.8 kHz, Timer 1 player at 20:5D68)."
+fixture = "sonic-jam-level1"
+frames = 16
+press = ["10:a:6"]
+
+[end]
+hash = "D013B82A"
