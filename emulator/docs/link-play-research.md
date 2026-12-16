@@ -270,6 +270,21 @@ taps and once with them held for 20 frames:
   Monopoly as it is. Real-time play over the internet needs about 50 ms round trip or
   less.
 
+**Choosing COMPETE.COM together.** When both consoles choose COMPETE.COM in the same frame
+(at `gc-cli link`'s default 0.4-frame phase), both show CONNECTION SUCCESSFUL but no byte
+crosses the cable: the screens go blank and both drop back to the BIOS menu. The same happens
+on the build from before the UART rate change (4.4), so the rate isn't the cause. Probably
+both take the same role, but that hasn't been traced. With B choosing 30 frames or more after
+A they connect and play. Two people are unlikely to choose within a frame of each other, but
+a script has to stagger the taps.
+
+**Test.** `monopoly_consoles_play_one_game` (`gc-host/tests/link_games.rs`) runs two consoles
+from the patched title over a zero-delay cable. A (the receiver) sets up the game alone and
+rolls, B (the host) answers PAY 10% OR $200, and both must end with player one on Income Tax,
+past the PAY prompt (game state `0x29`), with the same player records and the same screen.
+The dice follow the inputs' timing to the frame: holding three presses 4 frames instead of 6
+moved player one to square 5 instead.
+
 Open: whether the mode was cut because it fails on hardware (the BIOS-menu exit at 66 ms
 suggests the timeouts are tight), what state `0x0F` was meant to do after a connection,
 and a full linked game to the end.
