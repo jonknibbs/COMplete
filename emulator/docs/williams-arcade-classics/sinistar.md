@@ -75,7 +75,7 @@ Update gate `84:7E35`:
 ```
 
 The timer slot is `$0150 + 3*$0342` (in the trace `$0342` = 0, slot `0150-0152`). The kernel
-Timer 1 handler (`k:357F`) streams 4-bit PCM to `SGDA` every 3 interrupts (`$AC`). Every 40 samples
+Timer 1 handler (`k:357F`) streams 4-bit ADPCM codes (decoded to 8-bit levels) to `SGDA` every 3 interrupts (`$AC`). Every 40 samples
 (`$AD` = `28`) it runs the system tick `k:35FD`, which counts the software timers every 10 ticks
 (`$B4`). The tick counter `$0112` rose by 286 in 7,915,149 cycles, which is 199.8 Hz, so one timer
 unit is 50.0 ms.

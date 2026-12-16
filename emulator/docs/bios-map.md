@@ -257,7 +257,7 @@ number.
 
 | # | Carts | Meaning |
 |---|---|---|
-| 33 | 19 | ✓ Play a sample or speech: installs a Timer1 handler that streams 4-bit data to the DAC (`SGDA`), paging data in through MMU3 |
+| 33 | 19 | ✓ Play a sample or speech: installs a Timer1 handler that streams 4-bit ADPCM codes, decoded to 8-bit levels, to the DAC (`SGDA`), paging data in through MMU3 |
 | 34 | 7 | ✓ Sound control (r0: stop/pause/resume) |
 | 49 | 2 | ~ Multi-function (r1 selects). Touches tone channel 1 and the `$0169` flags |
 | 4E | 5 | ✓ Play the built-in click sample, then wait |

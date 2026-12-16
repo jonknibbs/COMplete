@@ -685,7 +685,7 @@ The filter is a host playback approximation, not a measured speaker model;
 CLI WAV captures retain the unfiltered raw core output.
 
 SG0 and SG1 are signed 4-bit, 32-step wavetable channels; SGDA supplies direct
-8-bit DAC output for speech. SG2 noise is **experimental**: its timing and
+8-bit DAC output for digitised sound (speech and samples). SG2 noise is **experimental**: its timing and
 attenuation follow Sharp's manual, but its deterministic 15-bit LFSR sequence
 is an approximation because the manual does not specify feedback taps or reset
 behavior. Audio is not yet validated against hardware recordings. The existing
