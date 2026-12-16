@@ -1,0 +1,7 @@
+description = "Tiger Casino: T-Rex Slots with one coin bet, just after the lever is pulled, as the reels start to spin."
+fixture = "tiger-casino-trex"
+frames = 50
+tap = ["10:178:150:6", "40:165:84:6"]
+
+[end]
+hash = "34C26D2F"

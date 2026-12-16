@@ -176,10 +176,11 @@ listed; the duplicate Sonic Jam image and Lights Out are excluded as above.
 - In the measured scenes, 11 of 22 games enabled at least one wavetable
   channel. None enabled SG2 with a valid period. This does not rule out other
   channels or content in scenes that were not reached.
-- Direct DAC streams mostly have a median write interval of 831-832 CPU cycles
-  (about 6.65 kHz); Quiz Wiz was 626 cycles (about 8.83 kHz). The 95th-percentile
-  intervals are roughly 837-1,038 cycles. Much larger maximum intervals are
-  pauses between sample bursts, not a sustained jitter measurement.
+- The first pass measured direct DAC streams at a median write interval of
+  831-832 CPU cycles (about 6.65 kHz). That was before timers moved to the
+  fitted 5 MHz peripheral clock (commit `8797355`, 2026-11-22). The same probe
+  now gives 690 CPU cycles, which is 625 peripheral cycles: exactly 8,000 Hz.
+  The second pass below uses the current timing.
 - Mortal Kombat Trilogy's dominant cart writer is at `Cart1+0x041B7D`. Its
   disassembly selects between `@rr2` and `(rr2)+` reads, then uses `swap` and
   shifts before writing SGDA. At this site, consecutive DAC writes use the
@@ -197,13 +198,182 @@ listed; the duplicate Sonic Jam image and Lights Out are excluded as above.
   games contain closely matching cart-side playback routines. Whole-window
   DAC value diversity therefore mixes BIOS and game sources. The per-writer
   pointer and output-code statistics are more useful than the aggregate count.
-- These two traced sample loops answer the central question for those games:
-  no hidden high-resolution PCM was found in the path we followed. The hardware
-  produces 8-bit DAC output, but at least these sample streams are packed
-  4-bit data. Clean interpolation/filtering may improve playback, but cannot
-  reconstruct missing source detail. The other titles still need targeted
-  sample-loop traces and scene-specific input before their source encoding can
-  be classified.
+- These two traced sample loops showed two 4-bit codes per byte. The third
+  pass (below) found what the codes are: ADPCM steps decoded to 8-bit levels,
+  not 4-bit samples. So the stored sound is compressed 8-bit audio, not
+  4-bit audio, and the conclusion first drawn here (that these streams hold
+  only 4 bits of detail per sample) was wrong.
+
+## Sound-source audit (second pass: in-game scenes)
+
+The first pass only measured startup. The second starts from each fixture's
+end state (`tests/fixtures/`), which reaches menus, levels, fights and races,
+and measures 1200 frames (20.1 s) with no further input:
+
+```sh
+gc-cli audio-profile --fixture <name> --frames 1200
+```
+
+The table lists the busiest scene for each cart. `SG0 / SG1` is the share of
+cycles with that generator on and a valid period; the rate is the median
+direct-DAC write interval.
+
+| Cartridge (fixture) | SG0 / SG1 active | Direct SGDA writes | DAC rate | Source |
+|---|---:|---:|---:|---|
+| Batman and Robin (`batman-level1`) | 98.5% / 98.5% | 1,562 | — | Wavetable streaming (below) |
+| CastleVania (`castlevania-entrance`) | 85.8% / 81.7% | 11,903 | 8.0 kHz |  4-bit ADPCM (third pass) |
+| Centipede (`centipede-classic-play`) | 15.2% / — | 8,997 | 8.0 kHz |  4-bit ADPCM (third pass) |
+| Duke Nukem 3D (`duke-level1`) | 45.7% / 22.7% | 79,652 | 8.0 kHz |  4-bit ADPCM (third pass) |
+| Fighters MegaMix (`fighters-megamix-fight`) | 27.7% / 36.5% | 98,832 | 8.0 kHz |  4-bit ADPCM (third pass) |
+| Frogger (`frogger-gate-play`) | 62.3% / 4.8% | 7,414 | 8.0 kHz |  4-bit ADPCM (third pass) |
+| Henry (`henry-menu`) | — / — | 162,731 | 8.0 kHz |  4-bit ADPCM (third pass) |
+| Indy 500 (`indy-500-race`) | 88.2% / 88.2% | 15,433 | 8.0 kHz |  4-bit ADPCM (third pass) |
+| Lost World (`lost-world-level1`) | 53.4% / 54.6% | 89,443 | 9.8 kHz | 8-bit PCM, one byte per sample |
+| Monopoly (`monopoly-board`) | 73.6% / 65.7% | 15 | — | |
+| Mortal Kombat Trilogy (`mkt-street`) | — / — | 67,753 | 8.0 kHz | 4-bit ADPCM (third pass) |
+| Quiz Wiz (`quiz-wiz-question`) | — / — | 4,000 | 8.0 kHz |  4-bit ADPCM (third pass) |
+| Resident Evil 2 (`re2-intro`) | — / — | 8,471 | 8.0 kHz | 4-bit ADPCM (third pass) |
+| Sonic Jam (`sonic-jam-level1`) | 98.6% / 88.8% | 1 | — | |
+| Tiger Casino (`tiger-casino-menu`) | 99.4% / 97.0% | 2 | — | |
+| Williams: Defender (`williams-defender-play`) | 68.3% / — | 38,715 | 8.0 kHz |  4-bit ADPCM (third pass) |
+| Williams: Joust (`williams-joust-play`) | 47.8% / 47.8% | 2,294 | — | Wavetable streaming (below) |
+| Williams: Robotron (`williams-robotron-play`) | — / — | 84,302 | 8.0 kHz |  4-bit ADPCM (third pass) |
+
+Scenes that made no sound-register writes at all in 1200 frames, because
+they wait for input: every Scrabble and Wheel of Fortune (1 and 2) fixture,
+`jeopardy-board`, `quiz-wiz-menu`, the Tiger Casino tables, `internet-menu`,
+`web-link-linking`, `mkt-select`, `indy-500-menu`, `re2-title`,
+`centipede-menu`, `fighters-megamix-mode` and the CastleVania title and menu.
+
+### Findings
+
+- **8 kHz is the common rate.** Nearly every direct-DAC stream runs at a
+  625-peripheral-cycle timer period (8,000 Hz). Lost World uses 510
+  (9,804 Hz).
+- **Lost World stores 8-bit PCM.** Its writer at `Cart1+0x0416E5` reads
+  `mov r0,(rr2)+` and writes `r0` straight to SGDA, stepping `MMU3` to the
+  next bank when `rr2` leaves the 8 KiB window. `rr2` advanced by one byte on
+  89,373 of 89,413 writes, and the stream used 228 distinct codes. This is the
+  first title found with one full byte per sample (Quiz Wiz's startup sound
+  is the other, third pass). The rest store 4-bit
+  ADPCM (third pass), which also decodes to 8-bit levels.
+- **Batman and Joust stream sound through the wavetables.** The same driver is
+  in both (`Cart1+0x041E3F` in Batman, `Cart1+0x100C75` in Williams). On each
+  timer tick it writes `SGC`, one SGDA byte, then 32 bytes from ROM into SG0
+  and SG1 wave RAM (`SG0W0..SG1W14`), with both generators on the same period
+  (`0x278`). The wave RAM holds a moving window of 4-bit samples, not a fixed
+  instrument. Two consequences: the emulator's result depends on when the
+  wave RAM writes land relative to each generator's step position, and the
+  "wavetable smoothing" idea in item 27 would blur this audio, so it must stay
+  off for these carts.
+- **SG2 stayed silent.** No fixture enabled SG2 with a valid period, so there
+  is still no game data for checking the noise generator.
+- **Wavetable-only scenes.** CastleVania's corridor, level 1 and lower room,
+  Sonic Jam level 1, Monopoly and Tiger Casino play almost entirely through
+  SG0/SG1, so their sound is note data played on the two tone generators.
+  These are the candidates for the "wavetable sources" study in item 26.
+
+## Sound-source audit (third pass: sample decoders)
+
+The second pass found 8 kHz direct-DAC streams in most carts but not how they
+are stored. Each dominant writer was read in the disassembler, and its `rr2`
+movement taken from the second-pass profiles. Measured 2026-12-16.
+
+**One decoder.** The BIOS has a sample player at `Kernel+0x00558E`, and almost
+every cart carries a byte-identical copy (only branch targets differ). Found in
+every cart image except Game.com Internet. It runs from the timer interrupt
+and acts on every third tick (`$AC` counts down from 3), giving 8,000 Hz:
+
+1. Write the current level (`$B0`) to SGDA.
+2. Take the next 4-bit code: a flag (`$A8` bit 2) alternates between the high
+   nibble of the next byte (`(rr2)+`, `swap`) and the low nibble of the same
+   byte (`@rr2`). When `rr2` passes `$7FFF` it wraps to `$6000` and the
+   bank in `MMU3` moves on by one.
+3. Decode it: the code's low bit is the sign, its other three bits a magnitude.
+   The magnitude, ORed with a step-size context, indexes a 128-byte table of
+   word entries at CPU `$36D4` (`Kernel+0x0056D4`; bank 1 maps the BIOS while
+   these play, so cart copies use the BIOS table too). Each entry holds a step
+   and the next context. The step is added to or subtracted from `$B0`,
+   clamped to `0x00..0xFF`.
+
+The table has 8 contexts of 8 magnitudes. Large magnitudes move the context
+up, to larger steps; small ones move it down. This is adaptive DPCM: 4 bits
+per sample, decoding to 8-bit levels. Its values are not reproduced here.
+
+**Who uses it.** The dominant writer of every 8 kHz stream measured in the
+second pass is this decoder, either the BIOS copy or the cart's own. In each,
+`rr2` stays on a byte for one write and steps for the next, about 50/50:
+
+| Cartridge (fixture) | Writer | Writes | `rr2` same / +1 / other |
+|---|---|---:|---|
+| CastleVania (`castlevania-entrance`) | `Cart1+0x040D27` | 11,892 | 5,946 / 5,940 / 5 |
+| Centipede (`centipede-classic-play`) | `Cart1+0x040B9C` | 8,874 | 4,437 / 4,436 / 0 |
+| Duke Nukem 3D (`duke-level1`) | `Cart1+0x040820` | 76,757 | 38,376 / 38,360 / 20 |
+| Fighters MegaMix (`fighters-megamix-fight`) | `Cart1+0x0413AD` | 93,502 | 46,746 / 46,736 / 19 |
+| Frogger (`frogger-gate-play`) | `Cart1+0x040BDA` | 7,412 | 3,706 / 3,705 / 0 |
+| Henry (`henry-menu`) | `Cart1+0x10179F` | 160,638 | 80,318 / 80,311 / 8 |
+| Indy 500 (`indy-500-race`) | `Cart1+0x101C8F` | 15,172 | 7,586 / 7,584 / 1 |
+| Quiz Wiz (`quiz-wiz-question`) | `Kernel+0x00558E` | 3,190 | 1,595 / 1,590 / 4 |
+| Williams: Defender (`williams-defender-play`) | `Kernel+0x00558E` | 56,800 | 28,400 / 28,393 / 6 |
+| Williams: Robotron (`williams-robotron-play`) | `Kernel+0x00558E` | 83,248 | 41,624 / 41,620 / 3 |
+
+MKT (`Cart1+0x041B7D`), RE2 (`Cart1+0x04134E`), Batman's one SGDA byte per
+tick (`Cart1+0x041764`) and the Wheel of Fortune writers (`Cart1+0x081DFD`,
+`Cart1+0x081CCC`) are the same decoder.
+
+**Raw 8-bit PCM.** Two writers send one ROM byte per sample straight to SGDA:
+Lost World's (second pass) and Quiz Wiz's startup sound at `Cart1+0x101FAA`
+(`mov r0,(rr2)+`, `mov SGDA,r0`; 14,487 of 14,493 writes stepped `rr2` by one
+byte in the first-pass startup window).
+
+**Quiz, game-show, word, board and casino scenes.** Their earlier fixtures all wait
+for input, so sixteen fixtures now end just after the input that starts a sound,
+and were measured the same way (1200 frames, no further input):
+
+| Fixture | Scene | Writer | Writes | Source |
+|---|---|---|---:|---|
+| `quiz-wiz-right` | Right answer: animation and voice | `Cart1+0x101FAA` | 15,671 | 8-bit PCM |
+| `quiz-wiz-wrong` | Wrong answer: animation and voice | `Cart1+0x101FAA` | 10,965 | 8-bit PCM |
+| `jeopardy-clue` | Clue, computer player buzzes in, CORRECT! | `Cart1+0x1017C2` | 24,408 | 4-bit ADPCM |
+| `tiger-casino-trex-spin` | T-Rex Slots reels spinning and stopping | `Cart1+0x04199A` | 23,202 | 4-bit ADPCM |
+| `tiger-casino-blackjack-deal` | Black Jack deal | `Cart1+0x04199A` | 6,024 | 4-bit ADPCM |
+| `wheel-of-fortune-spin` | Wheel spin, lands on $300 | `Cart1+0x081DFD` | 9,945 | 4-bit ADPCM |
+| `wheel-of-fortune-letter` | B called, two revealed | `Cart1+0x081DFD` | 9,968 | 4-bit ADPCM |
+| `wheel-of-fortune-2-spin` | Wheel spin, lands on FREE SPIN | `Cart1+0x081CCC` | 11,518 | 4-bit ADPCM |
+| `wheel-of-fortune-2-letter` | B called (a miss), computer player spins and calls S | `Cart1+0x081CCC` | 16,054 | 4-bit ADPCM |
+| `scrabble-word-submit` | LIFT submitted and scored | `Cart1+0x0415BC` | 25,051 | 4-bit ADPCM |
+| `monopoly-roll` | Dice roll, car moves to Income Tax | `Cart1+0x04191D` | 6,839 | 4-bit ADPCM, with SG0/SG1 music |
+| `monopoly-pay-tax` | PAYING TAX $200 animation | `Cart1+0x04191D` | 12,660 | 4-bit ADPCM, with SG0/SG1 music |
+| `tiger-casino-fruit-spin` | Slots O'Fruit reels spinning and stopping | `Cart1+0x04199A` | 21,998 | 4-bit ADPCM |
+| `tiger-casino-poker-deal` | Video Poker deal | `Cart1+0x04199A` | 8,680 | 4-bit ADPCM |
+| `tiger-casino-war-deal` | Video War deal, You Lose! | `Cart1+0x04199A` | 11,784 | 4-bit ADPCM |
+| `tiger-casino-roulette-spin` | Roulette spin, lands on 21 | `Cart1+0x04199A` | 51,723 | 4-bit ADPCM |
+
+Quiz Wiz's voice clips are its 8-bit PCM player, the same one as its startup
+sound (`rr2` +1 on every write). The others use their copies of the ADPCM
+decoder. Monopoly plays its music on SG0/SG1 (about 60-70% of cycles) under
+the samples; no other scene used SG0 or SG1, and none used SG2. Scrabble's sound is all
+around the submitted word: by `scrabble-first-word`'s end (CONTINUE?) it is
+over, which is why that fixture measured silent.
+
+### Findings
+
+- **No direct-DAC stream holds 4-bit samples.** Every stream measured is
+  either 4-bit ADPCM decoding to 8-bit levels, or 8-bit PCM. The first pass's
+  "packed 4-bit samples" reading of MKT and RE2 is corrected above.
+- **The emulator already outputs the decoded signal.** The decoder runs as game
+  code, so SGDA receives decoded 8-bit levels at 8 kHz. Upsampling and
+  filtering in item 27 should work on that stream; nothing is gained by
+  decoding the ROM data on the host.
+- **ADPCM error is in the source.** Adaptive step sizes make the decoded wave
+  overshoot and lag on fast edges (slope overload) and add small steps on
+  quiet passages (granular noise). That is how the games sounded on hardware;
+  any de-noising is an enhancement, off by default.
+- **Coverage:** every game in the survey now has a fixture in a scene that
+  plays sound. The two utility carts, Game.com Internet and Tiger Web Link,
+  have none (their fixtures measured silent), and Lights Out is outside the
+  survey. SG2 has still not been seen in use, so the noise generator remains
+  unchecked against game data.
 
 The survey is not yet a real-hardware calibration. No source waveform has been
 compared against a line/headphone capture, and SG2 noise or the original

@@ -1,0 +1,7 @@
+description = "Tiger Casino: Slots O'Fruit with one coin bet, just after the lever is pulled, as the reels start to spin."
+fixture = "tiger-casino-fruit"
+frames = 50
+tap = ["10:178:150:6", "40:165:84:6"]
+
+[end]
+hash = "86403153"

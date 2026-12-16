@@ -1,0 +1,7 @@
+description = "Wheel of Fortune: SPIN just tapped on the first puzzle board, as the wheel starts to turn. It lands on $300 and waits for a letter."
+fixture = "wheel-of-fortune-board"
+frames = 20
+tap = ["10:30:105:6"]
+
+[end]
+hash = "6E1171FF"

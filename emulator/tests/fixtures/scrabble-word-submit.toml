@@ -1,0 +1,7 @@
+description = "Scrabble: LIFT placed through the centre and just submitted, as the word is scored with its sound (scrabble-first-word is the same play, later, at CONTINUE?)."
+fixture = "scrabble-board"
+frames = 925
+tap = ["50:65:150:20", "150:168:12:20", "300:20:148:20", "370:36:65:20", "440:83:148:20", "510:51:65:20", "580:51:148:20", "650:65:65:20", "720:68:148:20", "790:80:65:20", "900:168:137:20"]
+
+[end]
+hash = "6CFD133F"
