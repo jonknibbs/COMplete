@@ -61,6 +61,17 @@ not a claim of cycle-perfect hardware emulation.
   value `42`. The Sharp manual and hardware were not checked. Software that
   waits for TX empty or the UART interrupt before each write is not affected;
   no cart has yet been checked for back-to-back URTT writes.
+- The link-port UART's bit lasts timer 0's compare period times 32
+  (`uart.rs`, `BIT_PER_COMPARE`), half the Analogue Pocket core's: `sm8521.v`
+  `uart_bit_period` divides by 32 and doubles that for timer 0's output pin
+  toggling on each compare. At the core's rate Jeopardy!'s two-player sign-in
+  can never finish. Its receive loop gives a four-byte packet 40 polls (about
+  18,700 CPU cycles) from the first byte before dropping it. At its rate the
+  other three bytes take about 31,000 cycles at x 64 and 15,500 at x 32, so
+  the loop allows at most about x 38 (`link-play-research.md` 4.4). Every other
+  link game also plays at the doubled rate. MAME has no UART. The Sharp manual
+  and hardware were not checked; a logic analyser on a real console's link
+  port would settle it.
 - Unknown opcodes are reported by the CPU and can be used as debugger stop
   points. Some unknown opcode values have only the behavior necessary to match
   MAME's current implementation.

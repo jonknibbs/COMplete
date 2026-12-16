@@ -8,8 +8,10 @@
 //! - URTS: bit 0 receive buffer full (cleared by reading URTR), bit 1
 //!   transmitter empty, bits 2-4 parity/framing/overrun errors (cleared by
 //!   reading URTS), bit 5 receiving, bits 6-7 plain storage.
-//! - Timer 0 is the baud clock: one bit lasts `TM0D x prescaler x 64`
-//!   peripheral cycles, and nothing shifts while the timer is stopped.
+//! - Timer 0 is the baud clock: one bit lasts `TM0D x prescaler x 32`
+//!   peripheral cycles, and nothing shifts while the timer is stopped. The
+//!   FPGA core uses x 64 (the same /32, doubled for timer 0's output pin
+//!   toggling on each compare); see `BIT_PER_COMPARE` for why this is half.
 //! - A finished transmit or receive raises the UART interrupt (IR0 bit 3).
 //!
 //! The far end of the cable is the host: it queues bytes with
@@ -39,6 +41,18 @@ pub const URTC_RX_ENABLE: u8 = 0x08;
 const URTC_NO_PARITY: u8 = 0x04;
 const URTC_ODD_PARITY: u8 = 0x02;
 const URTC_TWO_STOP: u8 = 0x01;
+
+/// Timer 0 compare periods in one UART bit, as a multiple of the timer's
+/// step count. Assumed, not checked on hardware: the UART divides timer 0's
+/// compare signal by 32. The FPGA core divides the toggled output pin
+/// instead, which doubles the bit (x 64). Jeopardy!'s timing rules that out:
+/// its receive loop drops a four-byte packet unless the three bytes after the
+/// first arrive within 40 polls (about 18,700 CPU cycles). At its rate (BIOS
+/// table entry `0F`) they take about 15,500 cycles at x 32 and about 31,000
+/// at x 64, so at x 64 its two-player sign-in could never finish; the loop
+/// allows at most about x 38. At x 32 the BIOS table's four plain rates are
+/// about 9600, 4800, 2400 and 1200 baud. See `docs/link-play-research.md` 4.4.
+const BIT_PER_COMPARE: u64 = 32;
 
 /// Levels of one side's two handshake outputs (`true` is high).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -282,7 +296,7 @@ impl Uart {
             return None;
         }
         let steps = u64::from(tm0_reload.max(1));
-        Some(steps * u64::from(TIMER_LIMIT[(tm0c & 7) as usize]) * 64)
+        Some(steps * u64::from(TIMER_LIMIT[(tm0c & 7) as usize]) * BIT_PER_COMPARE)
     }
 
     /// A CPU write to URTT, URTS or URTC. Returns the value to store.
@@ -455,7 +469,7 @@ mod tests {
         ram[regs::URTC as usize] = uart.write(&mut ram, 0x0F, regs::URTC, 0x1C);
         uart.write(&mut ram, 0x0F, regs::URTT, 0x5A);
         let n81 = Format {
-            baud: 5208, // 5 MHz / (15 * 64)
+            baud: 10417, // 5 MHz / (15 * 32)
             parity: Parity::None,
             two_stop: false,
         };
@@ -478,7 +492,7 @@ mod tests {
     #[test]
     fn the_format_is_inside_what_the_link_protocol_carries() {
         // The fastest and slowest timer 0 settings.
-        for (tm0c, reload, baud) in [(0x80, 1, 78_125), (0x87, 255, 1)] {
+        for (tm0c, reload, baud) in [(0x80, 1, 156_250), (0x87, 255, 1)] {
             let mut ram = ram_8n1();
             ram[regs::TM0C as usize] = tm0c;
             ram[regs::URTC as usize] = 0x1C;
