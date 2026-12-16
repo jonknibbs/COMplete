@@ -142,10 +142,14 @@ impl LinkPlayWindow {
         let started = Instant::now();
         loop {
             let reason = system.run_frame_linked(&mut |uart, now| link.step(uart, now));
-            if !link.waiting() || started.elapsed() >= WAIT_BUDGET {
+            let waited = started.elapsed();
+            if !link.waiting() || waited >= WAIT_BUDGET {
                 return Some(reason);
             }
-            std::thread::sleep(Duration::from_micros(250));
+            // Wakes when the other player's slice arrives. At most a
+            // millisecond at a time, so a send the socket could not take
+            // whole is retried by the next step.
+            link.wait_for_data((WAIT_BUDGET - waited).min(Duration::from_millis(1)));
         }
     }
 
