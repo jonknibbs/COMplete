@@ -3,7 +3,8 @@
 # on a draft GitHub release, made if the tag has none yet, with a SHA256SUMS
 # file and a build provenance attestation: check them, then publish it by
 # hand. Run by hand (Actions > Release > Run workflow), it only keeps the
-# packages as workflow artifacts, for trying a build before tagging.
+# packages as workflow artifacts, for trying a build before tagging, and runs
+# the release job as far as the checksums, so its download step is tried too.
 name: Release
 
 on:
@@ -87,8 +88,6 @@ jobs:
   release:
     name: Draft release
     needs: package
-    # Only a tag push: a manual run on a tag must not change its release.
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -99,6 +98,9 @@ jobs:
       run:
         working-directory: .
     env:
+      # Only a tag push attests and attaches: a manual run, even on a tag,
+      # must not change a release.
+      PUBLISH: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
@@ -111,10 +113,12 @@ jobs:
       # this workflow built it with `gh attestation verify <file> --repo <owner/repo>`.
       - name: Checksums
         run: cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - if: env.PUBLISH == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*
       - name: Attach the packages
+        if: env.PUBLISH == 'true'
         run: |
           ls -l dist
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
