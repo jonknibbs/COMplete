@@ -113,8 +113,8 @@ There is one audio output, and it plays A. B's samples are dropped each frame.
 - Real games, headless (2026-12-16): on the pair clock with a zero-delay cable and B 0.4 frame
   ahead, MKT, Fighters MegaMix, Joust, Scrabble, Jeopardy! and Monopoly (with
   `monopoly/compete-menu`) all work in two consoles. Jeopardy!'s sign-in and Monopoly's first
-  turn are also ROM tests on two consoles (`gc-host/tests/link_games.rs`). Monopoly connects
-  only when the consoles choose COMPETE.COM in different frames (link-play-research 4.3). These
+  turn are also ROM tests on two consoles (`gc-host/tests/link_games.rs`), as is the patch's fix
+  for both consoles choosing COMPETE.COM together (link-play-research 4.3). These
   runs used the pair clock, not the desktop window, which has not been driven by hand with real
   link games yet.
 

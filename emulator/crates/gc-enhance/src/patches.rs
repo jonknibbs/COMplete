@@ -362,9 +362,11 @@ pub static PATCHES: &[Patch] = &[
             cable that the title never opens. This makes START show its \
             ONE game.com / COMPETE.COM menu (state 38 instead of 10 at file \
             offset 404DC), and after CONNECTION SUCCESSFUL goes on to HOW \
-            MANY PLAYERS instead of back to the intro (4E143). Both linked \
-            consoles need it. Experimental; see docs/link-play-research.md \
-            section 4.3.",
+            MANY PLAYERS instead of back to the intro (4E143). Its cable \
+            check (4E2C4) looks at the lines before its wait runs out, so \
+            two consoles choosing COMPETE.COM together no longer both \
+            become receivers. Both linked consoles need it. Experimental; \
+            see docs/link-play-research.md section 4.3.",
         cart_crc: 0xD6A6_5A07,
         cart_size: 0x20_0000,
         default_enabled: false,
@@ -379,6 +381,25 @@ pub static PATCHES: &[Patch] = &[
                 offset: 0x4_E143,
                 original: &[0x58, 0x0F, 0xE8],
                 patched: &[0x58, 0x10, 0xE8],
+            },
+            // The cable check, once a frame while COMPETE.COM waits (62C4 in
+            // bank 27). It counted the wait down before it read the lines, so
+            // a console whose wait ran out in the frame the other dropped DTR
+            // dropped its own instead of answering, and both became
+            // receivers. Reordered in the same 21 bytes: no cable (DSR low)
+            // returns 3, the other waiting (CTS low) drops DTR and returns 1
+            // (host), and only then the countdown returns 0 (time out, wait
+            // as receiver) or 2 (keep waiting).
+            RomEdit {
+                offset: 0x4_E2C4,
+                original: &[
+                    0x09, 0xE4, 0xDE, 0x03, 0xC0, 0x00, 0xF8, 0x83, 0x17, 0x0B, 0x8A, 0x17, 0x05,
+                    0xA0, 0x17, 0xC0, 0x01, 0xF8, 0xC0, 0x02, 0xF8,
+                ],
+                patched: &[
+                    0x83, 0x17, 0x12, 0x8A, 0x17, 0x05, 0xA0, 0x17, 0xC0, 0x01, 0xF8, 0x09, 0xE4,
+                    0xDE, 0x03, 0xC0, 0x00, 0xF8, 0xC0, 0x02, 0xF8,
+                ],
             },
         ],
         display_holds: &[],

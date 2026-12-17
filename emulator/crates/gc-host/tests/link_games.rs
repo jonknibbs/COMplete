@@ -193,8 +193,8 @@ fn jeopardy_consoles_acknowledge_each_other_s_sign_in() {
 }
 
 /// From Monopoly's title, with `monopoly/compete-menu`: START and
-/// COMPETE.COM on each (B 30 frames after A: when both consoles' waits run
-/// out in the same frame, both become receivers and never connect), then on A
+/// COMPETE.COM on each (B 30 frames after A, so A's wait runs out first and A
+/// receives; `monopoly_consoles_choosing_together_connect` covers the race), then on A
 /// alone 2 players, HUMAN twice, a name each, a token each and the dice.
 /// The dice follow the inputs' timing to the frame: player one rolls 2 and
 /// 2 to Income Tax, and B answers PAY 10% OR $200.
@@ -259,4 +259,24 @@ fn monopoly_consoles_play_one_game() {
         b.framebuffer(),
         "both show the same screen"
     );
+}
+
+/// Both consoles' COMPETE.COM waits run out in the same frame (B chooses a
+/// frame before A, and runs 0.4 frame ahead). Unpatched, both then took the
+/// receiver role and nothing was sent; `monopoly/compete-menu` reads the
+/// lines before the countdown, so A sees B's DTR drop and becomes the host.
+#[test]
+fn monopoly_consoles_choosing_together_connect() {
+    let Some(mut a) = console(MONOPOLY, &["monopoly/compete-menu"]) else {
+        return;
+    };
+    roms::run_bios_tap(&mut a, &[(700, 30, 40)], 2000);
+    let a_script = [tap(20, 105, 115, 6), tap(100, 95, 121, 6)];
+    let b_script = [tap(20, 105, 115, 6), tap(99, 95, 121, 6)];
+    let (b, log) = play_linked(&mut a, 450, [&a_script, &b_script]);
+    // `$CF` bit 3 marks the receiver: exactly one console has it.
+    let receiver = |s: &System| s.peek(0x00CF) & 0x08 != 0;
+    assert!(!receiver(&a), "A hosts");
+    assert!(receiver(&b), "B receives");
+    assert!(bytes_sent(&log, 0).contains(&0xA6), "A sends host packets");
 }
