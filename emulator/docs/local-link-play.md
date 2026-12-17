@@ -111,17 +111,19 @@ There is one audio output, and it plays A. B's samples are dropped each frame.
 - `local_link`: bytes cross the cable, a reset of A replugs, button routing, the split.
 - `link_play_window`: Play both here starts the link and frames run through it until unplugged.
 - Real games, headless (2026-12-16): on the pair clock with a zero-delay cable and B 0.4 frame
-  ahead, MKT, Fighters MegaMix, Joust, Scrabble and Jeopardy! all work in two consoles. Jeopardy!'s
-  sign-in is also a ROM test on two consoles (`gc-host/tests/link_games.rs`). Monopoly has not
-  been tried. These runs used the pair clock, not the desktop window, which has not been driven
-  by hand with real link games yet.
+  ahead, MKT, Fighters MegaMix, Joust, Scrabble, Jeopardy! and Monopoly (with
+  `monopoly/compete-menu`) all work in two consoles. Jeopardy!'s sign-in and Monopoly's first
+  turn are also ROM tests on two consoles (`gc-host/tests/link_games.rs`), as is the patch's fix
+  for both consoles choosing COMPETE.COM together (link-play-research 4.3). These
+  runs used the pair clock, not the desktop window, which has not been driven by hand with real
+  link games yet.
 
 ## 5. Steps
 
 1. Move the stepper into `gc_host::link::pair`. Done.
 2. Add `LocalLink`: console B as a twin, drawn beside A, keyboard to the selected screen,
-   per-pad controllers. Done. Headless, five real link games work on the pair clock
-   (section 4); not yet driven by hand in the desktop window, and Monopoly not tried.
+   per-pad controllers. Done. Headless, six real link games work on the pair clock
+   (section 4); not yet driven by hand in the desktop window.
 3. The items in 3.6, as wanted.
 
 ## 6. Decisions
