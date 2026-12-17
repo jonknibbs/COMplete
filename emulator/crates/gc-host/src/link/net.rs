@@ -515,7 +515,7 @@ mod tests {
         console_and_ram().0
     }
 
-    /// A console with both lines high and its UART at 5208 baud 8N1.
+    /// A console with both lines high and its UART at 10417 baud 8N1.
     fn console_and_ram() -> (Uart, Vec<u8>) {
         let mut uart = Uart::default();
         let mut ram = vec![0u8; 0x400];

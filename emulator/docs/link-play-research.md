@@ -42,8 +42,10 @@ stop bits, clocked by timer 0. Every Compete.com game sets it up through the BIO
 | 42 | `3D83` | Read P3 bits 2-3 (CTS, DSR) into r0 |
 
 The UART interrupt handler (`3D0E`) fills and drains the rings and posts event `A5` to the
-game on a parity, framing or overrun error. The fastest BIOS rate gives an 89.6 µs bit,
-about 11 kbaud, so roughly 1 ms per byte. All timing above the byte level (timeouts,
+game on a parity, framing or overrun error. The fastest BIOS rate (the one MKT and Joust
+use) gives a 44.8 µs bit, about 22 kbaud, so roughly 0.45 ms per byte; the table's first
+entry, which Jeopardy! uses, is about 9600 baud (10417). These rates are twice the Pocket
+core's (section 4.4). All timing above the byte level (timeouts,
 retries, how often each side talks) is the game's own code, polling service 40.
 
 ## 2. Which carts link
@@ -107,7 +109,7 @@ each game slows, desyncs or reports a lost connection. Section 4.1 has the resul
 
 `gc-cli link` runs two consoles joined by an emulated cable (`gc_host::link::cable`). Each
 console's UART keeps a wire log of its bytes (as each starts to go out) and its DTR/RTS
-changes, in order. The consoles run in 512-cycle slices (about one bit), and every event
+changes, in order. The consoles run in 512-cycle slices (about 0.09 ms, a fifth of a byte), and every event
 reaches the other side `--delay-ms` later, one way. A handshake level is held for at least
 one slice, so short strobes survive, and a byte reaching a receiver that is off is lost, as
 on a wire. B starts part of a frame out of phase with A (`--phase-b`), because two real
@@ -117,11 +119,19 @@ Each game was taken to its two-player mode. Because the outcome can depend on th
 consoles' relative phase, the limits below come from 8 phases spread over 90 ms, and the
 players' choices are a few frames apart, as they would be with two people.
 
+The table was measured with the UART at the Pocket core's rate, half today's (section 4.4).
+At today's rate (2026-12-16) Fighters MegaMix and Scrabble were run again with the same
+scripts at both rates: their limits did not move (Fighters MegaMix 7/8 at 6 ms, 6/8 at
+8 ms, 0/8 from 10 ms; Scrabble's tap script was as flaky at both). Their limits come from
+the handshake round trips, not the byte time. Jeopardy! now gets past sign-in to the board
+at every phase up to 200 ms. Joust's speeds are today's. MKT and Monopoly were not measured
+again: the scripts used for them were not kept.
+
 | Game | Link mode | Traffic | Reliable up to (one way) | Past the limit |
 |---|---|---|---|---|
 | Mortal Kombat Trilogy | VS KOMBAT | ~10 bytes a frame; A (first to search) is master | **33 ms** (8/8); 36 ms 2/8; 40-75 ms 1/8; 85 ms 0/8 | The console that confirms its fighter last starts the fight `delay` earlier than the other. Past ~35 ms the in-fight exchange cannot absorb that: garbage on screen, then "COMMUNICATION ERROR / 2 players mode ends", back to the menu |
-| Williams Arcade Classics (Joust) | 2 PLAYERS | ~10 bytes a frame; the later console is master | **no limit found** (200 ms still links in 11/12 phases) | It slows instead: 8.6 screen updates/s at 0-16 ms, 4.6 at 100 ms, 2.5 at 300 ms |
-| Jeopardy! | OPTIONS > NUMBER OF PLAYERS: 2 | ~50-75 bytes in 25 s | **at least 500 ms** to connect (all phases tried) | Not found. What happens after player select at long delays (some runs reach the board without one) still needs a longer scripted game |
+| Williams Arcade Classics (Joust) | 2 PLAYERS | ~10 bytes a frame; the later console is master | **no limit found** (200 ms still links in 11/12 phases) | It slows instead: 14-16 screen updates/s at 0 ms, 8.5-9.4 at 16 ms, 4.7-5.2 at 100 ms, 2.3-2.6 at 300 ms (A-B) |
+| Jeopardy! | OPTIONS > NUMBER OF PLAYERS: 2 | ~50-75 bytes in 25 s | **at least 500 ms** to connect (all phases tried); through sign-in to the board at **200 ms** (8/8) | Not found. Sign-in needs the UART's real rate (section 4.4) |
 | Scrabble | PLAYERS: tap the game.com icon next to Player 2, then OK | ~20 bytes/s; 5-byte packets after RTS/DTR handshakes | **14 ms** (8/8); 18 ms 6/8; 24-33 ms 4/8; 50 ms 0/8 | B shows "YOU ARE PLAYER TWO", A never confirms, B times out to the title |
 | Fighters MegaMix | VS MODE > 1P VS 2P; then 2P must move off the `?` slot it starts on before pressing A (section 4.2) | 5A A5 + 4 bytes / AA 16 + 3 bytes about once a frame, DTR/RTS handshake per packet | **6 ms** (8/8); 8 ms 6/8; 9-10 ms 0/8; 11 ms 1/8 | Slows as the delay grows. Past the limit a packet times out and is dropped with the key or cursor move it carried, so the consoles disagree: one goes on to STAGE TYPE, the other stays on fighter select |
 | Monopoly | **hidden in the retail cart** (section 4.3): patch `monopoly/compete-menu` on both, then START > COMPETE.COM | 6-byte packets about once a frame: the host's key and state, the other's key; DTR/RTS handshake per packet | **24 ms** (8/8, with presses held 20 frames); 33 ms stays in sync but is too slow to play; 50 ms 2-3/8 desync | Short presses are lost first (a 6-frame tap: 7/8 at 8 ms, 4/8 at 16 ms, 0/8 from 24 ms). At 50 ms one console can take a key the other never gets and move to another screen; at 66 ms both fall out to the BIOS menu (section 4.3) |
@@ -264,6 +274,46 @@ Open: whether the mode was cut because it fails on hardware (the BIOS-menu exit 
 suggests the timeouts are tight), what state `0x0F` was meant to do after a connection,
 and a full linked game to the end.
 
+### 4.4 Jeopardy! sign-in and the UART's rate
+
+Up to 2026-12-16 the emulated UART ran at the Pocket core's rate, a bit of timer 0's compare
+period times 64. At that rate Jeopardy! connected and reached PLEASE SIGN IN, but the first
+console to press END showed LINKAGE ERROR. This happened at every phase and whatever the gap
+between the two players, from 6 frames to 6 seconds, with no cable delay. The two consoles
+then fell back to the title on their own.
+
+How the sign-in fails at that rate (B is the console waiting for A's packet):
+
+- **Packets.** Each message is `E4`, a command, a data byte and a status byte, sent through
+  the BIOS UART services (section 1). END sends `E4 0C <contestant> B3`, with the contestant
+  from `$02B3`. The other console answers `E4 FF 0C B1`. The sender retries about every 15
+  frames, 8 times, then shows LINKAGE ERROR. Other commands seen: `0A`, `0B` (connecting),
+  `0D` (a name letter). `C7`, a single byte about once a second, keeps the link alive.
+- **Receiving** (`75DA`-`775x`). The game polls service 40 up to 40 times (`r7 = $28`,
+  `dbnz` at `75E9`), about 400 CPU cycles a poll. `E4` resets the count in `$FA`, and each
+  byte goes into `$F0`-`$F4` (index `$FB`). While a packet is partly in (`$FA` not 0) the
+  loop keeps polling. If the 40 polls run out first, `$FA` is cleared (`75EB`) and the
+  packet is lost.
+- **The arithmetic.** At the table's first rate (timer 0 reload `0F`) a byte takes about
+  10,600 CPU cycles at x 64. The three bytes after the first then need about 31,000
+  cycles; the 40 polls (about 500 cycles each, more when a byte is taken) last about
+  18,700. B receives every byte (no overruns) and throws every packet away, so it never
+  answers.
+
+At x 32, half the bit, a byte takes about 5,300 cycles. Traced on B, the fourth byte is
+taken 15,500 cycles after the first, with 8 of the 40 polls (about 3,200 cycles) to spare.
+The loop would allow a bit of up to about x 38. At x 32 both consoles acknowledge each other's sign-in, exchange names (`0D`), and show
+the same contestants and board. A shipped two-player mode that can never get past sign-in is
+unlikely, so the emulator now uses x 32 (`uart.rs`, `BIT_PER_COMPARE`; `mame-compat.md`).
+The BIOS table's plain rates then read as about 9600, 4800, 2400 and 1200 baud. A logic
+analyser on a real console's link port would settle it. The other link games play at both
+rates. Faster bytes mostly tighten their exchanges: linked Joust runs at 14-16 screen
+updates a second with no delay, against 7-8 at the old rate. Section 4.1 says which delay limits were
+measured again; those that were did not move.
+
+The test `jeopardy_consoles_acknowledge_each_other_s_sign_in` (`gc-host/tests/link_games.rs`)
+runs this sign-in on two consoles and fails at x 64.
+
 ## 5. Options
 
 ### A. Emulator to emulator, lockstep (emulator only)
@@ -377,14 +427,14 @@ for lockstep, if both ends host, or if the peer breaks the protocol.
 
 The UART format comes from the peer: an emulator sends a Format message (`07`) before the
 first byte of each new format, worked out from the console's URTC and timer 0 settings. MKT
-and Joust use 11161 baud 8N1 (the 5 MHz peripheral clock / (7 * 64): timer 0 reloading at
+and Joust use 22321 baud 8N1 (the 5 MHz peripheral clock / (7 * 32): timer 0 reloading at
 7), which is not a standard rate, so the board needs a fractional baud divider (the RP2040 and ESP32 both
 have one). Against a real console on both ends no Format arrives; there the adapter has to
 measure the console's start bits instead (open).
 
 The adapter reports a byte once the UART has received all of it, one byte time after the
 console started it, while an emulator reports it when it starts. Over a network that byte
-time (about 0.9 ms at 11161 baud) is small beside the latency.
+time (about 0.45 ms at 22321 baud) is small beside the latency.
 
 `gc-cli link --adapter` tests this logic against the emulator: console A stands in for a
 real console, wired to a simulated board that runs `Adapter` on A's UART and joins B (an

@@ -19,8 +19,8 @@ use gc_host::link::pair::{PHASE_B, PairClock, PairStop};
 use crate::presentation::{Look, Presenter};
 use crate::ui::{ScreenStyle, whole_device_scale};
 
-/// CPU cycles between cable exchanges: about one bit at the fastest BIOS
-/// rate, as `gc-cli link` and network lockstep use.
+/// CPU cycles between cable exchanges (about 0.09 ms, a fifth of a byte at
+/// the fastest BIOS rate), as `gc-cli link` and network lockstep use.
 const SLICE: u64 = 512;
 
 /// The space between the two screens, in points.
