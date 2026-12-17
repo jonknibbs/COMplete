@@ -1545,6 +1545,7 @@ name = "gc-host"
 version = "0.2.1"
 dependencies = [
  "gc-core",
+ "gc-enhance",
  "gc-link",
  "toml_edit",
 ]

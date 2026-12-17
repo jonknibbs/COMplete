@@ -213,13 +213,15 @@ the cart sets state `0x38`: the title's START sets `0x10` directly (cart offset 
 so the menu, the cable check and the link game behind them are unreachable. That is why
 earlier searches found the strings but no way in.
 
-Two bytes turn it on, as the built-in patch `monopoly/compete-menu` (experimental, off by
-default; both consoles need it, e.g. `gc-cli link --cart ... --patch monopoly/compete-menu`):
+Two bytes turn it on, and a third edit fixes a race in the connection handshake (below).
+All three are the built-in patch `monopoly/compete-menu` (experimental, off by default; both
+consoles need it, e.g. `gc-cli link --cart ... --patch monopoly/compete-menu`):
 
 | Cart offset | Was | Now | Effect |
 |---|---|---|---|
 | `0x404DD` | `10` | `38` | START opens the ONE game.com / COMPETE.COM menu |
 | `0x4E144` | `0F` | `10` | After CONNECTION SUCCESSFUL, go to HOW MANY PLAYERS (the original goes to state `0x0F`, the intro and title, and START then waits for ever) |
+| `0x4E2C4`-`0x4E2D8` | 21 bytes | reordered | The cable check reads the lines before it counts its wait down, so two consoles choosing COMPETE.COM together don't both become receivers |
 
 With both, two linked consoles choosing COMPETE.COM connect, show HOW MANY PLAYERS
 together, and stay on the same screen from then on: either player's presses move both
@@ -269,6 +271,44 @@ taps and once with them held for 20 frames:
 - **Lockstep's 6 ms default** is well inside the limit, so the desktop's default suits
   Monopoly as it is. Real-time play over the internet needs about 50 ms round trip or
   less.
+
+**The connection handshake** (bank `$27`, `6000`-`6160`, sub-state `$DD`, timer `$E4`). The
+cable takes each console's DTR (P3.0) to the other's CTS (P3.2) and RTS (P3.1) to DSR (P3.3).
+
+1. Choosing COMPETE.COM sets `$DD=5` and `$E4=$20`. Each frame (`62C4`) the console checks
+   the lines. DSR low means no cable: COMPETE.COM CABLE REQUIRED. CTS low means the other
+   console is already waiting, so this one drops its DTR and connects as the **host** (`611A`:
+   `$D2` bit 0 set, `$CF` bit 3 clear). It sends the `A6` packets.
+2. When `$E4` runs out first, the console drops its DTR and waits (`$DD=4`, `$E4=$FF`). When
+   its CTS goes low (the other console answered as in step 1), it connects as the
+   **receiver** (`60E8`: `$CF` bit 3 set).
+
+**The race, and the fix.** The cart's check (`62C4`) counts `$E4` down *before* it reads the
+lines, so on the frame its wait runs out a console drops DTR without looking. When both
+waits run out within a frame of each other, the second console misses the first one's DTR
+drop, drops its own, and on the next frame each sees the other's DTR low: both become
+receivers. Both show CONNECTION SUCCESSFUL, but neither sends a packet, and in the
+`gc-cli link` run both later dropped back to the BIOS menu. Traced before the fix, on two
+consoles started from the title: B choosing at frame 99 and A at 100 both time out in frame
+122 and both end with `$CF=28`. The UART's rate plays no part (the build from before
+4.4 fails the same way), and whether two choices collide depends on the sub-frame phase, not
+only on the frame of the taps.
+
+The patch reorders the check in its own 21 bytes: DSR low returns "no cable", CTS low
+drops DTR and returns "host", and only then does the countdown run. The console whose wait
+runs out second now sees the first one's DTR drop and becomes the host. B choosing at frames
+96-104 against A's 100 now connects every time, with exactly one receiver, and the same-frame
+`gc-cli link` run connects at 0 and 6 ms of cable delay. What remains is a window as wide as
+the cable delay: at 16 ms the same-frame run still collides, while staggered choices connect
+at 33 ms. A real cable has no delay, and the desktop's lockstep default is 6 ms. The test
+`monopoly_consoles_choosing_together_connect` runs the frame 99/100 case.
+
+**Test.** `monopoly_consoles_play_one_game` (`gc-host/tests/link_games.rs`) runs two consoles
+from the patched title over a zero-delay cable. A (the receiver) sets up the game alone and
+rolls, B (the host) answers PAY 10% OR $200, and both must end with player one on Income Tax,
+past the PAY prompt (game state `0x29`), with the same player records and the same screen.
+The dice follow the inputs' timing to the frame: holding three presses 4 frames instead of 6
+moved player one to square 5 instead.
 
 Open: whether the mode was cut because it fails on hardware (the BIOS-menu exit at 66 ms
 suggests the timeouts are tight), what state `0x0F` was meant to do after a connection,
