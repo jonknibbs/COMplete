@@ -52,7 +52,12 @@ of the research; Fighters MegaMix needs 6 ms or less).
 ### 3.2 Console B
 
 - **Start**: Play both here makes B a twin of A as it is now, so both are at the same menu.
-  Start it at the game's title or link menu.
+  Start it at the game's title or link menu. B then runs `pair::PHASE_B` cycles (about 0.4
+  frame) ahead before the cable is plugged in, as `gc-cli link --phase-b` does by default:
+  two real consoles never share a frame phase. Without it, two pads pressing search on the
+  same frame made both MKT consoles claim the same role, with mirrored fighter-select
+  screens and no fight (link-play-research 4.1, "Role races"); with it they connect and
+  fight in sync.
 - **Cart, BIOS, patches**: A's (Monopoly's `monopoly/compete-menu` patch comes along).
   Cheats are A's only.
 - **Battery RAM**: B starts with A's and does not save it.
@@ -108,20 +113,29 @@ There is one audio output, and it plays A. B's samples are dropped each frame.
   link-play-research 4.2 are byte-identical before and after the move to `PairClock`.
 - `gc_host::link::pair`: linked frames end at A's vblank with B out of phase; rebasing.
 - `gc_core::system::twin`: a twin's state equals the original's, and stays equal as both run.
-- `local_link`: bytes cross the cable, a reset of A replugs, button routing, the split.
+- `local_link`: bytes cross the cable, B starts `PHASE_B` cycles ahead, a reset of A
+  replugs, button routing, the split.
 - `link_play_window`: Play both here starts the link and frames run through it until unplugged.
 - Real games, headless (2026-12-16): on the pair clock with a zero-delay cable and B 0.4 frame
-  ahead, MKT, Fighters MegaMix, Joust, Scrabble and Jeopardy! all work in two consoles. Jeopardy!'s
-  sign-in is also a ROM test on two consoles (`gc-host/tests/link_games.rs`). Monopoly has not
-  been tried. These runs used the pair clock, not the desktop window, which has not been driven
-  by hand with real link games yet.
+  ahead, MKT, Fighters MegaMix, Joust, Scrabble, Jeopardy! and Monopoly (with
+  `monopoly/compete-menu`) all work in two consoles. Jeopardy!'s sign-in and Monopoly's first
+  turn are also ROM tests on two consoles (`gc-host/tests/link_games.rs`), as is the patch's fix
+  for both consoles choosing COMPETE.COM together (link-play-research 4.3). These
+  runs used the pair clock, not the desktop window, which has not been driven by hand with real
+  link games yet.
+- MKT through the same pair clock and zero-delay cable (2026-12-16):
+  `gc-cli link --fixture mkt-menu --press 10:right:4 --press 40:a:4 --press-a 400:a:4
+  --press-b 430:right:4 --press-b 460:a:4 --frames 2000`. Right then A is VS KOMBAT. Both
+  connect, pick Reptile and Jade, and fight with matching timers and health. With
+  `--phase-b 0` (B started identical, as before `PHASE_B`) searches 1-5 frames apart still
+  work, but a same-frame search leaves both on fighter select for ever.
 
 ## 5. Steps
 
 1. Move the stepper into `gc_host::link::pair`. Done.
 2. Add `LocalLink`: console B as a twin, drawn beside A, keyboard to the selected screen,
-   per-pad controllers. Done. Headless, five real link games work on the pair clock
-   (section 4); not yet driven by hand in the desktop window, and Monopoly not tried.
+   per-pad controllers. Done. Headless, six real link games work on the pair clock
+   (section 4); not yet driven by hand in the desktop window.
 3. The items in 3.6, as wanted.
 
 ## 6. Decisions

@@ -19,7 +19,7 @@ use gc_core::uart::WireEvent;
 use gc_core::{SCREEN_HEIGHT, SCREEN_WIDTH, System};
 use gc_host::link::cable::{Cable, Sent};
 use gc_host::link::net::{NetHost, NetLink};
-use gc_host::link::pair::{PairClock, PairStop};
+use gc_host::link::pair::{PHASE_B, PairClock, PairStop};
 use gc_host::link::protocol::LinkMode;
 
 use super::link_adapter::{AdapterJoint, describe};
@@ -63,8 +63,8 @@ pub struct LinkArgs {
     /// CPU cycles B runs ahead of A before the cable is plugged in. Two real
     /// consoles never share a frame phase; with none, both send their
     /// probes at the same moment and can both claim the master role. The
-    /// default is about 0.4 frame.
-    #[arg(long, value_name = "CYCLES", default_value_t = 37_000)]
+    /// default is about 0.4 frame, as the desktop's Play both here uses.
+    #[arg(long, value_name = "CYCLES", default_value_t = PHASE_B)]
     pub phase_b: u64,
     /// Scripted input for both consoles, as for `run`.
     #[arg(long, value_parser = parse_press)]

@@ -14,7 +14,7 @@ use eframe::egui;
 use gc_core::System;
 use gc_core::system::StopReason;
 use gc_host::link::cable::Cable;
-use gc_host::link::pair::{PairClock, PairStop};
+use gc_host::link::pair::{PHASE_B, PairClock, PairStop};
 
 use crate::presentation::{Look, Presenter};
 use crate::ui::{ScreenStyle, whole_device_scale};
@@ -55,11 +55,16 @@ pub(crate) struct LocalLink {
 }
 
 impl LocalLink {
-    /// Console B as a twin of `a`, plugged into it.
+    /// Console B as a twin of `a`, run [`PHASE_B`] cycles ahead so the two
+    /// never share a frame phase, then plugged into it.
     pub(crate) fn start(a: &mut System) -> Result<Self, String> {
         let mut system = a
             .twin()
             .map_err(|e| format!("The second console could not start: {e}"))?;
+        let reason = system.run_until(system.cycles() + PHASE_B);
+        if reason != StopReason::Done {
+            return Err(format!("The second console stopped as it started: {reason:?}"));
+        }
         gc_host::colour_pack::install(&mut system, gc_host::colour_pack::installed(a).cloned());
         let mut link = LocalLink {
             clock: PairClock::plug_in([a, &system], SLICE),
@@ -258,6 +263,15 @@ mod tests {
             assert_eq!(link.system.frame(), frame);
         }
         assert_eq!(link.cable.bytes_sent(0), 1);
+    }
+
+    #[test]
+    fn b_starts_out_of_phase_with_a() {
+        let mut a = zero_bios_system();
+        a.run_frame();
+        let link = LocalLink::start(&mut a).unwrap();
+        assert!(link.system.cycles() >= a.cycles() + PHASE_B);
+        assert_eq!(link.clock.elapsed(1, &link.system), 0);
     }
 
     #[test]
