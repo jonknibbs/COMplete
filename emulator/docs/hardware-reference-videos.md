@@ -32,8 +32,9 @@ interface elements, camera cuts, zooms, hands and glare.
 | `the_lost_world_2.mp4` | Title, HARDING/TEMBO select, Area 1 map, Humvee, stegosaurus card, Humvee chase | `lw2-*` |
 | `williams_arcade_robotron.mp4` | Robotron gameplay, PLAYER 1 WAVE 03, concentric-rectangle transition | `wac-*` |
 | `batmand_&_robin.mp4` | Batman and Robin, one continuous head-on shot: truck and sun-emblem street, two scrolls right to a chain-link gate; HUD readable | `bat-*` |
+| `duke_nukem_3d.mp4` | Duke Nukem 3D, CGR review fetched with yt-dlp (1920×1080, 29.97 fps). Level 1 start 61–85 s; Space Port bar and fights 167–256 s, from two fixed camera positions. The LCD's slow response smears each redraw over about 5 video frames | `duke-*` |
 
-The manifest has 32 keyframes. Each one records:
+The manifest has 34 keyframes. Each one records:
 
 - `t` (seconds), and `avg`, the number of frames averaged.
 - `quad`, the LCD corners in video pixels, in the order TL, TR, BR, BL.
