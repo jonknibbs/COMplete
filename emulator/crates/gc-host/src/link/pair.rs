@@ -13,6 +13,14 @@ use gc_core::System;
 use gc_core::system::{StopReason, vblank_cycle};
 use gc_core::uart::Uart;
 
+/// CPU cycles console B runs ahead of A before the cable is plugged in:
+/// about 0.4 frame. Two real consoles never share a frame phase. Started
+/// from identical states with none, both send their probes at the same
+/// moment when both players search on the same frame, and both can claim
+/// the same role (MKT then never leaves fighter select). Offsets of
+/// 9,000 cycles and up avoid that; 1,000 does not.
+pub const PHASE_B: u64 = 37_000;
+
 /// The link time of two consoles: where each one's was plugged in and when
 /// the next exchange is due.
 #[derive(Debug, Clone)]
