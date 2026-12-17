@@ -403,6 +403,15 @@ recordings or save-state previews, which stay exact:
 - **Smooth transitions** (`transitions=false` turns it off; on by default)
   fades between palettes, colours, picture settings, resets and state loads,
   and eases the screen into a new scaling mode or frame.
+- **Frame pacing**: **Sync to display** (`display_sync=false` turns it off; on
+  by default) shows every frame for the same number of refreshes on a display
+  within 1% of 60, 120 or 240 Hz, so scrolling never hitches. The game and its
+  sound then run up to 1% off real speed (0.45% fast at 60 or 120 Hz). Other
+  refresh rates keep real-time pacing; the status bar's FPS tooltip says when
+  sync is in effect. **Frame blending** (`frame_blending=true`, off by default)
+  is for displays sync cannot match, such as 144 Hz: each refresh shows a mix
+  of the last two frames by how far it lies between them, so motion is even,
+  one frame later. It does not apply while sync is in effect.
 
 Select **Tools → Developer mode → Memory...** to open the memory visualizer in a separate
 window. Its **Hex** tab shows live hex/ASCII data for CPU-visible memory, RAM,

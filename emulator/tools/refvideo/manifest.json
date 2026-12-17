@@ -144,6 +144,14 @@
     },
     {"file": "centipede.mp4", "url": "https://www.youtube.com/watch?v=8vnzhZdYEIw", "source": "Retro Games Archive - Centipede - Tiger Game.com - Archive Gameplay 🎮 (YouTube, yt-dlp)", "content": "Centipede gameplay", "section": [0.0, 180.0],
       "keyframes": []
+    },
+    {"file": "duke_nukem_3d.mp4", "url": "https://www.youtube.com/watch?v=uZMs0Yl_aJI", "source": "Classic Game Room - Classic Game Room - DUKE NUKEM 3D review for Game.com (YouTube, yt-dlp)", "content": "CGR review, full",
+      "keyframes": [
+        {"id": "duke-l1-start", "t": 63.3, "avg": 1, "quad": [[440,100],[1503,112],[1492,988],[428,970]],
+         "note": "Hollywood Holocaust start: lamp and brick wall on the left (same view as fixture duke-level1 after a short left turn). Same camera 61-85 s."},
+        {"id": "duke-bar", "t": 234.2, "avg": 1, "quad": [[515,168],[1505,172],[1498,985],[510,972]],
+         "note": "Turn past the bar shelf. Same camera 167-256 s (hand reflections 182.9-184)."}
+      ]
     }
   ]
 }

@@ -142,6 +142,12 @@ pub(crate) struct DesktopSettings {
     /// Video -> Smooth transitions: crossfade changes of look and resets,
     /// and ease the screen into a new layout.
     pub transitions: bool,
+    /// Video -> Frame pacing -> Sync to display: on a 60, 120 or 240 Hz
+    /// display, run one frame every whole number of refreshes (see `pacing`).
+    pub display_sync: bool,
+    /// Video -> Frame pacing -> Frame blending: on other displays, show each
+    /// refresh part-way between the last two frames.
+    pub frame_blending: bool,
     /// Emulation -> Pause in background.
     pub pause_in_background: bool,
     /// A cartridge opened while the app runs goes to the running window
@@ -201,6 +207,8 @@ impl Default for DesktopSettings {
             lcd_ghosting: Ghosting::Off,
             device_frame: false,
             transitions: true,
+            display_sync: true,
+            frame_blending: false,
             pause_in_background: false,
             single_window: true,
             library_folder: None,
@@ -406,6 +414,12 @@ impl DesktopSettings {
         if !self.transitions {
             out.push_str("transitions=false\n");
         }
+        if !self.display_sync {
+            out.push_str("display_sync=false\n");
+        }
+        if self.frame_blending {
+            out.push_str("frame_blending=true\n");
+        }
         if self.lcd_ghosting != Ghosting::Off {
             out.push_str(&format!("lcd_ghosting={}\n", self.lcd_ghosting.id()));
         }
@@ -565,6 +579,8 @@ mod tests {
             lcd_ghosting: Ghosting::Hardware,
             device_frame: true,
             transitions: false,
+            display_sync: false,
+            frame_blending: true,
             pause_in_background: true,
             single_window: false,
             library_folder: Some(directory.join("my = games")),

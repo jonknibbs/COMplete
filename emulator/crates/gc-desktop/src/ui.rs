@@ -118,73 +118,9 @@ impl FpsCounter {
     }
 }
 
-/// Shortest and longest display refresh interval [`PresentClock`] will track.
-const PRESENT_INTERVAL_RANGE: (f64, f64) = (1.0 / 400.0, 1.0 / 20.0);
-
 /// Frames a lockstep link may fall behind while it waits for the other
 /// player and still catch up; past this it drops them, as after a pause.
 const LINK_CATCH_UP_FRAMES: f64 = 4.0;
-
-/// Smooths the times at which vsync-paced updates arrive onto a regular
-/// refresh grid.
-///
-/// Updates arrive a millisecond or two either side of the display refresh, and
-/// on a 120 Hz display the 59.73 Hz frame deadlines sit close to a refresh
-/// boundary for long stretches; deciding against the raw clock then flips
-/// frames between one and three refreshes on screen (visible judder). Deciding
-/// against this filtered clock keeps the cadence steady while the long-term
-/// rate still follows real time. Irregular updates (paused, vsync off, window
-/// blocked) unlock it and it returns the raw time.
-pub(crate) struct PresentClock {
-    last: Option<Instant>,
-    interval: f64,
-    locked: bool,
-}
-
-impl PresentClock {
-    pub(crate) fn new() -> Self {
-        Self {
-            last: None,
-            interval: 1.0 / 60.0,
-            locked: false,
-        }
-    }
-
-    /// Records an update at `now` and returns its time snapped to the refresh grid.
-    pub(crate) fn tick(&mut self, now: Instant) -> Instant {
-        let (min, max) = PRESENT_INTERVAL_RANGE;
-        let Some(last) = self.last else {
-            self.last = Some(now);
-            return now;
-        };
-        let dt = if now >= last {
-            (now - last).as_secs_f64()
-        } else {
-            -(last - now).as_secs_f64()
-        };
-        let steps = (dt / self.interval).round();
-        let error = dt - steps * self.interval;
-        if (1.0..=4.0).contains(&steps) && error.abs() < 0.4 * self.interval {
-            self.interval = (self.interval + 0.002 * error / steps).clamp(min, max);
-            let filtered = last + Duration::from_secs_f64(steps * self.interval + 0.05 * error);
-            self.locked = true;
-            self.last = Some(filtered);
-            filtered
-        } else {
-            if dt > 0.0 {
-                self.interval = (0.8 * self.interval + 0.2 * dt).clamp(min, max);
-            }
-            self.locked = false;
-            self.last = Some(now);
-            now
-        }
-    }
-
-    /// The display refresh interval, while updates are arriving on a steady grid.
-    pub(crate) fn interval(&self) -> Option<Duration> {
-        self.locked.then(|| Duration::from_secs_f64(self.interval))
-    }
-}
 
 impl DesktopApp {
     pub(crate) fn add_breakpoint(&mut self) {
@@ -565,7 +501,7 @@ impl DesktopApp {
             }
             self.session.running = !self.session.running;
             if self.session.running {
-                self.session.next_frame_at = Instant::now();
+                self.session.pacing.restart(Instant::now());
             }
         }
         if run.step {
@@ -620,33 +556,22 @@ impl DesktopApp {
             } else {
                 Duration::ZERO
             };
-            if now >= self.session.next_frame_at + slack {
-                // Too far behind (e.g. window was blocked): drop frames rather than spiral.
-                self.session.next_frame_at = now;
-            }
+            self.session.pacing.end(now, slack);
         }
     }
 
-    /// Runs the frames whose deadlines have come, at most
+    /// Runs the frames that are due (see [`crate::pacing`]), at most
     /// `MAX_FRAMES_PER_UPDATE`, while running and not rewinding or fast-launching.
     fn run_due_frames(&mut self) {
-        // Fixed timestep: deadlines advance by one period so frame pacing
-        // does not depend on the display refresh rate. A frame runs on the
-        // refresh nearest its deadline (up to half a refresh early),
-        // judged on the smoothed refresh clock so jitter cannot flip it.
-        let period = Duration::from_secs_f64(1.0 / TARGET_FPS);
-        let present = self.session.present_clock.tick(Instant::now());
-        let lead = self
-            .session.present_clock
-            .interval()
-            .map_or(Duration::ZERO, |interval| (interval / 2).min(period / 2));
+        let sync = self.settings.display_sync;
+        self.session.pacing.begin(Instant::now(), sync);
         let mut frames_run = 0;
         while self.session.running
             && self.session.carts.sibling.question().is_none()
             && self.session.states.rewind_hold.is_none()
             && !self.session.fast_launching()
             && frames_run < MAX_FRAMES_PER_UPDATE
-            && present + lead >= self.session.next_frame_at
+            && self.session.pacing.due()
         {
             self.run_one_frame();
             if self.link_play.waiting() {
@@ -654,7 +579,7 @@ impl DesktopApp {
                 // at the next update, and its deadline still stands.
                 break;
             }
-            self.session.next_frame_at += period;
+            self.session.pacing.frame_done();
             frames_run += 1;
         }
     }
@@ -679,6 +604,7 @@ impl DesktopApp {
                         && self.session.states.rewind_hold.is_none(),
                     self.session.audio.volume,
                     self.settings.audio_profile,
+                    self.session.pacing.speed(),
                 ) {
                     self.session.audio.error = Some(error);
                 }
@@ -715,7 +641,12 @@ impl DesktopApp {
         ui.horizontal(|ui| {
             // FPS first, from the right; the status takes what is left.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                menus::fps_readout(ui, &self.session.emu_fps, &self.display.ui_fps);
+                menus::fps_readout(
+                    ui,
+                    &self.session.emu_fps,
+                    &self.display.ui_fps,
+                    self.session.pacing.synced(),
+                );
                 ui.separator();
                 let input = self
                     .session.system
@@ -825,12 +756,12 @@ impl DesktopApp {
         // Only a changed frame or setting is rebuilt and uploaded.
         let look = self.look();
         let now = ctx.input(|input| input.time);
-        if let Some((image, options)) = self.display.presenter.update(
-            &system.framebuffer_rgba_with_bios_colour(self.settings.bios_colour),
-            look,
-            scale,
-            now,
-        ) {
+        let rgba = system.framebuffer_rgba_with_bios_colour(self.settings.bios_colour);
+        let phase = (self.settings.frame_blending && self.session.running)
+            .then(|| self.session.pacing.phase())
+            .flatten();
+        let shown = self.display.blend.apply(&rgba, system.frame(), phase);
+        if let Some((image, options)) = self.display.presenter.update(shown, look, scale, now) {
             match &mut self.display.screen {
                 Some(texture) => texture.set(image, options),
                 None => self.display.screen = Some(ctx.load_texture("gamecom-screen", image, options)),

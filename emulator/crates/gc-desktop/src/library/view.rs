@@ -80,7 +80,7 @@ impl DesktopApp {
             self.session.status = "Started without a cartridge".to_owned();
         } else if std::mem::take(&mut self.library.resume_on_close) {
             self.session.running = true;
-            self.session.next_frame_at = Instant::now();
+            self.session.pacing.restart(Instant::now());
         }
     }
 

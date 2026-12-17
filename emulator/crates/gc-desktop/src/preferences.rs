@@ -209,6 +209,22 @@ pub(crate) const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::Video,
+        "Frame pacing",
+        "sync to display refresh rate vsync 60 120 240 hz judder stutter smooth scrolling",
+        |app, ui, r| {
+            app.display_sync_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Video,
+        "Frame pacing",
+        "frame blending 144 hz judder interpolate motion",
+        |app, ui, r| {
+            app.frame_blending_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Video,
         "Colour",
         "bios colour color logo menu",
         |app, ui, r| {
@@ -527,6 +543,8 @@ impl DesktopApp {
                     && s.lcd_ghosting == d.lcd_ghosting
                     && s.device_frame == d.device_frame
                     && s.transitions == d.transitions
+                    && s.display_sync == d.display_sync
+                    && s.frame_blending == d.frame_blending
                     && s.show_touch_grid == d.show_touch_grid
                     && s.bios_colour == d.bios_colour
                     && s.colour_packs == d.colour_packs
@@ -577,6 +595,8 @@ impl DesktopApp {
                 s.lcd_ghosting = d.lcd_ghosting;
                 s.device_frame = d.device_frame;
                 s.transitions = d.transitions;
+                s.display_sync = d.display_sync;
+                s.frame_blending = d.frame_blending;
                 s.show_touch_grid = d.show_touch_grid;
                 s.bios_colour = d.bios_colour;
                 s.colour_packs = d.colour_packs;

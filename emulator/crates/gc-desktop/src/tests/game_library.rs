@@ -228,14 +228,14 @@ fn play_time_counts_emulated_frames_with_the_cartridge_in() {
     app.session.carts.fast_launch = false;
     let crc = app.session.carts.files[0].as_ref().unwrap().0;
     let ctx = egui::Context::default();
-    app.session.next_frame_at = Instant::now() - Duration::from_secs(1);
+    app.session.pacing.restart(Instant::now() - Duration::from_secs(1));
     ui_frame(&ctx, &mut app, vec![]);
     let frames = app.library.log.stats(crc).frames;
     assert!(frames > 0, "frames run are counted");
 
     // Paused frames are not.
     app.session.running = false;
-    app.session.next_frame_at = Instant::now() - Duration::from_secs(1);
+    app.session.pacing.restart(Instant::now() - Duration::from_secs(1));
     ui_frame(&ctx, &mut app, vec![]);
     assert_eq!(app.library.log.stats(crc).frames, frames);
 

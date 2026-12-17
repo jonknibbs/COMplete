@@ -268,6 +268,8 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         lcd_ghosting: crate::Ghosting::Subtle,
         device_frame: true,
         transitions: false,
+        display_sync: false,
+        frame_blending: true,
         pause_in_background: true,
         single_window: false,
         library_folder: Some(directory.join("games")),

@@ -17,6 +17,9 @@ struct Queue {
     /// Emulated samples per device sample when the device does not run at
     /// [`SAMPLE_RATE`]; `None` plays them one for one.
     step: Option<f64>,
+    /// How fast the game runs against real time when display sync moves it
+    /// off (see `crate::pacing`); `None` at real time.
+    speed: Option<f64>,
     /// How far the next device sample lies from `prev` towards `next`.
     phase: f64,
     prev: f32,
@@ -38,8 +41,17 @@ impl Queue {
     /// The next device sample: an emulated one, or (at another device
     /// rate) a straight-line blend of the two around its time.
     fn next_sample(&mut self) -> i16 {
-        let value = match self.step {
-            None => self.pop(),
+        let step = match (self.step, self.speed) {
+            (None, None) => None,
+            (step, speed) => Some(step.unwrap_or(1.0) * speed.unwrap_or(1.0)),
+        };
+        let value = match step {
+            None => {
+                // Kept for a smooth start should resampling begin.
+                let value = self.pop();
+                (self.prev, self.next) = (value, value);
+                value
+            }
             Some(step) => {
                 self.phase += step;
                 while self.phase >= 1.0 {
@@ -128,6 +140,7 @@ impl AudioOutput {
         active: bool,
         volume: f32,
         profile: OutputProfile,
+        speed: f64,
     ) -> Result<(), String> {
         let mut queue = self
             .queue
@@ -135,6 +148,7 @@ impl AudioOutput {
             .map_err(|e| format!("Audio queue lock failed: {e}"))?;
         queue.active = active;
         queue.volume = volume;
+        queue.speed = (speed != 1.0).then_some(speed);
         if queue.stage.profile() != profile {
             queue.stage = OutputStage::new(profile);
         }
@@ -248,6 +262,22 @@ mod tests {
     }
 
     #[test]
+    fn queue_plays_faster_while_the_game_runs_faster() {
+        let mut queue = Queue {
+            active: true,
+            volume: 1.0,
+            speed: Some(1.0045),
+            ..Queue::default()
+        };
+        queue.samples.extend(std::iter::repeat_n(10_000, 6_000));
+        for _ in 0..4_800 {
+            queue.next_sample();
+        }
+        // 0.1 s of device time takes 0.45% more than 0.1 s of samples.
+        assert!((4_820..=4_823).contains(&queue.played), "{}", queue.played);
+    }
+
+    #[test]
     #[ignore = "requires a real default audio device"]
     fn device_consumes_pcm() {
         let output = AudioOutput::new().unwrap();
@@ -257,6 +287,7 @@ mod tests {
                 true,
                 0.5,
                 OutputProfile::Accurate,
+                1.0,
             )
             .unwrap();
         std::thread::sleep(std::time::Duration::from_millis(200));

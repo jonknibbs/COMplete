@@ -603,6 +603,11 @@ palettes.rs        Video > Palette: LCD shade colours, built-in and user palette
 presentation.rs    Output stage from the frame to the screen texture: Video > Filter,
                    Picture, LCD effects (pixel grid, ghosting) and the crossfades of
                    Smooth transitions. Screenshots and previews bypass it.
+pacing.rs          FramePacer: when each emulated frame runs against the display
+                   refresh (PresentClock), and Video > Frame pacing > Sync to display;
+                   its speed() sets the audio output's playback rate.
+frame_blend.rs     Video > Frame pacing > Frame blending: mixes the last two frames
+                   by the pacer's phase before presentation.rs.
 screen_frame.rs    Preferences > Video > Device frame: the handheld shell around the screen, and the
                    eased move when scaling or the frame changes. The screen rect stays
                    the stylus area.

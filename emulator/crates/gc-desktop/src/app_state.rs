@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, TextureHandle};
 
 use crate::controls::{Control, KeyBindings, KeyboardState};
+use crate::pacing::FramePacer;
 use crate::session::{AutoLaunch, CartPrompt, CartridgeTap};
-use crate::ui::{FpsCounter, PresentClock};
+use crate::ui::FpsCounter;
 use crate::{audio, rewind, state_preview};
 use crate::{fullscreen, gamepad, presentation, screen_frame, typing};
 use std::time::Instant;
@@ -205,8 +206,8 @@ pub(crate) struct Session {
     /// The console's battery-backed RAM file.
     pub(crate) battery: crate::battery::BatteryRam,
     pub(crate) audio: AudioState,
-    pub(crate) next_frame_at: Instant,
-    pub(crate) present_clock: PresentClock,
+    /// When the next emulated frame runs.
+    pub(crate) pacing: FramePacer,
     pub(crate) emu_fps: FpsCounter,
     pub(crate) status: String,
     pub(crate) cartridge_tap: CartridgeTap,
@@ -249,6 +250,8 @@ pub(crate) struct Display {
     pub(crate) screen: Option<TextureHandle>,
     /// Applies the picture adjustment and filter to each shown frame.
     pub(crate) presenter: crate::presentation::Presenter,
+    /// Mixes the last two frames when frame blending is on.
+    pub(crate) blend: crate::frame_blend::FrameBlend,
     /// Eases the screen into a new layout.
     pub(crate) screen_move: crate::screen_frame::ScreenMove,
     pub(crate) screen_rect: Option<egui::Rect>,
@@ -280,8 +283,7 @@ impl Session {
             },
             system,
             running,
-            next_frame_at: Instant::now(),
-            present_clock: PresentClock::new(),
+            pacing: FramePacer::new(Instant::now()),
             status,
             cartridge_tap: CartridgeTap::default(),
             emu_fps: FpsCounter::new(Instant::now()),
@@ -302,6 +304,7 @@ impl Display {
         Self {
             screen: None,
             presenter: presentation::Presenter::default(),
+            blend: crate::frame_blend::FrameBlend::default(),
             screen_move: screen_frame::ScreenMove::default(),
             screen_rect: None,
             ui_fps: FpsCounter::new(Instant::now()),
