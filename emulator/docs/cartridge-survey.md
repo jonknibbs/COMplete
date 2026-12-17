@@ -325,9 +325,12 @@ tick (`Cart1+0x041764`) and the Wheel of Fortune writers (`Cart1+0x081DFD`,
 Lost World's (second pass) and Quiz Wiz's startup sound at `Cart1+0x101FAA`
 (`mov r0,(rr2)+`, `mov SGDA,r0`; 14,487 of 14,493 writes stepped `rr2` by one
 byte in the first-pass startup window). Sonic Jam's Timer 1 player
-(`20:5D68`, `docs/sonic-jam-design.md`) is a third, by disassembly: it reads
-`(rr2)+` and writes the byte to SGDA on every other tick. No fixture has
-reached a scene that plays it yet (`sonic-jam-level1` made one SGDA write).
+(`20:5D68` = `Cart1+0x041D68`, `docs/sonic-jam-design.md`) is a third: it reads
+`(rr2)+` and writes the byte to SGDA on every other tick, at 9.8 kHz like Lost
+World. It plays only on events such as a jump (`sonic-jam-level1` made one
+SGDA write with no input). From `sonic-jam-jump`, which ends just after A is
+pressed, 1200 frames give 3,024 writes from `Cart1+0x041D7F`, `rr2` +1 on
+2,946 of them, under SG0/SG1 music.
 
 **Quiz, game-show, word, board and casino scenes.** Their earlier fixtures all wait
 for input, so sixteen fixtures now end just after the input that starts a sound,
