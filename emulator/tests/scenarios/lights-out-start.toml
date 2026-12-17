@@ -1,5 +1,5 @@
 description = "Lights Out: tap the cartridge icon and reach the game."
-cart = "Lights Out (1997) (71-735).tgc"
+cart = "496EFA62"  # Lights Out (1997) (71-735)
 tap = ["1200:30:40:60"]
 
 [[check]]

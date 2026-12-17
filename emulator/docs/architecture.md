@@ -481,6 +481,8 @@ args.rs          StateArgs, PatchArgs, Press/Tap, value parsers, AnyResult
 harness.rs       start_system* (fixtures, patches, cheats, options, --load-state),
                  apply_input, finish_state, rom_dir
 fixture.rs       cached boot fixtures (tests/fixtures/*.toml → target/fixtures/)
+roms.rs          the carts in a ROM folder with their CRC32 (read once per run);
+                 resolve() finds a scenario's or fixture's cart by CRC32
 cmd/info.rs      bios, info, scan, patches, cheats, state
 cmd/disasm.rs    disasm
 cmd/run.rs       run: screenshots, contact sheets, audio, colour tooling, blit log

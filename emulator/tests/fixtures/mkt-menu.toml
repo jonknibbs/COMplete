@@ -1,5 +1,5 @@
 description = "Mortal Kombat Trilogy: main menu (Mortal Kombat / VS Kombat / Options), story skipped. The start for two-console link runs (gc-cli link)."
-cart = "Mortal Kombat Trilogy (1997) (71-711).tgc"
+cart = "72893A77"  # Mortal Kombat Trilogy (1997) (71-711)
 frames = 2640
 tap = ["1200:30:40:60"]
 press = ["2200:a:5"]

@@ -737,6 +737,7 @@ crates/
       args.rs         Shared argument types and parsers
       harness.rs      System setup and scripted input
       fixture.rs      Cached boot fixtures for scenarios
+      roms.rs         ROM-folder cart list by CRC32
       cmd/            One module per subcommand (run, trace, check, smoke, ...)
   gc-desktop/
     src/

@@ -116,34 +116,21 @@ pub fn scan(roms: &Option<PathBuf>, dir: Option<PathBuf>) -> AnyResult<()> {
         Some(d) => d,
         None => rom_dir(roms)?.to_owned(),
     };
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(&dir)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("tgc") || e.eq_ignore_ascii_case("bin"))
-        })
-        .collect();
-    paths.sort();
     println!(
         "{:<10} {:>8} {:<10} {:<6} file",
         "title", "size", "crc32", "id"
     );
-    for p in paths {
-        let name = p.file_name().unwrap_or_default().to_string_lossy();
-        // Files of non-cart sizes (BIOS images etc.) are skipped.
-        if let Ok(c) = Cart::load(&p) {
-            let id = c
-                .header
-                .as_ref()
-                .map_or("-".to_owned(), |h| format!("{:04X}", h.game_id));
-            println!(
-                "{:<10} {:>7}K {:08X}   {:<6} {name}",
-                c.title(),
-                c.file_size / 1024,
-                c.file_crc,
-                id
-            );
-        }
+    // Files of non-cart sizes (BIOS images etc.) are not listed.
+    for cart in crate::roms::carts(&dir)?.iter() {
+        let id = cart.game_id.map_or("-".to_owned(), |id| format!("{id:04X}"));
+        println!(
+            "{:<10} {:>7}K {:08X}   {:<6} {}",
+            cart.title,
+            cart.size / 1024,
+            cart.crc,
+            id,
+            cart.path.file_name().unwrap_or_default().to_string_lossy()
+        );
     }
     Ok(())
 }

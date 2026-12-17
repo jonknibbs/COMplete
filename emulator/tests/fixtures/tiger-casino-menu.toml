@@ -1,5 +1,5 @@
 description = "Tiger Casino launched from the BIOS menu, on the title menu (TIGER CASINO / OPTIONS / EXIT)."
-cart = "Tiger Casino (1998) (71-731).tgc"
+cart = "BA698142"  # Tiger Casino (1998) (71-731)
 frames = 2400
 tap = ["1200:30:40:60"]
 
