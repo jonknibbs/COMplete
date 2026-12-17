@@ -1,4 +1,5 @@
-//! ROM integration tests of the BIOS, BIOS colour and the Lights Out patches.
+//! ROM integration tests of the BIOS, BIOS colour, the Lights Out patches
+//! and Duke Nukem 3D's HUD flicker patch.
 //! The high-refresh enhancements have their own files (Batman and Sonic Jam,
 //! Williams, Robotron), sharing `high_refresh_common`; the Sonic Jam physics
 //! tests are in sonic_jam_physics.rs.
@@ -333,4 +334,90 @@ fn lights_out_fast_title_patch_matches_documented_image() {
     let (system, _) = run_lights_out(gc_enhance::REGISTRY, &bios, patched, 1900, 0..0);
     assert_eq!(crc32(&plain.framebuffer()[..]), 0xBF89_E09E);
     assert_eq!(crc32(&system.framebuffer()[..]), 0xD686_8D79);
+}
+
+const DUKE: &str = "Duke Nukem 3D (1997) (71-712).tgc";
+
+/// Frames in which the status bar (screen rows 136-159) shows something for
+/// a single frame and then goes back: a half-redrawn HUD.
+fn hud_blips(crcs: &[u32]) -> usize {
+    crcs.windows(3)
+        .filter(|w| w[1] != w[0] && w[2] == w[0])
+        .count()
+}
+
+/// Runs `frames` frames firing every 15 frames, returning the status bar's
+/// CRC32 after each frame.
+fn run_duke_firing(system: &mut System, frames: u64) -> Vec<u32> {
+    let width = gc_core::SCREEN_WIDTH;
+    (0..frames)
+        .map(|k| {
+            system.bus_mut().input_mut().buttons = if k % 15 < 3 { gc_core::button::A } else { 0 };
+            assert_eq!(system.run_frame(), StopReason::Done);
+            crc32(&system.framebuffer()[136 * width..])
+        })
+        .collect()
+}
+
+#[test]
+fn duke_no_flicker_keeps_the_hud_whole() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let path = rom_dir().join(DUKE);
+    if !path.exists() {
+        return skip(&format!("missing {}", path.display()));
+    }
+    let cart = gc_core::Cart::load(&path).unwrap();
+    let patch = gc_enhance::patches::find("duke-nukem-3d/no-flicker").unwrap();
+    let patched_cart = cart.with_patches(&[patch]).unwrap();
+    assert_eq!(patched_cart.file_crc, cart.file_crc, "display-only patch");
+
+    // The duke-level1 fixture's route: Cartridge icon, then A through the
+    // menus to the first gameplay frame.
+    let mut plain = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
+    plain.insert_cart(0, cart);
+    while plain.frame() < 4150 {
+        let f = plain.frame();
+        let input = plain.bus_mut().input_mut();
+        input.stylus = None;
+        if (1200..1260).contains(&f) {
+            input.set_stylus_pixel(30, 40);
+        }
+        let presses = [1800, 2200, 2600, 3000, 3300, 3600, 3900];
+        input.buttons = if presses.iter().any(|&s| (s..s + 5).contains(&f)) {
+            gc_core::button::A
+        } else {
+            0
+        };
+        assert_eq!(plain.run_frame(), StopReason::Done);
+    }
+    let mut patched = System::with_registry(bios, gc_enhance::REGISTRY);
+    patched.insert_cart(0, patched_cart);
+    patched.load_state(&plain.save_state()).unwrap();
+
+    let plain_hud = run_duke_firing(&mut plain, 120);
+    let patched_hud = run_duke_firing(&mut patched, 120);
+    assert!(
+        hud_blips(&plain_hud) >= 10,
+        "the unpatched redraw should show half-written HUD text"
+    );
+    assert_eq!(hud_blips(&patched_hud), 0);
+    // The ammo count still changes as shots are fired.
+    assert!(patched_hud.windows(2).filter(|w| w[0] != w[1]).count() >= 3);
+    // With DMA timing (the desktop default) updates are slower, but the draw
+    // still finishes within the hold's frame limit.
+    plain.set_dma_timing(true);
+    patched.set_dma_timing(true);
+    let plain_hud = run_duke_firing(&mut plain, 120);
+    let patched_hud = run_duke_firing(&mut patched, 120);
+    assert!(hud_blips(&plain_hud) >= 10);
+    assert_eq!(hud_blips(&patched_hud), 0, "with DMA timing");
+    // The machine is unchanged: states match at a vblank outside a hold (an
+    // active hold is part of the state).
+    while patched.display_hold_active() {
+        assert_eq!(plain.run_frame(), StopReason::Done);
+        assert_eq!(patched.run_frame(), StopReason::Done);
+    }
+    assert!(patched.save_state() == plain.save_state());
 }
