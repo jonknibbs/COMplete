@@ -649,7 +649,7 @@ pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> A
             .map(|i| {
                 i.as_str()
                     .ok_or_else(|| format!("`{key}` must be a string").into())
-                    .and_then(|c| rom_dir(roms).map(|d| d.join(c)))
+                    .and_then(|c| crate::roms::resolve(rom_dir(roms)?, c))
             })
             .transpose()
     };

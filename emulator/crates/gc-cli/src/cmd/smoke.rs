@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use gc_core::crc32::crc32;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
-use gc_core::{Cart, StopReason};
+use gc_core::StopReason;
 use gc_host::png;
 
 use crate::QUIET;
@@ -55,24 +55,15 @@ fn baseline_path() -> PathBuf {
 
 /// Every distinct cartridge in the ROM dir (BIOS images and duplicate dumps skipped).
 pub fn carts(dir: &Path) -> AnyResult<Vec<(String, PathBuf)>> {
-    let mut paths: Vec<PathBuf> = fs::read_dir(dir)?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("tgc") || e.eq_ignore_ascii_case("bin"))
-        })
-        .collect();
-    paths.sort();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
-    for p in paths {
-        let Ok(cart) = Cart::load(&p) else { continue };
-        if cart.header.is_none() || !seen.insert(cart.file_crc) {
+    for cart in crate::roms::carts(dir)?.iter() {
+        if cart.game_id.is_none() || !seen.insert(cart.crc) {
             continue;
         }
-        let stem = p.file_stem().unwrap_or_default().to_string_lossy();
+        let stem = cart.path.file_stem().unwrap_or_default().to_string_lossy();
         let name = stem.split(" (").next().unwrap_or(&stem).trim().to_owned();
-        out.push((name, p, cart.file_crc));
+        out.push((name, cart.path.clone(), cart.crc));
     }
     // Two different dumps of one game share a short name: give each its CRC,
     // so neither is compared with the other's baseline row.

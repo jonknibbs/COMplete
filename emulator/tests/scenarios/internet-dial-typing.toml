@@ -1,5 +1,5 @@
 description = "Game.com Internet: a local access number typed on the Connect To Delphi keypad through the keyboard profile, with a Backspace."
-cart = "Game.com Internet (1997) (71-529).tgc"
+cart = "7E721A84"  # Game.com Internet (1997) (71-529)
 tap = ["1200:30:40:60"]           # launch the cart from the BIOS menu
 press = ["1700:a:5"]              # Connect To Delphi: the number keypad
 type = ['2400:9\b12']

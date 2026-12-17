@@ -1,5 +1,5 @@
 description = "Sonic Jam: boot, start Sonic 3, run right through the opening of level 1."
-cart = "Sonic Jam (1998) (71-734).tgc"
+cart = "8B4A63F9"  # Sonic Jam (1998) (71-734)
 tap = ["1200:30:40:60"]
 press = ["2150:a:10", "2450:a:10", "2650:a:10", "3100:right:300"]
 

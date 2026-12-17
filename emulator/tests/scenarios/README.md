@@ -20,10 +20,12 @@ A failing checkpoint writes `target/check/<scenario>_<frame>.png`.
 ```toml
 description = "What this covers."
 fixture = "sonic-jam-level1"           # start from tests/fixtures/<name>.toml (see below)
-cart = "Sonic Jam (1998) (71-734).tgc"  # in the ROM dir; omit for BIOS only
+cart = "8B4A63F9"                      # Sonic Jam: CRC32 of a cart in the ROM dir, or a file
+                                       # name there (the demo cart); omit for BIOS only.
+                                       # `gc-cli scan` lists each cart's CRC32
 open_bios = true                       # run on demo/ (open BIOS; carts in carts/) instead of
                                        # the ROM dir: needs no dumps (no fixture)
-cart2 = "Quiz Wiz - Cyber Trivia (1997) (71-524).tgc"  # slot 2 (optional)
+cart2 = "0E018F6A"                     # Quiz Wiz, slot 2 (optional)
 load_state = "states/x.gcs"            # relative to this file (optional)
 colour_pack = "x.gcpack"               # colour cartridge frames with a pack from the colour packs folder (optional)
 frames = 3400                          # default: the last check's frame

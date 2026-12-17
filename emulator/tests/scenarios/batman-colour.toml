@@ -1,5 +1,5 @@
 description = "Batman and Robin colour pack: logo, title menu, hero select, equipment screen, level card and the first street fight are coloured (the logo screen through the pack's BIOS writer line)."
-cart = "Batman and Robin (1997) (71-709).tgc"
+cart = "B336E530"  # Batman and Robin (1997) (71-709)
 colour_pack = "batman-and-robin.gcpack"
 bios_colour = true
 dma_timing = true
