@@ -158,6 +158,8 @@ impl DesktopSettings {
             "lcd_grid" => settings.lcd_grid = flag(value)?,
             "device_frame" => settings.device_frame = flag(value)?,
             "transitions" => settings.transitions = flag(value)?,
+            "display_sync" => settings.display_sync = flag(value)?,
+            "frame_blending" => settings.frame_blending = flag(value)?,
             "welcome_done" => settings.welcome_done = flag(value)?,
             "brightness" | "contrast" | "gamma" => {
                 read_picture(&mut settings.picture, name, value, line_no)?;

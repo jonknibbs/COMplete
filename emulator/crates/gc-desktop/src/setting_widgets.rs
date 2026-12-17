@@ -250,6 +250,38 @@ impl SettingsContext<'_> {
         )
     }
 
+    pub(crate) fn display_sync_setting(
+        &mut self,
+        ui: &mut egui::Ui,
+        requests: &mut Requests,
+    ) -> bool {
+        flag(
+            ui,
+            &mut self.settings.display_sync,
+            "Sync to display",
+            "On a 60, 120 or 240 Hz display, show every frame for the same number of \
+             refreshes, so scrolling never hitches. The game runs up to 1% off real \
+             speed to match the display; other refresh rates are not affected",
+            requests,
+        )
+    }
+
+    pub(crate) fn frame_blending_setting(
+        &mut self,
+        ui: &mut egui::Ui,
+        requests: &mut Requests,
+    ) -> bool {
+        flag(
+            ui,
+            &mut self.settings.frame_blending,
+            "Frame blending",
+            "On a display that sync cannot match (144 Hz, say), show each refresh \
+             part-way between the last two frames so motion is even. Shows the game \
+             one frame later",
+            requests,
+        )
+    }
+
     pub(crate) fn touch_grid_setting(
         &mut self,
         ui: &mut egui::Ui,

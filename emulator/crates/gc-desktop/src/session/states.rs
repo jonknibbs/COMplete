@@ -135,7 +135,7 @@ impl DesktopApp {
         }
         self.session.carts.auto_launch = None;
         self.session.carts.fast_launch = false;
-        self.session.next_frame_at = Instant::now();
+        self.session.pacing.restart(Instant::now());
     }
 
     /// Steps back to the previous rewind snapshot.
@@ -176,7 +176,7 @@ impl DesktopApp {
     pub(crate) fn update_rewind_hold(&mut self, held: bool, now: Instant) {
         if !held {
             if self.session.states.rewind_hold.take().is_some() {
-                self.session.next_frame_at = Instant::now();
+                self.session.pacing.restart(Instant::now());
             }
             return;
         }

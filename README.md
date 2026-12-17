@@ -51,6 +51,8 @@ fresh clone.
 - **Filters**: Pixels, Sharp bilinear, Soft and Smooth edges (Scale2x).
 - **LCD effects**: a pixel grid and ghosting fitted to the real LCD's
   response, plus brightness, contrast and gamma.
+- **Smooth motion**: frames lock to 60, 120 and 240 Hz displays, and
+  optional frame blending evens out motion on 144 Hz ones.
 - **Device frame**: a drawn handheld around the screen (shown at the top of
   this page).
 - **Colour**: optional colour packs for cartridges, and the **Colourizer**

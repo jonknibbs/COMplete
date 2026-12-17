@@ -55,8 +55,19 @@ pub(crate) enum ToolbarRequest {
 pub(crate) type Requests = Vec<ToolbarRequest>;
 
 /// The emulated (`emu`) and UI (`ui_rate`) frame rates, shown at the right
-/// of the status bar.
-pub(crate) fn fps_readout(ui: &mut egui::Ui, emu: &FpsCounter, ui_rate: &FpsCounter) {
+/// of the status bar; `synced` is the refreshes per frame while display sync
+/// is in effect.
+pub(crate) fn fps_readout(
+    ui: &mut egui::Ui,
+    emu: &FpsCounter,
+    ui_rate: &FpsCounter,
+    synced: Option<u32>,
+) {
+    let sync = match synced {
+        Some(1) => "\nSynced to the display: one frame each refresh".to_owned(),
+        Some(n) => format!("\nSynced to the display: one frame every {n} refreshes"),
+        None => String::new(),
+    };
     ui.add(
         egui::Label::new(
             egui::RichText::new(format!(
@@ -69,7 +80,9 @@ pub(crate) fn fps_readout(ui: &mut egui::Ui, emu: &FpsCounter, ui_rate: &FpsCoun
         )
         .extend(),
     )
-    .on_hover_text("Emulated Game.com frames per second (target 59.73) and UI repaints per second");
+    .on_hover_text(format!(
+        "Emulated Game.com frames per second (target 59.73) and UI repaints per second{sync}"
+    ));
 }
 
 impl DesktopApp {
@@ -503,6 +516,12 @@ impl DesktopApp {
         })
         .response
         .on_hover_text("Make the screen look like the real LCD (not screenshots)");
+        ui.menu_button("Frame pacing", |ui| {
+            self.settings_ctx().display_sync_setting(ui, requests);
+            self.settings_ctx().frame_blending_setting(ui, requests);
+        })
+        .response
+        .on_hover_text("How frames line up with your display's refresh");
         self.settings_ctx().device_frame_setting(ui, requests);
         ui.separator();
         self.settings_ctx().touch_grid_setting(ui, requests);

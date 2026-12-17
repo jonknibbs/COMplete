@@ -276,7 +276,7 @@ impl crate::app_state::Session {
         self.carts.fast_launch = false;
         self.cartridge_tap.start();
         self.running = true;
-        self.next_frame_at = Instant::now();
+        self.pacing.restart(Instant::now());
         self.status = "Selecting Cartridge on the BIOS menu".to_owned();
     }
 
@@ -439,7 +439,7 @@ impl DesktopApp {
             && system.bus().carts()[0].is_some())
         .then(|| AutoLaunch::for_boot(system));
         self.session.carts.fast_launch = false;
-        self.session.next_frame_at = Instant::now();
+        self.session.pacing.restart(Instant::now());
         // A new start belongs on the game screen, not behind the home screen.
         self.library.open = false;
         self.library.startup = false;
@@ -490,7 +490,7 @@ impl DesktopApp {
             if let Some(audio) = &self.session.audio.output {
                 self.session.audio.error = audio.clear().err();
             }
-            self.session.next_frame_at = Instant::now();
+            self.session.pacing.restart(Instant::now());
         }
     }
 
