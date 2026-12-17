@@ -51,6 +51,29 @@ pub static PATCHES: &[Patch] = &[
         overclock: None,
     },
     Patch {
+        id: "duke-nukem-3d/no-flicker",
+        game: "Duke Nukem 3D",
+        name: "Hide HUD redraw flicker",
+        description: "The game redraws the whole picture on the visible LCD \
+            page every update, wiping the status bar and printing its text \
+            again one letter at a time, so the weapon name and counters \
+            flash blank or half-written. This holds the previous frame on \
+            screen while the per-update draw routine (20:4389) runs. \
+            Display-only: game logic and timing are unchanged.",
+        cart_crc: 0x8845_68D1,
+        cart_size: 0x20_0000,
+        default_enabled: true,
+        experimental: false,
+        rom_edits: &[],
+        display_holds: &[DisplayHold {
+            mmu: 0x20,
+            entry: 0x4389,
+        }],
+        enhancement: None,
+        runtime: false,
+        overclock: None,
+    },
+    Patch {
         id: "batman-and-robin/high-refresh",
         game: "Batman and Robin",
         name: "60 fps rendering (prototype)",
