@@ -1,0 +1,11 @@
+description = "Duke Nukem 3D with the three sound patches (voice priority, music resume, music under samples): first gameplay frame after the episode intro, booted from power-on like duke-level1 (a patched image cannot load that state). The opening voice line is still playing."
+cart = "884568D1"  # Duke Nukem 3D (1997) (71-712)
+patches = ["duke-nukem-3d/voice-priority", "duke-nukem-3d/music-resume", "duke-nukem-3d/music-under-samples"]
+frames = 4150
+tap = ["1200:30:40:60"]
+press = ["1800:a:5", "2200:a:5", "2600:a:5", "3000:a:5", "3300:a:5", "3600:a:5", "3900:a:5"]
+
+[end]
+ram = ["01AE=03"]
+not_blank = true
+hash = "976294AA"

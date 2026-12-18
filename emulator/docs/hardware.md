@@ -51,7 +51,10 @@ peripheral cycles. Both timers use this conversion.
 Audio advances from the same machine-cycle source, converted to the
 peripheral clock. SG0 and SG1 each read 32 signed 4-bit waveform steps (low nibble
 first), with 12-bit timing constants and 5-bit attenuation. SGDA is an 8-bit
-direct DAC path, enabled only when all three generators are disabled.
+direct DAC path. Sharp's manual says it drives the output directly when all
+three generators are disabled; by default the core (like MAME) also mutes it
+whenever one is enabled, which the manual does not state. An option mixes it
+with the generators instead (see [technical-reference.md](technical-reference.md)).
 SG2 produces experimental pseudo-random rectangular noise: its clock and
 attenuation are documented, but the 15-bit LFSR sequence is not hardware
 verified. The core produces 48 kHz mono PCM; desktop playback and CLI WAV

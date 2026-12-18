@@ -36,6 +36,11 @@ const START_FADE_SAMPLES: u32 = SAMPLE_RATE * 3 / 1000;
 /// Output samples for the speaker offset to decay by a factor of e (~85 ms).
 const SPEAKER_OFFSET_DECAY: i64 = 4096;
 const SPEAKER_FRACTION_BITS: u32 = 16;
+/// Bound on the speaker offset, in mixer level units with fraction bits:
+/// several times the largest real step (three tones at full volume, about
+/// 744), so a cart writing the sound registers every instruction cannot
+/// overflow the per-sample integral.
+const SPEAKER_OFFSET_LIMIT: i64 = 4096 << SPEAKER_FRACTION_BITS;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AudioState {
@@ -63,6 +68,14 @@ impl Default for AudioState {
 /// fast SGDA ramps, then relaxes slowly back to zero. This removes the clicks
 /// those transitions would otherwise produce without altering sample content.
 ///
+/// Optionally (off by default) it also absorbs the steps a game makes by
+/// changing a tone channel's volume or switching it on or off. Some music
+/// drivers cut each note to silence and restart it at full volume in one
+/// write (Duke Nukem 3D's does, between every note); with the waveform away
+/// from zero at that instant the output jumps, which clicks on hardware too.
+/// The jump goes into the same decaying offset as a mode switch, so the
+/// note's new volume applies at once but without the click.
+///
 /// Optionally (on by default) it also fades in sample starts. Many samples
 /// begin far from the DAC's resting centre (the boot jingle's first bytes go
 /// 128 -> 213 -> 255), which pops on hardware too; the fade eases the speaker
@@ -77,6 +90,9 @@ struct Speaker {
     dac: u8,
     since_dac_change: u64,
     smooth_starts: bool,
+    smooth_notes: bool,
+    /// Each tone channel's effective volume (0 when off) in the last span.
+    tone_volumes: [i64; 3],
     /// The last DAC event was a mode switch or ramp step, so the next content
     /// change starts a sample even if it comes quickly.
     armed: bool,
@@ -97,6 +113,8 @@ impl Default for Speaker {
             dac: 0,
             since_dac_change: 0,
             smooth_starts: true,
+            smooth_notes: false,
+            tone_volumes: [0; 3],
             armed: false,
             start_pending: false,
             fade_left: 0,
@@ -107,7 +125,7 @@ impl Default for Speaker {
 }
 
 impl Speaker {
-    fn new(direct: bool, dac: u8, smooth_starts: bool) -> Self {
+    fn new(direct: bool, dac: u8, smooth_starts: bool, smooth_notes: bool) -> Self {
         Self {
             direct,
             level: if direct {
@@ -118,13 +136,14 @@ impl Speaker {
             dac,
             since_dac_change: SAMPLE_IDLE_SPAN,
             smooth_starts,
+            smooth_notes,
             ..Self::default()
         }
     }
 
     fn update(&mut self, direct: bool, dac: u8, level: i64) {
         if direct != self.direct {
-            self.offset += (self.level - level) << SPEAKER_FRACTION_BITS;
+            self.absorb(self.level - level);
             self.direct = direct;
             self.since_dac_change = 0;
             self.armed = true;
@@ -132,7 +151,7 @@ impl Speaker {
             let delta = i64::from(dac) - i64::from(self.dac);
             let ramp_step = delta.abs() == 1 && self.since_dac_change < RAMP_STEP_SPAN;
             if ramp_step {
-                self.offset -= (delta * 2) << SPEAKER_FRACTION_BITS;
+                self.absorb(-delta * 2);
             } else if self.armed || self.since_dac_change >= SAMPLE_IDLE_SPAN {
                 self.start_pending = true;
             }
@@ -141,6 +160,27 @@ impl Speaker {
         }
         self.dac = dac;
         self.level = level;
+    }
+
+    /// Hides a level step of `step` (mixer units) in the decaying offset.
+    fn absorb(&mut self, step: i64) {
+        self.offset = (self.offset + (step << SPEAKER_FRACTION_BITS))
+            .clamp(-SPEAKER_OFFSET_LIMIT, SPEAKER_OFFSET_LIMIT);
+    }
+
+    /// Tone channel volumes (0 for a channel that is off) and waveform
+    /// values at the start of a tick. With note-edge smoothing, the step the
+    /// volume changes since the last span make is absorbed into the offset.
+    fn note_edges(&mut self, volumes: [i64; 3], values: [i64; 3]) {
+        if self.smooth_notes {
+            let step: i64 = (0..3)
+                .map(|i| values[i] * (volumes[i] - self.tone_volumes[i]))
+                .sum();
+            self.absorb(-step);
+            // A DAC mode switch in this tick then absorbs only the rest.
+            self.level += step;
+        }
+        self.tone_volumes = volumes;
     }
 
     fn advance(&mut self, span: u64) {
@@ -198,6 +238,11 @@ pub struct Audio {
     samples: VecDeque<(i16, i32)>,
     dropped: u64,
     speaker: Speaker,
+    /// Hear the DAC alongside enabled tone channels: the host setting
+    /// (see [`Self::set_mix_dac_with_tones`]).
+    mix_dac_setting: bool,
+    /// The same, asked for by an active enhancement.
+    mix_dac_requested: bool,
 }
 
 impl Audio {
@@ -237,6 +282,52 @@ impl Audio {
         self.speaker.smooth_starts
     }
 
+    /// Absorb the clicks of tone volume changes in the speaker signal
+    /// (default off; see [`Speaker`]). Raw PCM and machine state are
+    /// unaffected.
+    pub fn set_smooth_note_edges(&mut self, enabled: bool) {
+        self.speaker.smooth_notes = enabled;
+    }
+
+    pub fn smooth_note_edges(&self) -> bool {
+        self.speaker.smooth_notes
+    }
+
+    /// Whether the DAC is heard whenever SGC bits 7 and 3 are set, mixed
+    /// with the enabled tone channels: the host setting or an active
+    /// enhancement asks for it. Otherwise any tone channel bit silences the
+    /// DAC (`SGC & 0x8f == 0x88`). Sharp's manual says only that the DAC
+    /// drives the output directly when every generator is off; whether real
+    /// hardware mutes or mixes it otherwise is unverified. Williams Arcade
+    /// Classics' Defender streams its sound effects with SG0 on at volume 0,
+    /// which only mixing makes audible.
+    pub fn mixes_dac_with_tones(&self) -> bool {
+        self.mix_dac_setting || self.mix_dac_requested
+    }
+
+    /// The host setting for [`Self::mixes_dac_with_tones`] (default off).
+    /// It survives resets and state loads.
+    pub fn set_mix_dac_with_tones(&mut self, enabled: bool) {
+        self.mix_dac_setting = enabled;
+    }
+
+    pub fn mix_dac_setting(&self) -> bool {
+        self.mix_dac_setting
+    }
+
+    pub(crate) fn set_mix_dac_requested(&mut self, requested: bool) {
+        self.mix_dac_requested = requested;
+    }
+
+    /// Whether SGC `control` makes the DAC heard.
+    fn dac_on(&self, control: u8) -> bool {
+        if self.mixes_dac_with_tones() {
+            control & 0x88 == 0x88
+        } else {
+            control & 0x8f == 0x88
+        }
+    }
+
     /// Samples lost because a consumer did not drain the bounded output queue.
     pub fn take_dropped_samples(&mut self) -> u64 {
         std::mem::take(&mut self.dropped)
@@ -244,16 +335,36 @@ impl Audio {
 
     pub(crate) fn reset(&mut self) {
         self.state = AudioState::default();
-        self.speaker = Speaker::new(false, 0, self.speaker.smooth_starts);
+        self.speaker = Speaker::new(false, 0, self.speaker.smooth_starts, self.speaker.smooth_notes);
         self.clear_samples();
     }
 
     pub(crate) fn restore(&mut self, state: AudioState, control: u8, dac: u8) {
         // Version 2 states do not store the host-only speaker offset; assume
         // a settled speaker in the restored mode.
-        self.speaker = Speaker::new(control & 0x8f == 0x88, dac, self.speaker.smooth_starts);
+        let (starts, notes) = (self.speaker.smooth_starts, self.speaker.smooth_notes);
+        self.speaker = Speaker::new(self.dac_on(control), dac, starts, notes);
         self.state = state;
         self.clear_samples();
+    }
+
+    /// Channel `i`'s current waveform value: a signed wave RAM nibble for
+    /// SG0/SG1, the noise bit as 7 or -8 for SG2.
+    fn channel_value(&self, i: usize, ram: &[u8; crate::bus::RAM_SIZE]) -> i64 {
+        if i < 2 {
+            let pos = self.state.position[i];
+            let base = [regs::SG0W0, regs::SG1W0][i] as usize;
+            let nibble = (ram[base + pos as usize / 2] >> ((pos & 1) * 4)) & 15;
+            if nibble & 8 != 0 {
+                nibble as i64 - 16
+            } else {
+                nibble as i64
+            }
+        } else if self.state.noise & 1 != 0 {
+            7
+        } else {
+            -8
+        }
     }
 
     pub(crate) fn tick(&mut self, cycles: u32, ram: &[u8; crate::bus::RAM_SIZE]) {
@@ -272,8 +383,14 @@ impl Audio {
                 self.state.phase[i] %= periods[i];
             }
         }
-        let direct = control & 0x8f == 0x88;
+        let direct = self.dac_on(control);
         let dac = ram[regs::SGDA as usize];
+        let volumes: [i64; 3] = std::array::from_fn(|i| {
+            let volume = ram[[regs::SG0L, regs::SG1L, regs::SG2L][i] as usize] & 31;
+            if enabled[i] { i64::from(volume) } else { 0 }
+        });
+        let values = std::array::from_fn(|i| self.channel_value(i, ram));
+        self.speaker.note_edges(volumes, values);
         let mut remaining = cycles as u64 * CPU_CYCLE_PHASE;
         while remaining > 0 {
             let mut span = remaining.min(MASTER_HZ - self.state.sample_phase);
@@ -282,32 +399,14 @@ impl Audio {
                     span = span.min(periods[i] - self.state.phase[i]);
                 }
             }
-            let mut level = 0i64;
-            if direct {
-                level = (dac as i64 - 128) * 2;
-            } else {
-                for (i, &on) in enabled.iter().enumerate() {
-                    if !on {
-                        continue;
-                    }
-                    let value = if i < 2 {
-                        let pos = self.state.position[i];
-                        let base = [regs::SG0W0, regs::SG1W0][i] as usize;
-                        let nibble = (ram[base + pos as usize / 2] >> ((pos & 1) * 4)) & 15;
-                        if nibble & 8 != 0 {
-                            nibble as i64 - 16
-                        } else {
-                            nibble as i64
-                        }
-                    } else if self.state.noise & 1 != 0 {
-                        7
-                    } else {
-                        -8
-                    };
-                    let volume = ram[[regs::SG0L, regs::SG1L, regs::SG2L][i] as usize] & 31;
-                    level += value * volume as i64;
-                }
-            }
+            // Without the mix option, DAC mode needs every tone channel off,
+            // so at most one of the two parts below is non-zero.
+            let dac_level = if direct { (dac as i64 - 128) * 2 } else { 0 };
+            let level = dac_level
+                + (0..3)
+                    .filter(|&i| enabled[i])
+                    .map(|i| self.channel_value(i, ram) * volumes[i])
+                    .sum::<i64>();
             self.state.integral += level * span as i64;
             self.speaker.update(direct, dac, level);
             self.speaker.advance(span);
@@ -411,12 +510,118 @@ mod tests {
         assert!(audio.samples.iter().all(|&(s, _)| s == 0));
     }
 
+    /// Raw samples from 2304 cycles of `ram` with SGC set to `control`.
+    fn raw_samples(ram: &[u8; RAM_SIZE], control: u8, mix: bool) -> Vec<i32> {
+        let mut ram = *ram;
+        ram[regs::SGC as usize] = control;
+        let mut audio = Audio::default();
+        audio.set_mix_dac_with_tones(mix);
+        audio.set_capture(true);
+        audio.tick(2304, &ram);
+        audio.drain_samples().map(i32::from).collect()
+    }
+
+    #[test]
+    fn mixing_adds_the_dac_to_enabled_tones_and_is_off_by_default() {
+        let mut ram = wave_ram();
+        // Quiet enough that the sum does not clip.
+        ram[regs::SG0L as usize] = 8;
+        ram[regs::SGDA as usize] = 150;
+        assert!(!Audio::default().mixes_dac_with_tones());
+        let tone = raw_samples(&ram, 0x81, false);
+        let dac = raw_samples(&ram, 0x88, false);
+        // Hardware: a tone bit silences the DAC.
+        assert_eq!(raw_samples(&ram, 0x89, false), tone);
+        let mixed = raw_samples(&ram, 0x89, true);
+        assert!(dac.iter().all(|&s| s > 0));
+        assert_eq!(mixed.len(), tone.len());
+        for ((m, t), d) in mixed.iter().zip(&tone).zip(&dac) {
+            assert!((m - (t + d)).abs() <= 1, "{m} != {t} + {d}");
+        }
+        // The DAC still needs the master enable and bit 3.
+        assert_eq!(raw_samples(&ram, 0x09, true), vec![0; 20]);
+        assert_eq!(raw_samples(&ram, 0x81, true), tone);
+        // DAC mode without tones is unchanged.
+        assert_eq!(raw_samples(&ram, 0x88, true), dac);
+    }
+
     fn max_step(samples: &[i32]) -> i32 {
         samples
             .windows(2)
             .map(|pair| (pair[1] - pair[0]).abs())
             .max()
             .unwrap_or(0)
+    }
+
+    /// Raw and speaker samples for a channel holding +7 that is cut from
+    /// volume 31 to 0, then restarted at 31.
+    fn note_cut(smooth: bool) -> (Vec<i16>, Vec<i32>) {
+        let mut ram = wave_ram();
+        ram[regs::SG0W0 as usize..regs::SG0W0 as usize + 16].fill(0x77);
+        let mut audio = Audio::default();
+        audio.set_smooth_note_edges(smooth);
+        audio.set_capture(true);
+        let mut speaker = Vec::new();
+        let mut raw = Vec::new();
+        for volume in [31, 0, 31] {
+            ram[regs::SG0L as usize] = volume;
+            audio.tick(23_040, &ram);
+            for (r, s) in audio.samples.drain(..) {
+                raw.push(r);
+                speaker.push(s);
+            }
+        }
+        (raw, speaker)
+    }
+
+    #[test]
+    fn note_edge_smoothing_absorbs_volume_steps_and_is_off_by_default() {
+        assert!(!Audio::default().smooth_note_edges());
+        let (raw, hard) = note_cut(false);
+        let (smooth_raw, smooth) = note_cut(true);
+        assert_eq!(raw, smooth_raw, "raw PCM is unaffected");
+        // Unsmoothed, the cut and the restart are full-size steps.
+        let step = i32::from(raw[0]);
+        assert!(step > 5000);
+        assert!(max_step(&hard) >= step - 1);
+        // Smoothed, the speaker signal moves only by the slow offset decay.
+        assert!(max_step(&smooth) < step / 50, "{}", max_step(&smooth));
+        // The fresh speaker absorbed the first note-on too, so compare with
+        // the smoothed level just before the cut. While the note is cut the
+        // speaker holds there and only drifts (the offset decays over
+        // ~85 ms); after the restart the cut and restart offsets cancel, so
+        // its distance from the raw level is what it was before the cut. A
+        // sign error would be about two steps off.
+        let segment = raw.len() / 3;
+        let before = smooth[segment - 1];
+        let held = smooth[segment + segment / 2];
+        assert!((held - before).abs() < step / 10, "{held} vs {before}");
+        let end = raw.len() - 1;
+        let gap_before = before - hard[segment - 1];
+        let gap_end = smooth[end] - hard[end];
+        assert!((gap_end - gap_before).abs() < step / 20, "{gap_end} vs {gap_before}");
+    }
+
+    #[test]
+    fn note_edge_smoothing_does_not_double_count_dac_mode_switches() {
+        let speaker = |smooth: bool| {
+            let mut ram = wave_ram();
+            ram[regs::SGDA as usize] = 200;
+            let mut audio = Audio::default();
+            audio.set_capture(true);
+            // The same start for both runs, then the option.
+            audio.tick(23_040, &ram);
+            audio.clear_samples();
+            audio.set_smooth_note_edges(smooth);
+            // Tones to direct DAC and back, volumes unchanged: the mode
+            // switch absorption alone must decide the speaker signal.
+            for control in [0x88, 0x81] {
+                ram[regs::SGC as usize] = control;
+                audio.tick(23_040, &ram);
+            }
+            audio.drain_speaker_samples().collect::<Vec<_>>()
+        };
+        assert_eq!(speaker(true), speaker(false));
     }
 
     #[test]

@@ -87,10 +87,8 @@ pub struct RunArgs {
     /// AC coupling) instead of the raw mixer PCM.
     #[arg(long, requires = "audio")]
     pub audio_speaker: bool,
-    /// With --audio-speaker, leave sample starts unsmoothed (they pop, as on
-    /// hardware).
-    #[arg(long, requires = "audio_speaker")]
-    pub hard_sample_starts: bool,
+    #[command(flatten)]
+    pub sound: SoundOptions,
     /// With --audio-speaker, the host output stage: accurate (default),
     /// speaker or clean, as in the desktop Audio menu.
     #[arg(long, requires = "audio_speaker", value_parser = parse_audio_output, default_value = "accurate")]
@@ -132,6 +130,33 @@ pub struct RunArgs {
 /// Most frames a contact sheet holds.
 const MAX_SHEET_TILES: usize = 64;
 
+/// The sound options `run` shares with the desktop's Audio settings.
+#[derive(clap::Args)]
+pub struct SoundOptions {
+    /// With --audio-speaker, leave sample starts unsmoothed (they pop, as on
+    /// hardware).
+    #[arg(long, requires = "audio_speaker")]
+    pub hard_sample_starts: bool,
+    /// With --audio-speaker, absorb the clicks a game makes by changing a
+    /// music channel's volume in one step (as the desktop's Smooth note
+    /// edges option does).
+    #[arg(long, requires = "audio_speaker")]
+    pub smooth_note_edges: bool,
+    /// Mix digitised sound (SGDA) with the music channels instead of muting
+    /// it while one is on, as the desktop's Audio > Sample playback option
+    /// does. Affects only the recorded sound.
+    #[arg(long)]
+    pub mix_samples: bool,
+}
+
+impl SoundOptions {
+    fn apply(&self, audio: &mut gc_core::audio::Audio) {
+        audio.set_smooth_sample_starts(!self.hard_sample_starts);
+        audio.set_smooth_note_edges(self.smooth_note_edges);
+        audio.set_mix_dac_with_tones(self.mix_samples);
+    }
+}
+
 pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
     let RunArgs {
         cart,
@@ -152,7 +177,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         record,
         audio,
         audio_speaker,
-        hard_sample_starts,
+        sound,
         audio_output,
         breakpoints,
         press,
@@ -188,7 +213,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         audio_speaker,
     };
     sys.audio_mut().set_capture(out.recording.is_some());
-    sys.audio_mut().set_smooth_sample_starts(!hard_sample_starts);
+    sound.apply(sys.audio_mut());
     sys.set_breakpoints(breakpoints);
     let mut typing = ScriptedTyping::new(&sys, type_text)?;
     let mut reason = StopReason::Done;

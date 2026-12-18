@@ -1,6 +1,7 @@
-//! The inserted carts' enhancements: which ones their patches request, and
-//! the calls into [`Enhancements`](crate::enhance::set::Enhancements) that
-//! rebuild, reset and restore them.
+//! The enhancements a system builds for its carts' patches: which are
+//! requested, rebuilding them when carts or patches change, their save
+//! states, and what they ask of the rest of the machine (CPU speed, audio
+//! mixing).
 
 use super::System;
 
@@ -33,6 +34,8 @@ impl System {
         self.enhancements
             .refresh(requested.into_iter(), &mut self.machine.bus);
         self.update_overclock();
+        let mix = self.enhancements.mixes_dac_with_tones();
+        self.machine.bus.audio.set_mix_dac_requested(mix);
     }
 
     pub(crate) fn enhancements(&self) -> &crate::enhance::set::Enhancements {

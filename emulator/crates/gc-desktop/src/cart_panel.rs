@@ -182,8 +182,8 @@ impl DesktopApp {
 
     /// Applies the patches enabled in the settings to a freshly loaded
     /// cartridge. A patch that cannot be applied (its expected bytes differ,
-    /// or it edits the same bytes as one before it, which patch files make
-    /// possible) is left out; the others still apply. Returns a note naming
+    /// or it writes different values to bytes one before it edits, which
+    /// patch files make possible) is left out; the others still apply. Returns a note naming
     /// the patches left out.
     pub(crate) fn with_enabled_patches(&self, cart: Cart) -> (Cart, Option<String>) {
         let mut kept: Vec<&'static Patch> = Vec::new();

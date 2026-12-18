@@ -272,7 +272,8 @@ A `Patch` has these fields:
 | `williams-arcade-classics/robotron-hud-skip` | same as the patch id (HUD-only mode of `robotron.rs`) |
 | `duke-nukem-3d/touch-aim` | same as the patch id (input map only, `duke/touch_aim.rs`) |
 | `duke-nukem-3d/automap` | same as the patch id (overlay only, `duke/automap/`) |
-| `lights-out/no-flicker`, `lights-out/fast-title`, `duke-nukem-3d/no-flicker`, `frogger/vblank-gate`, `williams-arcade-classics/robotron-timed-walk`, `monopoly/compete-menu` | none (ROM edits or display holds only) |
+| `duke-nukem-3d/music-under-samples` | `dac-mix` (with ROM edits that keep the music running) |
+| `lights-out/no-flicker`, `lights-out/fast-title`, `duke-nukem-3d/no-flicker`, `duke-nukem-3d/voice-priority`, `duke-nukem-3d/music-resume`, `frogger/vblank-gate`, `williams-arcade-classics/robotron-timed-walk`, `monopoly/compete-menu` | none (ROM edits or display holds only) |
 
 Each `System` holds the `Registry` it was built with. Frontends build
 systems with `System::with_registry(bios, gc_enhance::REGISTRY)`;
@@ -385,6 +386,9 @@ pub trait Enhancement: Send {
     fn at_vblank(&mut self, ctx: &VblankCtx) {}  // RAM, player input, its cart's ROM
     fn input_map(&self) -> InputMap { InputMap::default() }
 
+    // audio (read when built)
+    fn mixes_dac_with_tones(&self) -> bool { false }
+
     // presentation
     fn present(&self, ctx: &PresentCtx, rgba: &mut [u8]) -> bool { false }
     fn finish(&self, ctx: &PresentCtx, rgba: &mut [u8]) {}
@@ -433,6 +437,7 @@ back is replaced.
 | `batman.rs` | `batman-and-robin/high-refresh` | `before_step`, `after_step`, `overclock`, state | Extra renders between the game's ~21 Hz updates at 6x CPU, with every RAM write undone except the page state, and the camera, Batman and objects drawn part-way between updates. Its run history is saved in states, and the core saves the undo log of a render in progress. |
 | `williams.rs` | `williams-arcade-classics/{defender,joust,sinistar}-high-refresh` | `before_step`, `after_step`, `overclock`, `save_state`, `check_state`, `load_state` | One `Spec` per game, in `williams/games.rs` (hook, render block, overlays, flip call, skipped calls, timer slot, positions); the state section is in `williams/state.rs`. Extra renders between the game's ~11–20 Hz updates at 4x (Defender, Defender II), 3x (Joust) and 5x (Sinistar) CPU, with RAM writes undone apart from the page flip. Sinistar's renders are placed within its two-update motion. The specs are in `williams/games.rs` and the state codec in `williams/state.rs`; each game has its own state section. The Robotron walk patch is a ROM edit with no engine code. |
 | `robotron.rs` | `williams-arcade-classics/robotron-high-refresh`, `williams-arcade-classics/robotron-hud-skip` | `before_step`, `after_step`, `overclock`, `reset`, `save_state`, `check_state`, `load_state`, `state_tag`, `detach`, `reattach` | Robotron's sprite draws (`85:717F`) take their pixel position from a per-sprite glide: a one-cell move is chased at 9/8 of a cell per step interval, and the offset goes into `r8`/`r9` for the draw only. While anything slides, an extra playfield render (`7189` to `71B6`) runs once a vblank at the end of a gameplay pass, with its RAM writes undone. The HUD skip (`85:71F5`) jumps over the HUD text redraw while its inputs match the last full draw, drawing only the lives icons; a full draw runs at least every 30 vblanks. The player steps on shot ticks, as the walk patch does. High refresh is 4x CPU; the HUD skip alone has no overclock. Its state is one section: `williams-robotron` (version 2, glide and HUD cache) in high refresh, `williams-robotron-hud` for the HUD skip alone. |
+| `dac_mix.rs` | `dac-mix` | `mixes_dac_with_tones` | For any game a patch changes to leave its music on while a sample plays. The core then hears the DAC whenever SGC bits 7 and 3 are set, mixed with the enabled tone channels, instead of only in exclusive DAC mode (`SGC & 0x8f == 0x88`). No state, no CPU hooks; the ROM edits that keep the music running are in the game's patch. |
 
 `high_refresh.rs` holds the technique the high-refresh enhancements use:
 `DrawOnlyCall` follows a call to the game's drawing routine and undoes its

@@ -23,6 +23,9 @@
 //!   untouched.
 //! - Presentation ([`Enhancement::present`], [`Enhancement::finish`], then
 //!   [`Enhancement::overlay`] after any colour pack).
+//! - Settings read when the enhancement is built: CPU speed
+//!   ([`Enhancement::overclock`]) and audio mixing
+//!   ([`Enhancement::mixes_dac_with_tones`]).
 //! - Machine lifecycle ([`Enhancement::reset`]) and save states: each
 //!   enhancement with state writes one tagged [`StateSection`], so adding one
 //!   never changes the core state format.
@@ -213,6 +216,18 @@ pub trait Enhancement: Send {
     /// host setting while it is active.
     fn overclock(&self) -> Option<u32> {
         None
+    }
+
+    /// Hear the DAC whenever SGC bits 7 and 3 are set, mixed with the tone
+    /// channels that are switched on, while this enhancement is active (as
+    /// the host setting [`crate::audio::Audio::set_mix_dac_with_tones`]
+    /// does). By default any tone channel bit silences the DAC, so games
+    /// switch their music off to play a sample; a patch that leaves the music
+    /// on asks for this. Read when the enhancement is built. It changes only
+    /// the sound output (and the audio accumulator saved in states);
+    /// emulation is unaffected.
+    fn mixes_dac_with_tones(&self) -> bool {
+        false
     }
 
     /// Power-on or reset: drop state that belonged to the old run.

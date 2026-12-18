@@ -350,6 +350,12 @@ impl Enhancements {
         self.active.iter().find_map(|e| e.overclock())
     }
 
+    /// Whether an active enhancement asks to hear the DAC under the tone
+    /// channels (see [`Enhancement::mixes_dac_with_tones`]).
+    pub(crate) fn mixes_dac_with_tones(&self) -> bool {
+        self.active.iter().any(|e| e.mixes_dac_with_tones())
+    }
+
     /// Before a pending DMA transfer runs (the CPU halted with DMC bit 7 set).
     pub(crate) fn before_dma(&mut self, ctx: &mut StepCtx) {
         for &index in &self.cpu_hook_indices {

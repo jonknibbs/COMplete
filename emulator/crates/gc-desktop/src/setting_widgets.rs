@@ -402,6 +402,73 @@ impl SettingsContext<'_> {
         changed
     }
 
+    pub(crate) fn smooth_notes_setting(
+        &mut self,
+        ui: &mut egui::Ui,
+        requests: &mut Requests,
+    ) -> bool {
+        let mut smooth = self.settings.smooth_note_edges;
+        let changed = ui
+            .checkbox(&mut smooth, "Smooth note edges")
+            .on_hover_text(
+                "Some games' music cuts each note to silence and restarts it \
+                 at full volume in a single step (Duke Nukem 3D's does this \
+                 between every note). The sound chip's output jumps at that \
+                 instant, which makes a faint pop after each note. The real \
+                 console's speaker pops too, so this is off by default. \
+                 Turned on, the jump itself is hidden and its level fades \
+                 out over about a tenth of a second, too slowly to hear: \
+                 notes keep their timing and volume, and the pop goes. It \
+                 is meant for notes starting and stopping; a game that \
+                 played sampled sound by rapidly changing volumes would \
+                 sound duller with it (none is known). It changes only what \
+                 you hear; recordings of the raw output, save states and \
+                 the game itself are unaffected.",
+            )
+            .changed();
+        ui.weak("Removes the faint pop between music notes in some games.");
+        if changed {
+            requests.push(ToolbarRequest::SetSmoothNoteEdges(smooth));
+        }
+        changed
+    }
+
+    /// Whether digitised sound is muted while a music channel is on, or
+    /// mixed with the music. Returns whether it changed.
+    pub(crate) fn sample_mixing_setting(
+        &mut self,
+        ui: &mut egui::Ui,
+        requests: &mut Requests,
+    ) -> bool {
+        let mix = self.settings.mix_samples_with_music;
+        ui.label("Sample playback");
+        let choices = [
+            (
+                false,
+                "Muted while music plays",
+                "Digitised sound (voices, effects) is silent whenever a music \
+                 channel is switched on. This is the usual emulation of the \
+                 hardware, but it is unverified: Defender in Williams Arcade \
+                 Classics plays its sound effects this way and is silent.",
+            ),
+            (
+                true,
+                "Mixed with music",
+                "Digitised sound plays on top of the music channels. Defender's \
+                 sound effects become audible. Games that switch their music \
+                 off for samples sound the same either way.",
+            ),
+        ];
+        let mut changed = false;
+        for (value, label, hover) in choices {
+            if ui.radio(mix == value, label).on_hover_text(hover).clicked() && mix != value {
+                requests.push(ToolbarRequest::SetMixSamplesWithMusic(value));
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// The output stage radios, the noise note, any audio error and the
     /// device restart button.
     pub(crate) fn audio_output_setting(
