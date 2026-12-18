@@ -141,6 +141,7 @@ pub static ENTRIES: &[Entry] = &[
             "Gameplay runs about 17 updates/s at 1x to 4x; draws in place without page flips.",
             "With DMA timing the first level drops to about 15.6 updates/s at 1x; 1.5x keeps it at 17.5.",
             "The HUD text flashes as it is redrawn each update; the no-flicker patch (on by default) hides it.",
+            "Sound effects cut voice lines short and pause the music; optional patches keep voices playing and (emulator only) the music running under them.",
         ],
     },
     Entry {

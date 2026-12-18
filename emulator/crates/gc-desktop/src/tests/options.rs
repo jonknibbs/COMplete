@@ -142,6 +142,41 @@ fn smooth_sample_starts_default_on_and_persist_across_bios_loads() {
 }
 
 #[test]
+fn sample_mixing_default_off_and_persists_across_bios_loads() {
+    let directory = test_directory("mix-samples");
+    let path = directory.join("controls.txt");
+    let mut app = test_app(path.clone());
+    let mixes = |app: &mut DesktopApp| {
+        app.session
+            .system
+            .as_mut()
+            .unwrap()
+            .audio_mut()
+            .mixes_dac_with_tones()
+    };
+    assert!(!mixes(&mut app));
+
+    app.settings_ctx().set_mix_samples_with_music(true);
+    assert!(mixes(&mut app));
+    assert_eq!(app.session.status, "Sampled sound mixed with music");
+    let settings_path = path.with_file_name(settings::FILE_NAME);
+    assert!(
+        DesktopSettings::load(&settings_path)
+            .unwrap()
+            .mix_samples_with_music
+    );
+    app.install_bios(zero_bios(), None, "BIOS reloaded");
+    assert!(mixes(&mut app));
+    let mut reopened = test_app(path.clone());
+    assert!(mixes(&mut reopened));
+
+    app.settings_ctx().set_mix_samples_with_music(false);
+    assert!(!mixes(&mut app));
+    assert_eq!(app.session.status, "Sampled sound muted under music");
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn audio_profile_persists_without_touching_the_machine() {
     use gc_host::audio_output::OutputProfile;
     let directory = test_directory("audio-profile");

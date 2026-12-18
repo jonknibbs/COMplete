@@ -8,6 +8,7 @@
 pub mod batman;
 pub mod bios_colour;
 pub mod compat;
+pub mod dac_mix;
 pub mod detect;
 pub mod high_refresh;
 pub mod patches;
@@ -29,6 +30,7 @@ pub const IDS: &[&str] = &[
     williams::SINISTAR_ID,
     robotron::ID,
     robotron::HUD_ID,
+    dac_mix::ID,
 ];
 
 /// Ids built for every system.
@@ -60,6 +62,7 @@ pub fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
         robotron::ID => Some(Box::new(robotron::RobotronHighRefresh::new(slot))),
         robotron::HUD_ID if request.requested.contains(&robotron::ID) => None,
         robotron::HUD_ID => Some(Box::new(robotron::RobotronHighRefresh::hud_only(slot))),
+        dac_mix::ID => Some(Box::new(dac_mix::DacMix)),
         _ => None,
     }
 }

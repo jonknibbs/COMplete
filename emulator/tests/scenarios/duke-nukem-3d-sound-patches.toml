@@ -1,0 +1,12 @@
+description = "Duke Nukem 3D sound patches: firing every 25 frames during the opening voice line does not cut it off (the gate's $01AE keeps the voice's priority 3), and the music keeps running under it with its channels on (SGC 89/8B, note pointer $016B advancing; the stock game holds it at 803F)."
+fixture = "duke-level1-sound"
+press = ["0:up:150", "20:a:3:25:6"]
+
+[[check]]
+frame = 10
+ram = ["0040=89", "01AE=03", "016A=80", "016B=60"]
+
+[[check]]
+frame = 130
+ram = ["0040=8B", "01AE=03", "016A=80", "016B=81"]
+not_blank = true

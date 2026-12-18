@@ -399,8 +399,17 @@ cycles (5 MHz, §6.1) per step; n=0/1 is forbidden by the manual and produces
 silence here.
 The bottom five bits of SG0L/SG1L/SG2L specify attenuation in steps of 1/32.
 SGC bit 7 gates output; bits 0-2 enable the generators. SGDA supplies unsigned
-8-bit DAC data (128 is the PCM midpoint) only in exclusive direct-output mode
-(`SGC & 0x8f == 0x88`).
+8-bit DAC data (128 is the PCM midpoint). By default it is heard only in
+exclusive direct-output mode (`SGC & 0x8f == 0x88`), as in MAME and the FPGA
+core. Sharp's manual only says the DAC drives the output directly when every
+generator is off; whether hardware mutes or mixes it otherwise is unverified
+(see [mame-compat.md](mame-compat.md)). With `Audio::set_mix_dac_with_tones`
+(the desktop's Audio > Sample playback option, `gc-cli run --mix-samples`), or
+when an enhancement asks (`Enhancement::mixes_dac_with_tones`, used by
+`gc-enhance`'s `dac-mix` for patches that keep a game's music on under
+samples), the DAC is heard whenever bits 7 and 3 are set, mixed with the
+enabled generators. Williams Arcade Classics' Defender is the main game it
+changes: it streams its sound effects with SG0 on at volume 0.
 
 SG2 is an experimental 15-bit noise LFSR, seeded with `0x7fff`, shifting right
 with XOR feedback from bits 0 and 1. Timing/attenuation are documented but the
@@ -702,7 +711,8 @@ crates/
       savestate.rs    Versioned state serialization
       savestate/      parse.rs (reading and validating a state)
       system.rs       System (host layer) over Machine; stepping, timing, rendering
-      system/         access.rs (accessors, debugging hooks), diagnostics.rs (tracing, profiler)
+      system/         access.rs (accessors, debugging hooks), diagnostics.rs (tracing, profiler),
+                      enhancements.rs (building enhancements, what they ask of the machine)
   gc-enhance/
     src/
       bios_colour/    BIOS colour scenes, palettes, Solitaire table
@@ -714,6 +724,7 @@ crates/
       williams/       games.rs (per-game specs), state.rs (save-state section)
       robotron.rs     Robotron 60 fps presentation (sprite glide, extra playfield render) and the HUD-skip patch
       robotron/       state.rs (save-state section)
+      dac_mix.rs      `dac-mix`: hear samples under the music, for patches that keep music on
       patches.rs      Built-in per-cartridge patches (ROM edits, display holds, enhancement ids)
       compat.rs       Per-cartridge compatibility database
   gc-host/

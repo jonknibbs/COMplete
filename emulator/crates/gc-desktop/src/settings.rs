@@ -105,6 +105,9 @@ pub(crate) struct DesktopSettings {
     /// Fade in direct-DAC sample starts, which otherwise pop as on hardware
     /// (see `Audio::set_smooth_sample_starts`).
     pub smooth_sample_starts: bool,
+    /// Hear digitised sound mixed with the music channels instead of muted
+    /// by them (see `Audio::set_mix_dac_with_tones`).
+    pub mix_samples_with_music: bool,
     /// Host output stage for playback (see `gc_host::audio_output`).
     pub audio_profile: OutputProfile,
     /// System -> Audio -> Mute.
@@ -190,6 +193,7 @@ impl Default for DesktopSettings {
             overclock: OVERCLOCK_STOCK,
             dma_timing: true,
             smooth_sample_starts: true,
+            mix_samples_with_music: false,
             audio_profile: OutputProfile::Accurate,
             muted: false,
             volume: DEFAULT_VOLUME,
@@ -219,6 +223,17 @@ impl Default for DesktopSettings {
 }
 
 impl DesktopSettings {
+    /// Applies the machine settings to a new or reloaded system.
+    pub(crate) fn configure_system(&self, system: &mut gc_core::System) {
+        system.set_overclock(self.overclock);
+        system.set_dma_timing(self.dma_timing);
+        let audio = system.audio_mut();
+        audio.set_smooth_sample_starts(self.smooth_sample_starts);
+        audio.set_mix_dac_with_tones(self.mix_samples_with_music);
+        system.set_auto_power_off_disabled(self.disable_auto_power_off);
+        system.set_lcd_pens(self.lcd_pens());
+    }
+
     /// The folder the game library shows: the one chosen, else the startup
     /// or most recent cartridge's folder.
     pub(crate) fn games_folder(&self) -> Option<PathBuf> {
@@ -369,6 +384,9 @@ impl DesktopSettings {
         out.push_str(&format!("dma_timing={}\n", self.dma_timing));
         if !self.smooth_sample_starts {
             out.push_str("smooth_sample_starts=false\n");
+        }
+        if self.mix_samples_with_music {
+            out.push_str("mix_samples_with_music=true\n");
         }
         if self.audio_profile != OutputProfile::Accurate {
             out.push_str(&format!("audio_profile={}\n", self.audio_profile.id()));
@@ -563,6 +581,7 @@ mod tests {
             overclock: 275,
             dma_timing: false,
             smooth_sample_starts: false,
+            mix_samples_with_music: true,
             audio_profile: OutputProfile::Speaker,
             muted: true,
             volume: 25,
@@ -702,6 +721,11 @@ mod tests {
             DesktopSettings::parse("version=1\n")
                 .unwrap()
                 .smooth_sample_starts
+        );
+        assert!(
+            !DesktopSettings::parse("version=1\n")
+                .unwrap()
+                .mix_samples_with_music
         );
         assert_eq!(
             DesktopSettings::parse("version=1\n").unwrap().audio_profile,
