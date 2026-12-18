@@ -290,6 +290,9 @@ impl DesktopApp {
             ToolbarRequest::SetSmoothSampleStarts(smooth) => {
                 self.settings_ctx().set_smooth_sample_starts(smooth)
             }
+            ToolbarRequest::SetSmoothNoteEdges(smooth) => {
+                self.settings_ctx().set_smooth_note_edges(smooth)
+            }
             ToolbarRequest::SetMixSamplesWithMusic(mix) => {
                 self.settings_ctx().set_mix_samples_with_music(mix)
             }

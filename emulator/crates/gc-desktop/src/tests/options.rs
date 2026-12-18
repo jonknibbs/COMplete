@@ -142,6 +142,36 @@ fn smooth_sample_starts_default_on_and_persist_across_bios_loads() {
 }
 
 #[test]
+fn smooth_note_edges_default_off_and_persist_across_bios_loads() {
+    let directory = test_directory("smooth-notes");
+    let path = directory.join("controls.txt");
+    let mut app = test_app(path.clone());
+    let smooth = |app: &mut DesktopApp| {
+        app.session
+            .system
+            .as_mut()
+            .unwrap()
+            .audio_mut()
+            .smooth_note_edges()
+    };
+    assert!(!smooth(&mut app));
+
+    app.settings_ctx().set_smooth_note_edges(true);
+    assert!(smooth(&mut app));
+    assert_eq!(app.session.status, "Smooth note edges on");
+    let settings_path = path.with_file_name(settings::FILE_NAME);
+    assert!(DesktopSettings::load(&settings_path).unwrap().smooth_note_edges);
+    app.install_bios(zero_bios(), None, "BIOS reloaded");
+    assert!(smooth(&mut app));
+    let mut reopened = test_app(path.clone());
+    assert!(smooth(&mut reopened));
+
+    app.settings_ctx().set_smooth_note_edges(false);
+    assert!(!smooth(&mut app));
+    fs::remove_dir_all(directory).unwrap();
+}
+
+#[test]
 fn sample_mixing_default_off_and_persists_across_bios_loads() {
     let directory = test_directory("mix-samples");
     let path = directory.join("controls.txt");

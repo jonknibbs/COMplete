@@ -138,6 +138,21 @@ impl SettingsContext<'_> {
         self.session.status = format!("DMA timing {}", if enabled { "on" } else { "off" });
     }
 
+    /// Switches note-edge smoothing on the running machine and remembers it.
+    pub(crate) fn set_smooth_note_edges(&mut self, enabled: bool) {
+        if let Some(system) = &mut self.session.system {
+            system.audio_mut().set_smooth_note_edges(enabled);
+        }
+        if self.settings.smooth_note_edges != enabled {
+            self.settings.smooth_note_edges = enabled;
+            self.settings.save();
+        }
+        self.session.status = format!(
+            "Smooth note edges {}",
+            if enabled { "on" } else { "off" }
+        );
+    }
+
     /// Switches between muting digitised sound under the music channels and
     /// mixing it with them, on the running machine, and remembers it.
     pub(crate) fn set_mix_samples_with_music(&mut self, enabled: bool) {
