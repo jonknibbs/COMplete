@@ -238,6 +238,11 @@ pub struct Audio {
     samples: VecDeque<(i16, i32)>,
     dropped: u64,
     speaker: Speaker,
+    /// Hear the DAC alongside enabled tone channels: the host setting
+    /// (see [`Self::set_mix_dac_with_tones`]).
+    mix_dac_setting: bool,
+    /// The same, asked for by an active enhancement.
+    mix_dac_requested: bool,
 }
 
 impl Audio {
@@ -288,6 +293,41 @@ impl Audio {
         self.speaker.smooth_notes
     }
 
+    /// Whether the DAC is heard whenever SGC bits 7 and 3 are set, mixed
+    /// with the enabled tone channels: the host setting or an active
+    /// enhancement asks for it. Otherwise any tone channel bit silences the
+    /// DAC (`SGC & 0x8f == 0x88`). Sharp's manual says only that the DAC
+    /// drives the output directly when every generator is off; whether real
+    /// hardware mutes or mixes it otherwise is unverified. Williams Arcade
+    /// Classics' Defender streams its sound effects with SG0 on at volume 0,
+    /// which only mixing makes audible.
+    pub fn mixes_dac_with_tones(&self) -> bool {
+        self.mix_dac_setting || self.mix_dac_requested
+    }
+
+    /// The host setting for [`Self::mixes_dac_with_tones`] (default off).
+    /// It survives resets and state loads.
+    pub fn set_mix_dac_with_tones(&mut self, enabled: bool) {
+        self.mix_dac_setting = enabled;
+    }
+
+    pub fn mix_dac_setting(&self) -> bool {
+        self.mix_dac_setting
+    }
+
+    pub(crate) fn set_mix_dac_requested(&mut self, requested: bool) {
+        self.mix_dac_requested = requested;
+    }
+
+    /// Whether SGC `control` makes the DAC heard.
+    fn dac_on(&self, control: u8) -> bool {
+        if self.mixes_dac_with_tones() {
+            control & 0x88 == 0x88
+        } else {
+            control & 0x8f == 0x88
+        }
+    }
+
     /// Samples lost because a consumer did not drain the bounded output queue.
     pub fn take_dropped_samples(&mut self) -> u64 {
         std::mem::take(&mut self.dropped)
@@ -303,7 +343,7 @@ impl Audio {
         // Version 2 states do not store the host-only speaker offset; assume
         // a settled speaker in the restored mode.
         let (starts, notes) = (self.speaker.smooth_starts, self.speaker.smooth_notes);
-        self.speaker = Speaker::new(control & 0x8f == 0x88, dac, starts, notes);
+        self.speaker = Speaker::new(self.dac_on(control), dac, starts, notes);
         self.state = state;
         self.clear_samples();
     }
@@ -343,7 +383,7 @@ impl Audio {
                 self.state.phase[i] %= periods[i];
             }
         }
-        let direct = control & 0x8f == 0x88;
+        let direct = self.dac_on(control);
         let dac = ram[regs::SGDA as usize];
         let volumes: [i64; 3] = std::array::from_fn(|i| {
             let volume = ram[[regs::SG0L, regs::SG1L, regs::SG2L][i] as usize] & 31;
@@ -359,14 +399,14 @@ impl Audio {
                     span = span.min(periods[i] - self.state.phase[i]);
                 }
             }
-            let level = if direct {
-                (dac as i64 - 128) * 2
-            } else {
-                (0..3)
+            // Without the mix option, DAC mode needs every tone channel off,
+            // so at most one of the two parts below is non-zero.
+            let dac_level = if direct { (dac as i64 - 128) * 2 } else { 0 };
+            let level = dac_level
+                + (0..3)
                     .filter(|&i| enabled[i])
                     .map(|i| self.channel_value(i, ram) * volumes[i])
-                    .sum()
-            };
+                    .sum::<i64>();
             self.state.integral += level * span as i64;
             self.speaker.update(direct, dac, level);
             self.speaker.advance(span);
@@ -468,6 +508,41 @@ mod tests {
         ram[regs::SGC as usize] = 0x08;
         audio.tick(2304, &ram);
         assert!(audio.samples.iter().all(|&(s, _)| s == 0));
+    }
+
+    /// Raw samples from 2304 cycles of `ram` with SGC set to `control`.
+    fn raw_samples(ram: &[u8; RAM_SIZE], control: u8, mix: bool) -> Vec<i32> {
+        let mut ram = *ram;
+        ram[regs::SGC as usize] = control;
+        let mut audio = Audio::default();
+        audio.set_mix_dac_with_tones(mix);
+        audio.set_capture(true);
+        audio.tick(2304, &ram);
+        audio.drain_samples().map(i32::from).collect()
+    }
+
+    #[test]
+    fn mixing_adds_the_dac_to_enabled_tones_and_is_off_by_default() {
+        let mut ram = wave_ram();
+        // Quiet enough that the sum does not clip.
+        ram[regs::SG0L as usize] = 8;
+        ram[regs::SGDA as usize] = 150;
+        assert!(!Audio::default().mixes_dac_with_tones());
+        let tone = raw_samples(&ram, 0x81, false);
+        let dac = raw_samples(&ram, 0x88, false);
+        // Hardware: a tone bit silences the DAC.
+        assert_eq!(raw_samples(&ram, 0x89, false), tone);
+        let mixed = raw_samples(&ram, 0x89, true);
+        assert!(dac.iter().all(|&s| s > 0));
+        assert_eq!(mixed.len(), tone.len());
+        for ((m, t), d) in mixed.iter().zip(&tone).zip(&dac) {
+            assert!((m - (t + d)).abs() <= 1, "{m} != {t} + {d}");
+        }
+        // The DAC still needs the master enable and bit 3.
+        assert_eq!(raw_samples(&ram, 0x09, true), vec![0; 20]);
+        assert_eq!(raw_samples(&ram, 0x81, true), tone);
+        // DAC mode without tones is unchanged.
+        assert_eq!(raw_samples(&ram, 0x88, true), dac);
     }
 
     fn max_step(samples: &[i32]) -> i32 {

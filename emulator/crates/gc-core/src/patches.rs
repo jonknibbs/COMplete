@@ -230,6 +230,8 @@ impl std::error::Error for PatchError {}
 ///
 /// Patches are applied in the given order and duplicates are ignored. The
 /// built-in table (`gc_enhance::patches`) hands them out in a fixed order.
+/// Two patches may edit the same byte only if they write the same value
+/// (a patch that needs another's fix can carry the same edit).
 pub(crate) fn apply(
     data: &mut [u8],
     crc: u32,
@@ -241,7 +243,9 @@ pub(crate) fn apply(
             ordered.push(patch);
         }
     }
-    let mut owner: Vec<Option<&'static str>> = vec![None; data.len()];
+    // Edited offset -> (patch that first edited it, value it writes).
+    let mut owner: std::collections::HashMap<usize, (&'static str, u8)> =
+        std::collections::HashMap::new();
     for patch in &ordered {
         if !patch.applies_to(crc, data.len()) {
             return Err(PatchError::WrongCart {
@@ -261,11 +265,15 @@ pub(crate) fn apply(
                 });
             }
             let range = edit.offset..end;
-            if let Some(pos) = range.clone().find(|&i| owner[i].is_some()) {
+            let clash = range.clone().find_map(|i| {
+                let &(first, value) = owner.get(&i)?;
+                (value != edit.patched[i - edit.offset]).then_some((first, i))
+            });
+            if let Some((first, offset)) = clash {
                 return Err(PatchError::Conflict {
-                    first: owner[pos].unwrap(),
+                    first,
                     second: patch.id,
-                    offset: pos,
+                    offset,
                 });
             }
             if data[range.clone()] != *edit.original {
@@ -276,8 +284,10 @@ pub(crate) fn apply(
                     found: data[range].to_vec(),
                 });
             }
-            for i in range.clone() {
-                owner[i] = Some(patch.id);
+            for i in range {
+                owner
+                    .entry(i)
+                    .or_insert((patch.id, edit.patched[i - edit.offset]));
             }
         }
     }
@@ -367,5 +377,36 @@ mod tests {
         assert_eq!(copy, data);
         assert_eq!(apply(&mut copy, crc, &[ok, ok]).unwrap().len(), 1);
         assert_eq!(copy[0x100], 0xBB);
+    }
+
+    #[test]
+    fn patches_may_share_an_identical_edit() {
+        let mut data = vec![0u8; 0x8000];
+        data[0x100] = 0xAA;
+        let crc = crc32(&data);
+        let fix = test_patch(
+            "t/fix",
+            crc,
+            &[RomEdit {
+                offset: 0x100,
+                original: &[0xAA],
+                patched: &[0xBB],
+            }],
+        );
+        // Carries the fix's edit inside a longer one.
+        let needs_fix = test_patch(
+            "t/needs-fix",
+            crc,
+            &[RomEdit {
+                offset: 0xFF,
+                original: &[0x00, 0xAA, 0x00],
+                patched: &[0x11, 0xBB, 0x22],
+            }],
+        );
+        for order in [[fix, needs_fix], [needs_fix, fix]] {
+            let mut copy = data.clone();
+            assert_eq!(apply(&mut copy, crc, &order).unwrap().len(), 2);
+            assert_eq!(copy[0xFF..0x102], [0x11, 0xBB, 0x22]);
+        }
     }
 }

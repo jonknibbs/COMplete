@@ -103,6 +103,30 @@ not a claim of cycle-perfect hardware emulation.
   Enable/reset behavior, noise amplitude, and mixer saturation (currently
   clamped to PCM range) need hardware confirmation. Wave RAM retains the
   existing bus read/write behavior even while enabled.
+- By default SGDA is heard only in exclusive direct mode
+  (`SGC & 0x8f == 0x88`), so with SGC `0x89` or `0x8b` its writes are silent.
+  MAME and the FPGA core agree; the manual is silent on that case. MAME's `gamecom_state::gamecom_internal_w` (`gamecom_m.cpp` 399-403) passes
+  an SGDA write to its DAC only under that same mask, so the DAC holds its
+  last value. The FPGA core's `sm8521_sound.v` (line 37) sets
+  `direct_dac_enabled_w` only when bits 7 and 3 are set and bits 2-0 are clear,
+  with the comment "Real hardware direct-DAC mode is exclusive with
+  SG0/SG1/SG2 output", which has no source given. Sharp's manual (p. 41) says
+  SGDA is the D/A input "when all sound generator 0, 1 and 2 are disable ...
+  provided that ... sound output enable register and D/A direct output enable
+  registers are set". It describes only the all-disabled case and does not say
+  what happens when a generator is enabled. Two readings fit the text: the DAC
+  is muted (what we do), or it is summed in the digital mixer alongside the
+  generators (p. 44: SGDA "directly transfers digital mixer"). No hardware
+  recording decides it: in the Robotron reference video path SGC stays `0x88`
+  (ram-trace of frames 0-3200). Williams Arcade Classics (Defender), Fighters
+  MegaMix and Batman and Robin write SGDA while SGC is `0x89` or
+  `0x8b`; under the current model those writes are silent. Defender streams
+  its 8 kHz sound effects this way with SG0 on at volume 0, so the model
+  leaves them inaudible, yet a 1999 review (GamesFirst) says its sound matches
+  the arcade. Mixing is therefore offered, off by default until a hardware
+  recording decides: the desktop's Audio > Sample playback > "Mixed with
+  music", `gc-cli run --mix-samples`, and `Enhancement::mixes_dac_with_tones`
+  (`dac-mix`) for patches that need it.
 - Register changes are resolved at instruction granularity, not individual
   bus-cycle timestamps. PCM samples integrate output over each 48 kHz sample
   interval, without emulating the physical speaker or analog filtering.

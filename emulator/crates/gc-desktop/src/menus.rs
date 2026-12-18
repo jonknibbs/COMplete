@@ -22,6 +22,7 @@ pub(crate) enum ToolbarRequest {
     SetAutoPowerOffDisabled(bool),
     SetSmoothSampleStarts(bool),
     SetSmoothNoteEdges(bool),
+    SetMixSamplesWithMusic(bool),
     SetAudioProfile(gc_host::audio_output::OutputProfile),
     RestartAudio,
     SetOverclock(u32),
@@ -538,11 +539,15 @@ impl DesktopApp {
         self.more_settings(ui, "More video settings…", Page::Video);
     }
 
-    /// Audio: mute and volume, and the device error with a way to restart
-    /// it; the rest is in Preferences.
+    /// Audio: mute, volume and sample playback, and the device error with a
+    /// way to restart it; the rest is in Preferences.
     fn audio_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         self.settings_ctx().mute_setting(ui, requests);
         self.settings_ctx().volume_setting(ui, requests);
+        ui.separator();
+        if self.settings_ctx().sample_mixing_setting(ui, requests) {
+            ui.close_menu();
+        }
         if let Some(error) = &self.session.audio.error {
             ui.separator();
             ui.colored_label(ui.visuals().warn_fg_color, error);
@@ -609,12 +614,11 @@ impl DesktopApp {
             if !gc_enhance::patches::is_builtin(patch) {
                 label.push_str(" (from file)");
             }
-            let effect = if patch.changes_rom() {
-                "Edits ROM bytes in memory (the file is untouched); toggling power-cycles the machine and save states are kept separate."
-            } else if patch.runtime {
-                "Changes emulator behavior only; the ROM is untouched and the patch will not work in other emulators."
-            } else {
-                "Display only; takes effect immediately."
+            let effect = match (patch.changes_rom(), patch.runtime) {
+                (true, false) => "Edits ROM bytes in memory (the file is untouched); toggling power-cycles the machine and save states are kept separate.",
+                (true, true) => "Edits ROM bytes in memory (the file is untouched); toggling power-cycles the machine and save states are kept separate. Also changes emulator behavior, so the patch will not work in other emulators.",
+                (false, true) => "Changes emulator behavior only; the ROM is untouched and the patch will not work in other emulators.",
+                (false, false) => "Display only; takes effect immediately.",
             };
             if ui
                 .checkbox(&mut enabled, label)

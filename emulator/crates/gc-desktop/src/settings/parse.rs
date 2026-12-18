@@ -151,6 +151,7 @@ impl DesktopSettings {
             "dma_timing" => settings.dma_timing = flag(value)?,
             "smooth_sample_starts" => settings.smooth_sample_starts = flag(value)?,
             "smooth_note_edges" => settings.smooth_note_edges = flag(value)?,
+            "mix_samples_with_music" => settings.mix_samples_with_music = flag(value)?,
             "muted" => settings.muted = flag(value)?,
             "developer_mode" => settings.developer_mode = flag(value)?,
             "pause_in_background" => settings.pause_in_background = flag(value)?,

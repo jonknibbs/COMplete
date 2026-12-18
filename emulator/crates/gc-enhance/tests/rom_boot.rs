@@ -1,5 +1,5 @@
 //! ROM integration tests of the BIOS, BIOS colour, the Lights Out patches
-//! and Duke Nukem 3D's HUD flicker patch.
+//! and Duke Nukem 3D's HUD flicker and sound patches.
 //! The high-refresh enhancements have their own files (Batman and Sonic Jam,
 //! Williams, Robotron), sharing `high_refresh_common`; the Sonic Jam physics
 //! tests are in sonic_jam_physics.rs.
@@ -346,6 +346,26 @@ fn hud_blips(crcs: &[u32]) -> usize {
         .count()
 }
 
+/// The duke-level1 fixture's route from power-on: Cartridge icon, then A
+/// through the menus to the first gameplay frame (frame 4150).
+fn boot_duke_to_level1(system: &mut System) {
+    while system.frame() < 4150 {
+        let f = system.frame();
+        let input = system.bus_mut().input_mut();
+        input.stylus = None;
+        if (1200..1260).contains(&f) {
+            input.set_stylus_pixel(30, 40);
+        }
+        let presses = [1800, 2200, 2600, 3000, 3300, 3600, 3900];
+        input.buttons = if presses.iter().any(|&s| (s..s + 5).contains(&f)) {
+            gc_core::button::A
+        } else {
+            0
+        };
+        assert_eq!(system.run_frame(), StopReason::Done);
+    }
+}
+
 /// Runs `frames` frames firing every 15 frames, returning the status bar's
 /// CRC32 after each frame.
 fn run_duke_firing(system: &mut System, frames: u64) -> Vec<u32> {
@@ -373,25 +393,9 @@ fn duke_no_flicker_keeps_the_hud_whole() {
     let patched_cart = cart.with_patches(&[patch]).unwrap();
     assert_eq!(patched_cart.file_crc, cart.file_crc, "display-only patch");
 
-    // The duke-level1 fixture's route: Cartridge icon, then A through the
-    // menus to the first gameplay frame.
     let mut plain = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
     plain.insert_cart(0, cart);
-    while plain.frame() < 4150 {
-        let f = plain.frame();
-        let input = plain.bus_mut().input_mut();
-        input.stylus = None;
-        if (1200..1260).contains(&f) {
-            input.set_stylus_pixel(30, 40);
-        }
-        let presses = [1800, 2200, 2600, 3000, 3300, 3600, 3900];
-        input.buttons = if presses.iter().any(|&s| (s..s + 5).contains(&f)) {
-            gc_core::button::A
-        } else {
-            0
-        };
-        assert_eq!(plain.run_frame(), StopReason::Done);
-    }
+    boot_duke_to_level1(&mut plain);
     let mut patched = System::with_registry(bios, gc_enhance::REGISTRY);
     patched.insert_cart(0, patched_cart);
     patched.load_state(&plain.save_state()).unwrap();
@@ -420,4 +424,57 @@ fn duke_no_flicker_keeps_the_hud_whole() {
         assert_eq!(patched.run_frame(), StopReason::Done);
     }
     assert!(patched.save_state() == plain.save_state());
+}
+
+/// Raw PCM over `frames` frames of firing every 15 frames.
+fn duke_audio(system: &mut System, frames: u64) -> Vec<i32> {
+    system.audio_mut().set_capture(true);
+    let mut samples = Vec::new();
+    for k in 0..frames {
+        system.bus_mut().input_mut().buttons = if k % 15 < 3 { gc_core::button::A } else { 0 };
+        assert_eq!(system.run_frame(), StopReason::Done);
+        samples.extend(system.audio_mut().drain_samples().map(i32::from));
+    }
+    samples
+}
+
+fn rms(samples: impl Iterator<Item = i32>) -> f64 {
+    let (sum, n) = samples.fold((0.0, 0u32), |(sum, n), s| (sum + f64::from(s).powi(2), n + 1));
+    (sum / f64::from(n.max(1))).sqrt()
+}
+
+#[test]
+fn duke_music_plays_under_the_opening_voice() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let path = rom_dir().join(DUKE);
+    if !path.exists() {
+        return skip(&format!("missing {}", path.display()));
+    }
+    let ids = [
+        "duke-nukem-3d/voice-priority",
+        "duke-nukem-3d/music-under-samples",
+    ];
+    let patches: Vec<_> = ids.iter().map(|id| gc_enhance::patches::find(id).unwrap()).collect();
+    let cart = gc_core::Cart::load(&path).unwrap().with_patches(&patches).unwrap();
+    let mut mixed = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
+    mixed.insert_cart(0, cart.clone());
+    assert!(mixed.bus().audio().mixes_dac_with_tones());
+    boot_duke_to_level1(&mut mixed);
+    // The same patched game without the dac-mix enhancement: what the
+    // console itself would play, which drops the DAC under the tones.
+    let mut unmixed = System::new(bios);
+    unmixed.insert_cart(0, cart);
+    unmixed.load_state(&mixed.save_state()).unwrap();
+    assert!(!unmixed.bus().audio().mixes_dac_with_tones());
+
+    // The opening voice line plays for the next ~138 frames, under fire.
+    let with_dac = duke_audio(&mut mixed, 130);
+    let tones = duke_audio(&mut unmixed, 130);
+    assert_eq!(with_dac.len(), tones.len());
+    let music = rms(tones.iter().copied());
+    let voice = rms(with_dac.iter().zip(&tones).map(|(m, t)| m - t));
+    assert!(music > 2000.0, "the music should be playing (RMS {music:.0})");
+    assert!(voice > 2000.0, "the voice should be heard over it (RMS {voice:.0})");
 }

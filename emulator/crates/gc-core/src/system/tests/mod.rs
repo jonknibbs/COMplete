@@ -335,3 +335,58 @@ fn frame_timing_matches_refresh() {
     let diff = (vblank_cycle(frames) as i64 - (60 * CPU_HZ) as i64).abs();
     assert!(diff < 92_574);
 }
+
+/// Stands in for `gc-enhance`'s `dac-mix` enhancement.
+struct StubDacMix;
+
+impl crate::enhance::Enhancement for StubDacMix {
+    fn id(&self) -> &'static str {
+        "dac-mix"
+    }
+    fn mixes_dac_with_tones(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn dac_mixing_follows_the_host_setting_or_a_patch_enhancement() {
+    const REGISTRY: crate::enhance::Registry = crate::enhance::Registry {
+        create: |request| {
+            (request.id == "dac-mix")
+                .then(|| Box::new(StubDacMix) as Box<dyn crate::enhance::Enhancement>)
+        },
+        always_on: &[],
+        ids: &["dac-mix"],
+    };
+    let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
+    let mut system = System::with_registry(bios, REGISTRY);
+    let mixes = |s: &System| s.machine.bus.audio().mixes_dac_with_tones();
+    assert!(!mixes(&system));
+    let patch = test_patch(
+        "test/music-under-samples",
+        0x496E_FA62,
+        0x8000,
+        Some("dac-mix"),
+        &[],
+    );
+    let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
+    cart.original_crc = patch.cart_crc;
+    cart.patches.push(patch);
+    system.insert_cart(0, cart);
+    assert!(mixes(&system));
+    let state = system.save_state();
+    system.reset();
+    system.load_state(&state).unwrap();
+    assert!(mixes(&system));
+    assert!(mixes(&system.twin().unwrap()));
+    assert!(system.eject_cart(0).is_some());
+    assert!(!mixes(&system));
+    // The host setting mixes without a patch, and an eject does not clear it.
+    system.audio_mut().set_mix_dac_with_tones(true);
+    assert!(mixes(&system));
+    system.reset();
+    assert!(mixes(&system));
+    system.insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
+    assert!(system.eject_cart(0).is_some());
+    assert!(mixes(&system));
+}

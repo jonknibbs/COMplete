@@ -219,16 +219,7 @@ impl DesktopApp {
         });
         let mut system = system;
         if let Some(system) = &mut system {
-            system.set_overclock(settings.overclock);
-            system.set_dma_timing(settings.dma_timing);
-            system
-                .audio_mut()
-                .set_smooth_sample_starts(settings.smooth_sample_starts);
-            system
-                .audio_mut()
-                .set_smooth_note_edges(settings.smooth_note_edges);
-            system.set_auto_power_off_disabled(settings.disable_auto_power_off);
-            system.set_lcd_pens(settings.lcd_pens());
+            settings.configure_system(system);
         }
         Self {
             session: Session::new(
@@ -301,6 +292,9 @@ impl DesktopApp {
             }
             ToolbarRequest::SetSmoothNoteEdges(smooth) => {
                 self.settings_ctx().set_smooth_note_edges(smooth)
+            }
+            ToolbarRequest::SetMixSamplesWithMusic(mix) => {
+                self.settings_ctx().set_mix_samples_with_music(mix)
             }
             ToolbarRequest::SetAudioProfile(profile) => self.settings_ctx().set_audio_profile(profile),
             ToolbarRequest::RestartAudio => self.open_audio(),

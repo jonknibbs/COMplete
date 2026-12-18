@@ -153,6 +153,22 @@ impl SettingsContext<'_> {
         );
     }
 
+    /// Switches between muting digitised sound under the music channels and
+    /// mixing it with them, on the running machine, and remembers it.
+    pub(crate) fn set_mix_samples_with_music(&mut self, enabled: bool) {
+        if let Some(system) = &mut self.session.system {
+            system.audio_mut().set_mix_dac_with_tones(enabled);
+        }
+        if self.settings.mix_samples_with_music != enabled {
+            self.settings.mix_samples_with_music = enabled;
+            self.settings.save();
+        }
+        self.session.status = format!(
+            "Sampled sound {} music",
+            if enabled { "mixed with" } else { "muted under" }
+        );
+    }
+
     /// Switches sample-start smoothing on the running machine and remembers it.
     pub(crate) fn set_smooth_sample_starts(&mut self, enabled: bool) {
         if let Some(system) = &mut self.session.system {
