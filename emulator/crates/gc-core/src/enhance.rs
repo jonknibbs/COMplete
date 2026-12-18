@@ -17,6 +17,9 @@
 //!   [`Enhancement::after_step`], [`Enhancement::before_dma`]) only for
 //!   enhancements whose [`Enhancement::uses_cpu_hooks`] is true; with none
 //!   active a step checks one flag.
+//! - Input, once a vblank ([`Enhancement::update_input`]): an
+//!   [`InputMap`] ([`Enhancement::input_map`]) can hold buttons or hide the
+//!   stylus from the game, leaving the player's own input untouched.
 //! - Presentation ([`Enhancement::present`], [`Enhancement::finish`]).
 //! - Machine lifecycle ([`Enhancement::reset`]) and save states: each
 //!   enhancement with state writes one tagged [`StateSection`], so adding one
@@ -26,7 +29,7 @@
 //! with [`Registry::NONE`] the list is empty.
 
 use crate::bios::BiosInfo;
-use crate::bus::{Bank, EXT_RAM_SIZE, GameComBus, RAM_SIZE};
+use crate::bus::{Bank, EXT_RAM_SIZE, GameComBus, InputMap, InputState, RAM_SIZE};
 use crate::cpu::{Cpu, StepInfo};
 use crate::crc32::crc32;
 use crate::presentation::FrameOwner;
@@ -180,6 +183,17 @@ pub trait Enhancement: Send {
     /// While the CPU is halted, just before a pending DMA transfer (DMC bit
     /// 7 set) runs.
     fn before_dma(&mut self, _ctx: &mut StepCtx) {}
+
+    /// Once a vblank: sees game RAM and the player's input (as the frontend
+    /// set it, before any [`InputMap`]) to update what [`Self::input_map`]
+    /// returns.
+    fn update_input(&mut self, _ram: &[u8; RAM_SIZE], _input: &InputState) {}
+
+    /// What this enhancement changes in the input the game reads, from its
+    /// state alone (so a loaded state restores it exactly).
+    fn input_map(&self) -> InputMap {
+        InputMap::default()
+    }
 
     /// CPU speed (percent of stock) this enhancement requires, overriding the
     /// host setting while it is active.

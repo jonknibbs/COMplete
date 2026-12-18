@@ -4,7 +4,7 @@
 //! switched off. [`System`](crate::System) owns one [`Enhancements`] and calls
 //! into it; this keeps the lifecycle out of the machine itself.
 
-use crate::bus::GameComBus;
+use crate::bus::{GameComBus, InputMap};
 use crate::cpu::{Cpu, StepInfo};
 use crate::enhance::{Enhancement, PresentCtx, Registry, Request, StateSection, StepAction, StepCtx};
 
@@ -148,6 +148,7 @@ impl Enhancements {
             .filter(|&i| self.active[i].uses_cpu_hooks())
             .collect();
         self.update_cpu_hooks();
+        self.apply_input_map(bus);
     }
 
     fn update_cpu_hooks(&mut self) {
@@ -293,6 +294,7 @@ impl Enhancements {
         bus.discard_undo();
         bus.shift_next_blit(None);
         self.retire_inactive_sections(sections, frame, cycles);
+        self.apply_input_map(bus);
     }
 
     /// Whether an active or retiring enhancement resumed a draw-only call
@@ -314,6 +316,24 @@ impl Enhancements {
         }
         bus.discard_undo();
         bus.shift_next_blit(None);
+        self.apply_input_map(bus);
+    }
+
+    /// At a vblank: the enhancements see the player's input and game RAM and
+    /// update the map the game's input goes through.
+    pub(crate) fn update_input(&mut self, bus: &mut GameComBus) {
+        for enhancement in &mut self.active {
+            enhancement.update_input(&bus.ram, &bus.input);
+        }
+        self.apply_input_map(bus);
+    }
+
+    /// Puts the active enhancements' combined [`InputMap`] on the bus.
+    fn apply_input_map(&self, bus: &mut GameComBus) {
+        bus.input_map = self
+            .active
+            .iter()
+            .fold(InputMap::default(), |map, e| map.and(e.input_map()));
     }
 
     /// The first CPU speed an active enhancement requires, if any.
