@@ -18,15 +18,13 @@ use gc_core::bus::RAM_SIZE;
 use gc_core::enhance::{Enhancement, StateSection};
 use gc_core::{InputMap, InputState, button};
 
+use super::{GAMEPLAY, MODE};
 use crate::state_io::Reader;
 
 /// Enhancement id of the touch-aiming patch.
 pub const ID: &str = "duke-nukem-3d/touch-aim";
 const STATE_TAG: &str = "duke-touch-aim";
 
-/// Mode byte; [`GAMEPLAY`] while Duke is walking the level.
-const MODE: usize = 0xBE;
-const GAMEPLAY: u8 = 0x03;
 /// Shot state: the low nibble is the shot's animation step, 0 when none is
 /// in progress.
 const SHOT: usize = 0xC8;
@@ -117,7 +115,7 @@ impl Enhancement for TouchAim {
         ID
     }
 
-    fn update_input(&mut self, ram: &[u8; RAM_SIZE], input: &InputState) {
+    fn at_vblank(&mut self, ram: &[u8; RAM_SIZE], input: &InputState) {
         self.in_play = ram[MODE] == GAMEPLAY;
         if !self.in_play {
             self.held = None;
@@ -226,7 +224,7 @@ mod tests {
             (12, button::B),
         ] {
             let mut aim = TouchAim::default();
-            aim.update_input(&ram, &touch(column));
+            aim.at_vblank(&ram, &touch(column));
             assert_eq!(
                 aim.input_map(),
                 InputMap {
@@ -242,13 +240,13 @@ mod tests {
     fn a_tap_is_held_until_its_shot_starts() {
         let mut ram = gameplay();
         let mut aim = TouchAim::default();
-        aim.update_input(&ram, &touch(6));
+        aim.at_vblank(&ram, &touch(6));
         for _ in 0..5 {
-            aim.update_input(&ram, &RELEASED);
+            aim.at_vblank(&ram, &RELEASED);
             assert_eq!(aim.input_map().hold, button::A);
         }
         ram[SHOT] = 0x12;
-        aim.update_input(&ram, &RELEASED);
+        aim.at_vblank(&ram, &RELEASED);
         assert_eq!(aim.input_map().hold, 0, "released once the shot started");
     }
 
@@ -256,12 +254,12 @@ mod tests {
     fn a_touch_whose_shot_has_ended_releases_with_the_stylus() {
         let mut ram = gameplay();
         let mut aim = TouchAim::default();
-        aim.update_input(&ram, &touch(6));
+        aim.at_vblank(&ram, &touch(6));
         ram[SHOT] = 0x12;
-        aim.update_input(&ram, &touch(6));
+        aim.at_vblank(&ram, &touch(6));
         ram[SHOT] = 0x10;
-        aim.update_input(&ram, &touch(6));
-        aim.update_input(&ram, &RELEASED);
+        aim.at_vblank(&ram, &touch(6));
+        aim.at_vblank(&ram, &RELEASED);
         assert_eq!(aim.input_map().hold, 0, "no second shot");
     }
 
@@ -270,17 +268,17 @@ mod tests {
         let mut ram = gameplay();
         ram[SHOT] = 0x13;
         let mut aim = TouchAim::default();
-        aim.update_input(&ram, &touch(11));
-        aim.update_input(&ram, &RELEASED);
+        aim.at_vblank(&ram, &touch(11));
+        aim.at_vblank(&ram, &RELEASED);
         assert_eq!(
             aim.input_map().hold,
             button::B,
             "the old shot is still going"
         );
         ram[SHOT] = 0x10;
-        aim.update_input(&ram, &RELEASED);
+        aim.at_vblank(&ram, &RELEASED);
         ram[SHOT] = 0x92;
-        aim.update_input(&ram, &RELEASED);
+        aim.at_vblank(&ram, &RELEASED);
         assert_eq!(aim.input_map().hold, 0, "the new shot started");
     }
 
@@ -288,12 +286,12 @@ mod tests {
     fn a_tap_that_cannot_fire_is_dropped() {
         let ram = gameplay();
         let mut aim = TouchAim::default();
-        aim.update_input(&ram, &touch(6));
+        aim.at_vblank(&ram, &touch(6));
         let mut held = 0;
         while aim.input_map().hold == button::A {
             held += 1;
             assert!(held <= MAX_HOLD, "never released");
-            aim.update_input(&ram, &RELEASED);
+            aim.at_vblank(&ram, &RELEASED);
         }
         assert_eq!(held, MAX_HOLD, "vblanks held");
     }
@@ -303,12 +301,12 @@ mod tests {
         let mut ram = gameplay();
         let mut aim = TouchAim::default();
         for _ in 0..40 {
-            aim.update_input(&ram, &touch(1));
+            aim.at_vblank(&ram, &touch(1));
         }
         ram[SHOT] = 0x52;
-        aim.update_input(&ram, &touch(1));
+        aim.at_vblank(&ram, &touch(1));
         assert_eq!(aim.input_map().hold, button::C);
-        aim.update_input(&ram, &RELEASED);
+        aim.at_vblank(&ram, &RELEASED);
         assert_eq!(aim.input_map().hold, 0);
     }
 
@@ -316,9 +314,9 @@ mod tests {
     fn outside_gameplay_touches_pass_through() {
         let mut ram = gameplay();
         let mut aim = TouchAim::default();
-        aim.update_input(&ram, &touch(6));
+        aim.at_vblank(&ram, &touch(6));
         ram[MODE] = 0x07; // pause
-        aim.update_input(&ram, &touch(6));
+        aim.at_vblank(&ram, &touch(6));
         assert_eq!(aim.input_map(), InputMap::default());
     }
 
@@ -326,8 +324,8 @@ mod tests {
     fn state_round_trips() {
         let ram = gameplay();
         let mut aim = TouchAim::default();
-        aim.update_input(&ram, &touch(11));
-        aim.update_input(&ram, &RELEASED);
+        aim.at_vblank(&ram, &touch(11));
+        aim.at_vblank(&ram, &RELEASED);
         let (_, data) = aim.save_state().unwrap();
         assert_eq!(TouchAim::decode(&data), Some(aim));
         assert_eq!(

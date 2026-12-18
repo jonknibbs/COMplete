@@ -321,9 +321,9 @@ impl Enhancements {
 
     /// At a vblank: the enhancements see the player's input and game RAM and
     /// update the map the game's input goes through.
-    pub(crate) fn update_input(&mut self, bus: &mut GameComBus) {
+    pub(crate) fn at_vblank(&mut self, bus: &mut GameComBus) {
         for enhancement in &mut self.active {
-            enhancement.update_input(&bus.ram, &bus.input);
+            enhancement.at_vblank(&bus.ram, &bus.input);
         }
         self.apply_input_map(bus);
     }
@@ -404,6 +404,13 @@ impl Enhancements {
             enhancement.finish(ctx, rgba);
         }
         claimed
+    }
+
+    /// Lets the active enhancements draw over the finished frame.
+    pub(crate) fn overlay(&self, ctx: &PresentCtx, rgba: &mut [u8]) {
+        for enhancement in &self.active {
+            enhancement.overlay(ctx, rgba);
+        }
     }
 }
 

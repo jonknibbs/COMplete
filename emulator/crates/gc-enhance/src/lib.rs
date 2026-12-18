@@ -30,7 +30,8 @@ pub const IDS: &[&str] = &[
     williams::SINISTAR_ID,
     robotron::ID,
     robotron::HUD_ID,
-    duke::ID,
+    duke::touch_aim::ID,
+    duke::automap::ID,
 ];
 
 /// Ids built for every system.
@@ -62,7 +63,8 @@ pub fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
         robotron::ID => Some(Box::new(robotron::RobotronHighRefresh::new(slot))),
         robotron::HUD_ID if request.requested.contains(&robotron::ID) => None,
         robotron::HUD_ID => Some(Box::new(robotron::RobotronHighRefresh::hud_only(slot))),
-        duke::ID => Some(Box::new(duke::TouchAim::default())),
+        duke::touch_aim::ID => Some(Box::new(duke::touch_aim::TouchAim::default())),
+        duke::automap::ID => Some(Box::new(duke::automap::AutoMap::default())),
         _ => None,
     }
 }

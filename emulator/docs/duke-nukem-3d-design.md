@@ -301,7 +301,7 @@ for a higher frame rate.
 
 1. **Touch aiming: done** as `duke-nukem-3d/touch-aim` (`gc-enhance/src/duke.rs`,
    on by default). Built on a core input hook rather than the frontend or a
-   `$CD` write: once a vblank `Enhancement::update_input` sees game RAM and
+   `$CD` write: once a vblank `Enhancement::at_vblank` sees game RAM and
    the player's input, and its `InputMap` adds held buttons and hides the
    stylus from what the bus feeds the key matrix, leaving the player's own
    input untouched. While `$BE == 03` a touch in grid columns 0-3 holds C,
@@ -325,23 +325,32 @@ for a higher frame rate.
      a 16-frame touch.
    - Not done: a status-bar tap for D (weapon switch). The touch grid's rows
      are 16 px, so the bar would be row 9 (y >= 144).
-2. **HUD automap (emulator-side overlay), medium risk.** Everything needed is
-   readable: level `$C0`, segment `$C2`, lane `$C4`/`$C3`, depth `$C6`/`$C5`,
-   and the whole level graph from ROM bank `27` (fixed addresses, 325 records,
-   so it can be parsed at cart load or baked into a table). Suggested form:
-   - A **schematic map**: one dot or small box per segment (rooms bigger than
-     corridors, grouped by the `$C1` room tag), lines along door links, the
-     current segment highlighted, with a marker inside the room box at
-     (`$C4`, `$C6`) and an arrow for "forward" (towards the far wall). Mark
-     visited segments by watching `$C2` change; mark level exits (`FE`) and
-     locked doors (`80`).
-   - A to-scale map is possible only with a layout per level. An automatic
-     layout overlaps in most levels (see above), so it would need either a
-     graph layout (force-directed or tree) or 15 hand-tuned layouts.
-   - Update the map only while `$BE` is `03` or `84`; hide it in the other
-     modes. Reset the visited set when `$C0` changes.
-   - Risk: display-only; the open questions are layout quality and the meaning
-     of flag bits 6-7 and of `10` vs `20`.
+2. **HUD automap: prototype** as `duke-nukem-3d/automap` (`gc-enhance/src/duke/automap/`,
+   experimental, off by default, display only). It does not read the ROM
+   tables: each vblank in gameplay (`$BE == 03`) it records the current
+   segment from the game's RAM copy of its record (`$C3`, `$C5`, `$C7`,
+   doors `$C9`-`$CB` and targets `0212`-`0214`, the way back `0215`/`0216`)
+   and Duke's lane and depth, so the map holds what Duke has seen and the
+   doors out of it. A new `$C0` starts a new map; the map is saved in states.
+   It draws through `Enhancement::overlay`, after any colour pack.
+   - **In play** (`03` and `84`): the current segment to scale in the top
+     right corner (3 px per lane and step), the far wall at the top, Duke as
+     an arrow toward it, far-wall doors by lane (a T-junction's doors on its
+     sides) and the ways back at the bottom: cyan to a segment not visited,
+     grey visited, red locked, green the level exit.
+   - **Paused** (`07`): the level map over the view (the status bar stays).
+     A dot per segment seen (rooms 5 px, corridors 3 px, hollow if only seen
+     through a door), lines for door links, a green mark for an exit door,
+     Duke's segment amber and blinking. Layout is a diagram, not to scale:
+     rows by links from segment 0 (bottom), each row ordered by door lane.
+   - After a door, the game is back in mode `03` for about 75 vblanks while
+     `$C2` still names the old segment (the new room's intro); recording it
+     again is harmless, as the record is unchanged.
+   - Scenario `duke-nukem-3d-automap` (fixture `duke-automap`): the panel at
+     the first door, in room 1, and the pause map.
+   - Open: a to-scale layout (above), the meaning of flag bits 6-7 and of
+     `10` vs `20` (which way a corridor bends), and whether to show more on
+     the panel (the next room, a count of rooms seen out of the level's).
 3. **Overclock 1.5x**, low risk, already recommended: it brings the
    `--dma-timing` pace back to the timer-limited 17.5 draws per second. More
    gives nothing.

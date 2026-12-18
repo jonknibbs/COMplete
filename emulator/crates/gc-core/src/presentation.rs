@@ -177,7 +177,7 @@ impl Presenter {
 
     /// The frame as RGBA8. Enhancements recolour it (BIOS colour only when
     /// `bios_colour` is set), then any colouriser colours cartridge frames
-    /// that no enhancement claimed.
+    /// that no enhancement claimed, then enhancements draw their overlays.
     pub(crate) fn rgba(
         &self,
         frame: &Frame,
@@ -185,26 +185,33 @@ impl Presenter {
         bios_colour: bool,
     ) -> Vec<u8> {
         let mut rgba = lcd_rgba_with(&frame.framebuffer[..], &self.lcd_pens);
-        if !enhancements.active().is_empty() {
-            let ctx = crate::enhance::PresentCtx {
-                framebuffer: frame.framebuffer,
-                bios: frame.bios.info(),
-                owner: frame.owner,
-                bios_colour,
-                last_bios_frame: &self.last_bios_frame,
-                frames_since_launch: self.frames_since_launch,
-            };
-            if enhancements.present(&ctx, &mut rgba) {
-                return rgba;
-            }
+        if enhancements.active().is_empty() {
+            self.colour(frame, &mut rgba);
+            return rgba;
         }
-        // BIOS frames keep their own treatment.
+        let ctx = crate::enhance::PresentCtx {
+            framebuffer: frame.framebuffer,
+            bios: frame.bios.info(),
+            owner: frame.owner,
+            bios_colour,
+            last_bios_frame: &self.last_bios_frame,
+            frames_since_launch: self.frames_since_launch,
+        };
+        if !enhancements.present(&ctx, &mut rgba) {
+            self.colour(frame, &mut rgba);
+        }
+        enhancements.overlay(&ctx, &mut rgba);
+        rgba
+    }
+
+    /// Colours a cartridge frame with the colour pack, if any. BIOS frames
+    /// keep their own treatment.
+    fn colour(&self, frame: &Frame, rgba: &mut [u8]) {
         if let (Some(colouriser), Some(tags)) = (&self.colouriser, frame.tags)
             && frame.owner != FrameOwner::Bios
         {
-            colouriser.colour(&mut rgba, &frame.framebuffer[..], tags, frame.carts);
+            colouriser.colour(rgba, &frame.framebuffer[..], tags, frame.carts);
         }
-        rgba
     }
 }
 
@@ -221,6 +228,49 @@ mod tests {
         assert_eq!(rgba.len(), FRAMEBUFFER_SIZE * 4);
         assert_eq!(rgba[..4], [PENS[0][0], PENS[0][1], PENS[0][2], 0xFF]);
         assert_eq!(rgba[4..8], [PENS[4][0], PENS[4][1], PENS[4][2], 0xFF]);
+    }
+
+    #[test]
+    fn overlays_are_drawn_over_the_colour_pack() {
+        use crate::bios::{Bios, INTERNAL_SIZE, KERNEL_SIZE};
+        use crate::enhance::{Enhancement, PresentCtx, Registry, set::Enhancements};
+
+        struct Paint;
+        impl Colouriser for Paint {
+            fn colour(&self, rgba: &mut [u8], _: &[u8], _: &[u32], _: &[Option<crate::Cart>; 2]) {
+                rgba.fill(7);
+            }
+        }
+        struct Dot;
+        impl Enhancement for Dot {
+            fn id(&self) -> &'static str {
+                "test/dot"
+            }
+            fn overlay(&self, _: &PresentCtx, rgba: &mut [u8]) {
+                rgba[0] = 200;
+            }
+        }
+        let bios = Bios::from_bytes(&vec![0; INTERNAL_SIZE], &vec![0; KERNEL_SIZE]).unwrap();
+        let mut bus = crate::bus::GameComBus::new(bios.clone());
+        let mut enhancements = Enhancements::new(Registry {
+            create: |_| Some(Box::new(Dot)),
+            always_on: &["test/dot"],
+            ids: &["test/dot"],
+        });
+        enhancements.refresh(std::iter::empty(), &mut bus);
+        let mut presenter = Presenter::new();
+        presenter.set_colouriser(Some(Box::new(Paint)));
+        let framebuffer = Box::new([0; FRAMEBUFFER_SIZE]);
+        let tags = vec![0; FRAMEBUFFER_SIZE];
+        let frame = Frame {
+            framebuffer: &framebuffer,
+            owner: FrameOwner::Cartridge,
+            bios: &bios,
+            tags: Some(&tags),
+            carts: &[None, None],
+        };
+        let rgba = presenter.rgba(&frame, &enhancements, false);
+        assert_eq!(rgba[..2], [200, 7], "the overlay's pixel, then the pack's");
     }
 
     #[test]

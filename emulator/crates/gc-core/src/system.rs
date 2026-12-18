@@ -839,7 +839,7 @@ impl System {
         if let Some(trace) = self.machine.bus.probes.graphics_trace_mut() {
             trace.finish_frame(self.machine.frame);
         }
-        self.enhancements.update_input(&mut self.machine.bus);
+        self.enhancements.at_vblank(&mut self.machine.bus);
         self.machine
             .cpu
             .set_irq(&mut self.machine.bus, Irq::Lcdc, true);
