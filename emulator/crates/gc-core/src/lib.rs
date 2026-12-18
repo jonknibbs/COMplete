@@ -28,6 +28,6 @@ pub mod uart;
 
 pub use bios::Bios;
 pub use cart::Cart;
-pub use bus::{GameComBus, InputState, button};
+pub use bus::{GameComBus, InputMap, InputState, button};
 pub use savestate::StateError;
 pub use system::{SCREEN_HEIGHT, SCREEN_WIDTH, StopReason, System};

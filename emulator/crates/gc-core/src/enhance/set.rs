@@ -4,9 +4,11 @@
 //! switched off. [`System`](crate::System) owns one [`Enhancements`] and calls
 //! into it; this keeps the lifecycle out of the machine itself.
 
-use crate::bus::GameComBus;
+use crate::bus::{GameComBus, InputMap};
 use crate::cpu::{Cpu, StepInfo};
-use crate::enhance::{Enhancement, PresentCtx, Registry, Request, StateSection, StepAction, StepCtx};
+use crate::enhance::{
+    Enhancement, PresentCtx, Registry, Request, StateSection, StepAction, StepCtx, VblankCtx,
+};
 
 /// The id and cart slot an enhancement was built for.
 type EnhancementKey = (&'static str, Option<usize>);
@@ -148,6 +150,7 @@ impl Enhancements {
             .filter(|&i| self.active[i].uses_cpu_hooks())
             .collect();
         self.update_cpu_hooks();
+        self.apply_input_map(bus);
     }
 
     fn update_cpu_hooks(&mut self) {
@@ -293,6 +296,7 @@ impl Enhancements {
         bus.discard_undo();
         bus.shift_next_blit(None);
         self.retire_inactive_sections(sections, frame, cycles);
+        self.apply_input_map(bus);
     }
 
     /// Whether an active or retiring enhancement resumed a draw-only call
@@ -314,6 +318,31 @@ impl Enhancements {
         }
         bus.discard_undo();
         bus.shift_next_blit(None);
+        self.apply_input_map(bus);
+    }
+
+    /// At a vblank: the enhancements see game RAM, the player's input and
+    /// their cart's ROM, and update the map the game's input goes through.
+    pub(crate) fn at_vblank(&mut self, bus: &mut GameComBus) {
+        for (&(_, slot), enhancement) in self.keys.iter().zip(&mut self.active) {
+            let rom = slot
+                .and_then(|slot| bus.carts.get(slot)?.as_ref())
+                .map(|cart| &cart.rom[..]);
+            enhancement.at_vblank(&VblankCtx {
+                ram: &bus.ram,
+                input: &bus.input,
+                rom,
+            });
+        }
+        self.apply_input_map(bus);
+    }
+
+    /// Puts the active enhancements' combined [`InputMap`] on the bus.
+    fn apply_input_map(&self, bus: &mut GameComBus) {
+        bus.input_map = self
+            .active
+            .iter()
+            .fold(InputMap::default(), |map, e| map.and(e.input_map()));
     }
 
     /// The first CPU speed an active enhancement requires, if any.
@@ -390,6 +419,13 @@ impl Enhancements {
             enhancement.finish(ctx, rgba);
         }
         claimed
+    }
+
+    /// Lets the active enhancements draw over the finished frame.
+    pub(crate) fn overlay(&self, ctx: &PresentCtx, rgba: &mut [u8]) {
+        for enhancement in &self.active {
+            enhancement.overlay(ctx, rgba);
+        }
     }
 }
 

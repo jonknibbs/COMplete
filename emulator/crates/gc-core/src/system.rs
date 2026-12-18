@@ -40,9 +40,9 @@ mod access;
 
 mod diagnostics;
 
-mod twin;
-
 mod enhancements;
+
+mod twin;
 
 pub const SCREEN_WIDTH: usize = 200;
 pub const SCREEN_HEIGHT: usize = 160;
@@ -839,6 +839,7 @@ impl System {
         if let Some(trace) = self.machine.bus.probes.graphics_trace_mut() {
             trace.finish_frame(self.machine.frame);
         }
+        self.enhancements.at_vblank(&mut self.machine.bus);
         self.machine
             .cpu
             .set_irq(&mut self.machine.bus, Irq::Lcdc, true);

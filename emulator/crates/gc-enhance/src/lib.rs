@@ -10,6 +10,7 @@ pub mod bios_colour;
 pub mod compat;
 pub mod dac_mix;
 pub mod detect;
+pub mod duke;
 pub mod high_refresh;
 pub mod patches;
 pub mod robotron;
@@ -30,6 +31,8 @@ pub const IDS: &[&str] = &[
     williams::SINISTAR_ID,
     robotron::ID,
     robotron::HUD_ID,
+    duke::touch_aim::ID,
+    duke::automap::ID,
     dac_mix::ID,
 ];
 
@@ -62,6 +65,8 @@ pub fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
         robotron::ID => Some(Box::new(robotron::RobotronHighRefresh::new(slot))),
         robotron::HUD_ID if request.requested.contains(&robotron::ID) => None,
         robotron::HUD_ID => Some(Box::new(robotron::RobotronHighRefresh::hud_only(slot))),
+        duke::touch_aim::ID => Some(Box::new(duke::touch_aim::TouchAim::default())),
+        duke::automap::ID => Some(Box::new(duke::automap::AutoMap::default())),
         dac_mix::ID => Some(Box::new(dac_mix::DacMix)),
         _ => None,
     }

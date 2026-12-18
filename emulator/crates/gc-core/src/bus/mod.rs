@@ -17,7 +17,7 @@ mod probes;
 mod timers;
 
 pub(crate) use dma::MAX_DMA_BUSY;
-pub use input::{GRID_COLUMNS, GRID_ROWS, InputState, button};
+pub use input::{GRID_COLUMNS, GRID_ROWS, InputMap, InputState, button};
 pub(crate) use probes::Probes;
 pub use probes::WatchHit;
 pub use timers::Timer;
@@ -69,6 +69,9 @@ pub struct GameComBus {
     pub(crate) input_mux: u16,
     /// `input` as of the last P0/P1 latch; a mismatch re-latches on the next read.
     pub(crate) latched_input: InputState,
+    /// What the enhancements change in `input` (not saved: rebuilt from
+    /// their state).
+    pub(crate) input_map: InputMap,
     /// Interrupt lines asserted by peripherals since the last drain (bit n = [`Irq`] n).
     pub(crate) irq_requests: u16,
     /// Clock timer (CLKT) period in CPU cycles, when running.
@@ -113,6 +116,7 @@ impl GameComBus {
             input: InputState::default(),
             input_mux: 0,
             latched_input: InputState::default(),
+            input_map: InputMap::default(),
             irq_requests: 0,
             clock_timer_period: None,
             clock_timer_count: 0,
@@ -208,7 +212,8 @@ impl GameComBus {
         &self.uart
     }
 
-    /// The pad and stylus state the game will read.
+    /// The player's pad and stylus state (the game reads it with the
+    /// enhancements' [`InputMap`] applied).
     pub fn input(&self) -> &InputState {
         &self.input
     }
@@ -364,7 +369,7 @@ impl Bus for GameComBus {
     fn read(&mut self, addr: u16) -> u8 {
         // The key matrix is live: input that changes while the select lines
         // stay put (e.g. Power during the BIOS auto-off wait) must still show.
-        if matches!(addr, regs::P0 | regs::P1) && self.input != self.latched_input {
+        if matches!(addr, regs::P0 | regs::P1) && self.game_input() != self.latched_input {
             self.handle_input_mux(self.input_mux);
         }
         let value = self.peek(addr);
@@ -432,6 +437,31 @@ mod tests {
 
         bus.input.buttons = 0;
         assert_eq!(bus.read(regs::P0) & 1, 1);
+    }
+
+    #[test]
+    fn the_game_reads_input_through_the_enhancements_map() {
+        let bios = Bios::from_bytes(&vec![0; INTERNAL_SIZE], &vec![0; KERNEL_SIZE]).unwrap();
+        let mut bus = GameComBus::new(bios);
+        bus.input.stylus = Some((0, 0));
+        bus.input_map = InputMap {
+            hold: button::A,
+            hide_stylus: true,
+        };
+        // Button row (mux 7FFF): A is bit 7 of P0, active low.
+        bus.write(regs::P1, 0xFF);
+        bus.write(regs::P2, 0x7F);
+        assert_eq!(bus.read(regs::P0) & 0x80, 0, "A held by the map");
+        // Touch column 0 (mux FFFB): no row pulled low.
+        bus.write(regs::P1, 0xFB);
+        bus.write(regs::P2, 0xFF);
+        assert_eq!(bus.read(regs::P0), 0xFF, "stylus hidden");
+        // The player's own input is left as the frontend set it.
+        assert_eq!(bus.input().buttons, 0);
+        assert_eq!(bus.input().stylus, Some((0, 0)));
+
+        bus.input_map = InputMap::default();
+        assert_eq!(bus.read(regs::P0), 0xFE, "a map change shows without a new mux write");
     }
 
     #[test]

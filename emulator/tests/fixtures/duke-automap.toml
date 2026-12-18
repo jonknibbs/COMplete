@@ -1,0 +1,9 @@
+description = "Duke Nukem 3D with the automap patch: the duke-level1 route (L.A. Meltdown, Let's Rock skill) to the first gameplay frame (frame 4150 from power-on)."
+cart = "884568D1"  # Duke Nukem 3D (1997) (71-712)
+frames = 4150
+tap = ["1200:30:40:60"]
+press = ["1800:a:5", "2200:a:5", "2600:a:5", "3000:a:5", "3300:a:5", "3600:a:5", "3900:a:5"]
+patches = ["duke-nukem-3d/automap"]
+
+[end]
+hash = "976294AA"

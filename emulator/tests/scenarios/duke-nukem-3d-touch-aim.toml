@@ -1,0 +1,28 @@
+description = "Duke Nukem 3D touch aiming: a 2-frame tap on the left, middle and right thirds of the screen fires one shot each, left, ahead and right ($C8 bits 6-7 = 40, 00, 80; low nibble the shot's animation). The tapped button is released once the shot starts, so the game's auto-repeat fires no second shot (frame 78). A 16-frame touch whose shot ends before release also fires once (frame 180: no second shot)."
+fixture = "duke-level1"
+tap = ["10:30:40:2", "60:100:40:2", "110:170:40:2", "160:100:40:16"]
+frames = 180
+
+[[check]]
+frame = 20
+ram = ["00C8=52"]
+
+[[check]]
+frame = 66
+ram = ["00C8=12"]
+
+[[check]]
+frame = 78
+ram = ["00C8=10", "00CD=00"]
+
+[[check]]
+frame = 120
+ram = ["00C8=92"]
+
+[[check]]
+frame = 168
+ram = ["00C8=12"]
+
+[[check]]
+frame = 180
+ram = ["00C8=10", "00CD=00"]

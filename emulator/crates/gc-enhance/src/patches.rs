@@ -91,6 +91,46 @@ pub static PATCHES: &[Patch] = &[
         overclock: None,
     },
     Patch {
+        id: "duke-nukem-3d/touch-aim",
+        game: "Duke Nukem 3D",
+        name: "Touch-screen aiming",
+        description: "Fire by touching the screen: the left third shoots \
+            left (C), the middle ahead (A) and the right third right (B), \
+            repeating while the stylus is held. Only during gameplay, which \
+            ignores the touch screen; menus and pause take taps as usual. \
+            The pad buttons still work.",
+        cart_crc: 0x8845_68D1,
+        cart_size: 0x20_0000,
+        default_enabled: true,
+        experimental: false,
+        rom_edits: &[],
+        display_holds: &[],
+        enhancement: Some(crate::duke::touch_aim::ID),
+        runtime: true,
+        overclock: None,
+    },
+    Patch {
+        id: "duke-nukem-3d/automap",
+        game: "Duke Nukem 3D",
+        name: "Automap (prototype)",
+        description: "Draws a map from what Duke has explored. In play, the \
+            top right corner shows the current room or corridor with Duke \
+            and its doors (cyan: not visited yet, grey: visited, red: \
+            locked, green: level exit). While paused, the screen shows the \
+            level map: a dot per room or corridor seen, lines for the doors \
+            between them, the start at the bottom; not to scale. Display \
+            only. See docs/duke-nukem-3d-design.md.",
+        cart_crc: 0x8845_68D1,
+        cart_size: 0x20_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[],
+        display_holds: &[],
+        enhancement: Some(crate::duke::automap::ID),
+        runtime: false,
+        overclock: None,
+    },
+    Patch {
         id: "duke-nukem-3d/voice-priority",
         game: "Duke Nukem 3D",
         name: "Keep voice lines playing",

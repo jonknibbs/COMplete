@@ -30,12 +30,41 @@ pub struct InputState {
     pub stylus: Option<(u8, u8)>,
 }
 
+/// What enhancements change in the input the game reads, leaving the
+/// player's own [`InputState`] as the frontend set it (see
+/// `Enhancement::input_map`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct InputMap {
+    /// [`button`] flags held as well as the player's.
+    pub hold: u16,
+    /// The game sees no stylus.
+    pub hide_stylus: bool,
+}
+
+impl InputMap {
+    /// Both maps at once.
+    pub fn and(self, other: InputMap) -> InputMap {
+        InputMap {
+            hold: self.hold | other.hold,
+            hide_stylus: self.hide_stylus || other.hide_stylus,
+        }
+    }
+}
+
 impl InputState {
     /// Maps a screen pixel (200x160) to the 13x10 touch grid (tentative mapping).
     pub fn set_stylus_pixel(&mut self, x: u32, y: u32) {
         let col = (x.min(199) * GRID_COLUMNS as u32 / 200) as u8;
         let row = (y.min(159) * GRID_ROWS as u32 / 160) as u8;
         self.stylus = Some((col, row));
+    }
+
+    /// This input as the game reads it with `map` applied.
+    pub fn mapped(self, map: InputMap) -> InputState {
+        InputState {
+            buttons: self.buttons | map.hold,
+            stylus: if map.hide_stylus { None } else { self.stylus },
+        }
     }
 
     fn in0(&self) -> u8 {
@@ -60,8 +89,13 @@ impl InputState {
 }
 
 impl GameComBus {
-    fn handle_stylus(&mut self, column: usize) {
-        let data = self.input.grid(column);
+    /// The input the game reads: the player's, with the enhancements' map.
+    pub(crate) fn game_input(&self) -> InputState {
+        self.input.mapped(self.input_map)
+    }
+
+    fn handle_stylus(&mut self, input: InputState, column: usize) {
+        let data = input.grid(column);
         if data != 0 {
             let y = data ^ 0x3FF;
             self.ram[regs::P0 as usize] = y as u8;
@@ -74,15 +108,16 @@ impl GameComBus {
 
     pub(super) fn handle_input_mux(&mut self, mux: u16) {
         self.input_mux = mux;
-        self.latched_input = self.input;
+        let input = self.game_input();
+        self.latched_input = input;
         let (p0, p1) = (regs::P0 as usize, regs::P1 as usize);
         match mux {
             0x7FFF => {
-                self.ram[p0] = self.input.in0();
-                self.ram[p1] = (self.ram[p1] & 0xFC) | (self.input.in1() & 3);
+                self.ram[p0] = input.in0();
+                self.ram[p1] = (self.ram[p1] & 0xFC) | (input.in1() & 3);
             }
             0xFFFF => {
-                self.ram[p0] = (self.ram[p0] & 0xFC) | (self.input.in2() & 3);
+                self.ram[p0] = (self.ram[p0] & 0xFC) | (input.in2() & 3);
                 self.ram[p1] = 0xFF;
             }
             _ => {
@@ -91,7 +126,7 @@ impl GameComBus {
                     0xEFFF, 0xDFFF, 0xBFFF,
                 ];
                 if let Some(col) = COLUMNS.iter().position(|&m| m == mux) {
-                    self.handle_stylus(col);
+                    self.handle_stylus(input, col);
                 }
             }
         }
