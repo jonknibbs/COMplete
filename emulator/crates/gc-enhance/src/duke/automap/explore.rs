@@ -60,17 +60,59 @@ pub(super) fn snapshot(ram: &[u8; RAM_SIZE]) -> Snapshot {
 /// Format of the saved state.
 const VERSION: u8 = 1;
 
-/// A door in a segment's far wall.
+/// A way out through a segment's far wall: a door, or the open end of a
+/// corridor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Door {
-    /// Lane, from 1 at the left.
+    /// Lane, from 1 at the left; 0 for a corridor's open end.
     pub(super) lane: u8,
     pub(super) locked: bool,
     /// Segment it leads to, or [`EXIT`].
     pub(super) target: u8,
 }
 
-/// One segment as Duke saw it.
+/// The fields of a segment record, in the order of the game's 18-byte
+/// records in ROM (bytes 0-2, 4-9 and 13-14) and of its copy in RAM.
+pub(super) struct Record {
+    pub(super) width: u8,
+    pub(super) length: u8,
+    pub(super) flags: u8,
+    /// Door bytes: lane in bits 0-4, bit 7 locked; [`NONE`] for none.
+    pub(super) doors: [u8; 3],
+    /// Door targets, [`NONE`] for none.
+    pub(super) targets: [u8; 3],
+    pub(super) behind: [u8; 2],
+}
+
+impl From<Record> for Segment {
+    fn from(record: Record) -> Segment {
+        let door = |n: usize| {
+            let (byte, target) = (record.doors[n], record.targets[n]);
+            (target != NONE).then_some(match byte {
+                // A target with no door: the corridor goes on.
+                NONE => Door {
+                    lane: 0,
+                    locked: false,
+                    target,
+                },
+                _ => Door {
+                    lane: byte & 0x1F,
+                    locked: byte & 0x80 != 0,
+                    target,
+                },
+            })
+        };
+        Segment {
+            width: record.width,
+            length: record.length,
+            flags: record.flags,
+            doors: [door(0), door(1), door(2)],
+            behind: record.behind,
+        }
+    }
+}
+
+/// One segment, as Duke saw it or as the level's table describes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Segment {
     /// Lanes across (1 for a corridor).
@@ -144,21 +186,15 @@ impl Explored {
         let Some(slot) = self.segments.get_mut(usize::from(index)) else {
             return;
         };
-        let door = |n: usize| {
-            let target = ram[TARGETS + n];
-            (target != NONE).then(|| Door {
-                lane: ram[DOORS + n] & 0x1F,
-                locked: ram[DOORS + n] & 0x80 != 0,
-                target,
-            })
-        };
-        *slot = Some(Segment {
+        let three = |at: usize| [ram[at], ram[at + 1], ram[at + 2]];
+        *slot = Some(Segment::from(Record {
             width: ram[WIDTH],
             length: ram[LENGTH],
             flags: ram[FLAGS],
-            doors: [door(0), door(1), door(2)],
+            doors: three(DOORS),
+            targets: three(TARGETS),
             behind: [ram[BEHIND], ram[BEHIND + 1]],
-        });
+        }));
         self.at = Some(Position {
             segment: index,
             lane: ram[LANE],

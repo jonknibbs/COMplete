@@ -382,7 +382,7 @@ pub trait Enhancement: Send {
     fn overclock(&self) -> Option<u32> { None }
 
     // input, once a vblank: buttons to hold, stylus to hide from the game
-    fn at_vblank(&mut self, ram: &[u8; RAM_SIZE], input: &InputState) {}
+    fn at_vblank(&mut self, ctx: &VblankCtx) {}  // RAM, player input, its cart's ROM
     fn input_map(&self) -> InputMap { InputMap::default() }
 
     // presentation

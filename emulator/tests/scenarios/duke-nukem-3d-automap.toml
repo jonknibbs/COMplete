@@ -1,4 +1,4 @@
-description = "Duke Nukem 3D automap: the room panel in the first room (Duke at lane 8, the door ahead), in room 1 after the door (a new door at lane 1, a locked one at lane 12), then Pause shows the level map: the start, room 1 and the two rooms seen through its doors, with room 1 blinking (frames 720 and 736)."
+description = "Duke Nukem 3D automap: the room panel in the first room (Duke at lane 8, the door ahead), in room 1 after the door (a new door at lane 1, a locked one at lane 12), then Pause shows the whole level read from the cartridge: the start and room 1 bright, the rest dim, the locked way red, the corridor loop bowed beside it and the exit green, with room 1 blinking (frames 720 and 736)."
 fixture = "duke-automap"
 cheats = ["duke-nukem-3d/no-damage"]
 press = ["5:right:72", "85:up:200", "85:a:6:14:14", "300:d:60", "305:up:50", "450:up:200", "450:a:6:14:14", "690:pause:3"]
@@ -19,11 +19,11 @@ hash = "40995C8F"
 [[check]]
 frame = 720
 ram = ["00BE=07"]
-rgba_hash = "64E4B58F"
+rgba_hash = "13AD6EF4"
 hash = "7281F072"
 
 [[check]]
 frame = 736
 ram = ["00BE=07"]
-rgba_hash = "A5F7798A"
+rgba_hash = "623B4494"
 hash = "7281F072"

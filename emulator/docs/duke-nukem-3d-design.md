@@ -326,31 +326,49 @@ for a higher frame rate.
    - Not done: a status-bar tap for D (weapon switch). The touch grid's rows
      are 16 px, so the bar would be row 9 (y >= 144).
 2. **HUD automap: prototype** as `duke-nukem-3d/automap` (`gc-enhance/src/duke/automap/`,
-   experimental, off by default, display only). It does not read the ROM
-   tables: each vblank in gameplay (`$BE == 03`) it records the current
-   segment from the game's RAM copy of its record (`$C3`, `$C5`, `$C7`,
-   doors `$C9`-`$CB` and targets `0212`-`0214`, the way back `0215`/`0216`)
-   and Duke's lane and depth, so the map holds what Duke has seen and the
-   doors out of it. A new `$C0` starts a new map; the map is saved in states.
-   It draws through `Enhancement::overlay`, after any colour pack.
+   experimental, off by default, display only). Each vblank in gameplay
+   (`$BE == 03`) it records the current segment from the game's RAM copy of
+   its record (`$C3`, `$C5`, `$C7`, doors `$C9`-`$CB` and targets
+   `0212`-`0214`, the way back `0215`/`0216`) and Duke's lane and depth,
+   once those bytes are unchanged since the last vblank (so a vblank during
+   the copy can't store half a record). When the level changes it reads the
+   whole level from the bank `27` tables through `VblankCtx::rom` (`level.rs`:
+   every segment reachable from segment 0, each pointer checked to lie in the
+   bank; the tables hold no count). A new `$C0` starts a new map; what Duke
+   has seen is saved in states, the plan is read again after a load. It
+   draws through `Enhancement::overlay`, after any colour pack.
+   - A door byte of `FF` with a target is a corridor's open end, not a
+     locked door (bit 7 of `FF`).
    - **In play** (`03` and `84`): the current segment to scale in the top
-     right corner (3 px per lane and step), the far wall at the top, Duke as
-     an arrow toward it, far-wall doors by lane (a T-junction's doors on its
-     sides) and the ways back at the bottom: cyan to a segment not visited,
-     grey visited, red locked, green the level exit.
-   - **Paused** (`07`): the level map over the view (the status bar stays).
-     A dot per segment seen (rooms 5 px, corridors 3 px, hollow if only seen
-     through a door), lines for door links, a green mark for an exit door,
-     Duke's segment amber and blinking. Layout is a diagram, not to scale:
-     rows by links from segment 0 (bottom), each row ordered by door lane.
+     right corner (up to 3 px a lane and a step, less for segments over 20
+     lanes or 14 steps; the largest are 25 lanes and 42 steps), the far wall
+     at the top, Duke as an arrow toward it, far-wall doors by lane (a
+     T-junction's doors on its sides) and the ways back at the bottom: cyan
+     to a segment not visited, grey visited, red locked, green the level exit.
+   - **Paused** (`07`): the whole level over the view (the status bar stays),
+     what Duke has visited bright and the rest dim. Rooms, the start, and
+     corridors that branch, end or hold the exit are dots; a corridor with
+     just a way in and a way on lies as a mark along the line between the
+     dots at the ends of its chain, so long corridor runs don't stack up as
+     rows. Rows go by links from segment 0 (bottom), ordered by door lane, so
+     linked dots are in the same row or the next. A second line between the
+     same two dots bows out (L.A. Meltdown's room 1 reaches room 8 both
+     through the locked door and through the corridor run `09`-`0C`); a line
+     between two dots of a row with others between them bows up, clear of
+     them (levels `22` and `32`); a corridor loop back to its own dot is a
+     loop beside it (levels `31` and `33`). Lines
+     are red through a locked door, cyan from a visited dot to an unvisited
+     one, grey between visited ones, dim between unvisited ones; Duke's
+     segment, dot or corridor mark, is amber and blinks.
    - After a door, the game is back in mode `03` for about 75 vblanks while
      `$C2` still names the old segment (the new room's intro); recording it
      again is harmless, as the record is unchanged.
    - Scenario `duke-nukem-3d-automap` (fixture `duke-automap`): the panel at
-     the first door, in room 1, and the pause map.
-   - Open: a to-scale layout (above), the meaning of flag bits 6-7 and of
-     `10` vs `20` (which way a corridor bends), and whether to show more on
-     the panel (the next room, a count of rooms seen out of the level's).
+     the first door, in room 1, and the pause map in both blink phases.
+   - Open: a to-scale layout (above); the meaning of flag bits 6-7 and of
+     `10` vs `20` (which way a corridor bends); whether `$C0` can change at a
+     level exit while the old record is still in RAM (it could leave one
+     stray segment on the new level's map).
 3. **Overclock 1.5x**, low risk, already recommended: it brings the
    `--dma-timing` pace back to the timer-limited 17.5 draws per second. More
    gives nothing.

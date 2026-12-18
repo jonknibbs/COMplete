@@ -135,6 +135,18 @@ impl GameView<'_> {
     }
 }
 
+/// What [`Enhancement::at_vblank`] sees.
+pub struct VblankCtx<'a> {
+    /// On-chip RAM `0000`-`03FF`.
+    pub ram: &'a [u8; RAM_SIZE],
+    /// The player's input, as the frontend set it (before any [`InputMap`]).
+    pub input: &'a InputState,
+    /// The image of the cart whose patch built this enhancement (with its
+    /// ROM edits), for tables an enhancement reads from the game; `None` for
+    /// an always-on enhancement or an empty slot.
+    pub rom: Option<&'a [u8]>,
+}
+
 /// What [`Enhancement::before_step`] asks the CPU to do for this step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepAction {
@@ -186,11 +198,10 @@ pub trait Enhancement: Send {
     /// 7 set) runs.
     fn before_dma(&mut self, _ctx: &mut StepCtx) {}
 
-    /// Once a vblank, after the frame is rendered: sees game RAM and the
-    /// player's input (as the frontend set it, before any [`InputMap`]) to
-    /// update the enhancement's state, such as what [`Self::input_map`]
-    /// returns or [`Self::overlay`] draws.
-    fn at_vblank(&mut self, _ram: &[u8; RAM_SIZE], _input: &InputState) {}
+    /// Once a vblank, after the frame is rendered: sees game RAM, the
+    /// player's input and its cart's ROM to update the enhancement's state,
+    /// such as what [`Self::input_map`] returns or [`Self::overlay`] draws.
+    fn at_vblank(&mut self, _ctx: &VblankCtx) {}
 
     /// What this enhancement changes in the input the game reads, from its
     /// state alone (so a loaded state restores it exactly).

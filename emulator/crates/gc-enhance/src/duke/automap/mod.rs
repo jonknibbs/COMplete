@@ -10,11 +10,12 @@
 //!   Duke as an arrow toward the far wall (the view always faces it) and
 //!   its doors: cyan to a segment not visited yet, grey to one visited, red
 //!   locked, green the level exit.
-//! - While paused, the screen above the status bar shows the level map: a
-//!   dot per segment seen (rooms larger than corridors, hollow if only seen
-//!   through a door), lines for the doors between them, and Duke's segment
-//!   blinking. It is a diagram, not to scale: the start is at the bottom
-//!   and each row is one link further on.
+//! - While paused, the screen above the status bar shows the level map: the
+//!   whole level, read from the cartridge's level tables when it starts, as
+//!   a dot per segment (rooms larger than corridors) and lines for the doors
+//!   between them; where Duke has been is bright, the rest dim, and his
+//!   segment blinks. It is a diagram, not to scale: the start is at the
+//!   bottom and each row is one link further on.
 //!
 //! A segment is recorded only when its record in RAM is the same as at the
 //! last vblank, so a vblank that falls while the game copies a new record
@@ -24,16 +25,16 @@
 mod draw;
 mod explore;
 mod layout;
+mod level;
 
-use gc_core::InputState;
-use gc_core::bus::RAM_SIZE;
-use gc_core::enhance::{Enhancement, PresentCtx, StateSection};
+use gc_core::enhance::{Enhancement, PresentCtx, StateSection, VblankCtx};
 use gc_core::presentation::FrameOwner;
 
 use super::{GAMEPLAY, MODE, PAUSE, TRANSITION};
 use crate::state_io::Reader;
 use draw::Canvas;
 use explore::{Explored, Snapshot, snapshot};
+use level::{Plan, read_plan};
 
 /// Enhancement id of the automap patch.
 pub const ID: &str = "duke-nukem-3d/automap";
@@ -50,6 +51,9 @@ pub struct AutoMap {
     /// The segment record in RAM at the last vblank, in gameplay.
     last: Option<Snapshot>,
     explored: Explored,
+    /// The whole of the explored level from the cartridge, with the level
+    /// it was read for. Not saved: it is read again after a load.
+    plan: Option<(u8, Box<Plan>)>,
 }
 
 impl AutoMap {
@@ -78,6 +82,7 @@ impl AutoMap {
             tick,
             last,
             explored: Explored::decode(r.0)?,
+            plan: None,
         })
     }
 }
@@ -87,14 +92,19 @@ impl Enhancement for AutoMap {
         ID
     }
 
-    fn at_vblank(&mut self, ram: &[u8; RAM_SIZE], _input: &InputState) {
-        self.mode = ram[MODE];
+    fn at_vblank(&mut self, ctx: &VblankCtx) {
+        self.mode = ctx.ram[MODE];
         self.tick = self.tick.wrapping_add(1);
-        let now = (self.mode == GAMEPLAY).then(|| snapshot(ram));
+        let now = (self.mode == GAMEPLAY).then(|| snapshot(ctx.ram));
         if now.is_some() && now == self.last {
-            self.explored.observe(ram);
+            self.explored.observe(ctx.ram);
         }
         self.last = now;
+        let level = self.explored.level;
+        if level != 0 && self.plan.as_ref().is_none_or(|(read, _)| *read != level) {
+            let plan = ctx.rom.and_then(|rom| read_plan(rom, level));
+            self.plan = plan.map(|plan| (level, Box::new(plan)));
+        }
     }
 
     fn overlay(&self, ctx: &PresentCtx, rgba: &mut [u8]) {
@@ -106,7 +116,8 @@ impl Enhancement for AutoMap {
             GAMEPLAY | TRANSITION => draw::room_panel(&mut canvas, &self.explored),
             PAUSE => {
                 let blink = (self.tick / BLINK).is_multiple_of(2);
-                draw::level_map(&mut canvas, &self.explored, blink);
+                let plan = self.plan.as_ref().map(|(_, plan)| &**plan);
+                draw::level_map(&mut canvas, &self.explored, plan, blink);
             }
             _ => {}
         }
@@ -148,19 +159,28 @@ impl Enhancement for AutoMap {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gc_core::InputState;
+
+    fn vblank(map: &mut AutoMap, ram: &[u8; gc_core::bus::RAM_SIZE]) {
+        map.at_vblank(&VblankCtx {
+            ram,
+            input: &InputState::default(),
+            rom: None,
+        });
+    }
 
     #[test]
     fn a_segment_is_recorded_once_its_record_is_steady() {
         let mut ram = explore::tests::first_room();
         ram[MODE] = GAMEPLAY;
         let mut map = AutoMap::default();
-        map.at_vblank(&ram, &InputState::default());
+        vblank(&mut map, &ram);
         assert_eq!(map.explored.at, None, "one vblank is not enough");
-        map.at_vblank(&ram, &InputState::default());
+        vblank(&mut map, &ram);
         assert!(map.explored.at.is_some());
         // Half copied: the size changed but not yet the segment index.
         ram[0xC3] = 14;
-        map.at_vblank(&ram, &InputState::default());
+        vblank(&mut map, &ram);
         assert_eq!(map.explored.current().map(|(_, s)| s.width), Some(11));
     }
 
@@ -170,7 +190,7 @@ mod tests {
         ram[MODE] = GAMEPLAY;
         let mut map = AutoMap::default();
         for _ in 0..3 {
-            map.at_vblank(&ram, &InputState::default());
+            vblank(&mut map, &ram);
         }
         let data = map.encode();
         assert_eq!(AutoMap::decode(&data), Some(map));
