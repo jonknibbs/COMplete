@@ -349,7 +349,7 @@ impl crate::enhance::Enhancement for StubDacMix {
 }
 
 #[test]
-fn a_patch_enhancement_switches_dac_mixing_while_its_cart_is_in() {
+fn dac_mixing_follows_the_host_setting_or_a_patch_enhancement() {
     const REGISTRY: crate::enhance::Registry = crate::enhance::Registry {
         create: |request| {
             (request.id == "dac-mix")
@@ -381,4 +381,12 @@ fn a_patch_enhancement_switches_dac_mixing_while_its_cart_is_in() {
     assert!(mixes(&system.twin().unwrap()));
     assert!(system.eject_cart(0).is_some());
     assert!(!mixes(&system));
+    // The host setting mixes without a patch, and an eject does not clear it.
+    system.audio_mut().set_mix_dac_with_tones(true);
+    assert!(mixes(&system));
+    system.reset();
+    assert!(mixes(&system));
+    system.insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
+    assert!(system.eject_cart(0).is_some());
+    assert!(mixes(&system));
 }

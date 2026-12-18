@@ -35,7 +35,7 @@ impl System {
             .refresh(requested.into_iter(), &mut self.machine.bus);
         self.update_overclock();
         let mix = self.enhancements.mixes_dac_with_tones();
-        self.machine.bus.audio.set_mix_dac_with_tones(mix);
+        self.machine.bus.audio.set_mix_dac_requested(mix);
     }
 
     pub(crate) fn enhancements(&self) -> &crate::enhance::set::Enhancements {

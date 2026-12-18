@@ -198,9 +198,11 @@ pub struct Audio {
     samples: VecDeque<(i16, i32)>,
     dropped: u64,
     speaker: Speaker,
-    /// Hear the DAC alongside enabled tone channels (an enhancement asks
-    /// for it; see [`Self::mixes_dac_with_tones`]).
-    mix_dac_with_tones: bool,
+    /// Hear the DAC alongside enabled tone channels: the host setting
+    /// (see [`Self::set_mix_dac_with_tones`]).
+    mix_dac_setting: bool,
+    /// The same, asked for by an active enhancement.
+    mix_dac_requested: bool,
 }
 
 impl Audio {
@@ -241,20 +243,34 @@ impl Audio {
     }
 
     /// Whether the DAC is heard whenever SGC bits 7 and 3 are set, mixed
-    /// with the enabled tone channels. Off (the hardware behaviour, where any
-    /// tone channel bit silences the DAC) unless an active enhancement asks
-    /// for it.
+    /// with the enabled tone channels: the host setting or an active
+    /// enhancement asks for it. Otherwise any tone channel bit silences the
+    /// DAC (`SGC & 0x8f == 0x88`). Sharp's manual says only that the DAC
+    /// drives the output directly when every generator is off; whether real
+    /// hardware mutes or mixes it otherwise is unverified. Williams Arcade
+    /// Classics' Defender streams its sound effects with SG0 on at volume 0,
+    /// which only mixing makes audible.
     pub fn mixes_dac_with_tones(&self) -> bool {
-        self.mix_dac_with_tones
+        self.mix_dac_setting || self.mix_dac_requested
     }
 
-    pub(crate) fn set_mix_dac_with_tones(&mut self, enabled: bool) {
-        self.mix_dac_with_tones = enabled;
+    /// The host setting for [`Self::mixes_dac_with_tones`] (default off).
+    /// It survives resets and state loads.
+    pub fn set_mix_dac_with_tones(&mut self, enabled: bool) {
+        self.mix_dac_setting = enabled;
+    }
+
+    pub fn mix_dac_setting(&self) -> bool {
+        self.mix_dac_setting
+    }
+
+    pub(crate) fn set_mix_dac_requested(&mut self, requested: bool) {
+        self.mix_dac_requested = requested;
     }
 
     /// Whether SGC `control` makes the DAC heard.
     fn dac_on(&self, control: u8) -> bool {
-        if self.mix_dac_with_tones {
+        if self.mixes_dac_with_tones() {
             control & 0x88 == 0x88
         } else {
             control & 0x8f == 0x88

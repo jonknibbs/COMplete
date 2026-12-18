@@ -191,12 +191,13 @@ pub trait Enhancement: Send {
     }
 
     /// Hear the DAC whenever SGC bits 7 and 3 are set, mixed with the tone
-    /// channels that are switched on, while this enhancement is active. On
-    /// hardware any tone channel bit silences the DAC, so games switch the
-    /// music off to play a sample; a patch that leaves the music on asks for
-    /// this. Read when the enhancement is built. It changes only the sound
-    /// output (and the audio accumulator saved in states); emulation is
-    /// unaffected.
+    /// channels that are switched on, while this enhancement is active (as
+    /// the host setting [`crate::audio::Audio::set_mix_dac_with_tones`]
+    /// does). By default any tone channel bit silences the DAC, so games
+    /// switch their music off to play a sample; a patch that leaves the music
+    /// on asks for this. Read when the enhancement is built. It changes only
+    /// the sound output (and the audio accumulator saved in states);
+    /// emulation is unaffected.
     fn mixes_dac_with_tones(&self) -> bool {
         false
     }
