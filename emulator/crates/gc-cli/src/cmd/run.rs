@@ -91,6 +91,11 @@ pub struct RunArgs {
     /// hardware).
     #[arg(long, requires = "audio_speaker")]
     pub hard_sample_starts: bool,
+    /// With --audio-speaker, absorb the clicks a game makes by changing a
+    /// music channel's volume in one step (as the desktop's Smooth note
+    /// edges option does).
+    #[arg(long, requires = "audio_speaker")]
+    pub smooth_note_edges: bool,
     /// With --audio-speaker, the host output stage: accurate (default),
     /// speaker or clean, as in the desktop Audio menu.
     #[arg(long, requires = "audio_speaker", value_parser = parse_audio_output, default_value = "accurate")]
@@ -153,6 +158,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         audio,
         audio_speaker,
         hard_sample_starts,
+        smooth_note_edges,
         audio_output,
         breakpoints,
         press,
@@ -189,6 +195,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
     };
     sys.audio_mut().set_capture(out.recording.is_some());
     sys.audio_mut().set_smooth_sample_starts(!hard_sample_starts);
+    sys.audio_mut().set_smooth_note_edges(smooth_note_edges);
     sys.set_breakpoints(breakpoints);
     let mut typing = ScriptedTyping::new(&sys, type_text)?;
     let mut reason = StopReason::Done;

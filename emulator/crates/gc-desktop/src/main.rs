@@ -224,6 +224,9 @@ impl DesktopApp {
             system
                 .audio_mut()
                 .set_smooth_sample_starts(settings.smooth_sample_starts);
+            system
+                .audio_mut()
+                .set_smooth_note_edges(settings.smooth_note_edges);
             system.set_auto_power_off_disabled(settings.disable_auto_power_off);
             system.set_lcd_pens(settings.lcd_pens());
         }
@@ -295,6 +298,9 @@ impl DesktopApp {
             }
             ToolbarRequest::SetSmoothSampleStarts(smooth) => {
                 self.settings_ctx().set_smooth_sample_starts(smooth)
+            }
+            ToolbarRequest::SetSmoothNoteEdges(smooth) => {
+                self.settings_ctx().set_smooth_note_edges(smooth)
             }
             ToolbarRequest::SetAudioProfile(profile) => self.settings_ctx().set_audio_profile(profile),
             ToolbarRequest::RestartAudio => self.open_audio(),

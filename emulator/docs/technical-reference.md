@@ -431,6 +431,16 @@ at the start and end of every sample. The speaker signal may exceed 16-bit
 range before filtering. This is not a calibrated analog model. The offset is
 not saved in states: on load it restarts at zero, with the DAC mode taken
 from the restored control register.
+With `Audio::set_smooth_note_edges(true)` (the desktop's Smooth note edges
+option, `gc-cli run --audio-speaker --smooth-note-edges`; off by default),
+the offset also absorbs the step a change of a tone channel's volume or
+enable bit makes, at the waveform values current when the change lands. Some
+music drivers cut each note to volume 0 and restart the next at full volume
+in single writes; Duke Nukem 3D's does so between every note (one 5 ms
+sequencer tick at volume 0), and the jump with the waveform away from zero is
+a faint pop that hardware produces too. In a 10 s walk in Duke the click
+peaks fell about fivefold. Wave RAM writes are not absorbed (Batman and Robin
+streams sound through wave RAM), and raw PCM is unchanged.
 Future overclocking must advance audio on the peripheral clock, not the boosted
 CPU clock.
 

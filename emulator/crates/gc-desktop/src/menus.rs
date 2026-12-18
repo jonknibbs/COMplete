@@ -21,6 +21,7 @@ pub(crate) enum ToolbarRequest {
     ToggleControls,
     SetAutoPowerOffDisabled(bool),
     SetSmoothSampleStarts(bool),
+    SetSmoothNoteEdges(bool),
     SetAudioProfile(gc_host::audio_output::OutputProfile),
     RestartAudio,
     SetOverclock(u32),

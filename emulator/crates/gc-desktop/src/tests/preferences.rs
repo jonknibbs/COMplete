@@ -247,6 +247,7 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         overclock: 300,
         dma_timing: false,
         smooth_sample_starts: false,
+        smooth_note_edges: true,
         audio_profile: gc_host::audio_output::OutputProfile::Clean,
         muted: true,
         volume: 10,

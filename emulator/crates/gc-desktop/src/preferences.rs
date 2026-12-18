@@ -263,6 +263,14 @@ pub(crate) const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::Audio,
+        "Sound",
+        "smooth note edges removes the faint pop click between music notes in some games",
+        |app, ui, r| {
+            app.smooth_notes_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Audio,
         "Output",
         "output accurate speaker clean headphones device restart audio sg2 noise experimental unverified feedback circuit",
         |app, ui, r| {
@@ -554,6 +562,7 @@ impl DesktopApp {
                 s.muted == d.muted
                     && s.volume == d.volume
                     && s.smooth_sample_starts == d.smooth_sample_starts
+                    && s.smooth_note_edges == d.smooth_note_edges
                     && s.audio_profile == d.audio_profile
             }
             Page::Input => s.keyboard_typing == d.keyboard_typing,
@@ -611,6 +620,7 @@ impl DesktopApp {
                 requests.push(ToolbarRequest::SetSmoothSampleStarts(
                     d.smooth_sample_starts,
                 ));
+                requests.push(ToolbarRequest::SetSmoothNoteEdges(d.smooth_note_edges));
                 requests.push(ToolbarRequest::SetAudioProfile(d.audio_profile));
             }
             Page::Input => {

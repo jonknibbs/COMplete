@@ -26,6 +26,8 @@ impl System {
         twin.set_battery_ram(self.battery_ram());
         twin.audio_mut()
             .set_smooth_sample_starts(self.machine.bus.audio.smooth_sample_starts());
+        twin.audio_mut()
+            .set_smooth_note_edges(self.machine.bus.audio.smooth_note_edges());
         twin.set_lcd_pens(*self.lcd_pens());
         twin.load_state(&self.save_state())?;
         Ok(twin)
@@ -48,11 +50,13 @@ mod tests {
         system.set_overclock(150);
         system.set_dma_timing(true);
         system.set_irq_latch(!system.irq_latch());
+        system.audio_mut().set_smooth_note_edges(true);
         system.run_until(123_457);
         let mut twin = system.twin().unwrap();
         assert_eq!(twin.overclock(), 150);
         assert!(twin.dma_timing());
         assert_eq!(twin.irq_latch(), system.irq_latch());
+        assert!(twin.bus().audio().smooth_note_edges());
         assert_eq!(twin.save_state(), system.save_state());
         system.run_until(500_000);
         twin.run_until(500_000);

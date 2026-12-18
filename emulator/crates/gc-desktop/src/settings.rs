@@ -105,6 +105,9 @@ pub(crate) struct DesktopSettings {
     /// Fade in direct-DAC sample starts, which otherwise pop as on hardware
     /// (see `Audio::set_smooth_sample_starts`).
     pub smooth_sample_starts: bool,
+    /// Absorb the clicks some music drivers make by changing a channel's
+    /// volume in one step (see `Audio::set_smooth_note_edges`).
+    pub smooth_note_edges: bool,
     /// Host output stage for playback (see `gc_host::audio_output`).
     pub audio_profile: OutputProfile,
     /// System -> Audio -> Mute.
@@ -190,6 +193,7 @@ impl Default for DesktopSettings {
             overclock: OVERCLOCK_STOCK,
             dma_timing: true,
             smooth_sample_starts: true,
+            smooth_note_edges: false,
             audio_profile: OutputProfile::Accurate,
             muted: false,
             volume: DEFAULT_VOLUME,
@@ -369,6 +373,9 @@ impl DesktopSettings {
         out.push_str(&format!("dma_timing={}\n", self.dma_timing));
         if !self.smooth_sample_starts {
             out.push_str("smooth_sample_starts=false\n");
+        }
+        if self.smooth_note_edges {
+            out.push_str("smooth_note_edges=true\n");
         }
         if self.audio_profile != OutputProfile::Accurate {
             out.push_str(&format!("audio_profile={}\n", self.audio_profile.id()));
@@ -563,6 +570,7 @@ mod tests {
             overclock: 275,
             dma_timing: false,
             smooth_sample_starts: false,
+            smooth_note_edges: true,
             audio_profile: OutputProfile::Speaker,
             muted: true,
             volume: 25,
@@ -702,6 +710,11 @@ mod tests {
             DesktopSettings::parse("version=1\n")
                 .unwrap()
                 .smooth_sample_starts
+        );
+        assert!(
+            !DesktopSettings::parse("version=1\n")
+                .unwrap()
+                .smooth_note_edges
         );
         assert_eq!(
             DesktopSettings::parse("version=1\n").unwrap().audio_profile,
