@@ -17,10 +17,12 @@
 //!   [`Enhancement::after_step`], [`Enhancement::before_dma`]) only for
 //!   enhancements whose [`Enhancement::uses_cpu_hooks`] is true; with none
 //!   active a step checks one flag.
-//! - Input, once a vblank ([`Enhancement::update_input`]): an
-//!   [`InputMap`] ([`Enhancement::input_map`]) can hold buttons or hide the
-//!   stylus from the game, leaving the player's own input untouched.
-//! - Presentation ([`Enhancement::present`], [`Enhancement::finish`]).
+//! - Once a vblank ([`Enhancement::at_vblank`]), with game RAM and the
+//!   player's input: an [`InputMap`] ([`Enhancement::input_map`]) can hold
+//!   buttons or hide the stylus from the game, leaving the player's own input
+//!   untouched.
+//! - Presentation ([`Enhancement::present`], [`Enhancement::finish`], then
+//!   [`Enhancement::overlay`] after any colour pack).
 //! - Machine lifecycle ([`Enhancement::reset`]) and save states: each
 //!   enhancement with state writes one tagged [`StateSection`], so adding one
 //!   never changes the core state format.
@@ -133,6 +135,18 @@ impl GameView<'_> {
     }
 }
 
+/// What [`Enhancement::at_vblank`] sees.
+pub struct VblankCtx<'a> {
+    /// On-chip RAM `0000`-`03FF`.
+    pub ram: &'a [u8; RAM_SIZE],
+    /// The player's input, as the frontend set it (before any [`InputMap`]).
+    pub input: &'a InputState,
+    /// The image of the cart whose patch built this enhancement (with its
+    /// ROM edits), for tables an enhancement reads from the game; `None` for
+    /// an always-on enhancement or an empty slot.
+    pub rom: Option<&'a [u8]>,
+}
+
 /// What [`Enhancement::before_step`] asks the CPU to do for this step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StepAction {
@@ -184,10 +198,10 @@ pub trait Enhancement: Send {
     /// 7 set) runs.
     fn before_dma(&mut self, _ctx: &mut StepCtx) {}
 
-    /// Once a vblank: sees game RAM and the player's input (as the frontend
-    /// set it, before any [`InputMap`]) to update what [`Self::input_map`]
-    /// returns.
-    fn update_input(&mut self, _ram: &[u8; RAM_SIZE], _input: &InputState) {}
+    /// Once a vblank, after the frame is rendered: sees game RAM, the
+    /// player's input and its cart's ROM to update the enhancement's state,
+    /// such as what [`Self::input_map`] returns or [`Self::overlay`] draws.
+    fn at_vblank(&mut self, _ctx: &VblankCtx) {}
 
     /// What this enhancement changes in the input the game reads, from its
     /// state alone (so a loaded state restores it exactly).
@@ -280,6 +294,11 @@ pub trait Enhancement: Send {
     /// Runs for every enhancement after the `present` pass, whoever claimed
     /// the frame, and before any colour pack.
     fn finish(&self, _ctx: &PresentCtx, _rgba: &mut [u8]) {}
+
+    /// Draws over the finished frame (`rgba`, RGBA8 at screen size), after
+    /// any colour pack, for what is not part of the game's picture (a map or
+    /// other heads-up display).
+    fn overlay(&self, _ctx: &PresentCtx, _rgba: &mut [u8]) {}
 }
 
 /// One enhancement a system wants built.

@@ -195,7 +195,7 @@ step_inner
  ├─ convert CPU cycles to machine cycles (overclock), DMA contention
  ├─ timers, audio, cycle counter, interrupts, display holds
  └─ vblank when the frame boundary is crossed
-      (render, then update_input for every enhancement: the bus reads the
+      (render, then at_vblank for every enhancement: the bus reads the
       key matrix as the player's input with their combined InputMap)
 ```
 
@@ -220,9 +220,10 @@ if any enhancements:
     claimed = first enhancement whose present(ctx, rgba) returns true
               (BIOS colour is always first, so BIOS scenes take precedence)
     finish(ctx, rgba) for every enhancement        (e.g. launch carry-over)
-    if claimed: return rgba
-if a colouriser is installed and the frame is the cartridge's:
+if not claimed, a colouriser is installed and the frame is the cartridge's:
     colouriser.colour(rgba, framebuffer, provenance tags)
+if any enhancements:
+    overlay(ctx, rgba) for every enhancement       (e.g. the Duke automap)
 ```
 
 **Colour provenance** (`provenance.rs`) is what makes colour packs
@@ -269,7 +270,8 @@ A `Patch` has these fields:
 | `batman-and-robin/high-refresh` | `batman-and-robin/high-refresh` |
 | `williams-arcade-classics/{defender,joust,sinistar,robotron}-high-refresh` | same as the patch id |
 | `williams-arcade-classics/robotron-hud-skip` | same as the patch id (HUD-only mode of `robotron.rs`) |
-| `duke-nukem-3d/touch-aim` | same as the patch id (input map only, `duke.rs`) |
+| `duke-nukem-3d/touch-aim` | same as the patch id (input map only, `duke/touch_aim.rs`) |
+| `duke-nukem-3d/automap` | same as the patch id (overlay only, `duke/automap/`) |
 | `lights-out/no-flicker`, `lights-out/fast-title`, `duke-nukem-3d/no-flicker`, `frogger/vblank-gate`, `williams-arcade-classics/robotron-timed-walk`, `monopoly/compete-menu` | none (ROM edits or display holds only) |
 
 Each `System` holds the `Registry` it was built with. Frontends build
@@ -380,12 +382,13 @@ pub trait Enhancement: Send {
     fn overclock(&self) -> Option<u32> { None }
 
     // input, once a vblank: buttons to hold, stylus to hide from the game
-    fn update_input(&mut self, ram: &[u8; RAM_SIZE], input: &InputState) {}
+    fn at_vblank(&mut self, ctx: &VblankCtx) {}  // RAM, player input, its cart's ROM
     fn input_map(&self) -> InputMap { InputMap::default() }
 
     // presentation
     fn present(&self, ctx: &PresentCtx, rgba: &mut [u8]) -> bool { false }
     fn finish(&self, ctx: &PresentCtx, rgba: &mut [u8]) {}
+    fn overlay(&self, ctx: &PresentCtx, rgba: &mut [u8]) {}  // after any colour pack
 
     // lifecycle and save states
     fn reset(&mut self) {}

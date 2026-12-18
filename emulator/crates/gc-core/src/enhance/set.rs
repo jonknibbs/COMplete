@@ -6,7 +6,9 @@
 
 use crate::bus::{GameComBus, InputMap};
 use crate::cpu::{Cpu, StepInfo};
-use crate::enhance::{Enhancement, PresentCtx, Registry, Request, StateSection, StepAction, StepCtx};
+use crate::enhance::{
+    Enhancement, PresentCtx, Registry, Request, StateSection, StepAction, StepCtx, VblankCtx,
+};
 
 /// The id and cart slot an enhancement was built for.
 type EnhancementKey = (&'static str, Option<usize>);
@@ -319,11 +321,18 @@ impl Enhancements {
         self.apply_input_map(bus);
     }
 
-    /// At a vblank: the enhancements see the player's input and game RAM and
-    /// update the map the game's input goes through.
-    pub(crate) fn update_input(&mut self, bus: &mut GameComBus) {
-        for enhancement in &mut self.active {
-            enhancement.update_input(&bus.ram, &bus.input);
+    /// At a vblank: the enhancements see game RAM, the player's input and
+    /// their cart's ROM, and update the map the game's input goes through.
+    pub(crate) fn at_vblank(&mut self, bus: &mut GameComBus) {
+        for (&(_, slot), enhancement) in self.keys.iter().zip(&mut self.active) {
+            let rom = slot
+                .and_then(|slot| bus.carts.get(slot)?.as_ref())
+                .map(|cart| &cart.rom[..]);
+            enhancement.at_vblank(&VblankCtx {
+                ram: &bus.ram,
+                input: &bus.input,
+                rom,
+            });
         }
         self.apply_input_map(bus);
     }
@@ -404,6 +413,13 @@ impl Enhancements {
             enhancement.finish(ctx, rgba);
         }
         claimed
+    }
+
+    /// Lets the active enhancements draw over the finished frame.
+    pub(crate) fn overlay(&self, ctx: &PresentCtx, rgba: &mut [u8]) {
+        for enhancement in &self.active {
+            enhancement.overlay(ctx, rgba);
+        }
     }
 }
 
