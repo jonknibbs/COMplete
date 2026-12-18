@@ -174,13 +174,16 @@ pub fn state(roms: &Option<PathBuf>, file: &Path) -> AnyResult<()> {
 }
 
 pub fn patch_tags(p: &patches::Patch) -> String {
-    let mut tags = vec![if p.changes_rom() {
-        "rom edit"
-    } else if p.runtime {
-        "emulator runtime"
-    } else {
-        "display only"
-    }];
+    let mut tags = Vec::new();
+    if p.changes_rom() {
+        tags.push("rom edit");
+    }
+    if p.runtime {
+        tags.push("emulator runtime");
+    }
+    if tags.is_empty() {
+        tags.push("display only");
+    }
     tags.push(if p.default_enabled {
         "default on"
     } else {

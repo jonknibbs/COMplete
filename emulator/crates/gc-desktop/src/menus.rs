@@ -608,12 +608,11 @@ impl DesktopApp {
             if !gc_enhance::patches::is_builtin(patch) {
                 label.push_str(" (from file)");
             }
-            let effect = if patch.changes_rom() {
-                "Edits ROM bytes in memory (the file is untouched); toggling power-cycles the machine and save states are kept separate."
-            } else if patch.runtime {
-                "Changes emulator behavior only; the ROM is untouched and the patch will not work in other emulators."
-            } else {
-                "Display only; takes effect immediately."
+            let effect = match (patch.changes_rom(), patch.runtime) {
+                (true, false) => "Edits ROM bytes in memory (the file is untouched); toggling power-cycles the machine and save states are kept separate.",
+                (true, true) => "Edits ROM bytes in memory (the file is untouched); toggling power-cycles the machine and save states are kept separate. Also changes emulator behavior, so the patch will not work in other emulators.",
+                (false, true) => "Changes emulator behavior only; the ROM is untouched and the patch will not work in other emulators.",
+                (false, false) => "Display only; takes effect immediately.",
             };
             if ui
                 .checkbox(&mut enabled, label)

@@ -6,6 +6,23 @@
 use gc_core::Cart;
 use gc_core::patches::{DisplayHold, Patch, PatchError, RomEdit};
 
+/// Duke Nukem 3D's end-of-sample fix: 20:49F6 bset r0,#0 and 20:49FB
+/// bset r0,#1 become bset r1,#0 and bset r1,#1, so the tone bits land in
+/// r1, the value 20:49FD writes to SGC. The music-under-samples patch
+/// carries the same edits, since it needs them.
+const MUSIC_RESUME_EDITS: &[RomEdit] = &[
+    RomEdit {
+        offset: 0x04_09F6,
+        original: &[0xA8, 0x00],
+        patched: &[0xA8, 0x01],
+    },
+    RomEdit {
+        offset: 0x04_09FB,
+        original: &[0xA9, 0x00],
+        patched: &[0xA9, 0x01],
+    },
+];
+
 /// Every built-in patch, in the order they are applied.
 pub static PATCHES: &[Patch] = &[
     Patch {
@@ -71,6 +88,119 @@ pub static PATCHES: &[Patch] = &[
         }],
         enhancement: None,
         runtime: false,
+        overclock: None,
+    },
+    Patch {
+        id: "duke-nukem-3d/voice-priority",
+        game: "Duke Nukem 3D",
+        name: "Keep voice lines playing",
+        description: "The game streams one sample at a time, and every new \
+            sound stops the one playing, so a pistol shot cuts Duke's lines \
+            short. This adds a priority check to the sound request \
+            (20:5104): while a sample plays, a request with a lower \
+            priority than it is dropped. Voice lines outrank effects; the \
+            death cry and the one sound the game waits for always play. \
+            Works on real hardware. See docs/duke-nukem-3d-design.md.",
+        cart_crc: 0x8845_68D1,
+        cart_size: 0x20_0000,
+        default_enabled: false,
+        experimental: false,
+        rom_edits: &[
+            RomEdit {
+                // 20:5104 mov MMU4,#$26 -> jmp $5153 (the gate)
+                offset: 0x04_1104,
+                original: &[0x58, 0x26, 0x28],
+                patched: &[0x98, 0x51, 0x53],
+            },
+            RomEdit {
+                // 20:5153 (free space): r0 = priority[r1]; if a sample is
+                // busy ($A8 bit 0) and r0 < $01AE, jmp $5120 (return
+                // without playing); else $01AE = r0, mov MMU4,#$26,
+                // jmp $5107.
+                offset: 0x04_1153,
+                original: &[0xFF; 32],
+                patched: &[
+                    0x00, 0x02, 0xB3, 0x01, 0x38, 0x82, 0x51, 0x80, 0x80, 0xA8, 0x08, 0x38,
+                    0xA0, 0x01, 0xAE, 0x10, 0x04, 0xD7, 0x0A, 0x39, 0x80, 0x01, 0xAE, 0x58,
+                    0x26, 0x28, 0x98, 0x51, 0x07, 0x98, 0x51, 0x20,
+                ],
+            },
+            RomEdit {
+                // 20:5180 (free space): priority by sound id 00-1F;
+                // 1 effect, 3 voice, 4 never dropped (0D, 15).
+                offset: 0x04_1180,
+                original: &[0xFF; 32],
+                patched: &[
+                    0x01, 0x01, 0x03, 0x01, 0x03, 0x03, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+                    0x01, 0x04, 0x03, 0x01, 0x03, 0x03, 0x03, 0x01, 0x01, 0x04, 0x01, 0x03,
+                    0x03, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+                ],
+            },
+        ],
+        display_holds: &[],
+        enhancement: None,
+        runtime: false,
+        overclock: None,
+    },
+    Patch {
+        id: "duke-nukem-3d/music-resume",
+        game: "Duke Nukem 3D",
+        name: "Bring the music back after a sound",
+        description: "When a voice or sound effect ends, the game means to \
+            switch the music channels back on but sets the bits in the \
+            wrong register (20:49F6, 20:49FB), so the music stays silent \
+            until each channel's next note. This fixes the register. Works \
+            on real hardware.",
+        cart_crc: 0x8845_68D1,
+        cart_size: 0x20_0000,
+        default_enabled: false,
+        experimental: false,
+        rom_edits: MUSIC_RESUME_EDITS,
+        display_holds: &[],
+        enhancement: None,
+        runtime: false,
+        overclock: None,
+    },
+    Patch {
+        id: "duke-nukem-3d/music-under-samples",
+        game: "Duke Nukem 3D",
+        name: "Keep music playing under voices and effects",
+        description: "The game pauses its music while a voice or sound effect \
+            plays, because the console cannot sound both at once. This \
+            keeps the music running (20:493E) and its channels on \
+            (20:4999, 20:49C0, plus the music-resume fix), and has the \
+            emulator mix the samples over it. Emulator only: on real \
+            hardware the samples would go silent.",
+        cart_crc: 0x8845_68D1,
+        cart_size: 0x20_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[
+            RomEdit {
+                // 20:493E bbs $A8,#0,$4944 (skip the music tick while a
+                // sample plays) -> nop x3
+                offset: 0x04_093E,
+                original: &[0x88, 0xA8, 0x03],
+                patched: &[0xFF, 0xFF, 0xFF],
+            },
+            RomEdit {
+                // 20:4999 mov SGC,#$88 -> or SGC,#$88 (keep the tone bits)
+                offset: 0x04_0999,
+                original: &[0x58, 0x88, 0x40],
+                patched: &[0x56, 0x88, 0x40],
+            },
+            RomEdit {
+                // 20:49C0 mov SGC,#$88 -> or SGC,#$88
+                offset: 0x04_09C0,
+                original: &[0x58, 0x88, 0x40],
+                patched: &[0x56, 0x88, 0x40],
+            },
+            MUSIC_RESUME_EDITS[0],
+            MUSIC_RESUME_EDITS[1],
+        ],
+        display_holds: &[],
+        enhancement: Some(crate::dac_mix::ID),
+        runtime: true,
         overclock: None,
     },
     Patch {
