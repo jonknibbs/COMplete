@@ -47,6 +47,7 @@ mod theme;
 mod toast;
 mod typing;
 mod ui;
+mod update_check;
 mod version;
 mod web_link_window;
 mod welcome;
@@ -101,6 +102,7 @@ struct DesktopApp {
     palette_editor: palettes::PaletteEditor,
     about: about::AboutWindow,
     whats_new: whats_new::WhatsNew,
+    update_check: update_check::UpdateCheck,
     hotkeys: hotkeys::HotkeyWindow,
     toasts: toast::Toasts,
     state_picker: state_picker::StatePicker,
@@ -175,15 +177,18 @@ impl DesktopApp {
         if new_user {
             app.open_welcome();
         }
-        // The first start after an update shows what changed. Saving now
-        // would clear a settings notice before it is seen, so with one
-        // showing the version is saved with the next change instead.
-        if app
+        // The first start after an update shows what changed, and the daily
+        // update check starts when it is due.
+        let seen = app
             .whats_new
-            .note_startup(&mut app.settings.last_seen_version, new_user)
-            && app.settings.error.is_none()
-        {
-            app.save_settings();
+            .note_startup(&mut app.settings.last_seen_version, new_user);
+        // Not in the packaging start check, which must not use the network.
+        let checked = !exit_after_start
+            && app
+                .update_check
+                .on_startup(&cc.egui_ctx, &mut app.settings.updates);
+        if seen || checked {
+            app.settings.save_keeping_notice();
         }
         app.load_startup_bios();
         app
@@ -255,6 +260,7 @@ impl DesktopApp {
             palette_editor: palettes::PaletteEditor::default(),
             about: about::AboutWindow::default(),
             whats_new: whats_new::WhatsNew::default(),
+            update_check: update_check::UpdateCheck::default(),
             hotkeys: hotkeys::HotkeyWindow::default(),
             toasts: toast::Toasts::default(),
             state_picker: state_picker::StatePicker::default(),

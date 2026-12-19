@@ -127,6 +127,9 @@ impl DesktopSettings {
         internal: &mut Option<PathBuf>,
         external: &mut Option<PathBuf>,
     ) -> Result<(), String> {
+        if let Some(result) = self.updates.read(name, value, line_no) {
+            return result;
+        }
         let settings = self;
         let flag = |value: &str| match value.trim() {
             "true" => Ok(true),

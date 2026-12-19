@@ -1,7 +1,8 @@
 //! The first-run welcome: three short steps that get a new
 //! player from nothing to playing: the BIOS, the folder with their games,
 //! and the controls. It opens once, for a new settings file; Help >
-//! Welcome guide opens it again.
+//! Welcome guide opens it again. Its last step also asks whether to check
+//! for updates (see `update_check`).
 
 use eframe::egui;
 
@@ -39,6 +40,9 @@ impl Step {
 pub(crate) struct Welcome {
     pub(crate) open: bool,
     pub(crate) step: Step,
+    /// The last step's "Check for updates" tickbox, applied when the guide
+    /// finishes there.
+    pub(crate) check_for_updates: bool,
 }
 
 /// What the player asked for on a step.
@@ -98,11 +102,22 @@ impl DesktopApp {
     pub(crate) fn open_welcome(&mut self) {
         self.welcome.open = true;
         self.welcome.step = Step::Bios;
+        self.welcome.check_for_updates = self.settings.updates.check.unwrap_or(true);
     }
 
     /// Closes the welcome for good: it does not open by itself again.
-    fn finish_welcome(&mut self) {
+    /// `answered`: the player left with "Start playing", just below the
+    /// update tickbox, which then counts as their answer. Leaving any other
+    /// way (Skip, or a button that opens another window) leaves the
+    /// question to be asked on its own.
+    fn finish_welcome(&mut self, answered: bool) {
         self.welcome.open = false;
+        let mut changed = false;
+        if answered {
+            let check = Some(self.welcome.check_for_updates);
+            changed = self.settings.updates.check != check;
+            self.settings.updates.check = check;
+        }
         // A games folder chosen in the guide may fill the home screen, which
         // then replaces the "no cartridge yet" prompt queued at startup.
         if self
@@ -115,7 +130,7 @@ impl DesktopApp {
             self.session.carts.prompt = None;
             self.open_home_or_prompt();
         }
-        if !self.settings.welcome_done {
+        if !self.settings.welcome_done || changed {
             self.settings.welcome_done = true;
             self.save_settings();
         }
@@ -132,6 +147,7 @@ impl DesktopApp {
             self.rescan_library();
         }
         let mut request = None;
+        let mut check_for_updates = self.welcome.check_for_updates;
         egui::Modal::new(egui::Id::new("welcome")).show(ctx, |ui| {
             let tokens = theme::tokens(ui);
             ui.set_width(460.0);
@@ -149,7 +165,15 @@ impl DesktopApp {
             match step {
                 Step::Bios => self.welcome_bios(ui, tokens, &mut request),
                 Step::Games => self.welcome_games(ui, tokens, &mut request),
-                Step::Controls => welcome_controls(ui, tokens, &mut request, controls),
+                Step::Controls => {
+                    welcome_controls(ui, tokens, &mut request, controls);
+                    ui.add_space(space::M);
+                    ui.checkbox(&mut check_for_updates, "Check for updates once a day")
+                        .on_hover_text(
+                            "Asks github.com for the latest version number; nothing is \
+                             downloaded or installed. Preferences > General changes this.",
+                        );
+                }
             }
             ui.add_space(space::L);
             ui.separator();
@@ -177,24 +201,25 @@ impl DesktopApp {
                 });
             });
         });
+        self.welcome.check_for_updates = check_for_updates;
         let index = step.index();
         match request {
             Some(Request::Back) => self.welcome.step = Step::ALL[index.saturating_sub(1)],
             Some(Request::Next) => {
                 self.welcome.step = Step::ALL[(index + 1).min(Step::ALL.len() - 1)];
             }
-            Some(Request::Finish) => self.finish_welcome(),
+            Some(Request::Finish) => self.finish_welcome(step == Step::Controls),
             Some(Request::ChooseBiosFiles) => self.load_bios_dialog(),
             Some(Request::ChooseBiosFolder) => self.load_bios_folder_dialog(),
             Some(Request::ChooseGamesFolder) => {
                 self.apply_library_action(LibraryAction::ChooseFolder);
             }
             Some(Request::OpenControls) => {
-                self.finish_welcome();
+                self.finish_welcome(false);
                 self.set_controls_open(true, ctx);
             }
             Some(Request::OpenShortcuts) => {
-                self.finish_welcome();
+                self.finish_welcome(false);
                 self.hotkeys.open = true;
             }
             None => {}

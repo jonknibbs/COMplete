@@ -107,6 +107,15 @@ has a `SHA256SUMS` file and a build attestation for checking a download (see
 source, you need [Rust](https://rustup.rs) 1.89 or newer. On Linux, the desktop app
 also needs `libudev-dev`, `libasound2-dev` and `pkg-config`.
 
+**Updates.** The app asks before it checks for updates. If you agree, it checks once a day at
+startup; Help > Check for updates checks at any time, and Preferences > General turns the daily
+check off. A check is one HTTPS request to
+`github.com/jonknibbs/COMplete/releases/latest`, which answers with the latest version number.
+It sends nothing beyond what any web request does (your IP address and `COMplete/<version>` as
+the user agent). A newer version is offered with a link to its release page; nothing is
+downloaded or installed. Help > What's new lists the changes in each version
+([CHANGELOG.md](CHANGELOG.md)).
+
 ```sh
 cd emulator
 cargo run --release -p gc-desktop

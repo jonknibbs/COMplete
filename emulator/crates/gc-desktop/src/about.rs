@@ -139,8 +139,8 @@ impl AboutWindow {
                         });
                 }
                 ui.weak(
-                    "Rust libraries (egui, eframe and others) are used under their own \
-                     MIT or Apache-2.0 licences.",
+                    "Rust libraries (egui, eframe, rustls and others) are used under their \
+                     own open-source licences (MIT, Apache-2.0, ISC and others).",
                 );
             });
         self.open = open;

@@ -37,7 +37,7 @@ Five rules hold the design together:
 
 ```text
           gc-cli                         gc-desktop
-     (clap, hound, toml_edit)        (eframe/egui, rfd, png)
+     (clap, hound, toml_edit)  (eframe/egui, rfd, png, ureq+rustls)
          |     \                            /     |
          |      \  System::with_registry(bios, gc_enhance::REGISTRY)
          |       v                          v     |
@@ -630,6 +630,8 @@ theme.rs           Handheld LCD theme: dark/light Tokens, egui styles, fonts (th
 about.rs           Help > About: version, build commit, licences
 whats_new.rs       Help > What's new: the embedded CHANGELOG.md; opens once after an update
 version.rs         major.minor.patch release versions and their order
+update_check.rs    the daily and Help > Check for updates checks (ureq + rustls with ring, on
+                   a thread), the question whether to check, the offer of a newer version
 input_indicator.rs Status bar indicator of held buttons and the stylus cell
 typing.rs          PC keyboard typed through the cart's on-screen keyboard
 cpu_window.rs      Tools > Developer mode > CPU Profiler (live gc_core::profiler view)

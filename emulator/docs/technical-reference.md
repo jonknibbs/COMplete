@@ -29,7 +29,8 @@ The core never names a game: a cartridge patch names an enhancement id, and
 `System::with_registry` (`gc_enhance::REGISTRY`). Frontends use `System`'s narrow API (`cpu()`, `bus()`,
 `framebuffer()`, `input_mut()`, `poke()`, debugger methods) rather than its
 fields. The core has no third-party crate dependencies. The CLI uses `clap`; the
-desktop frontend uses `eframe`/egui and `rfd` for native file dialogs.
+desktop frontend uses `eframe`/egui, `rfd` for native file dialogs, and `ureq`
+with `rustls` (ring, built-in Mozilla roots) for the update check.
 
 The project uses Rust edition 2024. The workspace version is `0.2.3`, and
 publishing is disabled.
@@ -792,6 +793,7 @@ crates/
       about.rs        Help > About dialog
       whats_new.rs    Help > What's new (the repository's CHANGELOG.md, built in)
       version.rs      Release version numbers and their order
+      update_check.rs Checking GitHub for a newer release (daily if agreed, and Help > Check for updates)
       input_indicator.rs  Status bar input indicator
       memory_viewer/  Memory viewer window and heat map
       tests/          App tests per feature

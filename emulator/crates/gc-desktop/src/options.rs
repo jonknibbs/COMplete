@@ -71,6 +71,20 @@ impl ConfigFile<DesktopSettings> {
     }
 }
 
+impl ConfigFile<DesktopSettings> {
+    /// Saves a change the app made by itself, not the player (the version
+    /// last run, when it last checked for updates). A save clears a settings
+    /// notice (unknown lines kept, say), which the player has then not seen,
+    /// so a successful save puts it back.
+    pub(crate) fn save_keeping_notice(&mut self) {
+        let notice = self.error.clone();
+        self.save();
+        if self.error.is_none() {
+            self.error = notice;
+        }
+    }
+}
+
 impl DesktopApp {
     pub(crate) fn save_settings(&mut self) {
         self.settings.save();

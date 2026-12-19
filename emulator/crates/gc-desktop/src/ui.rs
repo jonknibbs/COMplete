@@ -279,6 +279,15 @@ impl DesktopApp {
         // The space the panels leave, before the screen takes it.
         let free = ctx.available_rect();
         self.show_screen(ctx);
+        let can_ask = !self.welcome.open;
+        if self.update_check.show(
+            ctx,
+            &mut self.settings.updates,
+            &mut self.toasts,
+            can_ask,
+        ) {
+            self.save_settings();
+        }
         self.toasts.show(ctx, free);
         // Only one modal at a time: a cartridge prompt waits until the welcome
         // guide closes, until the windows the guide hands over to close, and

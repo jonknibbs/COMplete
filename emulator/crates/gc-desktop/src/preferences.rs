@@ -144,6 +144,14 @@ pub(crate) const ENTRIES: &[Entry] = &[
         },
     ),
     entry(
+        Page::General,
+        "Updates",
+        "check for updates once a day daily new version release internet network github",
+        |app, ui, r| {
+            app.update_check_setting(ui, r);
+        },
+    ),
+    entry(
         Page::Video,
         "Scaling",
         "scaling fit integer stretch size window",
@@ -587,7 +595,8 @@ impl DesktopApp {
 
     /// Puts `page`'s settings back to their defaults, through the same
     /// requests the widgets use so each applies at once. Custom palettes,
-    /// key bindings, patches and the BIOS files are kept.
+    /// key bindings, patches, the BIOS files and the answer to whether to
+    /// check for updates are kept.
     pub(crate) fn restore_page_defaults(&mut self, page: Page, requests: &mut Requests) {
         let d = DesktopSettings::default();
         match page {

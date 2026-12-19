@@ -210,6 +210,20 @@ gets the welcome guide instead, and only has the version recorded. Changelog
 entries are written for players: one plain line per change, under Added,
 Changed or Fixed.
 
+The app checks for updates only once the player has agreed. A new player
+answers with a tickbox on the welcome guide's last step (ticked by default),
+which counts when they leave with Start playing, just below it. Anyone else,
+including a player who left the guide another way, is asked once in a
+small window at the bottom right ("Check once a day" or "Don't check").
+Preferences > General > Updates changes the answer, and Restore defaults
+keeps it. The daily check runs at startup on its own thread and stays quiet
+unless it finds a newer version, which a window at the bottom right offers:
+View release (opens the release page in the browser), Skip this version (not
+offered again by the daily check) or Later. Help > Check for updates always
+reports: the offer, a toast that this is the latest version, or a toast that
+github.com could not be reached. Nothing is ever downloaded or installed.
+These are windows rather than toasts, because toasts take no pointer input.
+
 ## Game library
 
 The home screen (item 30) is a set of cards on `surface`, with the selected

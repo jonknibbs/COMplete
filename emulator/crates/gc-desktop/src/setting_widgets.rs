@@ -102,6 +102,27 @@ impl SettingsContext<'_> {
         )
     }
 
+    /// Unticked until the player agrees, also while they have not been asked.
+    pub(crate) fn update_check_setting(
+        &mut self,
+        ui: &mut egui::Ui,
+        requests: &mut Requests,
+    ) -> bool {
+        let mut check = self.settings.updates.check == Some(true);
+        let changed = flag(
+            ui,
+            &mut check,
+            "Check for updates once a day",
+            "At startup, asks github.com for the latest version number and offers a newer \
+             one; nothing is downloaded or installed. Help > Check for updates checks now.",
+            requests,
+        );
+        if changed {
+            self.settings.updates.check = Some(check);
+        }
+        changed
+    }
+
     pub(crate) fn auto_load_setting(&mut self, ui: &mut egui::Ui, requests: &mut Requests) -> bool {
         flag(
             ui,
