@@ -844,6 +844,8 @@ impl System {
             trace.finish_frame(self.machine.frame);
         }
         self.enhancements.at_vblank(&mut self.machine.bus);
+        // An enhancement may ask for a different speed in another scene.
+        self.update_overclock();
         self.machine
             .cpu
             .set_irq(&mut self.machine.bus, Irq::Lcdc, true);

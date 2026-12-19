@@ -1,0 +1,12 @@
+description = "Batman and Robin, stock: stage 10, a crosshair stage with its own main loop and no update gate. batman-hr-crosshair-stage gives the same input with the high-refresh patch and must keep these hashes."
+fixture = "batman-stage10"
+press = ["0:right:60", "60:up:40", "100:a:4:30:10", "200:left:80", "300:down:30", "330:b:4:30:8"]
+
+[[check]]
+frame = 200
+hash = "E9EA5CDC"
+
+[[check]]
+frame = 450
+not_blank = true
+hash = "24678E84"

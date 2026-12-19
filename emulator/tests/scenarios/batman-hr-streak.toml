@@ -1,17 +1,17 @@
-description = "Batman and Robin high refresh: the streak drawn along the ground when a thug is knocked down (28:6D71, screen X in $020D) slides on the frames between game updates instead of jumping 40-50 px per update. Frames 76-78 each show it further right."
+description = "Batman and Robin high refresh: the streak drawn when a thug is knocked down (28:6D71, screen X in $020D, here at Y 6D) slides on the frames between game updates instead of jumping 25-40 px per update. Frames 117-119 each show it further right (true X 78, then A0)."
 slow = true  # cold fixture chain or 6x CPU: fullcheck only, not quickcheck
 fixture = "batman-hr-level1"
-press = ["0:right:100", "0:b:4", "40:b:4"]
+press = ["0:right:100", "0:b:4:20:30"]
 
 [[check]]
-frame = 76
-hash = "D608E8DD"
+frame = 117
 not_blank = true
+hash = "220112A4"
 
 [[check]]
-frame = 77
-hash = "3F4EA12A"
+frame = 118
+hash = "47277062"
 
 [[check]]
-frame = 78
-hash = "D9D597C1"
+frame = 119
+hash = "AC807C66"

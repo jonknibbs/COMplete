@@ -16,7 +16,7 @@ use gc_core::savestate;
 use toml_edit::DocumentMut;
 
 use crate::args::AnyResult;
-use crate::cmd::check::{Setup, parse_setup, reject_unknown, uint, workspace_root};
+use crate::cmd::check::{Setup, parse_setup, reject_unknown, strings, uint, workspace_root};
 use crate::harness::{ScriptedTyping, apply_input, start_system_with_carts};
 
 const KEYS: &[&str] = &[
@@ -35,10 +35,32 @@ const KEYS: &[&str] = &[
     "overclock",
     "dma_timing",
     "mame_irq",
+    "poke",
     // What the end state must look like; checked by `check --fixtures`.
     "end",
 ];
 const MAX_CHAIN: usize = 8;
+
+/// `FRAME:ADDR=VALUE` (address and value in hex): write a byte as the CPU
+/// would, once, before that frame runs. For starting deep in a game (such as
+/// setting its stage number on a menu) where no route or cheat gets there.
+#[derive(Debug, PartialEq, Eq)]
+struct Poke {
+    frame: u64,
+    addr: u16,
+    value: u8,
+}
+
+fn parse_poke(text: &str) -> Result<Poke, String> {
+    let bad = || format!("bad poke `{text}`: expected FRAME:ADDR=VALUE (hex address and value)");
+    let (frame, write) = text.split_once(':').ok_or_else(bad)?;
+    let (addr, value) = write.split_once('=').ok_or_else(bad)?;
+    Ok(Poke {
+        frame: frame.trim().parse().map_err(|_| bad())?,
+        addr: u16::from_str_radix(addr.trim(), 16).map_err(|_| bad())?,
+        value: u8::from_str_radix(value.trim(), 16).map_err(|_| bad())?,
+    })
+}
 
 /// One lock per fixture name, held while its cached state is checked for and
 /// built, so that parallel `check` jobs sharing a fixture build it once. A
@@ -108,6 +130,18 @@ pub fn prepare(roms: &Option<PathBuf>, name: &str) -> AnyResult<Setup> {
         .filter(|&f| f > 0)
         .ok_or_else(|| format!("fixture `{name}` needs `frames` >= 1"))?;
     let mut setup = parse_setup(roms, top, &workspace_root().join("tests/fixtures"))?;
+    let pokes = strings(top, "poke")?
+        .iter()
+        .map(|s| parse_poke(s))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("fixture `{name}`: {e}"))?;
+    if let Some(late) = pokes.iter().find(|p| p.frame >= frames) {
+        return Err(format!(
+            "fixture `{name}`: poke at frame {} never runs (frames = {frames})",
+            late.frame
+        )
+        .into());
+    }
 
     let dir = workspace_root().join("target/fixtures");
     let cache = dir.join(format!("{name}-{key:08X}.gcs"));
@@ -117,6 +151,10 @@ pub fn prepare(roms: &Option<PathBuf>, name: &str) -> AnyResult<Setup> {
         let (mut sys, start) = start_system_with_carts(roms, [setup.cart.clone(), setup.cart2.clone()], &setup.state)?;
         let mut typing = ScriptedTyping::new(&sys, std::mem::take(&mut setup.typing))?;
         while sys.frame() - start < frames {
+            let frame = sys.frame() - start;
+            for poke in pokes.iter().filter(|p| p.frame == frame) {
+                sys.poke(poke.addr, poke.value);
+            }
             apply_input(&mut sys, start, &setup.press, &setup.tap);
             typing.apply(&mut sys, start);
             let reason = sys.run_frame();
@@ -164,4 +202,20 @@ pub fn prepare(roms: &Option<PathBuf>, name: &str) -> AnyResult<Setup> {
     base.tap.clear();
     base.typing.clear();
     Ok(base)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_pokes_and_rejects_bad_ones() {
+        assert_eq!(
+            parse_poke("3200:00C8=0A"),
+            Ok(Poke { frame: 3200, addr: 0xC8, value: 0x0A })
+        );
+        for bad in ["", "3200", "3200:00C8", ":00C8=0A", "x:00C8=0A", "1:10000=0", "1:C8=100", "1:C8=", "-1:C8=1"] {
+            assert!(parse_poke(bad).is_err(), "{bad}");
+        }
+    }
 }

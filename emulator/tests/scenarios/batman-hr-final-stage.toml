@@ -1,0 +1,19 @@
+description = "Batman and Robin high refresh: stage 13, the last, a fixed screen at Mr. Freeze's machine. Walking away from the boss, extra renders draw a new picture on two frames in three (0.67 px per frame) between the game's updates."
+slow = true  # 6x CPU: fullcheck only, not quickcheck
+fixture = "batman-hr-stage13"
+press = ["0:left:200", "200:right:140"]
+
+[[check]]
+frame = 140
+not_blank = true
+moving = 2
+hash = "87E0B8D5"
+
+[[check]]
+frame = 165
+moving = 2
+hash = "2E35C161"
+
+[[check]]
+frame = 300
+hash = "D7E6654B"
