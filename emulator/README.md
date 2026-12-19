@@ -235,7 +235,11 @@ an explicit stop or pause (service 34) ends the leftovers, at most three play
 at once, and games with their own sample player are not covered. Duke Nukem
 3D's `duke-nukem-3d/overlapping-sounds` patch turns it on for that game and
 also plays the one sound the game skips while another plays; it cannot be
-combined with `duke-nukem-3d/voice-priority`. `--overlap-samples` turns it on
+combined with `duke-nukem-3d/voice-priority`.
+`fighters-megamix/overlapping-sounds` and
+`mortal-kombat-trilogy/overlapping-sounds` turn it on for those games (MKT's
+also starts the announcer's "Finish him/her" and round-won lines on the
+knockout hit instead of after it). `--overlap-samples` turns it on
 for `--audio-speaker` recordings.
 
 The enhanced rendering options render the speaker signal from the four sound

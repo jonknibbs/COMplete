@@ -427,7 +427,10 @@ own players are left alone. `audio/overlap.rs` decodes each cut sample as
 the BIOS decoder does (`k02:358E`, low nibble then high, saturating at 0 and
 255), one output every three Timer 1 interrupts at the period in force at the
 cut, starting from the DAC value last heard so the hand-over is seamless. At
-most three play at once, each for up to about 8 s (32 KiB of sample). They are added to the
+most three play at once, each for up to about 8 s (32 KiB of sample). A
+request for the sample that is playing, within 20 ms of its start (a game
+asking for one sound twice at once), is a restart and leaves no ghost, so
+the sound is not doubled. They are added to the
 speaker signal only (the renderer treats them as a fifth source), with their
 starts and ends absorbed like a direct-DAC mode switch. They are not saved in
 states and are dropped on reset or state load. A test checks the decoded

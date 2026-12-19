@@ -273,6 +273,7 @@ A `Patch` has these fields:
 | `duke-nukem-3d/touch-aim` | same as the patch id (input map only, `duke/touch_aim.rs`) |
 | `duke-nukem-3d/automap` | same as the patch id (overlay only, `duke/automap/`) |
 | `duke-nukem-3d/music-under-samples` | `dac-mix` (with ROM edits that keep the music running) |
+| `duke-nukem-3d/overlapping-sounds`, `fighters-megamix/overlapping-sounds`, `mortal-kombat-trilogy/overlapping-sounds` | `sample-overlap` (Duke's and MKT's with a ROM edit that plays a sound the game would hold back) |
 | `lights-out/no-flicker`, `lights-out/fast-title`, `duke-nukem-3d/no-flicker`, `duke-nukem-3d/voice-priority`, `duke-nukem-3d/music-resume`, `frogger/vblank-gate`, `williams-arcade-classics/robotron-timed-walk`, `monopoly/compete-menu` | none (ROM edits or display holds only) |
 
 Each `System` holds the `Registry` it was built with. Frontends build

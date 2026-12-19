@@ -22,8 +22,10 @@ starts (see "Packaging" in emulator/README.md).
   had changed a sound option before, your choices are kept as Custom.
 - Let cut-off samples finish (experimental, in the Custom sound style): a
   voice or effect that a new sound cuts off mid-word plays on under it.
-- Duke Nukem 3D patch "Let cut-off sounds finish" (experimental): sounds no
-  longer cut each other off.
+- "Let cut-off sounds finish" patches (experimental) for Duke Nukem 3D,
+  Fighters MegaMix and Mortal Kombat Trilogy: sounds no longer cut each
+  other off. In Mortal Kombat Trilogy the announcer's "Finish him/her" and
+  round-won lines now come on the knockout hit, not after it.
 
 ### Changed
 

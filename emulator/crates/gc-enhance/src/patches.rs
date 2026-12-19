@@ -279,6 +279,51 @@ pub static PATCHES: &[Patch] = &[
         overclock: None,
     },
     Patch {
+        id: "fighters-megamix/overlapping-sounds",
+        game: "Fighters MegaMix",
+        name: "Let cut-off sounds finish",
+        description: "The console plays one sample at a time, so each new \
+            sound stops the one before it: an attack sound is usually cut \
+            by the hit it causes. This has the emulator finish a cut-off \
+            sample under the new one. The game is unchanged. Emulator \
+            only. See docs/fighters-megamix-design.md.",
+        cart_crc: 0x061E_943F,
+        cart_size: 0x20_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[],
+        display_holds: &[],
+        enhancement: Some(crate::sample_overlap::ID),
+        runtime: true,
+        overclock: None,
+    },
+    Patch {
+        id: "mortal-kombat-trilogy/overlapping-sounds",
+        game: "Mortal Kombat Trilogy",
+        name: "Let cut-off sounds finish",
+        description: "The console plays one sample at a time, so each new \
+            sound stops the one before it. This has the emulator finish a \
+            cut-off sample under the new one, and starts the announcer's \
+            \"Finish him/her\" and round-won lines on the hit instead of \
+            after it (20:4668). Emulator only. See \
+            docs/mortal-kombat-trilogy-design.md.",
+        cart_crc: 0x7289_3A77,
+        cart_size: 0x1C_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[RomEdit {
+            // 20:4668 call $5E60 (test_busy: carry set when idle) ->
+            // setc; nop; nop, so a pending announcer line starts at once
+            offset: 0x00_0668,
+            original: &[0x49, 0x5E, 0x60],
+            patched: &[0xFC, 0xFF, 0xFF],
+        }],
+        display_holds: &[],
+        enhancement: Some(crate::sample_overlap::ID),
+        runtime: true,
+        overclock: None,
+    },
+    Patch {
         id: "batman-and-robin/high-refresh",
         game: "Batman and Robin",
         name: "60 fps rendering (prototype)",

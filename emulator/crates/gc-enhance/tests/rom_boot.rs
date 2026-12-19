@@ -544,3 +544,25 @@ fn duke_overlapping_sounds_change_only_the_speaker_signal() {
     }
     assert_ne!(duke_speaker(&mut ghosts, 130), duke_speaker(&mut plain, 130));
 }
+
+#[test]
+fn fighting_game_overlapping_sounds_patches_apply_and_turn_overlap_on() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    for (file, id) in [
+        ("Fighters MegaMix (1998) (71-739).tgc", "fighters-megamix/overlapping-sounds"),
+        ("Mortal Kombat Trilogy (1997) (71-711).tgc", "mortal-kombat-trilogy/overlapping-sounds"),
+    ] {
+        let path = rom_dir().join(file);
+        if !path.exists() {
+            skip(&format!("missing {}", path.display()));
+            continue;
+        }
+        let patch = gc_enhance::patches::find(id).unwrap();
+        let cart = gc_core::Cart::load(&path).unwrap().with_patches(&[patch]).unwrap();
+        let mut system = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
+        system.insert_cart(0, cart);
+        assert!(system.bus().audio().overlaps_samples(), "{id}");
+    }
+}
