@@ -9,8 +9,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-gc-core = { version = "0.2.3", path = "../gc-core" }
-gc-link = { version = "0.2.3", path = "../gc-link" }
+gc-core = { version = "0.2.4", path = "../gc-core" }
+gc-link = { version = "0.2.4", path = "../gc-link" }
 toml_edit = "0.25.21"
 
 [dev-dependencies]
