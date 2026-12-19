@@ -25,12 +25,20 @@ too_many_lines = "warn"
 
 [profile.dev.package."*"]
 opt-level = 2
+# No debug info for the libraries (egui, wgpu, windows, ...): copied into every test program
+# and every build, it filled the disk. The workspace's own crates keep theirs.
+debug = false
 
 [profile.dev]
 opt-level = 1
 
 [profile.release]
 debug = 1
+
+# Release builds (the tests, check, smoke) keep line info for our crates only: the
+# libraries' was most of each 123 MB build, and every rebuild kept another.
+[profile.release.package."*"]
+debug = false
 
 # Packaged builds (tools/package.sh): release without the line-level debug
 # info, which windows-gnu builds embed in the exe (~100 MB). Function names
