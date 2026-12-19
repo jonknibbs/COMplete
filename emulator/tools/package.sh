@@ -4,11 +4,12 @@
 #   Linux    target/package/COMplete-<version>-linux-<arch>.tar.gz   (portable)
 #   macOS    target/package/COMplete-<version>-macos-universal.zip   (COMplete.app)
 # It builds the app (the dist profile: release without debug info), stages it
-# with README.txt and the licences (plus portable.txt on Windows and Linux),
-# then starts the staged app once with --exit-after-start: that checks it runs
-# and reports the cold-start time from its log (Windows) or its stderr (Linux
-# and macOS, where the app writes no log file). The start check opens the
-# window for a moment; on Linux without a display it runs under xvfb-run.
+# with README.txt, CHANGELOG.txt and the licences (plus portable.txt on
+# Windows and Linux), then starts the staged app once with --exit-after-start:
+# that checks it runs and reports the cold-start time from its log (Windows)
+# or its stderr (Linux and macOS, where the app writes no log file). The
+# start check opens the window for a moment; on Linux without a display it
+# runs under xvfb-run.
 # The macOS build is universal (Apple Silicon and Intel; needs the rustup
 # targets aarch64-apple-darwin and x86_64-apple-darwin) and ad-hoc signed.
 # .github/workflows/release.yml runs this on each platform for a release.
@@ -190,6 +191,7 @@ case $platform in
   macos) stage_mac_bundle "$binary" ;;
 esac
 cp tools/package/README.txt "$stage/"
+cp ../CHANGELOG.md "$stage/CHANGELOG.txt"
 cp crates/gc-desktop/assets/licences/* "$stage/licences/"
 cp ../LICENSE "$stage/licences/COMplete-MIT.txt"
 cp ../THIRD-PARTY-NOTICES.md "$stage/licences/THIRD-PARTY-NOTICES.md"

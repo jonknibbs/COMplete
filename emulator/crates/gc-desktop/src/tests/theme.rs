@@ -1,5 +1,5 @@
 //! The design language (`docs/ux-design.md`): theme tokens, fonts, the
-//! theme setting, the app icon and Help > About.
+//! theme setting, the app icon, Help > About and Help > What's new.
 
 use super::*;
 
@@ -167,5 +167,36 @@ fn about_window_shows_version_build_and_licences() {
             "{header:?} should be listed"
         );
         assert!(notice.text.contains("Permission") || notice.text.contains("permission"));
+    }
+}
+
+#[test]
+fn whats_new_opens_after_an_update_on_this_version() {
+    let directory = test_directory("whats-new");
+    let mut app = test_app(directory.join("controls.txt"));
+    let ctx = egui::Context::default();
+    let mut seen = crate::version::Version::parse("0.0.1");
+    assert!(app.whats_new.note_startup(&mut seen, false));
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    let title = crate::whats_new::CHANGELOG
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("## ")
+                .filter(|title| title.starts_with(&format!("{} - ", about::VERSION)))
+        })
+        .expect("this version's changelog section");
+    for text in [
+        "What's new".to_owned(),
+        format!(
+            "{} has been updated from 0.0.1 to {}.",
+            about::APP_NAME,
+            about::VERSION
+        ),
+        title.to_owned(),
+    ] {
+        assert!(
+            visible_text_position(&output, &text).is_some(),
+            "{text:?} should be shown"
+        );
     }
 }

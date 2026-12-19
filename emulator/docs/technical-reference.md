@@ -790,6 +790,8 @@ crates/
       hotkeys.rs      The Hotkey table (keys, menu text, tooltips); Help > Keyboard shortcuts window and printable HTML page
       theme.rs        Handheld LCD theme (dark/light), fonts, icons
       about.rs        Help > About dialog
+      whats_new.rs    Help > What's new (the repository's CHANGELOG.md, built in)
+      version.rs      Release version numbers and their order
       input_indicator.rs  Status bar input indicator
       memory_viewer/  Memory viewer window and heat map
       tests/          App tests per feature

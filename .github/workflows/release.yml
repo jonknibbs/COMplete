@@ -2,7 +2,8 @@
 # Pushing a tag v<version> (it must match Cargo.toml) puts the three packages
 # on a draft GitHub release, made if the tag has none yet, with a SHA256SUMS
 # file and a build provenance attestation: check them, then publish it by
-# hand. Run by hand (Actions > Release > Run workflow), it only keeps the
+# hand. The release notes are the version's section of CHANGELOG.md, and a
+# version without one fails the run before anything is built. Run by hand (Actions > Release > Run workflow), it only keeps the
 # packages as workflow artifacts, for trying a build before tagging, and runs
 # the release job as far as the checksums, so its download step is tried too.
 name: Release
@@ -52,6 +53,8 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           [ "${GITHUB_REF_NAME#v}" = "$version" ] || {
             echo "tag $GITHUB_REF_NAME does not match Cargo.toml version $version"; exit 1; }
+      - name: Changelog has this version
+        run: bash tools/changelog-notes.sh > /dev/null
       # The GNU toolchain, as for local builds: its exe keeps function names
       # for crash backtraces, and build.rs embeds the icon with windres.
       - name: Rust (Windows, GNU)
@@ -104,6 +107,15 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: |
+            CHANGELOG.md
+            emulator/Cargo.toml
+            emulator/tools/changelog-notes.sh
+          sparse-checkout-cone-mode: false
+      - name: Release notes
+        run: bash emulator/tools/changelog-notes.sh > release-notes.md && cat release-notes.md
       - uses: actions/download-artifact@v8
         with:
           pattern: package-*
@@ -125,5 +137,5 @@ jobs:
             gh release upload "$GITHUB_REF_NAME" dist/* --clobber
           else
             gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag \
-              --title "COMplete ${GITHUB_REF_NAME#v}" --generate-notes
+              --title "COMplete ${GITHUB_REF_NAME#v}" --notes-file release-notes.md
           fi

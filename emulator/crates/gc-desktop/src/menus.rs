@@ -785,6 +785,14 @@ impl DesktopApp {
             ui.close_menu();
         }
         if ui
+            .button(format!("{}  What's new", egui_phosphor::regular::SPARKLE))
+            .on_hover_text("What changed in each version")
+            .clicked()
+        {
+            self.whats_new.open = true;
+            ui.close_menu();
+        }
+        if ui
             .button(format!(
                 "{}  About {}",
                 egui_phosphor::regular::INFO,

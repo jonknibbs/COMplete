@@ -276,6 +276,7 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         single_window: false,
         library_folder: Some(directory.join("games")),
         welcome_done: true,
+        last_seen_version: crate::version::Version::parse("0.1.0"),
         unknown_lines: vec!["future=1".to_owned()],
     };
     *app.settings = changed.clone();
@@ -299,6 +300,7 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         colour_pack_choices: changed.colour_pack_choices,
         custom_palettes: changed.custom_palettes,
         welcome_done: changed.welcome_done,
+        last_seen_version: changed.last_seen_version,
         unknown_lines: changed.unknown_lines,
         ..DesktopSettings::default()
     };

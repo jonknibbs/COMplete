@@ -13,7 +13,8 @@ Getting started
    then shows them; double-click one to play.
 
 Every setting is under File > Preferences. Help > Keyboard shortcuts lists
-the keys; game controllers work too.
+the keys; game controllers work too. What changed in each version is in
+CHANGELOG.txt, and in the app under Help > What's new.
 
 Your system
 -----------
