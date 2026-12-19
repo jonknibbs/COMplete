@@ -374,6 +374,9 @@ settings.
 **Preferences → General → Theme** chooses follow system (the default), dark, or light; the
 choice is saved as `theme=` in `desktop.txt`. **Help → About** shows the
 version, the build commit, and the licences of the bundled fonts and icons.
+**Help → What's new** lists the changes in each version (from `CHANGELOG.md`) and
+opens once after an update. **Help → Check for updates** looks for a newer release.
+The app asks before its daily check; see the root README for what a check sends.
 
 An IPS or BPS file next to a cartridge with the same name (`Game.ips` beside
 `Game.tgc`) is a soft patch: a translation, hack or fix applied in memory; the
