@@ -62,6 +62,11 @@ prints as `cart1:0430F1`.
   all of it the Timer1 sample streamer `20:539E` at 24 kHz.
 - The fight is paced by its fight clock, not the CPU (cartridge-survey), so the
   sound work below does not interact with overclocking.
+- The fight clock is software-timer slot 4 (`$015C`, count 16 loaded at
+  `21:6B88`, decremented at 20 Hz by the 200 Hz tick `5419`), so one round
+  second is 0.80 s. Hardware takes about 0.92 s, probably because Timer1
+  requests are lost during blits; see
+  [hardware-reference-videos.md](hardware-reference-videos.md#follow-up-why-the-fmm-round-timer-runs-fast-2026-12-19).
 
 ## Sound driver
 

@@ -643,12 +643,68 @@ This also changes other timer-paced behaviour:
 - Lost World typing, the RE2 drop steps, the Robotron holds and the boot
   phases have not been re-measured.
 
+### Follow-up: why the FMM round timer runs fast (2026-12-19)
+
+Re-measured with the contention DMA model and the 5 MHz timer clock, the FMM
+round timer still ticks every 47.6 frames (45-53) with DMA timing, from the
+title-screen route above, against about 55 (46-62) on hardware: about 13%
+fast. The game's animation runs at the same pace, because the main loop runs
+about 8 times per timer tick. The `music-under-samples` and `music-resume`
+patches don't change it (49.2 frames, 44-55).
+
+**How the timer counts (confirmed).** The elapsed counter is `$0259`
+(written at `21:6BDB`), and the round timer always reads 45 minus it. It steps
+when software-timer slot 4 expires. The game keeps eight slots of 3 bytes at
+`$0150` (a flag, then a 16-bit count). The 200 Hz Timer1 tick (`20:5419`)
+decrements every count once every 10 ticks (`$B4`), and clears a slot's flag
+when its count reaches zero (`20:54BA`). The round logic then reloads slot 4
+at `21:6B88` (`movw rr0,#$0010; movw $015D,rr0`; flag `$015C` = 1). One timer
+second is therefore 16 x 10 = 160 ticks = 0.80 s = 47.8 frames. The emulator's
+tick (`$0112`) runs at 199.7 Hz, which matches that exactly.
+
+**It doesn't depend on CPU speed.** From the `fighters-megamix-fight` fixture,
+the median tick is 47-48 frames at 1x, 2x and 4x overclock and with either DMA
+model. CPU cycle counts and the DMA cost can't cause the 13%. To read 55
+frames, the hardware's 200 Hz tick must run at about 174 Hz.
+
+**Likely cause (not yet proven): Timer1 requests lost during blits.** During
+a fight, the 200 Hz tick comes from the 24 kHz sample streamer (`20:539E`),
+which runs the tick once every 120 Timer1 interrupts. The kernel's blit
+routine (`34AE`) masks every interrupt except DMA while a transfer runs, and
+an interrupt latch holds only one request. At 24 kHz a request arrives every
+230 or so CPU cycles, while a large FMM blit takes thousands, so on hardware
+every request after the first during a blit is lost. The current model charges
+DMA time as bus contention after the transfer, so interrupts are never masked
+during it and nothing is lost. The earlier delayed-completion model held
+interrupts masked during each blit and gave FMM 59 frames per tick (at 1.5
+cycles per pixel), close to hardware. It was dropped because it froze Batman
+and Robin (see "Follow-up: latched interrupts and DMA recalibration"). The
+explanation also fits the spread: hardware ranges from 46 frames (quiet
+moments) to 62 (busy fighting with sound), while the emulator stays at 45-53.
+If it is right:
+
+- On hardware, FMM's samples (voices, hits) would play slightly slower and
+  lower during busy frames, because the sample pointer only moves on serviced
+  interrupts. The emulator plays them at the exact rate.
+- A possible model: while DMA time is outstanding, drop Timer1 requests
+  beyond the one already latched, without delaying the DMA interrupt (the
+  delay is what froze Batman). Try it as an opt-in first, then check FMM's
+  tick, Batman's update rate and music tempo, smoke, and a before/after
+  profile.
+
+The scratch measurements came from `--dump-frames` with the timer ROI (x
+91-109, y 13-23), `ram-trace --vblank --addresses 0000-03FF` (`$0259`, `$015C`,
+`$0112`), and `trace --until-write 15C --log-writes`. In `trace`,
+`--from-frame` counts from the fixture's start.
+
 ## Suggested follow-up
 
 1. Done in part: interrupt requests now latch, the timers and sound run from
    a 5 MHz peripheral clock (see "Follow-up: timer clock and music speed"),
    and the DMA cost is fitted to Batman's scenes with enemies. Batman's update
-   rate and music now match hardware. FMM ticks run about 12% fast. Lost World
+   rate and music now match hardware. FMM ticks run about 13% fast, probably
+   because hardware loses Timer1 requests during blits (see "Follow-up: why
+   the FMM round timer runs fast"). Lost World
    typing, the RE2 drop steps and boot phases need re-measuring with the new
    timer clock, and may still need a further model, such as memory and VRAM
    wait states, or a check of the SM85 cycle table on real silicon.
