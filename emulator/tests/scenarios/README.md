@@ -47,6 +47,7 @@ mame_irq = false
 direct_launch = true                   # the BIOS launches slot 1 straight after its start-up,
                                        # as `run --direct-launch` (no `tap` on the menu needed);
                                        # from power-on only: not with `fixture` or `load_state`
+blit_irq_loss = false                  # experimental: blits drop masked interrupt requests (run --blit-irq-loss)
 bios_colour = false                     # present with BIOS colour (affects rgba_hash); bios_color also accepted
 slow = true                            # left out of quickcheck (`check --skip-slow`); fullcheck runs it.
                                        # For scenarios costing a minute or more with cold fixtures
@@ -96,14 +97,14 @@ A fixture is a named boot script in `tests/fixtures/<name>.toml`. It takes
 these keys only: `description`, `fixture` (another fixture to build on),
 `cart`, `cart2`, `load_state`, `frames` (required), `press`, `tap`, `type`,
 `patches`, `no_patches`, `cheats`, `overclock`, `dma_timing`, `mame_irq`,
-`poke` and `[end]` (below); and no `[[check]]` tables. `poke =
+`blit_irq_loss`, `poke` and `[end]` (below); and no `[[check]]` tables. `poke =
 ["3500:00C8=0A"]` (`FRAME:ADDR=VALUE`, hex address and value) writes a byte
 as the CPU would, once, before that frame runs: for starting deep in a game
 where no route or cheat gets there, such as setting Batman and Robin's stage
 number while its stage card shows. A scenario with `fixture = "<name>"` starts from the fixture's
 end state, so its frame numbers and input count from there; the machine keys
 (`cart`, `cart2`, `load_state`, `patches`, `no_patches`, `patch_defs`,
-`overclock`, `dma_timing`, `mame_irq`) then come from the fixture
+`overclock`, `dma_timing`, `mame_irq`, `blit_irq_loss`) then come from the fixture
 and may not be repeated. `cheats` may be given: cheats are not saved in
 states, so they are added to the fixture's for the scenario's run.
 

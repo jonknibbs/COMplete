@@ -137,6 +137,7 @@ pub fn start_system_with_carts(
         }
         fixed.dma_timing |= state.dma_timing;
         fixed.mame_irq |= state.mame_irq;
+        fixed.blit_irq_loss |= state.blit_irq_loss;
         return start_system_with_carts(dir, [setup.cart, setup.cart2], &fixed);
     }
     let mut sys = System::with_registry(load_bios(dir)?, gc_enhance::REGISTRY);
@@ -148,6 +149,10 @@ pub fn start_system_with_carts(
     if state.mame_irq {
         sys.set_irq_latch(false);
         note!("MAME interrupt handling");
+    }
+    if state.blit_irq_loss {
+        sys.set_blit_irq_loss(true);
+        note!("blit interrupt loss on");
     }
     let patch_set = state.patches.load_defs()?;
     let enable = patch_set.resolve(&state.patches.enable)?;

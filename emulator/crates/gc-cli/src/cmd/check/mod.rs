@@ -49,6 +49,7 @@ const TOP_KEYS: &[&str] = &[
     "dma_timing",
     "mame_irq",
     "direct_launch",
+    "blit_irq_loss",
     "bios_colour",
     "bios_color", // the earlier spelling, still accepted
     "colour_pack",
@@ -70,6 +71,7 @@ const MACHINE_KEYS: &[&str] = &[
     "dma_timing",
     "mame_irq",
     "direct_launch",
+    "blit_irq_loss",
 ];
 const CHECK_KEYS: &[&str] = &[
     "frame",
@@ -678,6 +680,7 @@ pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> A
         dma_timing: flag(top, "dma_timing")?,
         mame_irq: flag(top, "mame_irq")?,
         direct_launch: flag(top, "direct_launch")?,
+        blit_irq_loss: flag(top, "blit_irq_loss")?,
         fixture: None,
     };
     Ok(Setup {

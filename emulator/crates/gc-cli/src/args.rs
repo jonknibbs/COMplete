@@ -46,6 +46,11 @@ pub struct StateArgs {
     /// a power-on start.
     #[arg(long, conflicts_with_all = ["load_state", "fixture"])]
     pub direct_launch: bool,
+    /// Experimental: blits started with interrupts masked drop all but one
+    /// request per masked timer for the transfer's estimated hardware time,
+    /// as the one-request latch does on hardware.
+    #[arg(long)]
+    pub blit_irq_loss: bool,
     /// Start from a fixture's end state (tests/fixtures/NAME.toml), built and
     /// cached on first use. The fixture supplies the cart, patches and options.
     #[arg(long, value_name = "NAME", conflicts_with = "load_state")]
@@ -70,6 +75,7 @@ impl StateArgs {
             dma_timing: false,
             mame_irq: false,
             direct_launch: false,
+            blit_irq_loss: false,
             fixture: None,
         }
     }

@@ -36,6 +36,7 @@ const KEYS: &[&str] = &[
     "dma_timing",
     "mame_irq",
     "poke",
+    "blit_irq_loss",
     // What the end state must look like; checked by `check --fixtures`.
     "end",
 ];

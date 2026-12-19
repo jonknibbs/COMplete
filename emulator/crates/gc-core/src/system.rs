@@ -34,6 +34,14 @@ pub const OVERCLOCK_MAX: u32 = 800;
 /// update), as in a hardware recording of a scrolling scene; see
 /// `docs/batman-and-robin-design.md`.
 pub const DMA_CYCLES_PER_KILOPIXEL: u32 = 1000;
+/// How long a blit keeps its masked timer lines down, in machine cycles
+/// per 1000 pixels, for [`System::set_blit_irq_loss`] (0.3 cycles per pixel,
+/// about one VRAM byte of four pixels per cycle). Fitted to Fighters
+/// MegaMix's round timer: about 59 frames per tick over the first ten ticks of
+/// a fight, against about 57 over the hardware recording's first ticks (about
+/// 55 overall, 46-62); 200 gives 52 and 500 over 100. Shorter than
+/// [`DMA_CYCLES_PER_KILOPIXEL`], which no game constrains well.
+pub const BLIT_MASK_CYCLES_PER_KILOPIXEL: u32 = 300;
 pub use crate::lcd::{PENS, lcd_palette};
 
 mod access;
@@ -462,6 +470,26 @@ impl System {
         } else {
             0
         };
+    }
+
+    /// Whether blits drop masked interrupt requests (see [`Self::set_blit_irq_loss`]).
+    pub fn blit_irq_loss(&self) -> bool {
+        self.machine.bus.blit_mask.cycles_per_kilopixel != 0
+    }
+
+    /// Experimental, off by default. Each blit started with interrupt lines
+    /// masked (as the kernel blit routine masks all but DMA) opens a window
+    /// as long as the transfer's estimated hardware time
+    /// ([`BLIT_MASK_CYCLES_PER_KILOPIXEL`], not shortened by the overclock), in
+    /// which each masked timer line passes one request and drops the rest, as its
+    /// one-request latch does on hardware. Nothing is delayed. Fighters
+    /// MegaMix's round timer, paced by a 24 kHz Timer1, runs about 13% fast
+    /// without it. Independent of [`Self::set_dma_timing`]; survives resets
+    /// and state loads, though a load closes any open window.
+    pub fn set_blit_irq_loss(&mut self, enabled: bool) {
+        let mask = &mut self.machine.bus.blit_mask;
+        mask.cycles_per_kilopixel = if enabled { BLIT_MASK_CYCLES_PER_KILOPIXEL } else { 0 };
+        mask.clear();
     }
 
     /// Whether interrupt requests latch as on hardware (see [`Self::set_irq_latch`]).

@@ -144,7 +144,7 @@ the other console's bytes and line changes from its UART wire log.
 | Host peers and battery | `link_mut()` (link-port UART), `set_battery_ram`, `battery_ram`, `ext_ram`, `load_ext_ram` |
 | Run | `step`, `run_frame`, `run_frame_linked`, `run_until`, `power_on`, `reset` |
 | Carts and enhancements | `insert_cart`, `eject_cart`, `requested_enhancements`, `active_enhancements`, `patch_overclock` |
-| Host options | `set_overclock`, `set_dma_timing`, `set_irq_latch`, `set_auto_power_off_disabled`, `set_cheats`, `set_colouriser` (a colour pack: `gc_host::colour_pack::install`), colour-tracking methods |
+| Host options | `set_overclock`, `set_dma_timing`, `set_irq_latch`, `set_blit_irq_loss` (experimental), `set_auto_power_off_disabled`, `set_cheats`, `set_colouriser` (a colour pack: `gc_host::colour_pack::install`), colour-tracking methods |
 | Output | `framebuffer_rgba()`, `framebuffer_rgba_with_bios_colour(bool)`, `bios_colour_supported()` |
 | Save states | `save_state()`, `load_state(&[u8])`, `twin()` (a second console in the same state, for local link play) |
 | Files the user opens | `file::read_capped(path, limit)`: checks the size and reads through the limit. Used for carts, the BIOS, save states, remembered carts, IPS/BPS files and Web Link records; colour packs use it too. Patch definition files and the cheats file are read through `file::read_text_capped`. `file::write_atomic(path, data)` writes through a temporary file and a rename; save states, the desktop's settings files and its PNGs use it |
