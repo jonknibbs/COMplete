@@ -17,6 +17,7 @@ use crate::presentation::{Ghosting, PictureAdjust, ScreenFilter};
 use crate::sibling_patch::SiblingPatchMode;
 use crate::theme::ThemeChoice;
 use crate::ui::ScreenScaling;
+use crate::version::Version;
 
 mod parse;
 
@@ -165,6 +166,9 @@ pub(crate) struct DesktopSettings {
     /// The first-run welcome has been seen. A settings file from before it
     /// existed counts as seen, so only new users get it.
     pub welcome_done: bool,
+    /// The newest version that has run, so the first start after an update
+    /// opens Help > What's new. `None` before that window existed.
+    pub last_seen_version: Option<Version>,
     /// Lines whose key this build does not know (from a newer build, say),
     /// written back as they were so going back to that build keeps them. A
     /// known key whose value this build rejects is not kept.
@@ -221,6 +225,7 @@ impl Default for DesktopSettings {
             single_window: true,
             library_folder: None,
             welcome_done: false,
+            last_seen_version: None,
             unknown_lines: Vec::new(),
         }
     }
@@ -422,6 +427,9 @@ impl DesktopSettings {
         if !self.welcome_done {
             out.push_str("welcome_done=false\n");
         }
+        if let Some(version) = self.last_seen_version {
+            out.push_str(&format!("last_seen_version={version}\n"));
+        }
         if self.developer_mode {
             out.push_str("developer_mode=true\n");
         }
@@ -612,6 +620,7 @@ mod tests {
             pause_in_background: true,
             single_window: false,
             library_folder: Some(directory.join("my = games")),
+            last_seen_version: Version::parse("0.2.3"),
             palette: "My palette".to_owned(),
             custom_palettes: vec![Palette {
                 name: "My palette".to_owned(),
@@ -749,6 +758,7 @@ mod tests {
         for (contents, error) in [
             ("auto_load=true\n", "missing settings version"),
             ("version=1\nauto_load=maybe\n", "true or false"),
+            ("version=1\nlast_seen_version=v1.0\n", "invalid last_seen_version"),
             ("version=1\ncart=XYZ C:\\a.tgc\n", "invalid CRC32"),
             ("version=1\ncart=1234ABCD\n", "<CRC32> <path>"),
             ("version=1\ncart2=XYZ C:\\b.tgc\n", "invalid CRC32"),

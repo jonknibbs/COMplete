@@ -201,6 +201,15 @@ button), a one-line description, the independence notice, and the licences
 of the bundled fonts and icons. The dialog states that the app itself is
 released under the MIT licence (item 13).
 
+Help > What's new shows the repository's `CHANGELOG.md`, built into the app:
+one collapsible section per version, newest first. On the first start after
+an update it opens by itself (the `last_seen_version` setting records the
+newest version that has run) and says which version the update came from;
+the versions since then start expanded, older ones collapsed. A new user
+gets the welcome guide instead, and only has the version recorded. Changelog
+entries are written for players: one plain line per change, under Added,
+Changed or Fixed.
+
 ## Game library
 
 The home screen (item 30) is a set of cards on `surface`, with the selected

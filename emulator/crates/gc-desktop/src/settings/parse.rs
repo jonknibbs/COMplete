@@ -163,6 +163,11 @@ impl DesktopSettings {
             "display_sync" => settings.display_sync = flag(value)?,
             "frame_blending" => settings.frame_blending = flag(value)?,
             "welcome_done" => settings.welcome_done = flag(value)?,
+            "last_seen_version" => {
+                let version = Version::parse(value.trim())
+                    .ok_or_else(|| format!("line {line_no} has an invalid last_seen_version"))?;
+                settings.last_seen_version = Some(version);
+            }
             "brightness" | "contrast" | "gamma" => {
                 read_picture(&mut settings.picture, name, value, line_no)?;
             }

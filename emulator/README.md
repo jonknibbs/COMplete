@@ -995,7 +995,8 @@ platform it runs on, in `target/package/`:
 | Linux | `COMplete-<version>-linux-x64.tar.gz` | `COMplete`, portable |
 | macOS | `COMplete-<version>-macos-universal.zip` | `COMplete.app` (Apple Silicon and Intel, ad-hoc signed) |
 
-Each also holds `README.txt`, `licences/COMplete-MIT.txt` and the third-party licences
+Each also holds `README.txt`, `CHANGELOG.txt` (the repository's `CHANGELOG.md`),
+`licences/COMplete-MIT.txt` and the third-party licences
 (fonts, icons and the MAME-derived code in `THIRD-PARTY-NOTICES.md`); the Windows and Linux
 packages hold `portable.txt`, so settings stay beside the app. The macOS app keeps them in
 `~/Library/Application Support/COMplete`; it is not notarized, so on first launch players
@@ -1010,7 +1011,16 @@ Releases are built by `.github/workflows/release.yml`: pushing a tag `v<version>
 the three packages on a draft release to check and publish by hand, with a `SHA256SUMS` file and
 a build provenance attestation covering them (checking a download is in `SECURITY.md`). The Windows runner skips
 the start check (no usable OpenGL), so start that zip once before publishing. Running the
-workflow by hand builds the packages as artifacts only. A window that does not fit its screen at startup (a
+workflow by hand builds the packages as artifacts only.
+
+The release notes are the version's section of `CHANGELOG.md` (`tools/changelog-notes.sh`
+prints it), and a version without one fails the workflow. Each pull request that players
+would notice adds a line under `## Unreleased`. Before the release commit, which bumps the
+version, the `changelog-keeper` agent checks every merged pull request since the last tag
+has its entry, renames that heading to `## <version> - <date>` and starts a new, empty
+Unreleased. The desktop app embeds the
+changelog for Help > What's new (`gc-desktop/src/whats_new.rs`), and a unit test fails
+while the Cargo.toml version has no section. A window that does not fit its screen at startup (a
 small or high-DPI one) is maximised; fullscreen uses the monitor the window is
 on.
 

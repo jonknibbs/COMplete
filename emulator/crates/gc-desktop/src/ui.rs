@@ -281,11 +281,12 @@ impl DesktopApp {
         self.show_screen(ctx);
         self.toasts.show(ctx, free);
         // Only one modal at a time: a cartridge prompt waits until the welcome
-        // guide closes, and until the windows the guide hands over to close.
+        // guide closes, until the windows the guide hands over to close, and
+        // until What's new (open by itself after an update) closes.
         if self.welcome.open {
             let controls = welcome::ControlsSummary::of(&self.input);
             self.show_welcome(ctx, &controls);
-        } else if self.input.controls.open || self.hotkeys.open {
+        } else if self.input.controls.open || self.hotkeys.open || self.whats_new.open {
             // The prompt waits.
         } else if let Some(choice) = self.show_cart_prompt(ctx) {
             self.resolve_cart_prompt(choice);
@@ -325,6 +326,7 @@ impl DesktopApp {
         self.debugger.cpu.show(ctx, self.session.system.as_ref());
         self.show_palette_editor(ctx);
         self.about.show(ctx);
+        self.whats_new.show(ctx);
         self.show_hotkeys(ctx);
         self.show_preferences(ctx);
         self.show_state_picker(ctx);

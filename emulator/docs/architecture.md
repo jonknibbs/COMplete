@@ -628,6 +628,8 @@ screen_frame.rs    Preferences > Video > Device frame: the handheld shell around
                    the stylus area.
 theme.rs           Handheld LCD theme: dark/light Tokens, egui styles, fonts (theme choice in Preferences > General)
 about.rs           Help > About: version, build commit, licences
+whats_new.rs       Help > What's new: the embedded CHANGELOG.md; opens once after an update
+version.rs         major.minor.patch release versions and their order
 input_indicator.rs Status bar indicator of held buttons and the stylus cell
 typing.rs          PC keyboard typed through the cart's on-screen keyboard
 cpu_window.rs      Tools > Developer mode > CPU Profiler (live gc_core::profiler view)

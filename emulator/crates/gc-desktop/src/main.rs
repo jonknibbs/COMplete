@@ -47,8 +47,10 @@ mod theme;
 mod toast;
 mod typing;
 mod ui;
+mod version;
 mod web_link_window;
 mod welcome;
+mod whats_new;
 
 use cart_panel::*;
 use options::*;
@@ -98,6 +100,7 @@ struct DesktopApp {
     link_play: link_play_window::LinkPlayWindow,
     palette_editor: palettes::PaletteEditor,
     about: about::AboutWindow,
+    whats_new: whats_new::WhatsNew,
     hotkeys: hotkeys::HotkeyWindow,
     toasts: toast::Toasts,
     state_picker: state_picker::StatePicker,
@@ -168,8 +171,19 @@ impl DesktopApp {
         }
         app.session.carts.command_line = command_line_cart;
         // A new settings file: the welcome guide walks through setting up.
-        if !app.settings.welcome_done {
+        let new_user = !app.settings.welcome_done;
+        if new_user {
             app.open_welcome();
+        }
+        // The first start after an update shows what changed. Saving now
+        // would clear a settings notice before it is seen, so with one
+        // showing the version is saved with the next change instead.
+        if app
+            .whats_new
+            .note_startup(&mut app.settings.last_seen_version, new_user)
+            && app.settings.error.is_none()
+        {
+            app.save_settings();
         }
         app.load_startup_bios();
         app
@@ -240,6 +254,7 @@ impl DesktopApp {
             link_play: link_play_window::LinkPlayWindow::default(),
             palette_editor: palettes::PaletteEditor::default(),
             about: about::AboutWindow::default(),
+            whats_new: whats_new::WhatsNew::default(),
             hotkeys: hotkeys::HotkeyWindow::default(),
             toasts: toast::Toasts::default(),
             state_picker: state_picker::StatePicker::default(),

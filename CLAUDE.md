@@ -88,6 +88,8 @@ Use these without being asked:
 - **mame-parity**: when a CPU or peripheral behaviour is in doubt, one question per run (runs can go in
   parallel).
 - **plan-keeper**: after a feature lands and is committed, to update PLAN.md and the docs.
+- **changelog-keeper**: when preparing a release, before the release commit, to check `CHANGELOG.md`
+  covers every player-visible change since the last tag and to turn Unreleased into the new version.
 - **game-analyst**: first, when starting enhancement work on a game with no `emulator/docs/<game>-design.md`.
 
 Only when the user asks: **cart-surveyor**, **hw-reference**, and **project-reviewer** (whole-project
