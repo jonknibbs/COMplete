@@ -1,0 +1,28 @@
+description = "Resident Evil 2 played past the no-damage grab: button mashing gets Leon through the street zombie fight, the status menu (600), and on to the next street area (3800)."
+fixture = "re2-title"
+cheats = ["resident-evil-2/no-damage"]
+press = ["0:a:5", "400:b:3:10:400", "405:c:3:10:400", "408:d:3:10:400", "2000:up:60:100:20"]
+
+[[check]]
+frame = 600
+not_blank = true
+hash = "35FB70D8"
+# Status screen (FILE/MAP/ITEM/QUIT, ECG FINE, pistol equipped 18 rounds) opened mid-fight.
+
+[[check]]
+frame = 1400
+not_blank = true
+hash = "C133A693"
+# Leon and the zombie grappling on the street again after the menu.
+
+[[check]]
+frame = 2900
+not_blank = true
+hash = "8071EFEC"
+# New camera angle: Leon facing a zombie beside an open manhole (the mashing reopens the status screen at times, e.g. 2600 and 3100).
+
+[[check]]
+frame = 3800
+not_blank = true
+hash = "5AFA7135"
+# Next street area: gate and wall, Leon standing.
