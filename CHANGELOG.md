@@ -15,6 +15,9 @@ starts (see "Packaging" in emulator/README.md).
 
 - Help > What's new shows this list of changes, and opens once by itself
   after an update.
+- Check for updates: once a day if you agree (the app asks first), or any
+  time from Help > Check for updates. A newer version is offered with a link
+  to its release page; nothing is downloaded or installed.
 
 ## 0.2.3 - 2026-12-18
 

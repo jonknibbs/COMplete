@@ -18,6 +18,7 @@ mod sibling_patch;
 mod startup;
 mod theme;
 mod ui;
+mod update_check;
 mod viewers;
 mod web_link;
 
@@ -57,6 +58,8 @@ pub(crate) fn test_app(path: PathBuf) -> DesktopApp {
     app.session.running = false;
     // Most tests exercise the developer layout (debugger, slots, run controls).
     app.settings.developer_mode = true;
+    // Answered, so the question whether to check for updates stays hidden.
+    app.settings.updates.check = Some(false);
     app
 }
 
@@ -224,6 +227,7 @@ pub(crate) fn launch(dir: &Path, command_line_cart: Option<PathBuf>) -> DesktopA
     assert!(app.session.carts.startup_pending);
     app.session.carts.command_line = command_line_cart;
     app.settings.developer_mode = true;
+    app.settings.updates.check = Some(false);
     app.install_bios(zero_bios(), None, "Test BIOS");
     assert!(!app.session.carts.startup_pending);
     app

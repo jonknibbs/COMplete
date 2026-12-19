@@ -277,6 +277,11 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         library_folder: Some(directory.join("games")),
         welcome_done: true,
         last_seen_version: crate::version::Version::parse("0.1.0"),
+        updates: crate::update_check::UpdateSettings {
+            check: Some(true),
+            last_check: Some(1),
+            skipped: None,
+        },
         unknown_lines: vec!["future=1".to_owned()],
     };
     *app.settings = changed.clone();
@@ -301,6 +306,7 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         custom_palettes: changed.custom_palettes,
         welcome_done: changed.welcome_done,
         last_seen_version: changed.last_seen_version,
+        updates: changed.updates,
         unknown_lines: changed.unknown_lines,
         ..DesktopSettings::default()
     };

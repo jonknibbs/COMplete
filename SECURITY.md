@@ -17,8 +17,8 @@ Once a fix is released, the advisory is published, crediting you unless you woul
 
 ## What is in scope
 
-COMplete is an offline desktop emulator. The parts that handle input someone else could have
-crafted:
+COMplete is a desktop emulator that works offline. The parts that handle input someone else
+could have crafted:
 
 - **Files the user opens:** cartridges, save states, soft patches, colour packs, cheat lists and
   images. A file that crashes the app, hangs it, or makes it use unbounded memory is a bug worth
@@ -26,6 +26,9 @@ crafted:
 - **Link play over the network:** while a player hosts or joins a link session, the other end can
   send link-cable messages (`emulator/crates/gc-link/src/protocol.rs`). Anything beyond spoiling
   that session is a vulnerability.
+- **The update check:** the app reads only a version number from GitHub's reply
+  (`emulator/crates/gc-desktop/src/update_check.rs`), over HTTPS with the built-in Mozilla root
+  certificates. A reply that does more than offer a wrong version is a vulnerability.
 - **Release packages:** a download that differs from what the release workflow built.
 
 Out of scope: what an emulated game does inside the emulated console, and problems that need an

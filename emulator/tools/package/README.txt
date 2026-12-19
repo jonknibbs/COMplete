@@ -16,6 +16,11 @@ Every setting is under File > Preferences. Help > Keyboard shortcuts lists
 the keys; game controllers work too. What changed in each version is in
 CHANGELOG.txt, and in the app under Help > What's new.
 
+COMplete asks before it checks for updates. If you agree, it asks
+github.com once a day for the latest version number, and offers a newer
+version with a link to its page; it never downloads or installs anything.
+Help > Check for updates checks at any time.
+
 Your system
 -----------
 Windows  Run COMplete.exe.

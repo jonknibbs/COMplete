@@ -18,6 +18,11 @@ gc-host = { version = "0.2.3", path = "../gc-host" }
 gilrs = "0.11"
 png = "0.18"
 rfd = "0.15"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Help > Check for updates and the daily check (update_check.rs): rustls
+# with ring, which builds without CMake or NASM (ureq's default, aws-lc-rs,
+# needs both on Windows), and Mozilla's root certificates built in.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [target.'cfg(windows)'.build-dependencies]
 # Only MSVC builds use it; build.rs calls windres directly for GNU builds.

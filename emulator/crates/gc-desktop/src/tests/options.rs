@@ -359,3 +359,17 @@ fn auto_power_off_option_is_on_the_enhancements_page() {
 
     fs::remove_dir_all(directory).unwrap();
 }
+
+#[test]
+fn a_save_the_app_makes_by_itself_keeps_the_settings_notice() {
+    let directory = test_directory("save-keeping-notice");
+    let mut app = test_app(directory.join("controls.txt"));
+    let notice = "Kept settings this version does not know (from a newer version?): x.";
+    app.settings.error = Some(notice.to_owned());
+    app.settings.updates.last_check = Some(1_800_000_000);
+    app.settings.save_keeping_notice();
+    assert_eq!(app.settings.error.as_deref(), Some(notice));
+    let saved = fs::read_to_string(app.settings.path.as_ref().unwrap()).unwrap();
+    assert!(saved.contains("update_last_check=1800000000"), "{saved}");
+    let _ = fs::remove_dir_all(directory);
+}

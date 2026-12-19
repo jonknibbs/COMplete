@@ -785,6 +785,17 @@ impl DesktopApp {
             ui.close_menu();
         }
         if ui
+            .button(format!(
+                "{}  Check for updates",
+                egui_phosphor::regular::ARROW_CIRCLE_UP
+            ))
+            .on_hover_text("Ask github.com whether a newer version is out")
+            .clicked()
+        {
+            self.update_check.start(ui.ctx(), true);
+            ui.close_menu();
+        }
+        if ui
             .button(format!("{}  What's new", egui_phosphor::regular::SPARKLE))
             .on_hover_text("What changed in each version")
             .clicked()

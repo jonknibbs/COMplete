@@ -17,6 +17,7 @@ use crate::presentation::{Ghosting, PictureAdjust, ScreenFilter};
 use crate::sibling_patch::SiblingPatchMode;
 use crate::theme::ThemeChoice;
 use crate::ui::ScreenScaling;
+use crate::update_check::UpdateSettings;
 use crate::version::Version;
 
 mod parse;
@@ -169,6 +170,8 @@ pub(crate) struct DesktopSettings {
     /// The newest version that has run, so the first start after an update
     /// opens Help > What's new. `None` before that window existed.
     pub last_seen_version: Option<Version>,
+    /// Whether and when to check for a newer release.
+    pub updates: UpdateSettings,
     /// Lines whose key this build does not know (from a newer build, say),
     /// written back as they were so going back to that build keeps them. A
     /// known key whose value this build rejects is not kept.
@@ -226,6 +229,7 @@ impl Default for DesktopSettings {
             library_folder: None,
             welcome_done: false,
             last_seen_version: None,
+            updates: UpdateSettings::default(),
             unknown_lines: Vec::new(),
         }
     }
@@ -479,6 +483,7 @@ impl DesktopSettings {
     fn serialize(&self) -> String {
         let mut out = String::from("# Game.com desktop settings\nversion=1\n");
         self.serialize_options(&mut out);
+        self.updates.serialize(&mut out);
         if self.palette != palettes::DEFAULT_NAME {
             out.push_str(&format!("palette={}\n", one_line(&self.palette)));
         }
@@ -621,6 +626,11 @@ mod tests {
             single_window: false,
             library_folder: Some(directory.join("my = games")),
             last_seen_version: Version::parse("0.2.3"),
+            updates: UpdateSettings {
+                check: Some(true),
+                last_check: Some(1_800_000_000),
+                skipped: Version::parse("0.3.0"),
+            },
             palette: "My palette".to_owned(),
             custom_palettes: vec![Palette {
                 name: "My palette".to_owned(),
