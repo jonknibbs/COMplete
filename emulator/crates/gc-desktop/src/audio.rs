@@ -9,7 +9,8 @@ const CAPACITY: usize = SAMPLE_RATE as usize / 10;
 
 #[derive(Default)]
 struct Queue {
-    samples: VecDeque<i32>,
+    /// Left and right speaker values (`Audio::drain_speaker_frames`).
+    samples: VecDeque<[i32; 2]>,
     active: bool,
     volume: f32,
     played: u64,
@@ -22,25 +23,25 @@ struct Queue {
     speed: Option<f64>,
     /// How far the next device sample lies from `prev` towards `next`.
     phase: f64,
-    prev: f32,
-    next: f32,
+    prev: [f32; 2],
+    next: [f32; 2],
 }
 
 impl Queue {
-    /// The next emulated sample, filtered; silence when there is none.
-    fn pop(&mut self) -> f32 {
+    /// The next emulated frame, filtered; silence when there is none.
+    fn pop(&mut self) -> [f32; 2] {
         if self.active
-            && let Some(sample) = self.samples.pop_front()
+            && let Some(frame) = self.samples.pop_front()
         {
             self.played += 1;
-            return self.stage.process(sample);
+            return self.stage.process(frame);
         }
-        0.0
+        [0.0; 2]
     }
 
-    /// The next device sample: an emulated one, or (at another device
-    /// rate) a straight-line blend of the two around its time.
-    fn next_sample(&mut self) -> i16 {
+    /// The next device frame, left and right: an emulated one, or (at
+    /// another device rate) a straight-line blend of the two around its time.
+    fn next_frame(&mut self) -> [i16; 2] {
         let step = match (self.step, self.speed) {
             (None, None) => None,
             (step, speed) => Some(step.unwrap_or(1.0) * speed.unwrap_or(1.0)),
@@ -59,10 +60,11 @@ impl Queue {
                     self.next = self.pop();
                     self.phase -= 1.0;
                 }
-                self.prev + (self.next - self.prev) * self.phase as f32
+                let t = self.phase as f32;
+                [0, 1].map(|i| self.prev[i] + (self.next[i] - self.prev[i]) * t)
             }
         };
-        (value * self.volume).clamp(-32768.0, 32767.0) as i16
+        value.map(|v| (v * self.volume).clamp(-32768.0, 32767.0) as i16)
     }
 }
 
@@ -136,7 +138,7 @@ impl AudioOutput {
 
     pub fn submit(
         &self,
-        samples: impl Iterator<Item = i32>,
+        samples: impl Iterator<Item = [i32; 2]>,
         active: bool,
         volume: f32,
         profile: OutputProfile,
@@ -200,8 +202,17 @@ fn build<T: cpal::SizedSample + cpal::FromSample<i16>>(
                     }
                 };
                 for frame in data.chunks_mut(channels) {
-                    let sample = queue.next_sample();
-                    frame.fill(T::from_sample(sample));
+                    // Mono devices and extra channels get the middle.
+                    let [left, right] = queue.next_frame();
+                    let middle = T::from_sample(((i32::from(left) + i32::from(right)) / 2) as i16);
+                    match frame {
+                        [l, r, rest @ ..] => {
+                            *l = T::from_sample(left);
+                            *r = T::from_sample(right);
+                            rest.fill(middle);
+                        }
+                        _ => frame.fill(middle),
+                    }
                 }
             },
             move |error| {
@@ -237,13 +248,14 @@ mod tests {
             volume: 0.5,
             ..Queue::default()
         };
-        queue.samples.push_back(1_000);
-        assert!(queue.next_sample() > 0);
-        assert_eq!(queue.next_sample(), 0);
+        queue.samples.push_back([1_000, -1_000]);
+        let [left, right] = queue.next_frame();
+        assert!(left > 0 && right < 0, "sides stay apart");
+        assert_eq!(queue.next_frame(), [0, 0]);
         assert_eq!(queue.played, 1);
         queue.active = false;
-        queue.samples.push_back(1_000);
-        assert_eq!(queue.next_sample(), 0);
+        queue.samples.push_back([1_000; 2]);
+        assert_eq!(queue.next_frame(), [0, 0]);
     }
 
     #[test]
@@ -254,8 +266,8 @@ mod tests {
             step: Some(48_000.0 / 44_100.0),
             ..Queue::default()
         };
-        queue.samples.extend(std::iter::repeat_n(10_000, 4_800));
-        let out: Vec<i16> = (0..4_410).map(|_| queue.next_sample()).collect();
+        queue.samples.extend(std::iter::repeat_n([10_000; 2], 4_800));
+        let out: Vec<i16> = (0..4_410).map(|_| queue.next_frame()[0]).collect();
         // 0.1 s of device time takes 0.1 s of emulated samples.
         assert!((4_790..=4_800).contains(&queue.played), "{}", queue.played);
         assert!(out.iter().any(|&s| s != 0), "the samples are heard");
@@ -269,9 +281,9 @@ mod tests {
             speed: Some(1.0045),
             ..Queue::default()
         };
-        queue.samples.extend(std::iter::repeat_n(10_000, 6_000));
+        queue.samples.extend(std::iter::repeat_n([10_000; 2], 6_000));
         for _ in 0..4_800 {
-            queue.next_sample();
+            queue.next_frame();
         }
         // 0.1 s of device time takes 0.45% more than 0.1 s of samples.
         assert!((4_820..=4_823).contains(&queue.played), "{}", queue.played);
@@ -283,7 +295,7 @@ mod tests {
         let output = AudioOutput::new().unwrap();
         output
             .submit(
-                std::iter::repeat_n(0, 2400),
+                std::iter::repeat_n([0; 2], 2400),
                 true,
                 0.5,
                 OutputProfile::Accurate,

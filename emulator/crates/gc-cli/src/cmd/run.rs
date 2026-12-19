@@ -147,6 +147,23 @@ pub struct SoundOptions {
     /// does. Affects only the recorded sound.
     #[arg(long)]
     pub mix_samples: bool,
+    /// With --audio-speaker, render band-limited (4x oversampled), so high
+    /// notes and sharp edges alias far less.
+    #[arg(long, requires = "audio_speaker")]
+    pub band_limited: bool,
+    /// With --audio-speaker, play digitised sound along a smooth curve
+    /// through its values instead of a staircase.
+    #[arg(long, requires = "audio_speaker")]
+    pub interpolate_samples: bool,
+    /// With --audio-speaker, glide the music channels between their 32 wave
+    /// steps (experimental: some games rely on the stepped sound).
+    #[arg(long, requires = "audio_speaker")]
+    pub smooth_waves: bool,
+    /// With --audio-speaker, record in stereo with SG0 left and SG1 right by
+    /// this width, 0 (mono) to 100.
+    #[arg(long, requires = "audio_speaker", default_value_t = 0,
+          value_parser = clap::value_parser!(u8).range(0..=100))]
+    pub stereo_width: u8,
 }
 
 impl SoundOptions {
@@ -154,6 +171,12 @@ impl SoundOptions {
         audio.set_smooth_sample_starts(!self.hard_sample_starts);
         audio.set_smooth_note_edges(self.smooth_note_edges);
         audio.set_mix_dac_with_tones(self.mix_samples);
+        audio.set_render_options(gc_core::audio::RenderOptions {
+            band_limited: self.band_limited,
+            interpolate_samples: self.interpolate_samples,
+            smooth_waves: self.smooth_waves,
+            stereo_width: self.stereo_width,
+        });
     }
 }
 
@@ -203,7 +226,7 @@ pub fn run(roms: &Option<PathBuf>, args: RunArgs) -> AnyResult<()> {
         blit_log,
         frame_dump: create(dump_frames.as_deref())?,
         video: create(record.as_deref())?,
-        recording: open_wav(audio.as_deref())?,
+        recording: open_wav(audio.as_deref(), if sound.stereo_width > 0 { 2 } else { 1 })?,
         output_stage: gc_host::audio_output::OutputStage::new(audio_output),
         sheet_tiles: Vec::new(),
         sheet: sheet.is_some(),
@@ -301,8 +324,13 @@ impl Outputs {
                 return Err(format!("Audio capture overrun: dropped {dropped} samples").into());
             }
             if self.audio_speaker {
-                for sample in sys.audio_mut().drain_speaker_samples() {
-                    writer.write_sample(self.output_stage.process_i16(sample))?;
+                let stereo = writer.spec().channels == 2;
+                for frame in sys.audio_mut().drain_speaker_frames() {
+                    let [left, right] = self.output_stage.process_i16(frame);
+                    writer.write_sample(left)?;
+                    if stereo {
+                        writer.write_sample(right)?;
+                    }
                 }
             } else {
                 for sample in sys.audio_mut().drain_samples() {
@@ -381,13 +409,16 @@ fn open_blit_log(path: Option<&Path>, sys: &mut System) -> AnyResult<Option<BufW
 }
 
 /// Opens a 16-bit mono WAV file at `path` for the audio, if one is given.
-fn open_wav(path: Option<&Path>) -> AnyResult<Option<hound::WavWriter<std::io::BufWriter<File>>>> {
+fn open_wav(
+    path: Option<&Path>,
+    channels: u16,
+) -> AnyResult<Option<hound::WavWriter<std::io::BufWriter<File>>>> {
     Ok(path
         .map(|path| {
             hound::WavWriter::create(
                 path,
                 hound::WavSpec {
-                    channels: 1,
+                    channels,
                     sample_rate: gc_core::audio::SAMPLE_RATE,
                     bits_per_sample: 16,
                     sample_format: hound::SampleFormat::Int,

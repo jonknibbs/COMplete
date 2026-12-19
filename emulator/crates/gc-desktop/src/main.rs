@@ -318,6 +318,7 @@ impl DesktopApp {
                 self.settings_ctx().set_mix_samples_with_music(mix)
             }
             ToolbarRequest::SetAudioProfile(profile) => self.settings_ctx().set_audio_profile(profile),
+            ToolbarRequest::SetAudioRender(options) => self.settings_ctx().set_audio_render(options),
             ToolbarRequest::RestartAudio => self.open_audio(),
             ToolbarRequest::SetOverclock(percent) => self.settings_ctx().set_overclock(percent),
             ToolbarRequest::SetDmaTiming(enabled) => self.settings_ctx().set_dma_timing(enabled),

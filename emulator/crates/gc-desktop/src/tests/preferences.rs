@@ -250,6 +250,11 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         smooth_note_edges: true,
         mix_samples_with_music: true,
         audio_profile: gc_host::audio_output::OutputProfile::Clean,
+        audio_render: gc_core::audio::RenderOptions {
+            band_limited: true,
+            stereo_width: 30,
+            ..Default::default()
+        },
         muted: true,
         volume: 10,
         colour_packs: false,

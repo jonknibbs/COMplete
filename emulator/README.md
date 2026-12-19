@@ -205,17 +205,35 @@ emulator. It never changes machine state, save states or the raw mixer PCM:
 
 - **Accurate** (default): the speaker signal with only DC removed. Loud mixes
   clip, as before.
-- **Speaker**: an uncalibrated approximation of the console's small speaker
-  (high-pass near 400 Hz, low-pass near 5 kHz), then a soft limiter.
+- **Speaker**: the console speaker's response, measured from recordings of a
+  real console (a first-order roll-off from about 2.2 kHz), then a soft
+  limiter.
 - **Clean**: a gentle 10 kHz low-pass to soften step edges, then a soft
   limiter, so peaks round off instead of clipping.
 
 `--audio-output accurate|speaker|clean` selects the same stage for
 `--audio-speaker` recordings.
 
+Preferences → Audio → Enhanced sound renders the speaker signal from the four
+sound sources kept apart, all off by default and never touching machine state,
+save states or the raw mixer PCM:
+
+- **Band-limited**: renders at 192 kHz and filters down to 48 kHz, so high
+  notes and sharp edges stop aliasing (0.25 ms delay).
+- **Smooth samples**: plays digitised sound along a Catmull-Rom curve through
+  its values instead of a staircase.
+- **Smooth music waves** (experimental): SG0/SG1 glide between their 32 wave
+  steps.
+- **Stereo width**: SG0 to the left and SG1 to the right; noise and digitised
+  sound stay centred.
+
+The CLI flags are `--band-limited`, `--interpolate-samples`, `--smooth-waves`
+and `--stereo-width N` (a stereo WAV), all with `--audio-speaker`.
+
 `audio-profile --cart FILE` (or `--fixture NAME`, to start deep in a game) observes sound-register writes and reports channel
 activity, time-constant and attenuation ranges, direct-DAC value diversity, and
-SGDA write intervals and the most frequent writer locations. For each writer it
+SGDA write intervals and the most frequent writer locations (of SGDA, of the
+tone periods and of wave RAM, which locate a game's sound drivers). For each writer it
 also summarizes the mapped `rr2` pointer observed at write time. `--from-frame`
 excludes startup activity from the measurements without skipping execution, so
 scripted `--press` and `--tap` inputs can reach gameplay and sound scenes. Write

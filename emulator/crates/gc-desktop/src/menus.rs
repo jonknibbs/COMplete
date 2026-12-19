@@ -24,6 +24,7 @@ pub(crate) enum ToolbarRequest {
     SetSmoothNoteEdges(bool),
     SetMixSamplesWithMusic(bool),
     SetAudioProfile(gc_host::audio_output::OutputProfile),
+    SetAudioRender(gc_core::audio::RenderOptions),
     RestartAudio,
     SetOverclock(u32),
     SetDmaTiming(bool),

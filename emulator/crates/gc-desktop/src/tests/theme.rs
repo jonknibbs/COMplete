@@ -93,7 +93,8 @@ fn applying_the_theme_installs_both_styles_and_the_preference() {
     }
     crate::theme::set_choice(&ctx, ThemeChoice::Dark);
     assert_eq!(ctx.theme(), Theme::Dark);
-    assert!(std::ptr::eq(Tokens::of(Theme::Dark), &DARK));
+    // By value: two references to a `const` need not share an address.
+    assert_eq!(*Tokens::of(Theme::Dark), DARK);
 }
 
 #[test]

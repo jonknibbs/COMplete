@@ -490,6 +490,54 @@ impl SettingsContext<'_> {
         changed
     }
 
+    /// The enhanced rendering options. Returns whether one changed.
+    pub(crate) fn audio_render_setting(
+        &mut self,
+        ui: &mut egui::Ui,
+        requests: &mut Requests,
+    ) -> bool {
+        let mut options = self.settings.audio_render;
+        ui.label("Enhanced sound");
+        let mut changed = ui
+            .checkbox(&mut options.band_limited, "Band-limited")
+            .on_hover_text(
+                "Renders the sound chip at four times the output rate and \
+                 filters it down, so high notes and sharp edges no longer \
+                 fold back as harsh, out-of-tune noise. Adds 0.25 ms of delay.",
+            )
+            .changed();
+        changed |= ui
+            .checkbox(&mut options.interpolate_samples, "Smooth samples")
+            .on_hover_text(
+                "Plays digitised sound (voices, effects, Lost World's music) \
+                 along a smooth curve through its values instead of a \
+                 staircase, which removes most of its whine and hiss. \
+                 The sound runs about 0.25 ms later.",
+            )
+            .changed();
+        changed |= ui
+            .checkbox(&mut options.smooth_waves, "Smooth music waves (experimental)")
+            .on_hover_text(
+                "Glides the two music channels between their 32 wave steps \
+                 for rounder tones. Some games rely on the stepped sound, so \
+                 this can make them duller.",
+            )
+            .changed();
+        changed |= ui
+            .add(egui::Slider::new(&mut options.stereo_width, 0..=100).text("Stereo width"))
+            .on_hover_text(
+                "Spreads the two music channels left and right for \
+                 headphones; the noise channel and digitised sound stay in \
+                 the middle. The console itself is mono. 0 plays mono.",
+            )
+            .changed();
+        ui.weak("These change only what you hear; the game and save states are unaffected.");
+        if changed {
+            requests.push(ToolbarRequest::SetAudioRender(options));
+        }
+        changed
+    }
+
     /// The output stage radios, the noise note, any audio error and the
     /// device restart button.
     pub(crate) fn audio_output_setting(

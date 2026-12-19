@@ -115,6 +115,9 @@ pub(crate) struct DesktopSettings {
     pub mix_samples_with_music: bool,
     /// Host output stage for playback (see `gc_host::audio_output`).
     pub audio_profile: OutputProfile,
+    /// Enhanced rendering of what the speaker plays: band-limited, smoothed
+    /// samples and waves, stereo (see `Audio::set_render_options`).
+    pub audio_render: gc_core::audio::RenderOptions,
     /// System -> Audio -> Mute.
     pub muted: bool,
     /// System -> Audio -> Volume, in percent (0-100).
@@ -206,6 +209,7 @@ impl Default for DesktopSettings {
             smooth_note_edges: false,
             mix_samples_with_music: false,
             audio_profile: OutputProfile::Accurate,
+            audio_render: gc_core::audio::RenderOptions::default(),
             muted: false,
             volume: DEFAULT_VOLUME,
             colour_packs: true,
@@ -244,6 +248,7 @@ impl DesktopSettings {
         audio.set_smooth_sample_starts(self.smooth_sample_starts);
         audio.set_smooth_note_edges(self.smooth_note_edges);
         audio.set_mix_dac_with_tones(self.mix_samples_with_music);
+        audio.set_render_options(self.audio_render);
         system.set_auto_power_off_disabled(self.disable_auto_power_off);
         system.set_lcd_pens(self.lcd_pens());
     }
@@ -396,24 +401,7 @@ impl DesktopSettings {
             out.push_str("disable_auto_power_off=true\n");
         }
         out.push_str(&format!("dma_timing={}\n", self.dma_timing));
-        if !self.smooth_sample_starts {
-            out.push_str("smooth_sample_starts=false\n");
-        }
-        if self.smooth_note_edges {
-            out.push_str("smooth_note_edges=true\n");
-        }
-        if self.mix_samples_with_music {
-            out.push_str("mix_samples_with_music=true\n");
-        }
-        if self.audio_profile != OutputProfile::Accurate {
-            out.push_str(&format!("audio_profile={}\n", self.audio_profile.id()));
-        }
-        if self.muted {
-            out.push_str("muted=true\n");
-        }
-        if self.volume != DEFAULT_VOLUME {
-            out.push_str(&format!("volume={}\n", self.volume));
-        }
+        self.serialize_audio(out);
         if !self.colour_packs {
             out.push_str("colour_packs=false\n");
         }
@@ -476,6 +464,41 @@ impl DesktopSettings {
         }
         if self.sibling_patches != SiblingPatchMode::Apply {
             out.push_str(&format!("sibling_patches={}\n", self.sibling_patches.id()));
+        }
+    }
+
+    /// The Audio page's options, each written only when not the default.
+    fn serialize_audio(&self, out: &mut String) {
+        if !self.smooth_sample_starts {
+            out.push_str("smooth_sample_starts=false\n");
+        }
+        if self.smooth_note_edges {
+            out.push_str("smooth_note_edges=true\n");
+        }
+        if self.mix_samples_with_music {
+            out.push_str("mix_samples_with_music=true\n");
+        }
+        if self.audio_profile != OutputProfile::Accurate {
+            out.push_str(&format!("audio_profile={}\n", self.audio_profile.id()));
+        }
+        let render = self.audio_render;
+        for (key, on) in [
+            ("band_limited", render.band_limited),
+            ("interpolate_samples", render.interpolate_samples),
+            ("smooth_waves", render.smooth_waves),
+        ] {
+            if on {
+                out.push_str(&format!("{key}=true\n"));
+            }
+        }
+        if render.stereo_width != 0 {
+            out.push_str(&format!("stereo_width={}\n", render.stereo_width));
+        }
+        if self.muted {
+            out.push_str("muted=true\n");
+        }
+        if self.volume != DEFAULT_VOLUME {
+            out.push_str(&format!("volume={}\n", self.volume));
         }
     }
 
@@ -605,6 +628,12 @@ mod tests {
             smooth_note_edges: true,
             mix_samples_with_music: true,
             audio_profile: OutputProfile::Speaker,
+            audio_render: gc_core::audio::RenderOptions {
+                band_limited: true,
+                interpolate_samples: true,
+                smooth_waves: true,
+                stereo_width: 40,
+            },
             muted: true,
             volume: 25,
             theme: ThemeChoice::Light,
@@ -764,6 +793,7 @@ mod tests {
             DesktopSettings::parse("version=1\n").unwrap().audio_profile,
             OutputProfile::Accurate
         );
+        assert!(!DesktopSettings::parse("version=1\n").unwrap().audio_render.any());
         assert_eq!(DesktopSettings::parse("version=1\n").unwrap().cart2, None);
         for (contents, error) in [
             ("auto_load=true\n", "missing settings version"),

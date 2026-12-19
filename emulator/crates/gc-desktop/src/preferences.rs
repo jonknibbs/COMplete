@@ -287,6 +287,14 @@ pub(crate) const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::Audio,
+        "Enhanced sound",
+        "enhanced sound band limited aliasing interpolate smooth samples music waves experimental stereo width headphones these change only what you hear game save states unaffected",
+        |app, ui, r| {
+            app.audio_render_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::Audio,
         "Output",
         "output accurate speaker clean headphones device restart audio sg2 noise experimental unverified feedback circuit",
         |app, ui, r| {
@@ -581,6 +589,7 @@ impl DesktopApp {
                     && s.smooth_note_edges == d.smooth_note_edges
                     && s.mix_samples_with_music == d.mix_samples_with_music
                     && s.audio_profile == d.audio_profile
+                    && s.audio_render == d.audio_render
             }
             Page::Input => s.keyboard_typing == d.keyboard_typing,
             Page::Paths => s.library_folder == d.library_folder,
@@ -643,6 +652,7 @@ impl DesktopApp {
                     d.mix_samples_with_music,
                 ));
                 requests.push(ToolbarRequest::SetAudioProfile(d.audio_profile));
+                requests.push(ToolbarRequest::SetAudioRender(d.audio_render));
             }
             Page::Input => {
                 if self.settings.keyboard_typing != d.keyboard_typing {
