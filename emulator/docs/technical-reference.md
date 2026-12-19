@@ -344,8 +344,9 @@ about 47 frames per tick with DMA timing and 49 with instant DMA, against
 about 55 on hardware (it was about 38 before the timer-clock fix); the
 experimental blit interrupt-loss model below brings it to about 59 over the
 first ticks of a fight, against about 57 on hardware. Lost
-World's text typing (about 6 frames per character against 8-10) and the boot
-sequence were measured before that fix and have not been re-measured. See
+World's text typing now matches hardware (8.83 frames per character against
+8-10, with or without that model). The boot sequence was measured before
+that fix and has not been re-measured. See
 `docs/hardware-reference-videos.md` and `docs/batman-and-robin-design.md`.
 
 #### 6.2.1 Interrupt requests

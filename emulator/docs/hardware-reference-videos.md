@@ -222,7 +222,7 @@ The input scripts used to reach each scene measured below are:
 | RE2 cart insert | Resident Evil 2 | `--tap 1200:30:40:60` | drop 1261, slot 1319 |
 | FMM round 1 | Fighters MegaMix | `--tap 1200:30:40:60`, `--press F:a:4` for F = 2700, 2800 … 3600 | ROUND 1 ~3141, timer from 3347 |
 | Robotron wave intro | Williams Arcade Classics | `--tap 1200:30:40:60 --press 2000:right:4 --press 2080:right:4 --press 2200:a:4 --press 2500:a:4` | WAVE 01 2525, play 2640 |
-| Lost World intro | Lost World | `--tap 1200:30:40:60`, `--press F:a:4` for F = 2200, 2400, 2600, 2800 | Humvee 2603, AREA 1 typing 2879 |
+| Lost World intro | Lost World | `--tap 1200:30:40:60`, `--press F:a:4` for F = 2200, 2400, 2600, 2800, 3000 (10-frame presses with `--blit-irq-loss`) | Area map 2605, Humvee 2804, AREA 1 typing 3115 (2026-12-19) |
 
 The scene frames apply without `--dma-timing`. With it, everything shifts
 later and fixed-frame presses can land on a different screen.
@@ -641,7 +641,8 @@ This also changes other timer-paced behaviour:
   Lights Out's title animation flips about 10.2 times per second (20.3 with
   `lights-out/fast-title`).
 - Lost World typing, the RE2 drop steps, the Robotron holds and the boot
-  phases have not been re-measured.
+  phases have not been re-measured. (Lost World typing was re-measured later:
+  see "Follow-up: Lost World typing re-measured".)
 
 ### Follow-up: why the FMM round timer runs fast (2026-12-19)
 
@@ -746,17 +747,38 @@ and returns a stray input event. Without the model the same skip happens when
 the launch tap starts at frame 1230 or 1250 instead of 1200 (see
 wheel-of-fortune-design.md, "Title animation and a BIOS race"). The boot reaches the menu one frame later (447 against 446,
 421 on hardware), and the RE2 drop steps are unchanged (11.8 frames, 10.6 on
-hardware). Lost World typing could not be measured from smoke's input.
+hardware). Lost World typing is unchanged too (8.83 frames per character;
+see the next section).
 
 Before it can become the default, the model needs a save-state field for the
 open window (a load closes it now) and a reason beyond FMM: it does not move
-the boot or the RE2 drop steps toward hardware, and Lost World typing is still
-unmeasured.
+the boot, the RE2 drop steps or Lost World typing.
 
 The scratch measurements came from `--dump-frames` with the timer ROI (x
 91-109, y 13-23), `ram-trace --vblank --addresses 0000-03FF` (`$0259`, `$015C`,
 `$0112`), and `trace --until-write 15C --log-writes`. In `trace`,
 `--from-frame` counts from the fixture's start.
+
+### Follow-up: Lost World typing re-measured (2026-12-19)
+
+The intro route above had drifted since the timer-clock fix. The caption that
+appears around frame 2605 is the area map after character select, drawn all
+at once. The typed "AREA 1 STEGOSAURUS" comes after the Humvee screen, just
+before gameplay, and needs a fifth A press (frame 3000) to reach. Each
+character is a change of 40-70 pixels at y 113-142, so the steps can be timed
+from `run --dump-frames`.
+
+| Run | Frames per character (13 characters) |
+|---|---|
+| Hardware (`the_lost_world_2.mp4`) | ~8-10 |
+| Emulator, model off (typing from frame 3115) | 8.83 (gaps 8-9) |
+| Emulator, `--blit-irq-loss`, three press schedules | 8.83 each |
+
+The typing is timer-paced and now matches hardware. The earlier 4-6 frames
+per character were measured before the timer-clock fix. With
+`--blit-irq-loss` the route's 4-frame presses are missed (the title waits
+longer), so those runs used 10-frame presses every 150-200 frames; the typing
+rate is the same wherever the scene falls.
 
 ## Suggested follow-up
 
@@ -765,9 +787,9 @@ The scratch measurements came from `--dump-frames` with the timer ROI (x
    and the DMA cost is fitted to Batman's scenes with enemies. Batman's update
    rate and music now match hardware. FMM ticks run about 13% fast, probably
    because hardware loses Timer1 requests during blits (see "Follow-up: why
-   the FMM round timer runs fast"). Lost World
-   typing, the RE2 drop steps and boot phases need re-measuring with the new
-   timer clock, and may still need a further model, such as memory and VRAM
+   the FMM round timer runs fast"). Lost World typing now matches hardware
+   (8.83 frames per character). The RE2 drop steps (11.8 against 10.6) and
+   boot phases may still need a further model, such as memory and VRAM
    wait states, or a check of the SM85 cycle table on real silicon.
 2. Find a longer real-hardware menu recording to confirm whether the menu icons
    animate. If they don't, fix the BIOS menu.
