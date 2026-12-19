@@ -194,28 +194,74 @@ first sample. This is useful for comparing timing patches without needing an
 audio device. Add `--audio-speaker` to record what the desktop app plays instead
 of the raw mixer PCM: the de-popped speaker signal after AC coupling.
 
+The desktop's Preferences → Audio → Sound style picks the host sound options below in
+one go, from Preferences → Audio or the Audio menu: **Original** (the sound chip as the
+console makes it: all of them off, samples muted while music plays, Accurate output), **Enhanced** (the default: Smooth sample starts, Smooth note edges, samples
+mixed with music, Band-limited, Smooth samples, Stereo width 50 and Clean output; Smooth music waves stays
+off because some games rely on the stepped sound) or **Custom**, which starts from the
+style in use and lets each option be set. None of them touches machine state, save
+states or the raw mixer PCM. Settings files from before the styles existed keep any
+sound options they changed, as Custom.
+
 Many digitised sounds start far from the DAC's resting level (the boot jingle
 jumps from centre to full scale in two samples), so they pop, as on hardware.
-The desktop's Preferences → Audio → Smooth sample starts option (on by default) fades each
-sample start in over 3 ms. It changes only host playback, never machine state.
+The desktop's Smooth sample starts option absorbs
+the jump over a sample's first few milliseconds and lets the level settle over about
+85 ms, slowly enough that the speaker's AC coupling removes it without a thump. (A short
+fade-in is not enough: the coupling's own time constant is about 2 ms.) It changes only
+host playback, never machine state.
 `--hard-sample-starts` turns it off for `--audio-speaker` recordings.
 
-The desktop's Preferences → Audio → Output choice is a host output stage after the
+The desktop's Output choice is a host output stage after the
 emulator. It never changes machine state, save states or the raw mixer PCM:
 
-- **Accurate** (default): the speaker signal with only DC removed. Loud mixes
+- **Accurate** (Original's): the speaker signal with only DC removed. Loud mixes
   clip, as before.
-- **Speaker**: an uncalibrated approximation of the console's small speaker
-  (high-pass near 400 Hz, low-pass near 5 kHz), then a soft limiter.
-- **Clean**: a gentle 10 kHz low-pass to soften step edges, then a soft
+- **Speaker**: the console speaker's response, measured from recordings of a
+  real console (a first-order roll-off from about 2.2 kHz), then a soft
+  limiter.
+- **Clean** (Enhanced's): a gentle 10 kHz low-pass to soften step edges, then a soft
   limiter, so peaks round off instead of clipping.
 
 `--audio-output accurate|speaker|clean` selects the same stage for
 `--audio-speaker` recordings.
 
+The console plays one digitised sample at a time, so in many games a new
+voice or effect cuts the one playing off mid-word. The Custom style's **Let
+cut-off samples finish** option (experimental, off in Enhanced) keeps
+decoding a sample the BIOS player stopped and plays the rest of it under the
+new one, in the speaker signal only. It follows the BIOS player (service 33);
+an explicit stop or pause (service 34) ends the leftovers, at most three play
+at once, and games with their own sample player are not covered. Duke Nukem
+3D's and Fighters MegaMix's "Music and sounds together" patches
+(`duke-nukem-3d/music-under-samples`, `fighters-megamix/music-under-samples`)
+turn it on for those games, together with keeping their music playing under
+voices and effects (Duke's also plays the one sound the game skips while
+another plays). `mortal-kombat-trilogy/overlapping-sounds` turns it on for
+MKT, and starts the announcer's "Finish him/her" and round-won lines on the
+knockout hit instead of after it. `--overlap-samples` turns it on
+for `--audio-speaker` recordings.
+
+The enhanced rendering options render the speaker signal from the four sound
+sources kept apart, never touching machine state, save states or the raw mixer
+PCM:
+
+- **Band-limited**: renders at 192 kHz and filters down to 48 kHz, so high
+  notes and sharp edges stop aliasing (0.25 ms delay).
+- **Smooth samples**: plays digitised sound along a Catmull-Rom curve through
+  its values instead of a staircase.
+- **Smooth music waves** (experimental): SG0/SG1 glide between their 32 wave
+  steps.
+- **Stereo width**: SG0 to the left and SG1 to the right; noise and digitised
+  sound stay centred.
+
+The CLI flags are `--band-limited`, `--interpolate-samples`, `--smooth-waves`
+and `--stereo-width N` (a stereo WAV), all with `--audio-speaker`.
+
 `audio-profile --cart FILE` (or `--fixture NAME`, to start deep in a game) observes sound-register writes and reports channel
 activity, time-constant and attenuation ranges, direct-DAC value diversity, and
-SGDA write intervals and the most frequent writer locations. For each writer it
+SGDA write intervals and the most frequent writer locations (of SGDA, of the
+tone periods and of wave RAM, which locate a game's sound drivers). For each writer it
 also summarizes the mapped `rr2` pointer observed at write time. `--from-frame`
 excludes startup activity from the measurements without skipping execution, so
 scripted `--press` and `--tap` inputs can reach gameplay and sound scenes. Write
@@ -685,7 +731,10 @@ timing, and are kept in the desktop settings. Playback requires a default device
 supporting 48 kHz f32/i16/u16 output; failures and buffer overruns appear in the
 Audio menu and on its Preferences page.
 Pausing, stepping, resetting, changing cartridges, and loading states clear old
-playback data. Audio underruns output silence instead of repeating stale audio.
+playback data. When playback runs dry, the last value fades out over about
+1 ms instead of repeating stale audio or dropping with a click, and playback
+waits for 25 ms of sound before starting again (playback also restarts that
+way after a pause), so high emulation speeds do not crackle.
 Desktop playback uses a click-suppressed speaker signal. Entering or leaving
 direct DAC mode, and the BIOS's fast SGDA anti-pop ramps (single-code steps
 every 24-255 CPU cycles; sample streams write no faster than every ~626 cycles),

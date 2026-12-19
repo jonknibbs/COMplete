@@ -20,10 +20,7 @@ pub(crate) enum ToolbarRequest {
     LoadBiosFromEnv,
     ToggleControls,
     SetAutoPowerOffDisabled(bool),
-    SetSmoothSampleStarts(bool),
-    SetSmoothNoteEdges(bool),
-    SetMixSamplesWithMusic(bool),
-    SetAudioProfile(gc_host::audio_output::OutputProfile),
+    SetSound(crate::sound::SoundSettings),
     RestartAudio,
     SetOverclock(u32),
     SetDmaTiming(bool),
@@ -539,13 +536,14 @@ impl DesktopApp {
         self.more_settings(ui, "More video settings…", Page::Video);
     }
 
-    /// Audio: mute, volume and sample playback, and the device error with a
+    /// Audio: mute, volume and the sound style, and the device error with a
     /// way to restart it; the rest is in Preferences.
     fn audio_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         self.settings_ctx().mute_setting(ui, requests);
         self.settings_ctx().volume_setting(ui, requests);
         ui.separator();
-        if self.settings_ctx().sample_mixing_setting(ui, requests) {
+        ui.label("Sound style");
+        if self.settings_ctx().sound_style_setting(ui, requests) {
             ui.close_menu();
         }
         if let Some(error) = &self.session.audio.error {

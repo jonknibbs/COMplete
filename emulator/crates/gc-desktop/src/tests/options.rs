@@ -103,127 +103,58 @@ fn overclock_setting_applies_and_persists_across_bios_loads() {
 }
 
 #[test]
-fn smooth_sample_starts_default_on_and_persist_across_bios_loads() {
-    let directory = test_directory("smooth-starts");
+fn sound_style_defaults_to_enhanced_and_persists_across_bios_loads() {
+    use crate::sound::{SoundChoice, SoundPreset};
+    let directory = test_directory("sound-style");
     let path = directory.join("controls.txt");
     let mut app = test_app(path.clone());
-    let smooth = |app: &mut DesktopApp| {
-        app.session
-            .system
-            .as_mut()
-            .unwrap()
-            .audio_mut()
-            .smooth_sample_starts()
+    let machine = |app: &mut DesktopApp| {
+        let audio = app.session.system.as_mut().unwrap().audio_mut();
+        (
+            audio.smooth_sample_starts(),
+            audio.smooth_note_edges(),
+            audio.mixes_dac_with_tones(),
+            audio.overlap_samples(),
+            audio.render_options(),
+        )
     };
-    assert!(smooth(&mut app));
-
-    app.settings_ctx().set_smooth_sample_starts(false);
-    assert!(!smooth(&mut app));
-    assert_eq!(app.session.status, "Smooth sample starts off");
-    let settings_path = path.with_file_name(settings::FILE_NAME);
-    assert!(
-        !DesktopSettings::load(&settings_path)
-            .unwrap()
-            .smooth_sample_starts
-    );
-    app.install_bios(zero_bios(), None, "BIOS reloaded");
-    assert!(!smooth(&mut app));
-    let mut reopened = test_app(path.clone());
-    assert!(!smooth(&mut reopened));
-
-    app.settings_ctx().set_smooth_sample_starts(true);
-    assert!(smooth(&mut app));
-    assert!(
-        DesktopSettings::load(&settings_path)
-            .unwrap()
-            .smooth_sample_starts
-    );
-    fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
-fn smooth_note_edges_default_off_and_persist_across_bios_loads() {
-    let directory = test_directory("smooth-notes");
-    let path = directory.join("controls.txt");
-    let mut app = test_app(path.clone());
-    let smooth = |app: &mut DesktopApp| {
-        app.session
-            .system
-            .as_mut()
-            .unwrap()
-            .audio_mut()
-            .smooth_note_edges()
+    let enhanced = SoundChoice::ENHANCED;
+    let expect = |choice: SoundChoice| {
+        (
+            choice.smooth_sample_starts,
+            choice.smooth_note_edges,
+            choice.mix_samples_with_music,
+            choice.overlap_samples,
+            choice.render,
+        )
     };
-    assert!(!smooth(&mut app));
-
-    app.settings_ctx().set_smooth_note_edges(true);
-    assert!(smooth(&mut app));
-    assert_eq!(app.session.status, "Smooth note edges on");
-    let settings_path = path.with_file_name(settings::FILE_NAME);
-    assert!(DesktopSettings::load(&settings_path).unwrap().smooth_note_edges);
-    app.install_bios(zero_bios(), None, "BIOS reloaded");
-    assert!(smooth(&mut app));
-    let mut reopened = test_app(path.clone());
-    assert!(smooth(&mut reopened));
-
-    app.settings_ctx().set_smooth_note_edges(false);
-    assert!(!smooth(&mut app));
-    fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
-fn sample_mixing_default_off_and_persists_across_bios_loads() {
-    let directory = test_directory("mix-samples");
-    let path = directory.join("controls.txt");
-    let mut app = test_app(path.clone());
-    let mixes = |app: &mut DesktopApp| {
-        app.session
-            .system
-            .as_mut()
-            .unwrap()
-            .audio_mut()
-            .mixes_dac_with_tones()
-    };
-    assert!(!mixes(&mut app));
-
-    app.settings_ctx().set_mix_samples_with_music(true);
-    assert!(mixes(&mut app));
-    assert_eq!(app.session.status, "Sampled sound mixed with music");
-    let settings_path = path.with_file_name(settings::FILE_NAME);
-    assert!(
-        DesktopSettings::load(&settings_path)
-            .unwrap()
-            .mix_samples_with_music
-    );
-    app.install_bios(zero_bios(), None, "BIOS reloaded");
-    assert!(mixes(&mut app));
-    let mut reopened = test_app(path.clone());
-    assert!(mixes(&mut reopened));
-
-    app.settings_ctx().set_mix_samples_with_music(false);
-    assert!(!mixes(&mut app));
-    assert_eq!(app.session.status, "Sampled sound muted under music");
-    fs::remove_dir_all(directory).unwrap();
-}
-
-#[test]
-fn audio_profile_persists_without_touching_the_machine() {
-    use gc_host::audio_output::OutputProfile;
-    let directory = test_directory("audio-profile");
-    let path = directory.join("controls.txt");
-    let mut app = test_app(path.clone());
-    assert_eq!(app.settings.audio_profile, OutputProfile::Accurate);
+    assert_eq!(app.settings.sound.preset, SoundPreset::Enhanced);
+    assert_eq!(machine(&mut app), expect(enhanced));
     let before = app.session.system.as_ref().unwrap().save_state();
 
-    app.settings_ctx().set_audio_profile(OutputProfile::Clean);
-    assert_eq!(app.session.status, "Audio output: Clean");
-    let settings_path = path.with_file_name(settings::FILE_NAME);
-    assert_eq!(
-        DesktopSettings::load(&settings_path).unwrap().audio_profile,
-        OutputProfile::Clean
-    );
+    let mut sound = app.settings.sound;
+    sound.choose(SoundPreset::Original);
+    app.settings_ctx().set_sound(sound);
+    assert_eq!(app.session.status, "Sound: Original");
+    assert_eq!(machine(&mut app), expect(SoundChoice::ORIGINAL));
     assert_eq!(app.session.system.as_ref().unwrap().save_state(), before);
-    assert_eq!(test_app(path).settings.audio_profile, OutputProfile::Clean);
+    let settings_path = path.with_file_name(settings::FILE_NAME);
+    assert_eq!(DesktopSettings::load(&settings_path).unwrap().sound, sound);
+    app.install_bios(zero_bios(), None, "BIOS reloaded");
+    assert_eq!(machine(&mut app), expect(SoundChoice::ORIGINAL));
+    let mut reopened = test_app(path.clone());
+    assert_eq!(machine(&mut reopened), expect(SoundChoice::ORIGINAL));
+
+    // Custom starts from Original; its own options then apply and persist.
+    sound.choose(SoundPreset::Custom);
+    sound.custom.output = gc_host::audio_output::OutputProfile::Speaker;
+    sound.custom.render.band_limited = true;
+    sound.custom.overlap_samples = true;
+    app.settings_ctx().set_sound(sound);
+    assert!(machine(&mut app).4.band_limited);
+    assert!(machine(&mut app).3, "overlapping samples");
+    assert!(!machine(&mut app).0, "from Original");
+    assert_eq!(test_app(path).settings.sound, sound);
     fs::remove_dir_all(directory).unwrap();
 }
 

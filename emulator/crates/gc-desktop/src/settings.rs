@@ -10,11 +10,11 @@ use gc_core::Cart;
 use gc_core::cart::CartError;
 use gc_core::patches::Patch;
 use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK};
-use gc_host::audio_output::OutputProfile;
 
 use crate::palettes::{self, Palette};
 use crate::presentation::{Ghosting, PictureAdjust, ScreenFilter};
 use crate::sibling_patch::SiblingPatchMode;
+use crate::sound::SoundSettings;
 use crate::theme::ThemeChoice;
 use crate::ui::ScreenScaling;
 use crate::update_check::UpdateSettings;
@@ -104,17 +104,8 @@ pub(crate) struct DesktopSettings {
     /// Whether DMA transfers take their estimated hardware time (see
     /// `System::set_dma_timing`), so games run at real-hardware speed.
     pub dma_timing: bool,
-    /// Fade in direct-DAC sample starts, which otherwise pop as on hardware
-    /// (see `Audio::set_smooth_sample_starts`).
-    pub smooth_sample_starts: bool,
-    /// Absorb the clicks some music drivers make by changing a channel's
-    /// volume in one step (see `Audio::set_smooth_note_edges`).
-    pub smooth_note_edges: bool,
-    /// Hear digitised sound mixed with the music channels instead of muted
-    /// by them (see `Audio::set_mix_dac_with_tones`).
-    pub mix_samples_with_music: bool,
-    /// Host output stage for playback (see `gc_host::audio_output`).
-    pub audio_profile: OutputProfile,
+    /// The sound style and its options (see `crate::sound`).
+    pub sound: SoundSettings,
     /// System -> Audio -> Mute.
     pub muted: bool,
     /// System -> Audio -> Volume, in percent (0-100).
@@ -202,10 +193,7 @@ impl Default for DesktopSettings {
             patches: BTreeMap::new(),
             overclock: OVERCLOCK_STOCK,
             dma_timing: true,
-            smooth_sample_starts: true,
-            smooth_note_edges: false,
-            mix_samples_with_music: false,
-            audio_profile: OutputProfile::Accurate,
+            sound: SoundSettings::default(),
             muted: false,
             volume: DEFAULT_VOLUME,
             colour_packs: true,
@@ -241,9 +229,7 @@ impl DesktopSettings {
         system.set_overclock(self.overclock);
         system.set_dma_timing(self.dma_timing);
         let audio = system.audio_mut();
-        audio.set_smooth_sample_starts(self.smooth_sample_starts);
-        audio.set_smooth_note_edges(self.smooth_note_edges);
-        audio.set_mix_dac_with_tones(self.mix_samples_with_music);
+        self.sound.current().apply(audio);
         system.set_auto_power_off_disabled(self.disable_auto_power_off);
         system.set_lcd_pens(self.lcd_pens());
     }
@@ -396,24 +382,7 @@ impl DesktopSettings {
             out.push_str("disable_auto_power_off=true\n");
         }
         out.push_str(&format!("dma_timing={}\n", self.dma_timing));
-        if !self.smooth_sample_starts {
-            out.push_str("smooth_sample_starts=false\n");
-        }
-        if self.smooth_note_edges {
-            out.push_str("smooth_note_edges=true\n");
-        }
-        if self.mix_samples_with_music {
-            out.push_str("mix_samples_with_music=true\n");
-        }
-        if self.audio_profile != OutputProfile::Accurate {
-            out.push_str(&format!("audio_profile={}\n", self.audio_profile.id()));
-        }
-        if self.muted {
-            out.push_str("muted=true\n");
-        }
-        if self.volume != DEFAULT_VOLUME {
-            out.push_str(&format!("volume={}\n", self.volume));
-        }
+        self.serialize_audio(out);
         if !self.colour_packs {
             out.push_str("colour_packs=false\n");
         }
@@ -476,6 +445,17 @@ impl DesktopSettings {
         }
         if self.sibling_patches != SiblingPatchMode::Apply {
             out.push_str(&format!("sibling_patches={}\n", self.sibling_patches.id()));
+        }
+    }
+
+    /// The Audio page's options, each written only when not the default.
+    fn serialize_audio(&self, out: &mut String) {
+        self.sound.serialize(out);
+        if self.muted {
+            out.push_str("muted=true\n");
+        }
+        if self.volume != DEFAULT_VOLUME {
+            out.push_str(&format!("volume={}\n", self.volume));
         }
     }
 
@@ -601,10 +581,10 @@ mod tests {
             ]),
             overclock: 275,
             dma_timing: false,
-            smooth_sample_starts: false,
-            smooth_note_edges: true,
-            mix_samples_with_music: true,
-            audio_profile: OutputProfile::Speaker,
+            sound: SoundSettings {
+                preset: crate::sound::SoundPreset::Custom,
+                custom: crate::sound::SoundChoice::ENHANCED,
+            },
             muted: true,
             volume: 25,
             theme: ThemeChoice::Light,
@@ -745,24 +725,9 @@ mod tests {
                 .disable_auto_power_off
         );
         assert!(DesktopSettings::parse("version=1\n").unwrap().dma_timing);
-        assert!(
-            DesktopSettings::parse("version=1\n")
-                .unwrap()
-                .smooth_sample_starts
-        );
-        assert!(
-            !DesktopSettings::parse("version=1\n")
-                .unwrap()
-                .smooth_note_edges
-        );
-        assert!(
-            !DesktopSettings::parse("version=1\n")
-                .unwrap()
-                .mix_samples_with_music
-        );
         assert_eq!(
-            DesktopSettings::parse("version=1\n").unwrap().audio_profile,
-            OutputProfile::Accurate
+            DesktopSettings::parse("version=1\n").unwrap().sound,
+            SoundSettings::default()
         );
         assert_eq!(DesktopSettings::parse("version=1\n").unwrap().cart2, None);
         for (contents, error) in [

@@ -24,8 +24,9 @@
 //! - Presentation ([`Enhancement::present`], [`Enhancement::finish`], then
 //!   [`Enhancement::overlay`] after any colour pack).
 //! - Settings read when the enhancement is built: CPU speed
-//!   ([`Enhancement::overclock`]) and audio mixing
-//!   ([`Enhancement::mixes_dac_with_tones`]).
+//!   ([`Enhancement::overclock`]), audio mixing
+//!   ([`Enhancement::mixes_dac_with_tones`]) and overlapping samples
+//!   ([`Enhancement::overlaps_samples`]).
 //! - Machine lifecycle ([`Enhancement::reset`]) and save states: each
 //!   enhancement with state writes one tagged [`StateSection`], so adding one
 //!   never changes the core state format.
@@ -227,6 +228,15 @@ pub trait Enhancement: Send {
     /// the sound output (and the audio accumulator saved in states);
     /// emulation is unaffected.
     fn mixes_dac_with_tones(&self) -> bool {
+        false
+    }
+
+    /// Let a sample the BIOS player cuts off finish under the next one, in
+    /// the speaker signal, while this enhancement is active (as the host
+    /// setting [`crate::audio::Audio::set_overlap_samples`] does). A patch
+    /// that makes a game start sounds over busy ones asks for this. Read
+    /// when the enhancement is built; emulation is unaffected.
+    fn overlaps_samples(&self) -> bool {
         false
     }
 

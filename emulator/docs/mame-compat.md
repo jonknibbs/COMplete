@@ -124,9 +124,9 @@ not a claim of cycle-perfect hardware emulation.
   its 8 kHz sound effects this way with SG0 on at volume 0, so the model
   leaves them inaudible, yet a 1999 review (GamesFirst) says its sound matches
   the arcade. Mixing is therefore offered, off by default until a hardware
-  recording decides: the desktop's Audio > Sample playback > "Mixed with
-  music", `gc-cli run --mix-samples`, and `Enhancement::mixes_dac_with_tones`
-  (`dac-mix`) for patches that need it.
+  recording decides: the desktop's Sample playback > "Mixed with
+  music" (on in its Enhanced sound style), `gc-cli run --mix-samples`, and `Enhancement::mixes_dac_with_tones`
+  (`music-and-samples`) for patches that need it.
 - Register changes are resolved at instruction granularity, not individual
   bus-cycle timestamps. PCM samples integrate output over each 48 kHz sample
   interval, without emulating the physical speaker or analog filtering.

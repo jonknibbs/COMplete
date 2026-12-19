@@ -22,7 +22,8 @@ pub(crate) use probes::Probes;
 pub use probes::WatchHit;
 pub use timers::Timer;
 pub(crate) use timers::{
-    PERIPHERAL_HZ, TIMER_LIMIT, TIMER_UNITS_PER_PERIPHERAL_CYCLE, timer_period,
+    PERIPHERAL_HZ, TIMER_LIMIT, TIMER_UNITS_PER_CPU_CYCLE, TIMER_UNITS_PER_PERIPHERAL_CYCLE,
+    timer_period,
 };
 
 use crate::bios::Bios;
@@ -288,6 +289,20 @@ impl GameComBus {
                 .and_then(|r| r.get(off).copied())
                 .unwrap_or(0),
         }
+    }
+
+    /// `len` bytes of ROM `offset` bytes into the bank an MMU value `bank`
+    /// selects (the kernel below `0x20`, else the selected cartridge), or
+    /// `None` past the end of the image.
+    pub(crate) fn rom_bytes(&self, bank: u8, offset: u32, len: usize) -> Option<&[u8]> {
+        let start = (usize::from(bank) << 13).checked_add(offset as usize)?;
+        let end = start.checked_add(len)?;
+        let rom: &[u8] = if bank < 0x20 {
+            &self.bios.kernel[..]
+        } else {
+            self.cart_rom(self.selected_cart?)?
+        };
+        rom.get(start..end)
     }
 
     fn set_mmu(&mut self, index: usize, data: u8) {

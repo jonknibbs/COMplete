@@ -172,6 +172,10 @@ struct AudioProfile {
     dac_max: Option<u8>,
     dac_values: [u64; 4],
     dac_writer_locations: BTreeMap<(u16, String, u32, String), DacWriterStats>,
+    /// Writes to the tone periods and to wave RAM, by mapped code location:
+    /// where a game's music and sound drivers sit.
+    period_writers: BTreeMap<(String, u32), u64>,
+    wave_writers: BTreeMap<(String, u32), u64>,
     last_dac_cycle: Option<u64>,
     dac_interval_count: u64,
     dac_interval_total: u64,
@@ -196,6 +200,8 @@ impl Default for AudioProfile {
             dac_max: None,
             dac_values: [0; 4],
             dac_writer_locations: BTreeMap::new(),
+            period_writers: BTreeMap::new(),
+            wave_writers: BTreeMap::new(),
             last_dac_cycle: None,
             dac_interval_count: 0,
             dac_interval_total: 0,
@@ -207,6 +213,24 @@ impl Default for AudioProfile {
 }
 
 impl AudioProfile {
+    /// The code writing the tone periods and wave RAM: a game's music and
+    /// sound drivers.
+    fn print_driver_writers(&self) {
+        for (what, writers) in [("tone period", &self.period_writers), ("wave RAM", &self.wave_writers)] {
+            if writers.is_empty() {
+                continue;
+            }
+            let mut writers: Vec<_> = writers.iter().collect();
+            writers.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+            let list: Vec<_> = writers
+                .iter()
+                .take(5)
+                .map(|((source, offset), writes)| format!("{source}+{offset:06X} ({writes})"))
+                .collect();
+            println!("most frequent {what} writers: {}", list.join(", "));
+        }
+    }
+
     fn observe_write(&mut self, write: AudioWrite, ram: &[u8]) {
         let AudioWrite {
             addr,
@@ -219,6 +243,14 @@ impl AudioProfile {
             rr2_offset,
         } = write;
         self.registers[addr as usize].observe(value);
+        let writers = match addr {
+            regs::SG0TH..=regs::SG1TL | regs::SG2TH | regs::SG2TL => Some(&mut self.period_writers),
+            a if (regs::SG0W0..=regs::SG1W0 + 15).contains(&a) => Some(&mut self.wave_writers),
+            _ => None,
+        };
+        if let Some(writers) = writers {
+            *writers.entry((code_source.clone(), code_offset)).or_default() += 1;
+        }
         if addr != regs::SGDA {
             return;
         }
@@ -380,6 +412,7 @@ impl AudioProfile {
                 }
             );
         }
+        self.print_driver_writers();
         println!("sound register writes:");
         for addr in regs::SGC..=regs::SGDA {
             print_register(self, addr);

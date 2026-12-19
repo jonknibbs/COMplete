@@ -152,62 +152,6 @@ impl SettingsContext<'_> {
         self.session.status = format!("DMA timing {}", if enabled { "on" } else { "off" });
     }
 
-    /// Switches note-edge smoothing on the running machine and remembers it.
-    pub(crate) fn set_smooth_note_edges(&mut self, enabled: bool) {
-        if let Some(system) = &mut self.session.system {
-            system.audio_mut().set_smooth_note_edges(enabled);
-        }
-        if self.settings.smooth_note_edges != enabled {
-            self.settings.smooth_note_edges = enabled;
-            self.settings.save();
-        }
-        self.session.status = format!(
-            "Smooth note edges {}",
-            if enabled { "on" } else { "off" }
-        );
-    }
-
-    /// Switches between muting digitised sound under the music channels and
-    /// mixing it with them, on the running machine, and remembers it.
-    pub(crate) fn set_mix_samples_with_music(&mut self, enabled: bool) {
-        if let Some(system) = &mut self.session.system {
-            system.audio_mut().set_mix_dac_with_tones(enabled);
-        }
-        if self.settings.mix_samples_with_music != enabled {
-            self.settings.mix_samples_with_music = enabled;
-            self.settings.save();
-        }
-        self.session.status = format!(
-            "Sampled sound {} music",
-            if enabled { "mixed with" } else { "muted under" }
-        );
-    }
-
-    /// Switches sample-start smoothing on the running machine and remembers it.
-    pub(crate) fn set_smooth_sample_starts(&mut self, enabled: bool) {
-        if let Some(system) = &mut self.session.system {
-            system.audio_mut().set_smooth_sample_starts(enabled);
-        }
-        if self.settings.smooth_sample_starts != enabled {
-            self.settings.smooth_sample_starts = enabled;
-            self.settings.save();
-        }
-        self.session.status = format!(
-            "Smooth sample starts {}",
-            if enabled { "on" } else { "off" }
-        );
-    }
-
-    /// Chooses the playback output stage and remembers it. Only what the host
-    /// plays changes; the emulated machine is untouched.
-    pub(crate) fn set_audio_profile(&mut self, profile: gc_host::audio_output::OutputProfile) {
-        if self.settings.audio_profile != profile {
-            self.settings.audio_profile = profile;
-            self.settings.save();
-        }
-        self.session.status = format!("Audio output: {}", profile.label());
-    }
-
     pub(crate) fn set_auto_power_off_disabled(&mut self, disabled: bool) {
         if let Some(system) = &mut self.session.system {
             system.set_auto_power_off_disabled(disabled);

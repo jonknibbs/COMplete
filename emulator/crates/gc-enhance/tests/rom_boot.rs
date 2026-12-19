@@ -462,7 +462,7 @@ fn duke_music_plays_under_the_opening_voice() {
     mixed.insert_cart(0, cart.clone());
     assert!(mixed.bus().audio().mixes_dac_with_tones());
     boot_duke_to_level1(&mut mixed);
-    // The same patched game without the dac-mix enhancement: what the
+    // The same patched game without the music-and-samples enhancement: what the
     // console itself would play, which drops the DAC under the tones.
     let mut unmixed = System::new(bios);
     unmixed.insert_cart(0, cart);
@@ -477,4 +477,99 @@ fn duke_music_plays_under_the_opening_voice() {
     let voice = rms(with_dac.iter().zip(&tones).map(|(m, t)| m - t));
     assert!(music > 2000.0, "the music should be playing (RMS {music:.0})");
     assert!(voice > 2000.0, "the voice should be heard over it (RMS {voice:.0})");
+}
+
+/// Speaker frames (left and right folded together) over `frames` frames of
+/// firing every 15 frames.
+fn duke_speaker(system: &mut System, frames: u64) -> Vec<i32> {
+    system.audio_mut().set_capture(true);
+    let mut out = Vec::new();
+    for k in 0..frames {
+        system.bus_mut().input_mut().buttons = if k % 15 < 3 { gc_core::button::A } else { 0 };
+        assert_eq!(system.run_frame(), StopReason::Done);
+        out.extend(system.audio_mut().drain_speaker_frames().map(|[l, r]| l ^ r << 1));
+    }
+    out
+}
+
+#[test]
+fn duke_music_and_sounds_overlap_only_in_the_speaker_signal() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let path = rom_dir().join(DUKE);
+    if !path.exists() {
+        return skip(&format!("missing {}", path.display()));
+    }
+    let patch = gc_enhance::patches::find("duke-nukem-3d/music-under-samples").unwrap();
+    let cart = gc_core::Cart::load(&path).unwrap().with_patches(&[patch]).unwrap();
+    let mut ghosts = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
+    ghosts.insert_cart(0, cart.clone());
+    assert!(ghosts.bus().audio().overlaps_samples());
+    boot_duke_to_level1(&mut ghosts);
+    let start = ghosts.save_state();
+    // The same patched game without the enhancement, mixing the DAC with
+    // the music by the host setting instead: only the overlap differs.
+    let mut plain = System::new(bios);
+    plain.insert_cart(0, cart);
+    plain.load_state(&start).unwrap();
+    plain.audio_mut().set_mix_dac_with_tones(true);
+    assert!(!plain.bus().audio().overlaps_samples());
+
+    // The opening voice line is cut by the first shot; with overlap it
+    // finishes in the speaker signal, and nothing else changes.
+    assert_eq!(duke_audio(&mut ghosts, 130), duke_audio(&mut plain, 130));
+    assert!(ghosts.save_state() == plain.save_state());
+    ghosts.load_state(&start).unwrap();
+    plain.load_state(&start).unwrap();
+    let with = duke_speaker(&mut ghosts, 130);
+    let without = duke_speaker(&mut plain, 130);
+    assert_eq!(with.len(), without.len());
+    let added = rms(with.iter().zip(&without).map(|(a, b)| a - b));
+    assert!(added > 500.0, "the cut voice should go on (RMS {added:.0})");
+    // The enhanced renderer carries the ghosts too.
+    let all = gc_core::audio::RenderOptions {
+        band_limited: true,
+        interpolate_samples: true,
+        smooth_waves: true,
+        stereo_width: 100,
+    };
+    for system in [&mut ghosts, &mut plain] {
+        system.load_state(&start).unwrap();
+        system.audio_mut().set_render_options(all);
+    }
+    assert_ne!(duke_speaker(&mut ghosts, 130), duke_speaker(&mut plain, 130));
+}
+
+#[test]
+fn fighting_game_sound_patches_apply_and_turn_overlap_on() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    // Fighters MegaMix's music-and-sounds patch also mixes the music in, and
+    // combines with its music-resume fix (the same edits).
+    for (file, ids, mixes) in [
+        (
+            "Fighters MegaMix (1998) (71-739).tgc",
+            &["fighters-megamix/music-resume", "fighters-megamix/music-under-samples"][..],
+            true,
+        ),
+        (
+            "Mortal Kombat Trilogy (1997) (71-711).tgc",
+            &["mortal-kombat-trilogy/overlapping-sounds"][..],
+            false,
+        ),
+    ] {
+        let path = rom_dir().join(file);
+        if !path.exists() {
+            skip(&format!("missing {}", path.display()));
+            continue;
+        }
+        let patches: Vec<_> = ids.iter().map(|id| gc_enhance::patches::find(id).unwrap()).collect();
+        let cart = gc_core::Cart::load(&path).unwrap().with_patches(&patches).unwrap();
+        let mut system = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
+        system.insert_cart(0, cart);
+        assert!(system.bus().audio().overlaps_samples(), "{file}");
+        assert_eq!(system.bus().audio().mixes_dac_with_tones(), mixes, "{file}");
+    }
 }

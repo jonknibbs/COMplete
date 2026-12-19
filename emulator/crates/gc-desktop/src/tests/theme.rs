@@ -93,7 +93,8 @@ fn applying_the_theme_installs_both_styles_and_the_preference() {
     }
     crate::theme::set_choice(&ctx, ThemeChoice::Dark);
     assert_eq!(ctx.theme(), Theme::Dark);
-    assert!(std::ptr::eq(Tokens::of(Theme::Dark), &DARK));
+    // By value: two references to a `const` need not share an address.
+    assert_eq!(*Tokens::of(Theme::Dark), DARK);
 }
 
 #[test]
@@ -178,13 +179,15 @@ fn whats_new_opens_after_an_update_on_this_version() {
     let mut seen = crate::version::Version::parse("0.0.1");
     assert!(app.whats_new.note_startup(&mut seen, false));
     let output = ui_frame(&ctx, &mut app, vec![]);
-    let title = crate::whats_new::CHANGELOG
-        .lines()
-        .find_map(|line| {
-            line.strip_prefix("## ")
-                .filter(|title| title.starts_with(&format!("{} - ", about::VERSION)))
-        })
-        .expect("this version's changelog section");
+    // The newest section heads the list: this version's in a release (an
+    // empty Unreleased is not shown), or Unreleased (open, and possibly long)
+    // in a development build. That this version's section starts open is
+    // tested in `whats_new`.
+    let title = crate::whats_new::newest_shown_title().expect("a changelog section");
+    assert!(
+        title == "Unreleased" || title.starts_with(&format!("{} - ", about::VERSION)),
+        "{title}"
+    );
     for text in [
         "What's new".to_owned(),
         format!(

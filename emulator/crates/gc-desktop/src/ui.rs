@@ -607,14 +607,14 @@ impl DesktopApp {
             }
             if let Some(audio) = &self.session.audio.output {
                 if let Err(error) = audio.submit(
-                    system.audio_mut().drain_speaker_samples(),
+                    system.audio_mut().drain_speaker_frames(),
                     self.session.running
                         && !self.session.audio.muted
                         && self.session.carts.prompt.is_none()
                         && !fast_launching
                         && self.session.states.rewind_hold.is_none(),
                     self.session.audio.volume,
-                    self.settings.audio_profile,
+                    self.settings.sound.current().output,
                     self.session.pacing.speed(),
                 ) {
                     self.session.audio.error = Some(error);

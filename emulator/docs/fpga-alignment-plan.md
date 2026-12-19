@@ -55,7 +55,7 @@ ticks of 5 MHz.
 
 ### 1. Sound step period `n + 1` (small, do first)
 
-- `audio.rs`: make the step length `n + 1` peripheral ticks under the switch.
+- `audio/mod.rs`: make the step length `n + 1` peripheral ticks under the switch.
   Keep the existing rule that n = 0/1 is silent (the FPGA also treats
   n ≤ 1 as invalid).
 - Check: regenerate the Batman and Robin title and gameplay WAVs and repeat
