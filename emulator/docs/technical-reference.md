@@ -407,14 +407,15 @@ generator is off; whether hardware mutes or mixes it otherwise is unverified
 (see [mame-compat.md](mame-compat.md)). With `Audio::set_mix_dac_with_tones`
 (the desktop's Sample playback option, on in its Enhanced sound style; `gc-cli run --mix-samples`), or
 when an enhancement asks (`Enhancement::mixes_dac_with_tones`, used by
-`gc-enhance`'s `dac-mix` for patches that keep a game's music on under
-samples), the DAC is heard whenever bits 7 and 3 are set, mixed with the
+`gc-enhance`'s `music-and-samples` for patches that keep a game's music on
+under samples), the DAC is heard whenever bits 7 and 3 are set, mixed with the
 enabled generators. Williams Arcade Classics' Defender is the main game it
 changes: it streams its sound effects with SG0 on at volume 0.
 
 Overlapping samples (`Audio::set_overlap_samples`, the desktop's Let cut-off
 samples finish option; `gc-cli run --overlap-samples`; or an enhancement's
-`overlaps_samples`, used by `gc-enhance`'s `sample-overlap`) are host-only.
+`overlaps_samples`, used by `gc-enhance`'s `music-and-samples` and
+`sample-overlap`) are host-only.
 After each CPU step, `system/sample_overlap.rs` watches the BIOS sample
 player. When BIOS service 33 (play sample, `k05:435B`) reaches its stop of a
 busy sample (`k05:4362`), the streamer's state (register bank `0x38`: the
@@ -783,9 +784,10 @@ crates/
       williams/       games.rs (per-game specs), state.rs (save-state section)
       robotron.rs     Robotron 60 fps presentation (sprite glide, extra playfield render) and the HUD-skip patch
       robotron/       state.rs (save-state section)
-      dac_mix.rs      `dac-mix`: hear samples under the music, for patches that keep music on
+      music_and_samples.rs `music-and-samples`: samples mixed under the music, and cut-off ones finish, for patches that keep music on
       sample_overlap.rs `sample-overlap`: let cut-off samples finish, for patches that rely on it
       patches.rs      Built-in per-cartridge patches (ROM edits, display holds, enhancement ids)
+      patches/        sound.rs (the sound patches: Duke's voice and music fixes, overlapping sounds)
       compat.rs       Per-cartridge compatibility database
   gc-host/
     src/

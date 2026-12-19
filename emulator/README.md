@@ -233,13 +233,13 @@ decoding a sample the BIOS player stopped and plays the rest of it under the
 new one, in the speaker signal only. It follows the BIOS player (service 33);
 an explicit stop or pause (service 34) ends the leftovers, at most three play
 at once, and games with their own sample player are not covered. Duke Nukem
-3D's `duke-nukem-3d/overlapping-sounds` patch turns it on for that game and
-also plays the one sound the game skips while another plays; it cannot be
-combined with `duke-nukem-3d/voice-priority`.
-`fighters-megamix/overlapping-sounds` and
-`mortal-kombat-trilogy/overlapping-sounds` turn it on for those games (MKT's
-also starts the announcer's "Finish him/her" and round-won lines on the
-knockout hit instead of after it). `--overlap-samples` turns it on
+3D's and Fighters MegaMix's "Music and sounds together" patches
+(`duke-nukem-3d/music-under-samples`, `fighters-megamix/music-under-samples`)
+turn it on for those games, together with keeping their music playing under
+voices and effects (Duke's also plays the one sound the game skips while
+another plays). `mortal-kombat-trilogy/overlapping-sounds` turns it on for
+MKT, and starts the announcer's "Finish him/her" and round-won lines on the
+knockout hit instead of after it. `--overlap-samples` turns it on
 for `--audio-speaker` recordings.
 
 The enhanced rendering options render the speaker signal from the four sound

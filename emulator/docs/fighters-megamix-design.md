@@ -1,9 +1,9 @@
 # Fighters MegaMix ROM design notes: sound driver
 
 These notes describe the Game.com *Fighters MegaMix* cartridge as observed in
-this emulator. They were written to plan the "overlapping sounds" enhancement
-(the `sample-overlap` enhancement already used by
-`duke-nukem-3d/overlapping-sounds`). They are a reverse-engineered working
+this emulator. They were written to plan its overlapping-sounds and
+music-under-samples patches, which became "Music and sounds together"
+(`fighters-megamix/music-under-samples`, as Duke's). They are a reverse-engineered working
 model, not recovered source. Addresses, banks and bytes are hexadecimal.
 `20:5C0A` means CPU address `5C0A` with cart bank `20` mapped; `k05:435B`
 means kernel bank 5. Where a role is inferred rather than shown, it says so.
@@ -22,9 +22,9 @@ means kernel bank 5. Where a role is inferred rather than shown, it says so.
   loops ID `0C` (the 4-second "you lose" jingle) on the continue screen: it is
   polled about 7 times a frame and starts `0C` again whenever the player is
   idle. The three `$A8` bit 0 tests are in the music code.
-- **Built: the overlap patch has no ROM edits** (`fighters-megamix/overlapping-sounds`). Making `21:70F1` always
-  play restarts `0C` 21,190 times in 15 seconds (tested). An enhancement-only
-  patch leaves the cartridge CRC unchanged, so save states still load.
+- **The overlap needs no ROM edits of its own.** Making `21:70F1` always
+  play restarts `0C` 21,190 times in 15 seconds (tested). It is part of the
+  "Music and sounds together" patch (patch candidate 2).
 - Every deliberate stop goes through service `34` with `r0 & 3 == 0` (round
   transitions, the continue screen ending, and the Sound, Pause and Menu system
   events), so ghosts end with them. Nothing else plays samples or silences
@@ -222,22 +222,15 @@ stack three ghosts of the same jingle a few milliseconds apart. Not proposed.
 
 ### Patch candidates
 
-#### 1. Overlapping sounds (emulator only; enhancement only; built)
+#### 1. Overlapping sounds (emulator only; built, part of patch 2)
 
-The built-in patch `fighters-megamix/overlapping-sounds`, like Duke's, has
-`enhancement: Some(sample_overlap::ID)`, `runtime: true`, experimental, and
-**no ROM edits** (`rom_edits: &[]`). With no edits the cartridge CRC is
-unchanged, so existing save states and fixtures still apply.
-
-| Offset | Original | New |
-|---|---|---|
-| (none) | | |
+Overlap needs no ROM edits here: the `music-and-samples` enhancement that
+`fighters-megamix/music-under-samples` names turns it on.
 
 - `21:70F1` is deliberately left alone (section 3).
 - There is no voice priority patch for this game, so no hook point needs
   claiming. A future priority gate would hook `20:5C0A`-`5C21` (for example
-  the `MMU4` write `0x41C0C` `58 22 28`), and would then need to claim it here
-  as Duke's patch claims `20:5104`.
+  the `MMU4` write `0x41C0C` `58 22 28`).
 - The biggest audible gain: attack sound `02`, which the stock game stops in
   the same frame whenever a hit lands, is heard under the hit.
 
@@ -253,10 +246,13 @@ definition file cannot name an enhancement):
   fight continues (health 42 → 17 on the sheet), framebuffer `A859C152` in
   both runs, 17 of 217 blocks differ, and silent blocks are the same (5 vs 5).
 
-#### 2. Music under samples and the tone-restore bug (not tested here)
+#### 2. Music under samples and the tone-restore bug (built)
 
 The music side of Duke's patches 2 and 3 applies to this driver at these
-addresses (bytes read from the ROM; no run was made with them):
+addresses. They are built as `fighters-megamix/music-resume` (the two
+register fixes, real-hardware safe) and `fighters-megamix/music-under-samples`
+("Music and sounds together": all four, with the `music-and-samples`
+enhancement, which also turns on overlap, candidate 1):
 
 | Offset | Original | Duke equivalent |
 |---|---|---|
@@ -267,8 +263,13 @@ addresses (bytes read from the ROM; no run was made with them):
 
 Fighters MegaMix also plays sound effects on the tone channels between
 samples (cartridge-survey, "Tone and DAC levels"), so `SGC` tone bits during a
-sample may belong to a sound effect, not the music; check that before
-building it.
+sample may belong to a sound effect, not the music. In practice, from the
+fight fixture's route with A and Right pressed through frame 6800, a sample
+was playing in 1,405 of 1,801 vblanks after frame 5000. Stock had the tone
+channels off in all of them; patched, they were on in 1,093 (the rest are
+rests between notes), and every idle vblank had them on. The fight runs a
+little differently (the music tick now runs during samples, as with Duke's
+patch), but both runs reach round 2 normally.
 
 ### Reproduce
 

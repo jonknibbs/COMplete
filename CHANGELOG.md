@@ -22,13 +22,19 @@ starts (see "Packaging" in emulator/README.md).
   had changed a sound option before, your choices are kept as Custom.
 - Let cut-off samples finish (experimental, in the Custom sound style): a
   voice or effect that a new sound cuts off mid-word plays on under it.
-- "Let cut-off sounds finish" patches (experimental) for Duke Nukem 3D,
-  Fighters MegaMix and Mortal Kombat Trilogy: sounds no longer cut each
-  other off. In Mortal Kombat Trilogy the announcer's "Finish him/her" and
-  round-won lines now come on the knockout hit, not after it.
+- Fighters MegaMix patches "Music and sounds together" (experimental) and
+  "Bring the music back after a sound": the music no longer stops for every
+  hit and voice, and sounds no longer cut each other off.
+- Mortal Kombat Trilogy patch "Let cut-off sounds finish" (experimental):
+  sounds no longer cut each other off, and the announcer's "Finish him/her"
+  and round-won lines come on the knockout hit, not after it.
 
 ### Changed
 
+- Duke Nukem 3D's "Keep music playing under voices and effects" patch is now
+  "Music and sounds together": sounds also no longer cut each other off, and
+  one effect the game skipped while another sound played is heard. Save
+  states made with the old version of this patch on will not load.
 - Audio > Output > Speaker now sounds like a real console's speaker, measured
   from recordings of one, instead of an estimate.
 

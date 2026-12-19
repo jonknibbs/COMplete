@@ -30,6 +30,16 @@ enum Block {
     Text(String),
 }
 
+/// The heading of the newest section the window shows (one with entries):
+/// Unreleased in a development build, else this version's.
+#[cfg(test)]
+pub(crate) fn newest_shown_title() -> Option<&'static str> {
+    sections(CHANGELOG)
+        .into_iter()
+        .find(|section| !section.blocks.is_empty())
+        .map(|section| section.title)
+}
+
 /// Reads the changelog's sections, newest first. The text before the first
 /// `## ` heading (how to write the changelog) is not shown.
 fn sections(changelog: &'static str) -> Vec<Section> {

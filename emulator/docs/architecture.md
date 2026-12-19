@@ -250,8 +250,8 @@ charge, and that state is saved.
 A `Patch` (`gc_core::patches`) is pure data, matched to a cartridge by
 CRC-32 and size. The core holds the type and applies patches
 (`Cart::with_patches`, in the order given). The built-in table names games,
-so it lives in `gc-enhance/src/patches.rs` next to the enhancements it turns
-on, with `find`, `resolve` (table order) and `available(&cart)`; the
+so it lives in `gc-enhance/src/patches.rs` (the sound patches in
+`patches/sound.rs`) next to the enhancements it turns on, with `find`, `resolve` (table order) and `available(&cart)`; the
 per-cart compatibility database is beside it in `gc-enhance/src/compat.rs`.
 A `Patch` has these fields:
 
@@ -272,9 +272,9 @@ A `Patch` has these fields:
 | `williams-arcade-classics/robotron-hud-skip` | same as the patch id (HUD-only mode of `robotron.rs`) |
 | `duke-nukem-3d/touch-aim` | same as the patch id (input map only, `duke/touch_aim.rs`) |
 | `duke-nukem-3d/automap` | same as the patch id (overlay only, `duke/automap/`) |
-| `duke-nukem-3d/music-under-samples` | `dac-mix` (with ROM edits that keep the music running) |
-| `duke-nukem-3d/overlapping-sounds`, `fighters-megamix/overlapping-sounds`, `mortal-kombat-trilogy/overlapping-sounds` | `sample-overlap` (Duke's and MKT's with a ROM edit that plays a sound the game would hold back) |
-| `lights-out/no-flicker`, `lights-out/fast-title`, `duke-nukem-3d/no-flicker`, `duke-nukem-3d/voice-priority`, `duke-nukem-3d/music-resume`, `frogger/vblank-gate`, `williams-arcade-classics/robotron-timed-walk`, `monopoly/compete-menu` | none (ROM edits or display holds only) |
+| `duke-nukem-3d/music-under-samples`, `fighters-megamix/music-under-samples` | `music-and-samples` (with ROM edits that keep the music running; Duke's also plays a sound the game would skip) |
+| `mortal-kombat-trilogy/overlapping-sounds` | `sample-overlap` (with a ROM edit that starts a line the game would hold back) |
+| `lights-out/no-flicker`, `lights-out/fast-title`, `duke-nukem-3d/no-flicker`, `duke-nukem-3d/voice-priority`, `duke-nukem-3d/music-resume`, `fighters-megamix/music-resume`, `frogger/vblank-gate`, `williams-arcade-classics/robotron-timed-walk`, `monopoly/compete-menu` | none (ROM edits or display holds only) |
 
 Each `System` holds the `Registry` it was built with. Frontends build
 systems with `System::with_registry(bios, gc_enhance::REGISTRY)`;
@@ -438,7 +438,7 @@ back is replaced.
 | `batman.rs` | `batman-and-robin/high-refresh` | `before_step`, `after_step`, `overclock`, state | Extra renders between the game's ~21 Hz updates at 6x CPU, with every RAM write undone except the page state, and the camera, Batman and objects drawn part-way between updates. Its run history is saved in states, and the core saves the undo log of a render in progress. |
 | `williams.rs` | `williams-arcade-classics/{defender,joust,sinistar}-high-refresh` | `before_step`, `after_step`, `overclock`, `save_state`, `check_state`, `load_state` | One `Spec` per game, in `williams/games.rs` (hook, render block, overlays, flip call, skipped calls, timer slot, positions); the state section is in `williams/state.rs`. Extra renders between the game's ~11–20 Hz updates at 4x (Defender, Defender II), 3x (Joust) and 5x (Sinistar) CPU, with RAM writes undone apart from the page flip. Sinistar's renders are placed within its two-update motion. The specs are in `williams/games.rs` and the state codec in `williams/state.rs`; each game has its own state section. The Robotron walk patch is a ROM edit with no engine code. |
 | `robotron.rs` | `williams-arcade-classics/robotron-high-refresh`, `williams-arcade-classics/robotron-hud-skip` | `before_step`, `after_step`, `overclock`, `reset`, `save_state`, `check_state`, `load_state`, `state_tag`, `detach`, `reattach` | Robotron's sprite draws (`85:717F`) take their pixel position from a per-sprite glide: a one-cell move is chased at 9/8 of a cell per step interval, and the offset goes into `r8`/`r9` for the draw only. While anything slides, an extra playfield render (`7189` to `71B6`) runs once a vblank at the end of a gameplay pass, with its RAM writes undone. The HUD skip (`85:71F5`) jumps over the HUD text redraw while its inputs match the last full draw, drawing only the lives icons; a full draw runs at least every 30 vblanks. The player steps on shot ticks, as the walk patch does. High refresh is 4x CPU; the HUD skip alone has no overclock. Its state is one section: `williams-robotron` (version 2, glide and HUD cache) in high refresh, `williams-robotron-hud` for the HUD skip alone. |
-| `dac_mix.rs` | `dac-mix` | `mixes_dac_with_tones` | For any game a patch changes to leave its music on while a sample plays. The core then hears the DAC whenever SGC bits 7 and 3 are set, mixed with the enabled tone channels, instead of only in exclusive DAC mode (`SGC & 0x8f == 0x88`). No state, no CPU hooks; the ROM edits that keep the music running are in the game's patch. |
+| `music_and_samples.rs` | `music-and-samples` | `mixes_dac_with_tones`, `overlaps_samples` | For any game a patch changes to leave its music on while a sample plays. The core then hears the DAC whenever SGC bits 7 and 3 are set, mixed with the enabled tone channels, instead of only in exclusive DAC mode (`SGC & 0x8f == 0x88`), and a sample the BIOS player cuts off finishes under the new one, as with `sample-overlap`. No state, no CPU hooks; the ROM edits that keep the music running are in the game's patch. |
 | `sample_overlap.rs` | `sample-overlap` | `overlaps_samples` | For any game a patch makes start sounds over one another. A sample the BIOS player cuts off keeps playing in the speaker signal under the new one (technical-reference.md, the sound section). No state, no CPU hooks. |
 
 `high_refresh.rs` holds the technique the high-refresh enhancements use:
@@ -479,7 +479,8 @@ colour enhancements use them.
 2. Add an arm for its id to `gc_enhance::create` and add the id to `IDS`.
    The unit test `every_patch_enhancement_is_known` checks that every patch
    id is buildable.
-3. Add or extend a `Patch` in `gc-enhance/src/patches.rs` with
+3. Add or extend a `Patch` in `gc-enhance/src/patches.rs` (or
+   `patches/sound.rs` for a sound patch) with
    `enhancement: Some("<id>")`, and `runtime: true` if it changes gameplay.
 4. If it keeps state, return a tagged section from `save_state` and
    validate it in `check_state`, which must reject anything `load_state`

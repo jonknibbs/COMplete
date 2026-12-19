@@ -2,7 +2,8 @@
 
 These notes describe the Game.com *Mortal Kombat Trilogy* cartridge as
 observed in this emulator, to plan the overlapping-sounds patch (the
-`sample-overlap` enhancement, as `duke-nukem-3d/overlapping-sounds` uses it).
+`sample-overlap` enhancement; Duke's and Fighters MegaMix's "Music and sounds
+together" patches turn the same overlap on).
 They are a reverse-engineered working model, not recovered source code.
 Addresses, banks and bytes are hexadecimal. Where a role is inferred rather
 than shown, it says so.
@@ -305,8 +306,7 @@ Nothing would leave a ghost playing longer than its own sample.
 
 #### 1. Overlapping sounds (emulator only; built)
 
-The built-in patch `mortal-kombat-trilogy/overlapping-sounds`, like Duke's,
-names the `sample-overlap` enhancement (`cart_crc: 0x7289_3A77`,
+The built-in patch `mortal-kombat-trilogy/overlapping-sounds` names the `sample-overlap` enhancement (`cart_crc: 0x7289_3A77`,
 `cart_size: 0x1C_0000`), with one ROM edit:
 
 | Offset (file) | Original | New |

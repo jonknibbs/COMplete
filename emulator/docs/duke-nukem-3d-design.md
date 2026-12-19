@@ -76,8 +76,10 @@ Sound driver (details in [Sound driver](#sound-driver)):
   three are built in, off by default, and can be switched on under the
   cartridge's patches: `duke-nukem-3d/voice-priority`,
   `duke-nukem-3d/music-resume` and `duke-nukem-3d/music-under-samples`
-  (experimental; it carries the music-resume edits and turns on the
-  `dac-mix` enhancement). The `duke-level1-sound` fixture and the
+  ("Music and sounds together", experimental; it carries the music-resume
+  edits and patch 4's edit, and turns on the `music-and-samples`
+  enhancement, which mixes the samples with the music and lets cut-off
+  ones finish). The `duke-level1-sound` fixture and the
   `duke-nukem-3d-sound-patches` scenario cover them, and the ROM test
   `duke_music_plays_under_the_opening_voice` checks that music and voice are
   both heard.
@@ -90,8 +92,8 @@ Sound driver (details in [Sound driver](#sound-driver)):
      tone-muted vblanks after samples fell from 32 to 9 in the test run.
   3. **Music under samples**: 3 edits that keep the sequencer running and stop
      the start routine from clearing the tone bits. These need the
-     `dac-mix` audio hook: on real hardware, or in the emulator without the
-     hook, they would mute every sample whose start overlaps a note.
+     `music-and-samples` audio hook: on real hardware, or in the emulator
+     without the hook, they would mute every sample whose start overlaps a note.
 
 ## Identity
 
@@ -712,8 +714,8 @@ tick. Risk: low. This is exactly what the wave streamer's stop code does.
 
 #### 3. Music under samples (needs the emulator audio hook)
 
-Built in as `duke-nukem-3d/music-under-samples`, which names the `dac-mix`
-enhancement (the hook) and carries patch 2's edits, so it works on its own
+Built in as `duke-nukem-3d/music-under-samples`, which names the
+`music-and-samples` enhancement (the hook, plus patch 4's overlap) and carries patch 2's edits, so it works on its own
 and alongside `duke-nukem-3d/music-resume`. In a 600-frame firing run with
 the desktop's speaker output, clipped samples rose from 0.54% (stock) to
 1.22%; the music is not attenuated.
@@ -736,7 +738,8 @@ reached `806C`, with 61 pointer changes while busy (1 in stock). During
 samples `SGC` was `8B`/`89`, and `$0112` kept its 200 Hz rate, so the tempo is
 unchanged. Side effects:
 
-- On real hardware, and in the emulator without the `dac-mix` hook, `SGC`
+- On real hardware, and in the emulator without the `music-and-samples`
+  hook, `SGC`
   with tone bits set mutes the DAC, so **samples would go silent**. That is
   why the built-in patch names the hook.
 - Note-on `4C85` writes `SGDA=80` mid-sample, a one-output-sample glitch
@@ -765,7 +768,7 @@ What the core sees from this game:
   clears bit 0 or 1; channel end clears both. The kernel stop path can leave
   `SGDA=00` and `SGC=00` (sound fully off) for a few hundred cycles.
 - **Hook (built as proposed, `Enhancement::mixes_dac_with_tones`, enabled
-  by `dac-mix`; no attenuation):** when bit 7 and bit 3 of `SGC`
+  by `music-and-samples`; no attenuation):** when bit 7 and bit 3 of `SGC`
   are both set, output the DAC level `(SGDA-80)*2` **plus** the enabled tone
   channels, instead of choosing one. With patch 3 the tones keep their bits
   during samples, so no game RAM has to be read. Outside samples
@@ -778,32 +781,35 @@ What the core sees from this game:
 - Without patch 3 the hook alone does not help: the sequencer is frozen, so
   the most it could do is hold one note for the whole sample.
 
-#### 4. Overlapping sounds (emulator only; built)
+#### 4. Overlapping sounds (emulator only; built, part of patch 3)
 
-The patch `duke-nukem-3d/overlapping-sounds` turns on the `sample-overlap`
-enhancement: when service `33` stops a busy sample (`k05:4362`), the
-emulator keeps decoding the rest of it into the speaker signal under the new
-one (technical-reference.md describes the mechanism). The game and its
-machine state are unchanged. Two ROM edits go with it:
+`duke-nukem-3d/music-under-samples` ("Music and sounds together") also does
+this: its `music-and-samples` enhancement turns on overlapping samples, so
+when service `33` stops a busy sample (`k05:4362`), the emulator keeps
+decoding the rest of it into the speaker signal under the new one
+(technical-reference.md describes the mechanism). The overlap leaves the
+game and its machine state unchanged. One more ROM edit goes with it:
 
 | Offset | Original | New |
 |---|---|---|
 | `0x427EE` (`21:67EE`) | `49 46 31` (call `4631`, test_busy: carry set when idle) | `FC FF FF` (setc; nop; nop) |
-| `0x41104` (`20:5104`) | `58 26 28` | `58 26 28` (unchanged) |
 
-- The first makes ID `03` play even while another sound is busy (the
-  `br nc` after the call then never skips it), now that it no longer cuts
-  the other sound off.
-- The second claims the voice priority gate's hook point with its original
-  bytes, so the two patches conflict: priority drops sounds that overlap
-  would play.
+- It makes ID `03` play even while another sound is busy (the `br nc`
+  after the call then never skips it), now that it no longer cuts the other
+  sound off.
+- It combines with the voice priority patch (patch 1): priority drops the
+  lower-priority requests during a voice line, and a sound that is still
+  cut off finishes under the new one. (Before the two were merged, the
+  separate `duke-nukem-3d/overlapping-sounds` patch conflicted with it on
+  purpose.)
 - The cart's own streamer (`20:4811`) is the BIOS decoder copied, so the
-  BIOS-based decoding matches it. Duke clears `SGC` at the end of each
-  sample, so the leftover sample is not muted by `SGC` bit 7; it ends at its
-  own end or on a service `34` stop or pause.
-- Checked by `duke_overlapping_sounds_change_only_the_speaker_signal`
-  (gc-enhance ROM tests): the save state and raw mix match the unpatched
-  run's audio path, and the opening voice line goes on under the first shot.
+  BIOS-based decoding matches it. A leftover sample does not follow `SGC`
+  (without the music patch, Duke clears it at the end of each sample); it
+  ends at its own end or on a service `34` stop or pause.
+- Checked by `duke_music_and_sounds_overlap_only_in_the_speaker_signal`
+  (gc-enhance ROM tests): against the same patched game with host DAC
+  mixing instead of the enhancement, the save state and raw mix match, and
+  the opening voice line goes on under the first shot.
 
 ### Other timing notes
 

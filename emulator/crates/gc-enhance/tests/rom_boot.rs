@@ -462,7 +462,7 @@ fn duke_music_plays_under_the_opening_voice() {
     mixed.insert_cart(0, cart.clone());
     assert!(mixed.bus().audio().mixes_dac_with_tones());
     boot_duke_to_level1(&mut mixed);
-    // The same patched game without the dac-mix enhancement: what the
+    // The same patched game without the music-and-samples enhancement: what the
     // console itself would play, which drops the DAC under the tones.
     let mut unmixed = System::new(bios);
     unmixed.insert_cart(0, cart);
@@ -493,7 +493,7 @@ fn duke_speaker(system: &mut System, frames: u64) -> Vec<i32> {
 }
 
 #[test]
-fn duke_overlapping_sounds_change_only_the_speaker_signal() {
+fn duke_music_and_sounds_overlap_only_in_the_speaker_signal() {
     let Some(bios) = known_bios() else {
         return;
     };
@@ -501,23 +501,19 @@ fn duke_overlapping_sounds_change_only_the_speaker_signal() {
     if !path.exists() {
         return skip(&format!("missing {}", path.display()));
     }
-    let cart = gc_core::Cart::load(&path).unwrap();
-    let find = |id| gc_enhance::patches::find(id).unwrap();
-    let overlap = find("duke-nukem-3d/overlapping-sounds");
-    assert!(matches!(
-        cart.with_patches(&[find("duke-nukem-3d/voice-priority"), overlap]),
-        Err(gc_core::patches::PatchError::Conflict { .. })
-    ));
-    let cart = cart.with_patches(&[overlap]).unwrap();
+    let patch = gc_enhance::patches::find("duke-nukem-3d/music-under-samples").unwrap();
+    let cart = gc_core::Cart::load(&path).unwrap().with_patches(&[patch]).unwrap();
     let mut ghosts = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
     ghosts.insert_cart(0, cart.clone());
     assert!(ghosts.bus().audio().overlaps_samples());
     boot_duke_to_level1(&mut ghosts);
     let start = ghosts.save_state();
-    // The same patched game without the enhancement.
+    // The same patched game without the enhancement, mixing the DAC with
+    // the music by the host setting instead: only the overlap differs.
     let mut plain = System::new(bios);
     plain.insert_cart(0, cart);
     plain.load_state(&start).unwrap();
+    plain.audio_mut().set_mix_dac_with_tones(true);
     assert!(!plain.bus().audio().overlaps_samples());
 
     // The opening voice line is cut by the first shot; with overlap it
@@ -546,23 +542,34 @@ fn duke_overlapping_sounds_change_only_the_speaker_signal() {
 }
 
 #[test]
-fn fighting_game_overlapping_sounds_patches_apply_and_turn_overlap_on() {
+fn fighting_game_sound_patches_apply_and_turn_overlap_on() {
     let Some(bios) = known_bios() else {
         return;
     };
-    for (file, id) in [
-        ("Fighters MegaMix (1998) (71-739).tgc", "fighters-megamix/overlapping-sounds"),
-        ("Mortal Kombat Trilogy (1997) (71-711).tgc", "mortal-kombat-trilogy/overlapping-sounds"),
+    // Fighters MegaMix's music-and-sounds patch also mixes the music in, and
+    // combines with its music-resume fix (the same edits).
+    for (file, ids, mixes) in [
+        (
+            "Fighters MegaMix (1998) (71-739).tgc",
+            &["fighters-megamix/music-resume", "fighters-megamix/music-under-samples"][..],
+            true,
+        ),
+        (
+            "Mortal Kombat Trilogy (1997) (71-711).tgc",
+            &["mortal-kombat-trilogy/overlapping-sounds"][..],
+            false,
+        ),
     ] {
         let path = rom_dir().join(file);
         if !path.exists() {
             skip(&format!("missing {}", path.display()));
             continue;
         }
-        let patch = gc_enhance::patches::find(id).unwrap();
-        let cart = gc_core::Cart::load(&path).unwrap().with_patches(&[patch]).unwrap();
+        let patches: Vec<_> = ids.iter().map(|id| gc_enhance::patches::find(id).unwrap()).collect();
+        let cart = gc_core::Cart::load(&path).unwrap().with_patches(&patches).unwrap();
         let mut system = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
         system.insert_cart(0, cart);
-        assert!(system.bus().audio().overlaps_samples(), "{id}");
+        assert!(system.bus().audio().overlaps_samples(), "{file}");
+        assert_eq!(system.bus().audio().mixes_dac_with_tones(), mixes, "{file}");
     }
 }

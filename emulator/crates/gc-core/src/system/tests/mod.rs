@@ -336,12 +336,13 @@ fn frame_timing_matches_refresh() {
     assert!(diff < 92_574);
 }
 
-/// Stands in for `gc-enhance`'s `dac-mix` enhancement.
+/// Stands in for an enhancement that mixes the DAC with the tones, as
+/// `gc-enhance`'s `music-and-samples` does.
 struct StubDacMix;
 
 impl crate::enhance::Enhancement for StubDacMix {
     fn id(&self) -> &'static str {
-        "dac-mix"
+        "music-and-samples"
     }
     fn mixes_dac_with_tones(&self) -> bool {
         true
@@ -352,11 +353,11 @@ impl crate::enhance::Enhancement for StubDacMix {
 fn dac_mixing_follows_the_host_setting_or_a_patch_enhancement() {
     const REGISTRY: crate::enhance::Registry = crate::enhance::Registry {
         create: |request| {
-            (request.id == "dac-mix")
+            (request.id == "music-and-samples")
                 .then(|| Box::new(StubDacMix) as Box<dyn crate::enhance::Enhancement>)
         },
         always_on: &[],
-        ids: &["dac-mix"],
+        ids: &["music-and-samples"],
     };
     let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
     let mut system = System::with_registry(bios, REGISTRY);
@@ -366,7 +367,7 @@ fn dac_mixing_follows_the_host_setting_or_a_patch_enhancement() {
         "test/music-under-samples",
         0x496E_FA62,
         0x8000,
-        Some("dac-mix"),
+        Some("music-and-samples"),
         &[],
     );
     let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
