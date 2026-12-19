@@ -244,6 +244,41 @@ pub static PATCHES: &[Patch] = &[
         overclock: None,
     },
     Patch {
+        id: "duke-nukem-3d/overlapping-sounds",
+        game: "Duke Nukem 3D",
+        name: "Let cut-off sounds finish",
+        description: "The console plays one sample at a time, so each new \
+            sound stops the one before it mid-word. This has the emulator \
+            finish a cut-off sample under the new one, and plays the one \
+            sound the game skips while another is playing (ID 03, \
+            21:67EE). Emulator only; it cannot be used with the voice \
+            priority patch, which drops sounds instead.",
+        cart_crc: 0x8845_68D1,
+        cart_size: 0x20_0000,
+        default_enabled: false,
+        experimental: true,
+        rom_edits: &[
+            RomEdit {
+                // 21:67EE call $4631 (test_busy: carry set when idle) ->
+                // setc; nop; nop, so the br nc after it never skips ID 03
+                offset: 0x04_27EE,
+                original: &[0x49, 0x46, 0x31],
+                patched: &[0xFC, 0xFF, 0xFF],
+            },
+            RomEdit {
+                // 20:5104, unchanged: claimed so that the voice priority
+                // patch, which writes here, conflicts with this one
+                offset: 0x04_1104,
+                original: &[0x58, 0x26, 0x28],
+                patched: &[0x58, 0x26, 0x28],
+            },
+        ],
+        display_holds: &[],
+        enhancement: Some(crate::sample_overlap::ID),
+        runtime: true,
+        overclock: None,
+    },
+    Patch {
         id: "batman-and-robin/high-refresh",
         game: "Batman and Robin",
         name: "60 fps rendering (prototype)",

@@ -246,14 +246,9 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         patches: std::collections::BTreeMap::from([("a/b".to_owned(), true)]),
         overclock: 300,
         dma_timing: false,
-        smooth_sample_starts: false,
-        smooth_note_edges: true,
-        mix_samples_with_music: true,
-        audio_profile: gc_host::audio_output::OutputProfile::Clean,
-        audio_render: gc_core::audio::RenderOptions {
-            band_limited: true,
-            stereo_width: 30,
-            ..Default::default()
+        sound: crate::sound::SoundSettings {
+            preset: crate::sound::SoundPreset::Original,
+            custom: crate::sound::SoundChoice::ORIGINAL,
         },
         muted: true,
         volume: 10,

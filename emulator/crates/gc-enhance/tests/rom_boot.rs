@@ -478,3 +478,69 @@ fn duke_music_plays_under_the_opening_voice() {
     assert!(music > 2000.0, "the music should be playing (RMS {music:.0})");
     assert!(voice > 2000.0, "the voice should be heard over it (RMS {voice:.0})");
 }
+
+/// Speaker frames (left and right folded together) over `frames` frames of
+/// firing every 15 frames.
+fn duke_speaker(system: &mut System, frames: u64) -> Vec<i32> {
+    system.audio_mut().set_capture(true);
+    let mut out = Vec::new();
+    for k in 0..frames {
+        system.bus_mut().input_mut().buttons = if k % 15 < 3 { gc_core::button::A } else { 0 };
+        assert_eq!(system.run_frame(), StopReason::Done);
+        out.extend(system.audio_mut().drain_speaker_frames().map(|[l, r]| l ^ r << 1));
+    }
+    out
+}
+
+#[test]
+fn duke_overlapping_sounds_change_only_the_speaker_signal() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let path = rom_dir().join(DUKE);
+    if !path.exists() {
+        return skip(&format!("missing {}", path.display()));
+    }
+    let cart = gc_core::Cart::load(&path).unwrap();
+    let find = |id| gc_enhance::patches::find(id).unwrap();
+    let overlap = find("duke-nukem-3d/overlapping-sounds");
+    assert!(matches!(
+        cart.with_patches(&[find("duke-nukem-3d/voice-priority"), overlap]),
+        Err(gc_core::patches::PatchError::Conflict { .. })
+    ));
+    let cart = cart.with_patches(&[overlap]).unwrap();
+    let mut ghosts = System::with_registry(bios.clone(), gc_enhance::REGISTRY);
+    ghosts.insert_cart(0, cart.clone());
+    assert!(ghosts.bus().audio().overlaps_samples());
+    boot_duke_to_level1(&mut ghosts);
+    let start = ghosts.save_state();
+    // The same patched game without the enhancement.
+    let mut plain = System::new(bios);
+    plain.insert_cart(0, cart);
+    plain.load_state(&start).unwrap();
+    assert!(!plain.bus().audio().overlaps_samples());
+
+    // The opening voice line is cut by the first shot; with overlap it
+    // finishes in the speaker signal, and nothing else changes.
+    assert_eq!(duke_audio(&mut ghosts, 130), duke_audio(&mut plain, 130));
+    assert!(ghosts.save_state() == plain.save_state());
+    ghosts.load_state(&start).unwrap();
+    plain.load_state(&start).unwrap();
+    let with = duke_speaker(&mut ghosts, 130);
+    let without = duke_speaker(&mut plain, 130);
+    assert_eq!(with.len(), without.len());
+    let added = rms(with.iter().zip(&without).map(|(a, b)| a - b));
+    assert!(added > 500.0, "the cut voice should go on (RMS {added:.0})");
+    // The enhanced renderer carries the ghosts too.
+    let all = gc_core::audio::RenderOptions {
+        band_limited: true,
+        interpolate_samples: true,
+        smooth_waves: true,
+        stereo_width: 100,
+    };
+    for system in [&mut ghosts, &mut plain] {
+        system.load_state(&start).unwrap();
+        system.audio_mut().set_render_options(all);
+    }
+    assert_ne!(duke_speaker(&mut ghosts, 130), duke_speaker(&mut plain, 130));
+}

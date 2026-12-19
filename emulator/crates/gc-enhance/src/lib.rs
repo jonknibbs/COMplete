@@ -14,6 +14,7 @@ pub mod duke;
 pub mod high_refresh;
 pub mod patches;
 pub mod robotron;
+pub mod sample_overlap;
 pub mod sonic_jam;
 mod state_io;
 pub mod williams;
@@ -34,6 +35,7 @@ pub const IDS: &[&str] = &[
     duke::touch_aim::ID,
     duke::automap::ID,
     dac_mix::ID,
+    sample_overlap::ID,
 ];
 
 /// Ids built for every system.
@@ -68,6 +70,7 @@ pub fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
         duke::touch_aim::ID => Some(Box::new(duke::touch_aim::TouchAim::default())),
         duke::automap::ID => Some(Box::new(duke::automap::AutoMap::default())),
         dac_mix::ID => Some(Box::new(dac_mix::DacMix)),
+        sample_overlap::ID => Some(Box::new(sample_overlap::SampleOverlap)),
         _ => None,
     }
 }

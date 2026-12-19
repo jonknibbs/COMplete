@@ -1,5 +1,5 @@
 use super::*;
-use super::speaker::START_FADE_SAMPLES;
+use super::speaker::SpeakerFilter;
 use crate::bus::RAM_SIZE;
 
 pub(super) fn wave_ram() -> [u8; RAM_SIZE] {
@@ -288,38 +288,40 @@ fn sample_start_speaker(smooth: bool) -> (Vec<i32>, usize, usize) {
     (speaker, starts[0], starts[1])
 }
 
-#[test]
-fn smooth_sample_starts_fade_in_then_match_the_unsmoothed_signal() {
-    let (hard, first, second) = sample_start_speaker(false);
-    let (smooth, ..) = sample_start_speaker(true);
-    let fade = START_FADE_SAMPLES as usize;
-    for start in [first, second] {
-        let window = start.saturating_sub(4)..start + fade / 8;
-        assert!(
-            max_step(&hard[window.clone()]) > 8_000,
-            "start pops unsmoothed"
-        );
-        assert!(
-            max_step(&smooth[window.clone()]) < 3_000,
-            "{:?}",
-            &smooth[window]
-        );
-        assert_eq!(
-            smooth[start + fade + 2..start + 700],
-            hard[start + fade + 2..start + 700]
-        );
-    }
-    assert_eq!(smooth[..first], hard[..first]);
+/// The speaker signal through the host's AC coupling, as played.
+fn ac_coupled(speaker: &[i32]) -> Vec<f32> {
+    let mut filter = SpeakerFilter::default();
+    speaker.iter().map(|&s| filter.process(s)).collect()
 }
 
 #[test]
-fn smooth_sample_starts_leave_mid_stream_content_alone() {
+fn smooth_sample_starts_do_not_thump_through_the_ac_coupling() {
+    let (hard, first, second) = sample_start_speaker(false);
+    let (smooth, ..) = sample_start_speaker(true);
+    let (hard, smooth) = (ac_coupled(&hard), ac_coupled(&smooth));
+    let peak = |s: &[f32], start: usize| s[start..start + 48].iter().fold(0f32, |m, v| m.max(v.abs()));
+    for start in [first, second] {
+        // Unsmoothed, the jump from centre to near full scale comes through
+        // the coupling as a thump of about half full scale; a few
+        // milliseconds' fade-in (the old smoothing) still left 17,000.
+        assert!(peak(&hard, start) > 20_000.0, "start pops unsmoothed");
+        let smooth_peak = peak(&smooth, start);
+        assert!(smooth_peak < 4_000.0, "{smooth_peak}");
+    }
+}
+
+#[test]
+fn smooth_sample_starts_leave_the_content_after_the_window_alone() {
     let (hard, first, _) = sample_start_speaker(false);
     let (smooth, ..) = sample_start_speaker(true);
-    // The stream holds at full scale for more than the idle span only
-    // between samples, so nothing after the first fade is touched.
-    let after = first + START_FADE_SAMPLES as usize + 2;
-    assert_eq!(smooth[after..first + 600], hard[after..first + 600]);
+    // After the 4 ms window the two differ only by the decaying offset,
+    // which changes by a fraction of a percent of itself per sample.
+    let after = first + 4 * SAMPLE_RATE as usize / 1000 + 1;
+    let difference: Vec<i32> = (after..first + 600).map(|i| smooth[i] - hard[i]).collect();
+    assert!(difference[0] < -10_000, "the start's level is absorbed");
+    for pair in difference.windows(2) {
+        assert!((pair[1] - pair[0]).abs() <= 8, "{pair:?}");
+    }
 }
 
 #[test]
@@ -488,7 +490,7 @@ fn golden_mixer_and_speaker_output() {
     let notes_hash = fnv(notes_speaker.iter().map(|&[s, _]| i64::from(s)));
     assert_eq!(
         (raw.len(), raw_hash, speaker_hash, notes_hash),
-        (3445, 18273879549045219076, 2498755007893560228, 13753772918250871477)
+        (3445, 18273879549045219076, 11100588028997710378, 13753772918250871477)
     );
 }
 

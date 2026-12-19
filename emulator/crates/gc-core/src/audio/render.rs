@@ -21,12 +21,16 @@
 //! - **Stereo:** SG0 leans left and SG1 right by the chosen width; the noise
 //!   channel and the DAC stay centred. The hardware itself is mono.
 //!
+//! Ghost voices (cut-off samples finishing, [`super::overlap`]) are a fifth
+//! source, centred, drawn like the DAC.
+//!
 //! The renderer follows the speaker model's decisions ([`Change`]): it
-//! absorbs mode switches and ramp steps per source, and fades in sample
-//! starts, so it clicks no more than the default path. It never touches
+//! absorbs mode switches, ramp steps and sample starts per source, so it
+//! clicks no more than the default path. It never touches
 //! machine state or the raw mix.
 
-use super::speaker::{Change, SPEAKER_OFFSET_DECAY, START_FADE_SAMPLES};
+use super::overlap::{GhostChange, GhostSpan};
+use super::speaker::{Change, SPEAKER_OFFSET_DECAY};
 use super::{MASTER_HZ, SAMPLE_RATE};
 
 /// The host's choice of enhanced rendering. All off is the default speaker
@@ -51,17 +55,16 @@ impl RenderOptions {
     }
 }
 
-/// SG0, SG1, SG2, then the DAC.
-const SOURCES: usize = 4;
+/// SG0, SG1, SG2, the DAC, then the ghost voices.
+const SOURCES: usize = 5;
 const DAC: usize = 3;
+const GHOST: usize = 4;
 /// Sub-samples per output sample when band-limited.
 const OVERSAMPLE: u64 = 4;
 /// Decimation filter length: odd, so its delay is a whole number of
 /// sub-samples, and a multiple of [`OVERSAMPLE`] plus one, so the delay is a
 /// whole number of output samples.
 const TAPS: usize = 97;
-/// Output samples the decimation filter delays the signal by.
-const DELAY: u32 = ((TAPS - 1) / 2) as u32 / OVERSAMPLE as u32;
 /// Decimation filter cut-off.
 const CUTOFF_HZ: f64 = 20_500.0;
 /// Bound on each source's offset, in mixer level units (as the speaker's).
@@ -99,6 +102,8 @@ pub(super) struct Renderer {
     /// Each source's level at the end of the last span.
     last: [f64; SOURCES],
     curve: DacCurve,
+    /// The ghost voices' sum, drawn as the DAC is.
+    ghost_curve: DacCurve,
     /// The current sub-sample's integral, per side, and the phase units it
     /// covers. The mixer says where sub-samples end (`end_sub`), so the
     /// renderer stays in step however far into a sample it starts.
@@ -109,12 +114,6 @@ pub(super) struct Renderer {
     decimator: Option<Box<Decimator>>,
     /// The last sub-sample, the output when not band-limited.
     plain: [f64; 2],
-    start_pending: bool,
-    /// Sample starts not yet out of the decimation delay, newest in bit 0.
-    starts: u32,
-    fade_left: u32,
-    fade_from: [f64; 2],
-    last_out: [f64; 2],
 }
 
 impl Renderer {
@@ -122,20 +121,16 @@ impl Renderer {
         let w = f64::from(options.stereo_width.min(100)) / 100.0;
         Renderer {
             options,
-            gains: [[1.0, 1.0 - w, 1.0, 1.0], [1.0 - w, 1.0, 1.0, 1.0]],
+            gains: [[1.0, 1.0 - w, 1.0, 1.0, 1.0], [1.0 - w, 1.0, 1.0, 1.0, 1.0]],
             offsets: [0.0; SOURCES],
             last: [0.0; SOURCES],
             curve: DacCurve::default(),
+            ghost_curve: DacCurve::default(),
             acc: [0.0; 2],
             acc_span: 0,
             volumes: [0; 3],
             decimator: options.band_limited.then(|| Box::new(Decimator::new())),
             plain: [0.0; 2],
-            start_pending: false,
-            starts: 0,
-            fade_left: 0,
-            fade_from: [0.0; 2],
-            last_out: [0.0; 2],
         }
     }
 
@@ -168,8 +163,17 @@ impl Renderer {
     }
 
     /// Renders `span` phase units of `voices`, after the speaker classified
-    /// the DAC's `change` at the span's start.
-    pub(super) fn span(&mut self, change: Change, voices: &Voices, span: u64) {
+    /// the DAC's `change` at the span's start. In a sample start's window the
+    /// DAC level's changes, at the span's start and across it, are absorbed by
+    /// the speaker model's `start_weight`. The ghosts' jumps are absorbed.
+    pub(super) fn span(
+        &mut self,
+        change: Change,
+        voices: &Voices,
+        span: u64,
+        start_weight: f64,
+        ghost: GhostSpan,
+    ) {
         let level = dac_level(voices.dac);
         match change {
             Change::None => {}
@@ -178,14 +182,29 @@ impl Renderer {
             }
             _ => self.curve.hold(level),
         }
+        let ghost_level = ghost.level as f64;
+        match ghost.change {
+            GhostChange::None => {}
+            GhostChange::Step(interval) if self.options.interpolate_samples => {
+                self.ghost_curve.push(ghost_level, interval);
+            }
+            _ => self.ghost_curve.hold(ghost_level),
+        }
         let now = self.levels_at_start(voices);
+        if let GhostChange::Jump(_) = ghost.change {
+            self.absorb(GHOST, self.last[GHOST] - now[GHOST]);
+        }
         match change {
-            Change::ModeSwitch => (0..SOURCES).for_each(|i| self.absorb(i, self.last[i] - now[i])),
+            Change::ModeSwitch => (0..=DAC).for_each(|i| self.absorb(i, self.last[i] - now[i])),
             Change::RampStep => self.absorb(DAC, self.last[DAC] - now[DAC]),
-            Change::SampleStart => self.start_pending = true,
-            Change::None | Change::Content(_) => {}
+            Change::None | Change::SampleStart | Change::Content(_) => {
+                self.absorb(DAC, (self.last[DAC] - now[DAC]) * start_weight);
+            }
         }
         let average = self.averages(voices, span);
+        if start_weight > 0.0 {
+            self.absorb(DAC, (now[DAC] - self.last[DAC]) * start_weight);
+        }
         for (side, acc) in self.acc.iter_mut().enumerate() {
             let value: f64 = (0..SOURCES)
                 .map(|i| self.gains[side][i] * (average[i] + self.offsets[i]))
@@ -216,8 +235,9 @@ impl Renderer {
         std::array::from_fn(|i| match i {
             0 | 1 => self.wave_level(voices, i, voices.phase[i]),
             2 => (voices.values[2] * voices.volumes[2]) as f64,
-            _ if voices.direct => self.curve.value(),
-            _ => 0.0,
+            DAC if voices.direct => self.curve.value(),
+            DAC => 0.0,
+            _ => self.ghost_curve.value(),
         })
     }
 
@@ -256,11 +276,13 @@ impl Renderer {
         } else {
             (0.0, 0.0)
         };
+        average[GHOST] = self.ghost_curve.integrate(span);
+        self.last[GHOST] = self.ghost_curve.value();
         average
     }
 
     /// Ends an output sample: returns the left and right speaker values.
-    pub(super) fn finish_sample(&mut self, smooth_starts: bool) -> [i32; 2] {
+    pub(super) fn finish_sample(&mut self) -> [i32; 2] {
         let value = match &self.decimator {
             Some(decimator) => decimator.output(),
             None => self.plain,
@@ -268,22 +290,7 @@ impl Renderer {
         for offset in &mut self.offsets {
             *offset -= *offset / SPEAKER_OFFSET_DECAY as f64;
         }
-        self.starts = (self.starts << 1) | u32::from(std::mem::take(&mut self.start_pending));
-        let delay = if self.decimator.is_some() { DELAY } else { 0 };
-        let mut out = value.map(|v| v * OUTPUT_SCALE);
-        if self.starts >> delay & 1 != 0 && smooth_starts {
-            self.fade_from = self.last_out;
-            self.fade_left = START_FADE_SAMPLES;
-        }
-        if self.fade_left > 0 {
-            let done = f64::from(START_FADE_SAMPLES - self.fade_left + 1) / f64::from(START_FADE_SAMPLES);
-            for (o, from) in out.iter_mut().zip(self.fade_from) {
-                *o = from + (*o - from) * done;
-            }
-            self.fade_left -= 1;
-        }
-        self.last_out = out;
-        out.map(|o| o.round() as i32)
+        value.map(|v| (v * OUTPUT_SCALE).round() as i32)
     }
 }
 

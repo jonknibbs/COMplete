@@ -405,12 +405,33 @@ exclusive direct-output mode (`SGC & 0x8f == 0x88`), as in MAME and the FPGA
 core. Sharp's manual only says the DAC drives the output directly when every
 generator is off; whether hardware mutes or mixes it otherwise is unverified
 (see [mame-compat.md](mame-compat.md)). With `Audio::set_mix_dac_with_tones`
-(the desktop's Audio > Sample playback option, `gc-cli run --mix-samples`), or
+(the desktop's Sample playback option, on in its Enhanced sound style; `gc-cli run --mix-samples`), or
 when an enhancement asks (`Enhancement::mixes_dac_with_tones`, used by
 `gc-enhance`'s `dac-mix` for patches that keep a game's music on under
 samples), the DAC is heard whenever bits 7 and 3 are set, mixed with the
 enabled generators. Williams Arcade Classics' Defender is the main game it
 changes: it streams its sound effects with SG0 on at volume 0.
+
+Overlapping samples (`Audio::set_overlap_samples`, the desktop's Let cut-off
+samples finish option; `gc-cli run --overlap-samples`; or an enhancement's
+`overlaps_samples`, used by `gc-enhance`'s `sample-overlap`) are host-only.
+After each CPU step, `system/sample_overlap.rs` watches the BIOS sample
+player. When BIOS service 33 (play sample, `k05:435B`) reaches its stop of a
+busy sample (`k05:4362`), the streamer's state (register bank `0x38`: the
+ADPCM context `r1`, pointer `rr2` in the `$6000` window, bank `r4`, end
+`rr6`/`r8`; the next level `$B0` and nibble phase `$A8` bit 2) is copied with
+the rest of the sample and the BIOS step table (`k02:36D4`). Service 34
+(`k02:23D5`) with stop or pause ends the copies. Each check first matches the
+BIOS code bytes at those addresses, so other BIOS images and carts with their
+own players are left alone. `audio/overlap.rs` decodes each cut sample as
+the BIOS decoder does (`k02:358E`, low nibble then high, saturating at 0 and
+255), one output every three Timer 1 interrupts at the period in force at the
+cut, starting from the DAC value last heard so the hand-over is seamless. At
+most three play at once, each for up to about 8 s (32 KiB of sample). They are added to the
+speaker signal only (the renderer treats them as a fifth source), with their
+starts and ends absorbed like a direct-DAC mode switch. They are not saved in
+states and are dropped on reset or state load. A test checks the decoded
+output against the BIOS player's own SGDA writes after the boot speech.
 
 SG2 is an experimental 15-bit noise LFSR, seeded with `0x7fff`, shifting right
 with XOR feedback from bits 0 and 1. Timing/attenuation are documented but the
@@ -451,7 +472,8 @@ range before filtering. This is not a calibrated analog model. The offset is
 not saved in states: on load it restarts at zero, with the DAC mode taken
 from the restored control register.
 With `Audio::set_smooth_note_edges(true)` (the desktop's Smooth note edges
-option, `gc-cli run --audio-speaker --smooth-note-edges`; off by default),
+option, on in its Enhanced sound style; `gc-cli run --audio-speaker
+--smooth-note-edges`; off in `Audio`'s default),
 the offset also absorbs the step a change of a tone channel's volume or
 enable bit makes, at the waveform values current when the change lands. Some
 music drivers cut each note to volume 0 and restart the next at full volume
@@ -460,7 +482,7 @@ sequencer tick at volume 0), and the jump with the waveform away from zero is
 a faint pop that hardware produces too. In a 10 s walk in Duke the click
 peaks fell about fivefold. Wave RAM writes are not absorbed (Batman and Robin
 streams sound through wave RAM), and raw PCM is unchanged.
-`Audio::set_render_options` (Preferences → Audio → Enhanced sound) replaces
+`Audio::set_render_options` (the desktop's Enhanced and Custom sound styles) replaces
 this speaker signal with one from `audio::render`, which keeps the four sources
 (SG0, SG1, SG2, DAC) apart: it can integrate over quarter samples and decimate
 through a 97-tap Blackman-windowed sinc (band-limited), draw DAC streams as a
@@ -726,7 +748,8 @@ crates/
     src/
       audio/          Wavetable, experimental noise, DAC and PCM generation
                       (mod.rs); speaker.rs: host-only de-popping speaker
-                      model; render.rs: optional enhanced rendering
+                      model; render.rs: optional enhanced rendering;
+                      overlap.rs: host-only finishing of cut-off samples
       bios.rs         BIOS loading and identity, default ROM directory
       bus/            Address map, MMU, ports (mod.rs); DMA, timers, input;
                       probes.rs: host-only watches, logs, traces, undo
@@ -744,7 +767,8 @@ crates/
       savestate/      parse.rs (reading and validating a state)
       system.rs       System (host layer) over Machine; stepping, timing, rendering
       system/         access.rs (accessors, debugging hooks), diagnostics.rs (tracing, profiler),
-                      enhancements.rs (building enhancements, what they ask of the machine)
+                      enhancements.rs (building enhancements, what they ask of the machine),
+                      sample_overlap.rs (watching the BIOS sample player for cuts)
   gc-enhance/
     src/
       bios_colour/    BIOS colour scenes, palettes, Solitaire table
@@ -757,6 +781,7 @@ crates/
       robotron.rs     Robotron 60 fps presentation (sprite glide, extra playfield render) and the HUD-skip patch
       robotron/       state.rs (save-state section)
       dac_mix.rs      `dac-mix`: hear samples under the music, for patches that keep music on
+      sample_overlap.rs `sample-overlap`: let cut-off samples finish, for patches that rely on it
       patches.rs      Built-in per-cartridge patches (ROM edits, display holds, enhancement ids)
       compat.rs       Per-cartridge compatibility database
   gc-host/

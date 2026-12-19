@@ -263,42 +263,22 @@ pub(crate) const ENTRIES: &[Entry] = &[
     }),
     entry(
         Page::Audio,
-        "Sound",
-        "smooth sample starts pop click digitised",
+        "Sound style",
+        "sound style original enhanced custom smooth sample starts pop click digitised \
+         smooth note edges music notes sample playback voices effects mixed with muted \
+         while music plays channels dac defender band limited aliasing interpolate smooth samples \
+         music waves experimental overlapping overlap cut off cut-off finish let stereo width headphones output accurate speaker clean \
+         choose these change only what you hear game save states unaffected",
         |app, ui, r| {
-            app.smooth_samples_setting(ui, r);
+            app.sound_setting(ui, r);
         },
     ),
     entry(
         Page::Audio,
-        "Sound",
-        "smooth note edges removes the faint pop click between music notes in some games",
+        "Device",
+        "audio device restart speakers headphones error sg2 noise experimental unverified feedback circuit",
         |app, ui, r| {
-            app.smooth_notes_setting(ui, r);
-        },
-    ),
-    entry(
-        Page::Audio,
-        "Sample playback",
-        "sample playback digitised sound voices effects mixed with muted while music plays channels dac defender",
-        |app, ui, r| {
-            app.sample_mixing_setting(ui, r);
-        },
-    ),
-    entry(
-        Page::Audio,
-        "Enhanced sound",
-        "enhanced sound band limited aliasing interpolate smooth samples music waves experimental stereo width headphones these change only what you hear game save states unaffected",
-        |app, ui, r| {
-            app.audio_render_setting(ui, r);
-        },
-    ),
-    entry(
-        Page::Audio,
-        "Output",
-        "output accurate speaker clean headphones device restart audio sg2 noise experimental unverified feedback circuit",
-        |app, ui, r| {
-            app.audio_output_setting(ui, r);
+            app.audio_device_setting(ui, r);
         },
     ),
     entry(
@@ -585,11 +565,7 @@ impl DesktopApp {
             Page::Audio => {
                 s.muted == d.muted
                     && s.volume == d.volume
-                    && s.smooth_sample_starts == d.smooth_sample_starts
-                    && s.smooth_note_edges == d.smooth_note_edges
-                    && s.mix_samples_with_music == d.mix_samples_with_music
-                    && s.audio_profile == d.audio_profile
-                    && s.audio_render == d.audio_render
+                    && s.sound == d.sound
             }
             Page::Input => s.keyboard_typing == d.keyboard_typing,
             Page::Paths => s.library_folder == d.library_folder,
@@ -644,15 +620,7 @@ impl DesktopApp {
                 self.session.audio.volume = f32::from(d.volume) / 100.0;
                 self.settings.muted = d.muted;
                 self.settings.volume = d.volume;
-                requests.push(ToolbarRequest::SetSmoothSampleStarts(
-                    d.smooth_sample_starts,
-                ));
-                requests.push(ToolbarRequest::SetSmoothNoteEdges(d.smooth_note_edges));
-                requests.push(ToolbarRequest::SetMixSamplesWithMusic(
-                    d.mix_samples_with_music,
-                ));
-                requests.push(ToolbarRequest::SetAudioProfile(d.audio_profile));
-                requests.push(ToolbarRequest::SetAudioRender(d.audio_render));
+                requests.push(ToolbarRequest::SetSound(d.sound));
             }
             Page::Input => {
                 if self.settings.keyboard_typing != d.keyboard_typing {

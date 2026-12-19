@@ -13,15 +13,28 @@ starts (see "Packaging" in emulator/README.md).
 
 ### Added
 
-- Preferences > Audio > Enhanced sound, all off by default: Band-limited
-  (high notes and sharp edges no longer turn into harsh noise), Smooth samples
-  (voices and effects without the staircase whine), Smooth music waves
-  (experimental) and Stereo width for headphones.
+- Preferences > Audio > Sound style: Original (the console's own sound),
+  Enhanced (the new default: no pops or clicks, no harsh noise on high notes,
+  no whine on voices and effects, a little stereo, and sound effects that
+  were silent under music, such as Defender's, now heard) or Custom, to choose
+  each option. It is in the Audio menu too. New options: Band-limited,
+  Smooth samples, Smooth music waves (experimental) and Stereo width. If you
+  had changed a sound option before, your choices are kept as Custom.
+- Let cut-off samples finish (experimental, in the Custom sound style): a
+  voice or effect that a new sound cuts off mid-word plays on under it.
+- Duke Nukem 3D patch "Let cut-off sounds finish" (experimental): sounds no
+  longer cut each other off.
 
 ### Changed
 
 - Audio > Output > Speaker now sounds like a real console's speaker, measured
   from recordings of one, instead of an estimate.
+
+### Fixed
+
+- Digitised speech no longer pops between words (the "game.com" voice at
+  power-on, for example) in the Enhanced sound style.
+- No more crackle in the sound at high emulation speeds (8x, for example).
 
 ## 0.2.4 - 2026-12-19
 

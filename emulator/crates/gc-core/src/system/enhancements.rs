@@ -1,7 +1,7 @@
 //! The enhancements a system builds for its carts' patches: which are
 //! requested, rebuilding them when carts or patches change, their save
 //! states, and what they ask of the rest of the machine (CPU speed, audio
-//! mixing).
+//! mixing, overlapping samples).
 
 use super::System;
 
@@ -36,6 +36,8 @@ impl System {
         self.update_overclock();
         let mix = self.enhancements.mixes_dac_with_tones();
         self.machine.bus.audio.set_mix_dac_requested(mix);
+        let overlap = self.enhancements.overlaps_samples();
+        self.machine.bus.audio.set_overlap_requested(overlap);
     }
 
     pub(crate) fn enhancements(&self) -> &crate::enhance::set::Enhancements {

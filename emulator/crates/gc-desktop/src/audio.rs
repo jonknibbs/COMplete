@@ -6,6 +6,14 @@ use gc_core::audio::SAMPLE_RATE;
 use gc_host::audio_output::{OutputProfile, OutputStage};
 
 const CAPACITY: usize = SAMPLE_RATE as usize / 10;
+/// Samples (25 ms) the queue gathers before it plays, at the start and after
+/// it ran dry. The emulator hands over a frame's samples at a time, and a
+/// frame that runs late (a heavy scene, a high CPU speed) would otherwise
+/// empty the queue between them.
+const PRIME: usize = SAMPLE_RATE as usize / 40;
+/// Per-sample decay of the last value while the queue is dry, so an
+/// underrun fades out over about a millisecond instead of clicking.
+const DRY_FADE: f32 = 0.95;
 
 #[derive(Default)]
 struct Queue {
@@ -14,6 +22,10 @@ struct Queue {
     active: bool,
     volume: f32,
     played: u64,
+    /// Whether the queue has gathered [`PRIME`] samples since it last ran dry.
+    primed: bool,
+    /// The last value played, faded out while the queue is dry.
+    held: [f32; 2],
     stage: OutputStage,
     /// Emulated samples per device sample when the device does not run at
     /// [`SAMPLE_RATE`]; `None` plays them one for one.
@@ -28,15 +40,25 @@ struct Queue {
 }
 
 impl Queue {
-    /// The next emulated frame, filtered; silence when there is none.
+    /// The next emulated frame, filtered; when there is none, the last one
+    /// fading to silence, until [`PRIME`] samples have gathered again.
     fn pop(&mut self) -> [f32; 2] {
-        if self.active
-            && let Some(frame) = self.samples.pop_front()
-        {
-            self.played += 1;
-            return self.stage.process(frame);
+        if self.active {
+            self.primed |= self.samples.len() >= PRIME;
+            if self.primed {
+                if let Some(frame) = self.samples.pop_front() {
+                    self.played += 1;
+                    self.held = self.stage.process(frame);
+                    return self.held;
+                }
+                self.primed = false;
+            }
+        } else {
+            // Paused or cleared: build a reserve again on resuming.
+            self.primed = false;
         }
-        [0.0; 2]
+        self.held = self.held.map(|v| v * DRY_FADE);
+        self.held
     }
 
     /// The next device frame, left and right: an emulated one, or (at
@@ -132,6 +154,7 @@ impl AudioOutput {
             .lock()
             .map_err(|e| format!("Audio queue lock failed: {e}"))?;
         queue.samples.clear();
+        queue.primed = false;
         queue.stage = OutputStage::new(queue.stage.profile());
         Ok(())
     }
@@ -248,14 +271,49 @@ mod tests {
             volume: 0.5,
             ..Queue::default()
         };
-        queue.samples.push_back([1_000, -1_000]);
-        let [left, right] = queue.next_frame();
-        assert!(left > 0 && right < 0, "sides stay apart");
+        // A rising ramp, which the AC coupling passes as a steady level.
+        queue.samples.extend((0..PRIME as i32).map(|i| [i * 40, -i * 40]));
+        let mut last = [0; 2];
+        for _ in 0..PRIME {
+            last = queue.next_frame();
+        }
+        assert!(last[0] > 0 && last[1] < 0, "sides stay apart: {last:?}");
+        assert_eq!(queue.played, PRIME as u64);
+        // Dry: the last value fades out instead of dropping, then silence.
+        let fading = queue.next_frame()[0];
+        assert!(fading > 0 && fading < last[0], "{fading} vs {last:?}");
+        for _ in 0..1_000 {
+            queue.next_frame();
+        }
         assert_eq!(queue.next_frame(), [0, 0]);
-        assert_eq!(queue.played, 1);
+        assert!(!queue.primed);
         queue.active = false;
-        queue.samples.push_back([1_000; 2]);
+        queue.samples.extend(std::iter::repeat_n([1_000; 2], PRIME));
         assert_eq!(queue.next_frame(), [0, 0]);
+    }
+
+    #[test]
+    fn queue_waits_for_a_reserve_before_playing_again() {
+        let mut queue = Queue {
+            active: true,
+            volume: 1.0,
+            ..Queue::default()
+        };
+        // A late frame: a trickle that would run dry at once is held back.
+        queue.samples.extend(std::iter::repeat_n([10_000; 2], PRIME - 1));
+        assert_eq!(queue.next_frame(), [0, 0]);
+        assert_eq!(queue.played, 0);
+        queue.samples.push_back([10_000; 2]);
+        assert!(queue.next_frame()[0] > 0);
+        assert_eq!(queue.played, 1);
+        // A pause empties the queue; resuming waits for a reserve again.
+        queue.active = false;
+        queue.samples.clear();
+        queue.next_frame();
+        queue.active = true;
+        queue.samples.push_back([10_000; 2]);
+        queue.next_frame();
+        assert_eq!(queue.played, 1, "no reserve yet");
     }
 
     #[test]

@@ -24,6 +24,7 @@ const fn step_phase(n: u16) -> u64 {
 pub(crate) const MAX_PHASE: u64 = step_phase(4095);
 const QUEUE_LIMIT: usize = SAMPLE_RATE as usize / 10;
 
+pub(crate) mod overlap;
 mod render;
 mod speaker;
 #[cfg(test)]
@@ -31,6 +32,7 @@ mod tests;
 
 pub use render::RenderOptions;
 pub use speaker::SpeakerFilter;
+use overlap::{Cut, GhostChange, GhostSpan, Overlap};
 use render::{Renderer, Voices};
 use speaker::Speaker;
 
@@ -70,6 +72,11 @@ pub struct Audio {
     mix_dac_setting: bool,
     /// The same, asked for by an active enhancement.
     mix_dac_requested: bool,
+    /// Cut-off samples finishing as ghost voices (host-only).
+    overlap: Overlap,
+    /// The ghosts' sum integrated over the current output sample, for the
+    /// speaker signal only.
+    ghost_integral: i64,
 }
 
 impl Audio {
@@ -109,6 +116,50 @@ impl Audio {
         }
     }
 
+    /// Let a sample the BIOS player cuts off finish under the new one, in
+    /// the speaker signal only (off by default; see [`overlap`]). The raw
+    /// mix, machine state and save states are unaffected.
+    pub fn set_overlap_samples(&mut self, enabled: bool) {
+        self.overlap.enabled = enabled;
+        self.drop_ghosts_unless_active();
+    }
+
+    pub fn overlap_samples(&self) -> bool {
+        self.overlap.enabled
+    }
+
+    pub(crate) fn set_overlap_requested(&mut self, requested: bool) {
+        self.overlap.requested = requested;
+        self.drop_ghosts_unless_active();
+    }
+
+    fn drop_ghosts_unless_active(&mut self) {
+        if !self.overlap.active() {
+            self.overlap.stop();
+        }
+    }
+
+    /// Whether cut-off samples finish as ghosts: the host setting or an
+    /// active enhancement asks for it.
+    pub fn overlaps_samples(&self) -> bool {
+        self.overlap.active()
+    }
+
+    /// The sample player cut a sample off (see [`overlap`]).
+    pub(crate) fn add_ghost(&mut self, cut: Cut) {
+        self.overlap.add(cut);
+    }
+
+    /// The game stopped or paused its sound on purpose: ghosts stop.
+    pub(crate) fn stop_ghosts(&mut self) {
+        self.overlap.stop();
+    }
+
+    /// Whether SGC `control` lets the DAC be heard.
+    pub(crate) fn dac_heard(&self, control: u8) -> bool {
+        self.dac_on(control)
+    }
+
     pub fn render_options(&self) -> RenderOptions {
         self.renderer.as_ref().map_or_else(RenderOptions::default, |r| r.options())
     }
@@ -123,12 +174,13 @@ impl Audio {
         self.dropped = 0;
     }
 
-    /// Fade in direct-DAC sample starts in the speaker signal (default on).
+    /// Absorb direct-DAC sample starts in the speaker signal (default on;
+    /// see [`Speaker`]).
     /// Raw PCM and machine state are unaffected.
     pub fn set_smooth_sample_starts(&mut self, enabled: bool) {
         self.speaker.smooth_starts = enabled;
         if !enabled {
-            self.speaker.fade_left = 0;
+            self.speaker.start_left = 0;
         }
     }
 
@@ -191,6 +243,8 @@ impl Audio {
         self.state = AudioState::default();
         self.speaker = Speaker::new(false, 0, self.speaker.smooth_starts, self.speaker.smooth_notes);
         self.restart_renderer();
+        self.overlap.clear();
+        self.ghost_integral = 0;
         self.clear_samples();
     }
 
@@ -206,6 +260,8 @@ impl Audio {
         let (starts, notes) = (self.speaker.smooth_starts, self.speaker.smooth_notes);
         self.speaker = Speaker::new(self.dac_on(control), dac, starts, notes);
         self.restart_renderer();
+        self.overlap.clear();
+        self.ghost_integral = 0;
         self.state = state;
         self.clear_samples();
     }
@@ -287,13 +343,18 @@ impl Audio {
                     .sum::<i64>();
             self.state.integral += level * span as i64;
             let change = self.speaker.update(direct, dac, level);
+            let ghost = self.ghost_span(span);
             if self.renderer.is_some() {
                 let voices = self.voices(ram, volumes, periods, direct);
+                let start_weight = self.speaker.start_weight();
                 if let Some(renderer) = &mut self.renderer {
-                    renderer.span(change, &voices, span);
+                    renderer.span(change, &voices, span, start_weight, ghost);
                 }
             }
             self.speaker.advance(span);
+            if !self.overlap.idle() {
+                self.overlap.advance(span);
+            }
             self.state.sample_phase += span;
             remaining -= span;
             if self.state.sample_phase.is_multiple_of(sub)
@@ -321,13 +382,29 @@ impl Audio {
         }
     }
 
+    /// The ghosts' part of the coming span of the speaker signal: their
+    /// starts and ends are absorbed like DAC mode switches.
+    fn ghost_span(&mut self, span: u64) -> GhostSpan {
+        if self.overlap.idle() {
+            return GhostSpan::SILENT;
+        }
+        let ghost = self.overlap.span();
+        if let GhostChange::Jump(jump) = ghost.change {
+            self.speaker.absorb(-jump);
+        }
+        self.ghost_integral += ghost.level * span as i64;
+        ghost
+    }
+
     /// Ends an output sample: queues the raw mix and the speaker signal.
     fn finish_sample(&mut self) {
         let sample = (self.state.integral * 32767 / (256 * MASTER_HZ as i64))
             .clamp(i16::MIN as i64, i16::MAX as i64) as i16;
-        let speaker = self.speaker.finish_sample(self.state.integral);
+        let speaker = self
+            .speaker
+            .finish_sample(self.state.integral + std::mem::take(&mut self.ghost_integral));
         let frame = match &mut self.renderer {
-            Some(renderer) => renderer.finish_sample(self.speaker.smooth_starts),
+            Some(renderer) => renderer.finish_sample(),
             None => [speaker; 2],
         };
         if self.capture {

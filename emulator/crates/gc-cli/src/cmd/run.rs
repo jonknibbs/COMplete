@@ -164,6 +164,10 @@ pub struct SoundOptions {
     #[arg(long, requires = "audio_speaker", default_value_t = 0,
           value_parser = clap::value_parser!(u8).range(0..=100))]
     pub stereo_width: u8,
+    /// With --audio-speaker, let a sample the BIOS player cuts off finish
+    /// under the next one (as the desktop's Overlapping samples option does).
+    #[arg(long, requires = "audio_speaker")]
+    pub overlap_samples: bool,
 }
 
 impl SoundOptions {
@@ -177,6 +181,7 @@ impl SoundOptions {
             smooth_waves: self.smooth_waves,
             stereo_width: self.stereo_width,
         });
+        audio.set_overlap_samples(self.overlap_samples);
     }
 }
 

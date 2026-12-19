@@ -41,6 +41,7 @@ mod access;
 mod diagnostics;
 
 mod enhancements;
+mod sample_overlap;
 
 mod twin;
 
@@ -699,6 +700,9 @@ impl System {
         } else {
             self.machine.cpu.step(&mut self.machine.bus)
         };
+        if self.machine.bus.audio.overlaps_samples() {
+            self.sample_overlap_hook(&info);
+        }
         if let Some((pc, sp)) = launch_from {
             self.track_cart_launch(pc, sp, &info);
         }

@@ -10,8 +10,9 @@ pub(super) const RAMP_STEP_SPAN: u64 = 256 * 2 * SAMPLE_RATE as u64;
 /// 12 periods of an 8 kHz stream) has stopped playing; its next change starts
 /// a sample.
 pub(super) const SAMPLE_IDLE_SPAN: u64 = 8192 * 2 * SAMPLE_RATE as u64;
-/// Output samples over which a sample start fades in (3 ms).
-pub(super) const START_FADE_SAMPLES: u32 = SAMPLE_RATE * 3 / 1000;
+/// Phase units (4 ms) after a sample start during which the DAC's changes
+/// are absorbed: wholly for the first half, then less and less.
+pub(super) const START_SPAN: u64 = 4 * SAMPLE_RATE as u64 / 1000 * MASTER_HZ;
 /// Output samples for the speaker offset to decay by a factor of e (~85 ms).
 pub(super) const SPEAKER_OFFSET_DECAY: i64 = 4096;
 const SPEAKER_FRACTION_BITS: u32 = 16;
@@ -50,10 +51,14 @@ pub(super) enum Change {
 /// The jump goes into the same decaying offset as a mode switch, so the
 /// note's new volume applies at once but without the click.
 ///
-/// Optionally (on by default) it also fades in sample starts. Many samples
-/// begin far from the DAC's resting centre (the boot jingle's first bytes go
-/// 128 -> 213 -> 255), which pops on hardware too; the fade eases the speaker
-/// from its previous level to the sample over a few milliseconds.
+/// Optionally (on by default) it also absorbs sample starts. Many samples
+/// begin far from the DAC's resting centre and stay there (the boot jingle's
+/// and boot speech's first bytes go 128 -> 213 -> 255), which pops on
+/// hardware too. The DAC's changes over a sample's first milliseconds go into
+/// the decaying offset, so the sample's level is reached over ~85 ms rather
+/// than at once: slow enough for the AC coupling to take out without a thump.
+/// Fading the start in over a few milliseconds is not enough, because the AC
+/// coupling's own time constant is about 2 ms.
 pub(super) struct Speaker {
     /// Offset from the raw level, in mixer level units with fraction bits.
     offset: i64,
@@ -70,11 +75,8 @@ pub(super) struct Speaker {
     /// The last DAC event was a mode switch or ramp step, so the next content
     /// change starts a sample even if it comes quickly.
     armed: bool,
-    /// A sample started during the current output sample.
-    start_pending: bool,
-    pub(super) fade_left: u32,
-    fade_from: i32,
-    last_output: i32,
+    /// Phase units left of the current sample start's window.
+    pub(super) start_left: u64,
 }
 
 impl Default for Speaker {
@@ -90,10 +92,7 @@ impl Default for Speaker {
             smooth_notes: false,
             tone_volumes: [0; 3],
             armed: false,
-            start_pending: false,
-            fade_left: 0,
-            fade_from: 0,
-            last_output: 0,
+            start_left: 0,
         }
     }
 }
@@ -123,6 +122,7 @@ impl Speaker {
             self.direct = direct;
             self.since_dac_change = 0;
             self.armed = true;
+            self.start_left = 0;
             change = Change::ModeSwitch;
         } else if direct && dac != self.dac {
             let delta = i64::from(dac) - i64::from(self.dac);
@@ -131,11 +131,18 @@ impl Speaker {
                 self.absorb(-delta * 2);
                 Change::RampStep
             } else if self.armed || self.since_dac_change >= SAMPLE_IDLE_SPAN {
-                self.start_pending = true;
+                if self.smooth_starts {
+                    self.start_left = START_SPAN;
+                }
                 Change::SampleStart
             } else {
                 Change::Content(self.since_dac_change)
             };
+            if !ramp_step && self.start_left > 0 {
+                let step = i128::from(-delta * 2) << SPEAKER_FRACTION_BITS;
+                let weight = start_weight(self.start_left);
+                self.absorb_fraction((step * i128::from(weight) / i128::from(START_SPAN)) as i64);
+            }
             self.armed = ramp_step;
             self.since_dac_change = 0;
         }
@@ -145,9 +152,19 @@ impl Speaker {
     }
 
     /// Hides a level step of `step` (mixer units) in the decaying offset.
-    fn absorb(&mut self, step: i64) {
-        self.offset = (self.offset + (step << SPEAKER_FRACTION_BITS))
-            .clamp(-SPEAKER_OFFSET_LIMIT, SPEAKER_OFFSET_LIMIT);
+    pub(super) fn absorb(&mut self, step: i64) {
+        self.absorb_fraction(step << SPEAKER_FRACTION_BITS);
+    }
+
+    /// [`Self::absorb`] for a step that already has the fraction bits.
+    fn absorb_fraction(&mut self, step: i64) {
+        self.offset = (self.offset + step).clamp(-SPEAKER_OFFSET_LIMIT, SPEAKER_OFFSET_LIMIT);
+    }
+
+    /// How much of a DAC change in the coming span is absorbed, 0 to 1: the
+    /// renderer absorbs its own DAC level's changes by the same weight.
+    pub(super) fn start_weight(&self) -> f64 {
+        start_weight(self.start_left) as f64 / START_SPAN as f64
     }
 
     /// Tone channel volumes (0 for a channel that is off) and waveform
@@ -168,6 +185,7 @@ impl Speaker {
     pub(super) fn advance(&mut self, span: u64) {
         self.bias += self.offset * span as i64;
         self.since_dac_change = self.since_dac_change.saturating_add(span);
+        self.start_left = self.start_left.saturating_sub(span);
     }
 
     pub(super) fn finish_sample(&mut self, integral: i64) -> i32 {
@@ -175,21 +193,14 @@ impl Speaker {
         let sample = scaled * 32767 / ((256 * MASTER_HZ as i128) << SPEAKER_FRACTION_BITS);
         self.bias = 0;
         self.offset -= self.offset / SPEAKER_OFFSET_DECAY;
-        let mut sample = sample as i32;
-        if std::mem::take(&mut self.start_pending) && self.smooth_starts {
-            self.fade_from = self.last_output;
-            self.fade_left = START_FADE_SAMPLES;
-        }
-        if self.fade_left > 0 {
-            let done = i64::from(START_FADE_SAMPLES - self.fade_left + 1);
-            let from = i64::from(self.fade_from);
-            sample =
-                (from + (i64::from(sample) - from) * done / i64::from(START_FADE_SAMPLES)) as i32;
-            self.fade_left -= 1;
-        }
-        self.last_output = sample;
-        sample
+        sample as i32
     }
+}
+
+/// The absorbed share of a DAC change with `left` phase units of a sample
+/// start's window to go, in units of [`START_SPAN`].
+fn start_weight(left: u64) -> u64 {
+    left.saturating_mul(2).min(START_SPAN)
 }
 
 /// The host's AC coupling: a one-pole high-pass (about 80 Hz) that turns the

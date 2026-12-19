@@ -46,6 +46,10 @@ impl DesktopSettings {
         if !seen_version {
             return Err("missing settings version".to_owned());
         }
+        let had_style = contents
+            .lines()
+            .any(|line| line.split_once('=').is_some_and(|(name, _)| name.trim() == "sound"));
+        settings.sound.finish_read(had_style);
         settings.bios = match (internal, external) {
             (Some(internal), Some(external)) => Some((internal, external)),
             (None, None) => None,
@@ -96,18 +100,6 @@ impl DesktopSettings {
                     .filter(|&v| v <= 100)
                     .ok_or_else(|| format!("line {line_no} volume must be 0 to 100"))?;
             }
-            "stereo_width" => {
-                self.audio_render.stereo_width = value
-                    .trim()
-                    .parse::<u8>()
-                    .ok()
-                    .filter(|&v| v <= 100)
-                    .ok_or_else(|| format!("line {line_no} stereo_width must be 0 to 100"))?;
-            }
-            "audio_profile" => {
-                self.audio_profile = OutputProfile::parse(value.trim())
-                    .ok_or_else(|| format!("line {line_no} must be accurate, speaker or clean"))?;
-            }
             "overclock" => {
                 self.overclock = value
                     .trim()
@@ -138,6 +130,9 @@ impl DesktopSettings {
         if let Some(result) = self.updates.read(name, value, line_no) {
             return result;
         }
+        if let Some(result) = self.sound.read(name, value, line_no) {
+            return result;
+        }
         let settings = self;
         let flag = |value: &str| match value.trim() {
             "true" => Ok(true),
@@ -160,12 +155,6 @@ impl DesktopSettings {
             "bios_colour" | "bios_color" => settings.bios_colour = flag(value)?,
             "disable_auto_power_off" => settings.disable_auto_power_off = flag(value)?,
             "dma_timing" => settings.dma_timing = flag(value)?,
-            "smooth_sample_starts" => settings.smooth_sample_starts = flag(value)?,
-            "smooth_note_edges" => settings.smooth_note_edges = flag(value)?,
-            "mix_samples_with_music" => settings.mix_samples_with_music = flag(value)?,
-            "band_limited" => settings.audio_render.band_limited = flag(value)?,
-            "interpolate_samples" => settings.audio_render.interpolate_samples = flag(value)?,
-            "smooth_waves" => settings.audio_render.smooth_waves = flag(value)?,
             "muted" => settings.muted = flag(value)?,
             "developer_mode" => settings.developer_mode = flag(value)?,
             "pause_in_background" => settings.pause_in_background = flag(value)?,

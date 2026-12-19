@@ -39,6 +39,13 @@ pub struct Timer {
 }
 
 impl GameComBus {
+    /// Timer progress units between timer `i`'s interrupts, while it runs.
+    pub(crate) fn timer_interrupt_units(&self, i: usize) -> Option<u64> {
+        let timer = &self.timers[i];
+        (timer.enabled && timer.upcounter_max > 0)
+            .then(|| u64::from(timer.prescale_max) * u64::from(timer.upcounter_max))
+    }
+
     /// MAME `gamecom_update_timers`, called with the cycles of every step.
     pub fn tick_timers(&mut self, cycles: u32) {
         let reload = self.timers[0].upcounter_max;

@@ -614,7 +614,7 @@ impl DesktopApp {
                         && !fast_launching
                         && self.session.states.rewind_hold.is_none(),
                     self.session.audio.volume,
-                    self.settings.audio_profile,
+                    self.settings.sound.current().output,
                     self.session.pacing.speed(),
                 ) {
                     self.session.audio.error = Some(error);

@@ -778,6 +778,33 @@ What the core sees from this game:
 - Without patch 3 the hook alone does not help: the sequencer is frozen, so
   the most it could do is hold one note for the whole sample.
 
+#### 4. Overlapping sounds (emulator only; built)
+
+The patch `duke-nukem-3d/overlapping-sounds` turns on the `sample-overlap`
+enhancement: when service `33` stops a busy sample (`k05:4362`), the
+emulator keeps decoding the rest of it into the speaker signal under the new
+one (technical-reference.md describes the mechanism). The game and its
+machine state are unchanged. Two ROM edits go with it:
+
+| Offset | Original | New |
+|---|---|---|
+| `0x427EE` (`21:67EE`) | `49 46 31` (call `4631`, test_busy: carry set when idle) | `FC FF FF` (setc; nop; nop) |
+| `0x41104` (`20:5104`) | `58 26 28` | `58 26 28` (unchanged) |
+
+- The first makes ID `03` play even while another sound is busy (the
+  `br nc` after the call then never skips it), now that it no longer cuts
+  the other sound off.
+- The second claims the voice priority gate's hook point with its original
+  bytes, so the two patches conflict: priority drops sounds that overlap
+  would play.
+- The cart's own streamer (`20:4811`) is the BIOS decoder copied, so the
+  BIOS-based decoding matches it. Duke clears `SGC` at the end of each
+  sample, so the leftover sample is not muted by `SGC` bit 7; it ends at its
+  own end or on a service `34` stop or pause.
+- Checked by `duke_overlapping_sounds_change_only_the_speaker_signal`
+  (gc-enhance ROM tests): the save state and raw mix match the unpatched
+  run's audio path, and the opening voice line goes on under the first shot.
+
 ### Other timing notes
 
 - `20:49B2-49B7`: when a ramped start (`50FA`) finds `SGC & 88 == 0` (sound

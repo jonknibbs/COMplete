@@ -86,7 +86,7 @@ fn options_never_change_machine_state_or_the_raw_mix() {
 }
 
 /// An option that leaves a script's sources alone must reproduce the
-/// default speaker signal, clicks absorbed and starts faded the same way.
+/// default speaker signal, clicks and sample starts absorbed the same way.
 #[test]
 fn renderer_follows_the_speaker_model() {
     // Smooth waves leaves the DAC alone.
