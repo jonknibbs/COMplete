@@ -11,6 +11,8 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+## 0.2.4 - 2026-12-19
+
 ### Added
 
 - Help > What's new shows this list of changes, and opens once by itself
