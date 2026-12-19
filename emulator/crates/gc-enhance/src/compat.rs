@@ -153,6 +153,7 @@ pub static ENTRIES: &[Entry] = &[
         overclock: None,
         notes: &[
             "Fights run about 22 updates/s at 1x to 4x; the fight clock keeps real time.",
+            "The round timer patch (on by default) slows the clock to hardware speed during busy fighting, as lost timer interrupts do on the console.",
         ],
     },
     Entry {

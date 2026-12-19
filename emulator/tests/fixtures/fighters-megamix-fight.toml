@@ -1,8 +1,8 @@
 description = "Fighters MegaMix: 1P mode, Akira vs Bahn on stage 1 (course A), ROUND 1 just starting."
 cart = "061E943F"  # Fighters MegaMix (1998) (71-739)
-frames = 5000
+frames = 5060
 tap = ["1200:30:40:60"]
-press = ["4100:a:5", "4220:a:5", "4400:a:5", "4600:a:5"]
+press = ["4300:a:5", "4480:a:5", "4680:a:5", "4880:a:5"]
 
 [end]
-hash = "A3239FF7"
+hash = "17B6B638"

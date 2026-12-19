@@ -121,6 +121,29 @@ pub static PATCHES: &[Patch] = &[
     DUKE_MUSIC_AND_SOUNDS,
     FIGHTERS_MEGAMIX_MUSIC_RESUME,
     FIGHTERS_MEGAMIX_MUSIC_AND_SOUNDS,
+    Patch {
+        id: "fighters-megamix/hardware-round-timer",
+        game: "Fighters MegaMix",
+        name: "Round timer at hardware speed",
+        description: "The round timer and the fight's pace follow a 200 Hz \
+            tick counted from the 24 kHz sample timer. On the console a blit \
+            masks that timer and its latch keeps one request, so busy fights \
+            lose ticks and a round second takes about 0.92 s; the emulator's \
+            blits finish at once, so the timer ran about 13% fast. This turns \
+            on the blit interrupt-loss model for this game: quiet moments stay \
+            at about 47 frames per round second and busy fighting takes 55-70, \
+            against 46-62 on hardware. Changes no ROM \
+            bytes. See docs/fighters-megamix-design.md.",
+        cart_crc: 0x061E_943F,
+        cart_size: 0x20_0000,
+        default_enabled: true,
+        experimental: false,
+        rom_edits: &[],
+        display_holds: &[],
+        enhancement: Some(crate::blit_irq_loss::ID),
+        runtime: true,
+        overclock: None,
+    },
     MKT_OVERLAPPING_SOUNDS,
     Patch {
         id: "batman-and-robin/high-refresh",

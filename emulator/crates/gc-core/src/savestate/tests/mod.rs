@@ -20,10 +20,13 @@ const OVERCLOCK_LEN: usize = 4;
 const UNDO_LEN: usize = 2;
 /// Key-matrix select lines and latched input (version 15).
 const LATCH_LEN: usize = 7;
+/// The open blit interrupt-loss window: cycles, lines, passed (version 16).
+const WINDOW_LEN: usize = 8;
 /// Section count byte of a state with no enhancement sections.
 const SECTIONS_LEN: usize = 1;
 /// Everything after the framebuffer in a state without enhancements.
-const FRAME_TAIL_LEN: usize = LAUNCH_LEN + OVERCLOCK_LEN + UNDO_LEN + LATCH_LEN + SECTIONS_LEN;
+const FRAME_TAIL_LEN: usize =
+    LAUNCH_LEN + OVERCLOCK_LEN + UNDO_LEN + LATCH_LEN + WINDOW_LEN + SECTIONS_LEN;
 /// (vector, RAM counter incremented by its handler).
 const COUNTERS: [(u16, u16); 5] = [
     (0x1000, 0x80), // DMA
@@ -322,7 +325,7 @@ fn rejects_a_remainder_outside_its_overclock() {
     sys.set_overclock(125);
     let mut state = sys.save_state();
     // The remainder is the u16 before the undo flags and section list.
-    let at = state.len() - TRAILER_LEN - SECTIONS_LEN - LATCH_LEN - UNDO_LEN - 2;
+    let at = state.len() - TRAILER_LEN - SECTIONS_LEN - WINDOW_LEN - LATCH_LEN - UNDO_LEN - 2;
     state[at..at + 2].copy_from_slice(&125u16.to_le_bytes());
     let state = reseal(state);
     assert!(matches!(sys.load_state(&state), Err(StateError::Invalid(_))));
@@ -330,7 +333,7 @@ fn rejects_a_remainder_outside_its_overclock() {
 
 /// Replaces a current state's (empty) undo log and blit shift fields.
 fn with_undo_fields(state: &[u8], fields: &[u8]) -> Vec<u8> {
-    let at = state.len() - TRAILER_LEN - SECTIONS_LEN - LATCH_LEN - UNDO_LEN;
+    let at = state.len() - TRAILER_LEN - SECTIONS_LEN - WINDOW_LEN - LATCH_LEN - UNDO_LEN;
     let mut out = [&state[..at], fields, &state[at + UNDO_LEN..]].concat();
     let len = (out.len() - HEADER_LEN - TRAILER_LEN) as u32;
     out[12..16].copy_from_slice(&len.to_le_bytes());
@@ -476,12 +479,13 @@ fn reseal(mut data: Vec<u8>) -> Vec<u8> {
 
 /// Replaces a state's trailing section list with `tail` and relabels it as
 /// `version` (dropping the fields newer than it: overclock from 13, undo
-/// log and blit shift from 14, input latch from 15).
+/// log and blit shift from 14, input latch from 15, blit window from 16).
 fn with_tail(state: &[u8], version: u32, tail: &[u8]) -> Vec<u8> {
     let newer = match version {
-        ..13 => OVERCLOCK_LEN + UNDO_LEN + LATCH_LEN,
-        13 => UNDO_LEN + LATCH_LEN,
-        14 => LATCH_LEN,
+        ..13 => OVERCLOCK_LEN + UNDO_LEN + LATCH_LEN + WINDOW_LEN,
+        13 => UNDO_LEN + LATCH_LEN + WINDOW_LEN,
+        14 => LATCH_LEN + WINDOW_LEN,
+        15 => WINDOW_LEN,
         _ => 0,
     };
     let body = &state[..state.len() - TRAILER_LEN - SECTIONS_LEN - newer];

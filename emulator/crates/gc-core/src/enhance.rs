@@ -237,6 +237,15 @@ pub trait Enhancement: Send {
         false
     }
 
+    /// Drop masked timer requests during blits, as the hardware's
+    /// one-request latch does (see [`crate::System::set_blit_irq_loss`]),
+    /// while this enhancement is active. A patch whose game is paced by a
+    /// fast timer, such as Fighters MegaMix's round timer, asks for this.
+    /// Read when the enhancement is built. It changes emulation timing.
+    fn blit_irq_loss(&self) -> bool {
+        false
+    }
+
     /// Let a sample the BIOS player cuts off finish under the next one, in
     /// the speaker signal, while this enhancement is active (as the host
     /// setting [`crate::audio::Audio::set_overlap_samples`] does). A patch

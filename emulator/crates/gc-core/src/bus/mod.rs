@@ -18,6 +18,8 @@ mod input;
 mod probes;
 mod timers;
 
+pub use blit_mask::BLIT_MASK_CYCLES_PER_KILOPIXEL;
+pub(crate) use blit_mask::{BlitMask, Window as BlitWindow};
 pub(crate) use dma::MAX_DMA_BUSY;
 pub use input::{GRID_COLUMNS, GRID_ROWS, InputMap, InputState, button};
 pub(crate) use probes::Probes;
@@ -514,7 +516,7 @@ mod tests {
     fn a_masked_blit_keeps_one_timer1_request_for_its_window() {
         let bios = Bios::from_bytes(&vec![0; INTERNAL_SIZE], &vec![0; KERNEL_SIZE]).unwrap();
         let mut bus = GameComBus::new(bios);
-        bus.blit_mask.cycles_per_kilopixel = 300;
+        bus.blit_mask.set_host(true);
         // Timer1 requests every 1132.46 CPU cycles, as in the test above.
         bus.write(regs::TM1D, 1);
         bus.write(regs::TM1C, 0x81);

@@ -153,7 +153,8 @@ does, which loses timer interrupts and runs some games too fast.
 `--blit-irq-loss` (experimental) goes the other way for blits: a blit started
 with interrupts masked keeps one request per masked timer for its estimated
 hardware time and drops the rest, as the hardware latch does. Fighters
-MegaMix's round timer then matches hardware.
+MegaMix's round timer then matches hardware; its default-on patch
+`fighters-megamix/hardware-round-timer` turns the model on for that cart.
 Save states store none of these settings.
 `--direct-launch` (from power-on) has the BIOS launch the slot 1 cartridge
 straight after its start-up, as the desktop's Boot into game does. With the

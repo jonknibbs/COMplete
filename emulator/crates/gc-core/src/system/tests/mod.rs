@@ -391,3 +391,57 @@ fn dac_mixing_follows_the_host_setting_or_a_patch_enhancement() {
     assert!(system.eject_cart(0).is_some());
     assert!(mixes(&system));
 }
+
+struct StubBlitLoss;
+
+impl crate::enhance::Enhancement for StubBlitLoss {
+    fn id(&self) -> &'static str {
+        "blit-irq-loss"
+    }
+    fn blit_irq_loss(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn blit_irq_loss_follows_the_host_setting_or_a_patch_enhancement() {
+    const REGISTRY: crate::enhance::Registry = crate::enhance::Registry {
+        create: |request| {
+            (request.id == "blit-irq-loss")
+                .then(|| Box::new(StubBlitLoss) as Box<dyn crate::enhance::Enhancement>)
+        },
+        always_on: &[],
+        ids: &["blit-irq-loss"],
+    };
+    let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
+    let mut system = System::with_registry(bios, REGISTRY);
+    assert!(!system.blit_irq_loss());
+    let patch = test_patch(
+        "test/hardware-round-timer",
+        0x496E_FA62,
+        0x8000,
+        Some("blit-irq-loss"),
+        &[],
+    );
+    let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
+    cart.original_crc = patch.cart_crc;
+    cart.patches.push(patch);
+    system.insert_cart(0, cart);
+    // The patch's request turns the model on without the host setting.
+    assert!(system.blit_irq_loss());
+    assert!(!system.blit_irq_loss_setting());
+    let twin = system.twin().unwrap();
+    assert!(twin.blit_irq_loss());
+    assert!(!twin.blit_irq_loss_setting());
+    system.machine.bus.open_blit_mask(12_000);
+    assert_ne!(system.machine.bus.blit_mask.window(), (0, 0, 0));
+    // Ejecting the cart drops the request and closes the open window.
+    assert!(system.eject_cart(0).is_some());
+    assert!(!system.blit_irq_loss());
+    assert_eq!(system.machine.bus.blit_mask.window(), (0, 0, 0));
+    // The host setting turns it on without a patch and survives an eject.
+    system.set_blit_irq_loss(true);
+    system.insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
+    assert!(system.eject_cart(0).is_some());
+    assert!(system.blit_irq_loss());
+}

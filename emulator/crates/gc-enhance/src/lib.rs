@@ -7,6 +7,7 @@
 
 pub mod batman;
 pub mod bios_colour;
+pub mod blit_irq_loss;
 pub mod compat;
 pub mod detect;
 pub mod direct_launch;
@@ -37,6 +38,7 @@ pub const IDS: &[&str] = &[
     duke::automap::ID,
     music_and_samples::ID,
     sample_overlap::ID,
+    blit_irq_loss::ID,
 ];
 
 /// Ids built for every system.
@@ -72,6 +74,7 @@ pub fn create(request: &Request) -> Option<Box<dyn Enhancement>> {
         duke::automap::ID => Some(Box::new(duke::automap::AutoMap::default())),
         music_and_samples::ID => Some(Box::new(music_and_samples::MusicAndSamples)),
         sample_overlap::ID => Some(Box::new(sample_overlap::SampleOverlap)),
+        blit_irq_loss::ID => Some(Box::new(blit_irq_loss::BlitIrqLoss)),
         _ => None,
     }
 }

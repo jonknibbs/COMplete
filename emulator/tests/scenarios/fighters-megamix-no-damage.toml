@@ -1,4 +1,4 @@
-description = "Fighters MegaMix no-damage cheat: Akira stands still and keeps a full bar (without it, he loses round 1 by frame 760)."
+description = "Fighters MegaMix no-damage cheat: Akira stands still and keeps a full bar (without it, he is below half a bar by frame 1000 and loses round 1 by frame 1190)."
 fixture = "fighters-megamix-fight"
 cheats = ["fighters-megamix/no-damage"]
 
@@ -6,4 +6,4 @@ cheats = ["fighters-megamix/no-damage"]
 frame = 1000
 ram = ["0233=40", "0234=40"]  # 0234, the bar, follows the frozen health
 not_blank = true
-hash = "2542150E"
+hash = "37D17FDA"

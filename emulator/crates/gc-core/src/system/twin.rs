@@ -22,7 +22,7 @@ impl System {
         twin.set_overclock(self.overclock_setting);
         twin.set_dma_timing(self.dma_timing);
         twin.set_irq_latch(self.irq_latch());
-        twin.set_blit_irq_loss(self.blit_irq_loss());
+        twin.set_blit_irq_loss(self.blit_irq_loss_setting());
         twin.set_auto_power_off_disabled(self.auto_power_off_disabled);
         twin.set_battery_ram(self.battery_ram());
         twin.audio_mut()

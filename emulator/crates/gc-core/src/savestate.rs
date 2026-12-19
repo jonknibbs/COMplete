@@ -42,7 +42,7 @@ use crate::system::{
 };
 
 pub const MAGIC: [u8; 8] = *b"GCSTATE\x1A";
-pub const VERSION: u32 = 15;
+pub const VERSION: u32 = 16;
 /// Oldest format version [`System::load_state`] still accepts. Version 2 lacks
 /// the outstanding DMA transfer time and loads with none. In version 3 that
 /// time delayed the DMA completion interrupt; such a state loads with the
@@ -64,7 +64,8 @@ pub const VERSION: u32 = 15;
 /// pending blit shift, so such a render resumes exactly; older states load
 /// with neither. Version 15 adds the key-matrix select lines and the input
 /// last latched into P0/P1; older states rebuild them from RAM and the
-/// current input.
+/// current input. Version 16 adds the open blit interrupt-loss window; older
+/// states load with none.
 pub const MIN_VERSION: u32 = 2;
 /// Most entries an undo log can hold: one per general-RAM address
 /// (on-chip `0080`-`03FF` and extended RAM).
@@ -225,6 +226,8 @@ struct Snapshot {
     blit_shift: Option<(i32, i32)>,
     /// Key-matrix select lines and the input last latched into P0/P1.
     input_latch: Option<(u16, InputState)>,
+    /// The open blit interrupt-loss window (none before version 16).
+    blit_window: crate::bus::BlitWindow,
     sections: Vec<StateSection>,
 }
 
@@ -392,6 +395,10 @@ impl System {
         }
         w.u16(bus.input_mux);
         w.input(&bus.latched_input);
+        let (remaining, lines, passed) = bus.blit_mask.window();
+        w.u32(remaining);
+        w.u16(lines);
+        w.u16(passed);
         let mut sections = self.enhancements().sections();
         if let Some(hold) = self.display_hold {
             sections.push((ActiveHold::TAG.to_owned(), hold.encode()));
@@ -452,7 +459,7 @@ impl System {
             // DMA timing is off here, so outstanding transfer time is dropped.
             bus.dma_busy = 0;
         }
-        bus.blit_mask.clear();
+        bus.blit_mask.restore(snap.blit_window);
         let _ = bus.probes.take_watch_hit();
         bus.audio.restore(
             snap.audio,

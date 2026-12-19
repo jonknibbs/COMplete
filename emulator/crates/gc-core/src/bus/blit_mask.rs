@@ -1,4 +1,5 @@
-//! Interrupt requests lost while a blit runs with lines masked (opt-in, see
+//! Interrupt requests lost while a blit runs with lines masked (off unless the
+//! host or a patch's enhancement turns it on, see
 //! [`crate::System::set_blit_irq_loss`]).
 //!
 //! The kernel's blit routine (`34AE`) masks every interrupt except DMA, starts
@@ -21,13 +22,29 @@
 use crate::cpu::Irq;
 use crate::regs;
 
+/// How long a blit keeps its masked timer lines down, in machine cycles per
+/// 1000 pixels (0.3 cycles per pixel, about one VRAM byte of four pixels per
+/// cycle). Fitted to Fighters MegaMix's round timer: about 59 frames per tick
+/// over the first ten ticks of a fight, against about 57 over the hardware
+/// recording's first ticks (about 55 overall, 46-62); 200 gives 52 and 500
+/// over 100. Shorter than [`crate::system::DMA_CYCLES_PER_KILOPIXEL`], which
+/// no game constrains well.
+pub const BLIT_MASK_CYCLES_PER_KILOPIXEL: u32 = 300;
+
 /// The periodic lines a blit's window gates.
 const GATED: [Irq; 3] = [Irq::Tim0, Irq::Tim1, Irq::Ck];
+const GATED_BITS: u16 = 1 << Irq::Tim0 as u8 | 1 << Irq::Tim1 as u8 | 1 << Irq::Ck as u8;
+
+/// An open window as saved in a state: cycles left, masked lines, lines that
+/// have passed their request.
+pub(crate) type Window = (u32, u16, u16);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct BlitMask {
-    /// Window length in machine cycles per 1000 pixels; 0 turns the model off.
-    pub(crate) cycles_per_kilopixel: u32,
+    /// The host setting ([`crate::System::set_blit_irq_loss`]).
+    host: bool,
+    /// An active enhancement asks for it.
+    requested: bool,
     /// Machine cycles left in the open window; 0 when none is open.
     remaining: u32,
     /// Lines that were masked when the window opened (bit n = [`Irq`] n).
@@ -41,7 +58,10 @@ impl BlitMask {
     /// run back to back on hardware), gating the timer lines that `ie0`,
     /// `ie1` and the I flag in `ps1` leave disabled.
     pub(crate) fn open(&mut self, pixels: u32, ie0: u8, ie1: u8, ps1: u8) {
-        let length = pixels.saturating_mul(self.cycles_per_kilopixel) / 1000;
+        if !self.active() {
+            return;
+        }
+        let length = pixels.saturating_mul(BLIT_MASK_CYCLES_PER_KILOPIXEL) / 1000;
         let all_masked = ps1 & 0x01 == 0;
         let lines = GATED
             .iter()
@@ -88,19 +108,75 @@ impl BlitMask {
     pub(crate) fn clear(&mut self) {
         self.elapse(u32::MAX);
     }
+
+    /// Whether the model runs: the host setting or an enhancement's request.
+    pub(crate) fn active(&self) -> bool {
+        self.host || self.requested
+    }
+
+    pub(crate) fn host(&self) -> bool {
+        self.host
+    }
+
+    pub(crate) fn set_host(&mut self, on: bool) {
+        self.host = on;
+        self.close_if_inactive();
+    }
+
+    pub(crate) fn set_requested(&mut self, on: bool) {
+        self.requested = on;
+        self.close_if_inactive();
+    }
+
+    fn close_if_inactive(&mut self) {
+        if !self.active() {
+            self.clear();
+        }
+    }
+
+    /// The open window, for a save state.
+    pub(crate) fn window(&self) -> Window {
+        (self.remaining, self.lines, self.passed)
+    }
+
+    /// Checks a window read from a save state.
+    pub(crate) fn check_window((remaining, lines, passed): Window) -> Result<(), String> {
+        if remaining > super::MAX_DMA_BUSY {
+            return Err(format!("blit window {remaining} exceeds the longest transfer"));
+        }
+        if (lines | passed) & !GATED_BITS != 0 || passed & !lines != 0 {
+            return Err(format!("blit window lines {lines:04X}/{passed:04X} are not timer lines"));
+        }
+        Ok(())
+    }
+
+    /// Restores a saved window (already checked); none when the model is off.
+    pub(crate) fn restore(&mut self, (remaining, lines, passed): Window) {
+        (self.remaining, self.lines, self.passed) = (remaining, lines, passed);
+        self.close_if_inactive();
+        if self.remaining == 0 {
+            self.clear();
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// Pixels that open a 1000-cycle window.
+    const PX: u32 = 1000 * 1000 / BLIT_MASK_CYCLES_PER_KILOPIXEL + 1;
+
+    fn on() -> BlitMask {
+        let mut mask = BlitMask::default();
+        mask.set_host(true);
+        mask
+    }
+
     fn kernel_blit_mask() -> BlitMask {
-        let mut mask = BlitMask {
-            cycles_per_kilopixel: 1000,
-            ..BlitMask::default()
-        };
+        let mut mask = on();
         // The kernel routine: DMA only, interrupts disabled.
-        mask.open(1000, 0x80, 0x00, 0x00);
+        mask.open(PX, 0x80, 0x00, 0x00);
         mask
     }
 
@@ -119,14 +195,11 @@ mod tests {
 
     #[test]
     fn enabled_lines_and_the_off_setting_drop_nothing() {
-        let mut mask = BlitMask {
-            cycles_per_kilopixel: 1000,
-            ..BlitMask::default()
-        };
-        mask.open(1000, 0xFF, 0xFF, 0x01);
+        let mut mask = on();
+        mask.open(PX, 0xFF, 0xFF, 0x01);
         assert!(mask.admit(Irq::Tim1) && mask.admit(Irq::Tim1));
         let mut off = BlitMask::default();
-        off.open(1000, 0x80, 0x00, 0x00);
+        off.open(PX, 0x80, 0x00, 0x00);
         assert!(off.admit(Irq::Tim1) && off.admit(Irq::Tim1));
     }
 
@@ -135,7 +208,7 @@ mod tests {
         let mut mask = kernel_blit_mask();
         assert!(mask.admit(Irq::Tim1));
         mask.elapse(600);
-        mask.open(1000, 0x80, 0x00, 0x00);
+        mask.open(PX, 0x80, 0x00, 0x00);
         mask.elapse(600);
         assert!(mask.admit(Irq::Tim1), "the second blit's request");
         assert!(!mask.admit(Irq::Tim1), "the window runs on to 2000 cycles");
@@ -143,5 +216,38 @@ mod tests {
         assert!(!mask.admit(Irq::Tim1));
         mask.clear();
         assert!(mask.admit(Irq::Tim1) && mask.admit(Irq::Tim1));
+    }
+
+    #[test]
+    fn a_request_or_the_host_turns_it_on_and_turning_off_closes_the_window() {
+        let mut mask = BlitMask::default();
+        mask.set_requested(true);
+        mask.open(PX, 0x80, 0x00, 0x00);
+        assert!(mask.admit(Irq::Tim1) && !mask.admit(Irq::Tim1));
+        mask.set_host(true);
+        mask.set_requested(false);
+        assert!(!mask.admit(Irq::Tim1), "the host keeps it on");
+        mask.set_host(false);
+        assert_eq!(mask.window(), (0, 0, 0));
+        assert!(mask.admit(Irq::Tim1) && mask.admit(Irq::Tim1));
+    }
+
+    #[test]
+    fn saved_windows_round_trip_and_bad_ones_are_rejected() {
+        let mask = kernel_blit_mask();
+        let mut mask2 = kernel_blit_mask();
+        mask2.admit(Irq::Tim1);
+        let saved = mask2.window();
+        assert!(BlitMask::check_window(saved).is_ok());
+        let mut restored = on();
+        restored.restore(saved);
+        assert_eq!(restored, mask2);
+        assert_ne!(restored, mask);
+        let mut off = BlitMask::default();
+        off.restore(saved);
+        assert_eq!(off.window(), (0, 0, 0), "no window while the model is off");
+        assert!(BlitMask::check_window((u32::MAX, 0, 0)).is_err());
+        assert!(BlitMask::check_window((10, 1 << Irq::Uart as u8, 0)).is_err());
+        assert!(BlitMask::check_window((10, 0, 1 << Irq::Tim1 as u8)).is_err());
     }
 }
