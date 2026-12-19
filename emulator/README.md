@@ -1022,6 +1022,8 @@ it or press Escape to return to the game.
 
 ## Project notes
 
+- A plain-language introduction to how the Game.com works inside is in
+  [docs/game-com-hardware-guide.md](docs/game-com-hardware-guide.md).
 - The full implementation reference is in
   [docs/technical-reference.md](docs/technical-reference.md).
 - The core and hardware model are summarized in [docs/hardware.md](docs/hardware.md).
