@@ -1,0 +1,17 @@
+description = "Indy 500: from GO with the throttle held and brief left steering pulses; the car spins and recovers, lap 1 ends and lap 2 (LAP 02, timer counting down from 08:00) is racing."
+fixture = "indy-500-go"
+frames = 3000
+press = ["0:a:3000", "0:left:8:24:120"]
+slow = true
+
+[[check]]
+frame = 1500
+not_blank = true
+moving = 10
+hash = "E65C828A"
+
+[[check]]
+frame = 3000
+not_blank = true
+moving = 10
+hash = "B54C8819"

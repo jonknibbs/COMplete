@@ -1,0 +1,15 @@
+description = "Wheel of Fortune 2: two turns on GARFIELD & ODIE. FREE SPIN then R reveals the letter on the board; a second spin lands on $300 and G scores 300."
+fixture = "wheel-of-fortune-2-board"
+tap = ["10:25:104:6", "500:25:104:6"]   # SPIN twice
+type = ['30:r', '530:g']
+frames = 1260
+
+[[check]]
+frame = 420   # first spin landed on FREE SPIN, R revealed on the board, score 0
+not_blank = true
+hash = "DACDFBF0"
+
+[[check]]
+frame = 1260  # second spin landed on $300, G revealed beside R, score $ 300
+not_blank = true
+hash = "2BEB5536"

@@ -1,0 +1,20 @@
+description = "Henry single-player board: tap tiles in turn (a tile reveals its picture, the clue changes, PLAYER ONE YOUR TURN banner), then EXIT, confirm with A, and land back on the main menu."
+fixture = "henry-board"
+frames = 1000
+tap = ["60:25:28:6", "120:65:28:6", "200:105:28:6", "280:145:28:6", "360:25:70:6", "440:65:70:6", "720:180:150:8"]
+press = ["800:a:5"]
+
+[[check]]
+frame = 440
+not_blank = true
+hash = "FB26862D"
+
+[[check]]
+frame = 700
+not_blank = true
+hash = "BA5BCC9B"
+
+[[check]]
+frame = 1000
+not_blank = true
+hash = "91357506"

@@ -1,0 +1,10 @@
+description = "Scrabble: after LIFT (14 points), CONTINUE? hands over to Jim (novice computer), who plays a vertical word through the L for 7 points."
+fixture = "scrabble-first-word"
+frames = 400
+tap = ["30:168:137:12"]
+press = ["200:a:6"]
+
+[[check]]
+frame = 400
+not_blank = true
+hash = "FFA817B3"

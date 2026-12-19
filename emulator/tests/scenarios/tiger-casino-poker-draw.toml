@@ -1,0 +1,14 @@
+description = "Tiger Casino: Video Poker, hold the two 4s, DEAL to draw three new cards, and the losing hand shows 'You Lose!'."
+fixture = "tiger-casino-poker-deal"
+frames = 400
+tap = ["170:65:120:6", "200:161:120:6", "230:178:56:6"]
+
+[[check]]
+frame = 150
+not_blank = true
+hash = "59A89A1A"
+
+[[check]]
+frame = 400
+not_blank = true
+hash = "358DD043"
