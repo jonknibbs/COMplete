@@ -607,7 +607,7 @@ impl DesktopApp {
             }
             if let Some(audio) = &self.session.audio.output {
                 if let Err(error) = audio.submit(
-                    system.audio_mut().drain_speaker_samples(),
+                    system.audio_mut().drain_speaker_frames(),
                     self.session.running
                         && !self.session.audio.muted
                         && self.session.carts.prompt.is_none()

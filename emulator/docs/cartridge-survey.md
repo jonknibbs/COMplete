@@ -382,10 +382,87 @@ over, which is why that fixture measured silent.
   survey. SG2 has still not been seen in use, so the noise generator remains
   unchecked against game data.
 
-The survey is not yet a real-hardware calibration. No source waveform has been
-compared against a line/headphone capture, and SG2 noise or the original
-speaker's frequency response remains unknown. Those checks are required before
-choosing filter coefficients or judging the clean/speaker output profiles.
+The fourth pass (below) compares the output with recordings of a real
+console.
+
+## Sound-source audit (fourth pass: hardware recordings)
+
+Method (2026-12-19): the soundtracks of the real-hardware videos in
+`reference/` (see [hardware-reference-videos.md](hardware-reference-videos.md))
+were compared with the emulator's raw mix (`gc-cli run --audio`) for the same
+sounds. The videos were filmed with a camera, so their sound is the console's
+speaker heard through a microphone and an AAC encoder, not a line-out capture.
+The analysis scripts were scratch work; the method is reproducible from the
+description here.
+
+- **Speaker frequency response.** Two independent pairs give the same
+  answer. The BIOS boot speech (`boot_up.mp4` 7.2-14.5 s, aligned by envelope
+  cross-correlation with the emulator's first 7.3 s; all DAC) and Batman and
+  Robin's level 1 music (`reference/batman-tempo/hw_level1.wav` against
+  `emu_level1.wav`; all wavetable). Third-octave long-term spectra, hardware
+  over emulator, normalised at 1 kHz:
+
+  | Band | 100 Hz | 250 Hz | 500 Hz | 1.6 kHz | 2 kHz | 3.2 kHz | 4 kHz | 5 kHz | 6.3 kHz | 8 kHz | 10 kHz | 12.7 kHz | 16 kHz |
+  |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+  | Boot speech | +1.4 | +1.8 | +0.4 | -0.6 | -1.9 | -4.4 | -5.9 | -7.5 | -9.4 | -11.0 | -12.5 | -14.1 | -18.3 |
+  | Batman music | +0.7 | +1.9 | -4.3 | -1.6 | +0.8 | -5.0 | -8.3 | -7.3 | -10.7 | -14.4 | -15.2 | (codec) | |
+
+  Flat within about 3 dB from 100 Hz to 1.6 kHz, then about 6 dB per octave:
+  a first-order low-pass near 2.2 kHz (the boot speech fits 2.3-2.6 kHz, the
+  quieter Batman music about 1.8 kHz). There is no sign of the 400 Hz
+  high-pass the Speaker profile used to guess. The Speaker output profile now
+  uses this response (`gc_host::audio_output`). Below 100 Hz the recordings
+  are room noise; the host's 80 Hz AC coupling is kept. Whether the roll-off is
+  the speaker or an RC filter before it (which would also reach the headphone
+  jack) needs a headphone capture.
+- **Tone and DAC levels.** Fighters MegaMix alternates DAC sound with SG0/SG1
+  sound effects within seconds. Classified by spectral flatness (150-3000 Hz;
+  tones below 0.02, DAC streams above 0.15, which separates the emulator's own
+  windows by their SGC mode), the tone windows are 8.2 dB louder than nearby
+  DAC windows on hardware and 2.5 dB in the emulator (after the measured
+  speaker filter): tones about 6 dB, twice, louder against the DAC on
+  hardware. Lost World's two videos give +3.9 and +6.5 dB against +1.2 dB in
+  the emulator, but the emulator run caught too little PCM to rely on. The
+  hint that the hardware weights tones about twice as heavily against the DAC
+  is not firm enough to rescale the core mixer: a phone microphone's gain
+  control and the different scenes leave several dB of doubt. The mixer keeps
+  the manual's nominal scale.
+- **Clipping.** Loud tone mixes exceed the mixer's range (Batman and Robin
+  clips 1,010 samples in 1,200 frames in Accurate). Whether the hardware's
+  analog stage clips there cannot be told from a speaker recording; the
+  Speaker and Clean profiles round such peaks off with their soft limiter.
+- **SG2 noise.** No game in the survey enables SG2, so there is nothing to
+  calibrate it against; it stays experimental. The MiSTer core, from its own
+  hardware capture, steps it every `n + 1` peripheral cycles
+  ([fpga-alignment-plan.md](fpga-alignment-plan.md)).
+- **Write timing.** Sound register writes land at the start of their
+  instruction, at most one instruction (2-4 µs) early, and as a constant
+  offset per writer, so there is no jitter to model
+  ([technical-reference.md](technical-reference.md) 6.5).
+
+### Music drivers
+
+`audio-profile` now lists the code that writes the tone periods and wave RAM.
+Run on a music scene of each game, then with the period writer's bytes
+compared across the cart images (a search for its `SG0TH`/`SG0TL` store,
+`b8 46 b9 47`, then the 128 bytes before it):
+
+| Driver | Carts | Writers (Cart1 offset, SG0 and SG1) |
+|---|---|---|
+| Tiger music driver, 1997 revision (91% alike with the later one) | Batman and Robin, Lost World, Sonic Jam, Tiger Web Link | Batman `041BF0`/`041C80`, Lost World `04143C`/`0414CB`, Sonic Jam `041AD6`/`041B65` |
+| Tiger music driver, later revision (95-96% alike with each other) | CastleVania, Centipede, Duke Nukem 3D, Fighters MegaMix, Frogger, Jeopardy!, Monopoly, Resident Evil 2, Scrabble, Tiger Casino | Duke `040CB4`/`040D46`, FMM `04182B`/`0418C1`, Monopoly `041D92`/`041E28`, CastleVania `0411A1`/`041237` |
+| Engine tone written every frame | Indy 500 | `103771`-`10377F` (13,215 writes in 15 s) |
+| Wave RAM streaming (second pass) | Batman and Robin (sound effects), Williams Arcade Classics | Batman `041E52`..., Williams `100C75` |
+| No tone music | Game.com Internet, Henry, Lights Out, MKT, Quiz Wiz, Wheel of Fortune 1 and 2 | DAC only, or silent |
+
+So one sequencer plays the music of 15 of the 24 cart images. It sets each
+channel's period (12 bits) and a 4-bit volume (only 0-15 of the 5-bit range
+is ever used); in Batman and Robin its note tick is Timer1's. Its note data is therefore a real note-event source, a higher-level
+description than the generated waveform. A re-synthesis mode does not need
+the data format decoded: logging the driver's writes to the period and volume
+registers while a game runs yields channel, pitch, volume and duration for
+every note, without reading or keeping ROM data. That is the route for item
+27's optional re-synthesis; it has not been built.
 
 ## CPU load and frame pacing (first pass)
 

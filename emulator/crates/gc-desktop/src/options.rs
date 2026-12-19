@@ -208,6 +208,19 @@ impl SettingsContext<'_> {
         self.session.status = format!("Audio output: {}", profile.label());
     }
 
+    /// Chooses the enhanced rendering of the speaker signal on the running
+    /// machine and remembers it. Only what the host plays changes.
+    pub(crate) fn set_audio_render(&mut self, options: gc_core::audio::RenderOptions) {
+        if let Some(system) = &mut self.session.system {
+            system.audio_mut().set_render_options(options);
+        }
+        if self.settings.audio_render != options {
+            self.settings.audio_render = options;
+            self.settings.save();
+        }
+        self.session.status = "Sound rendering changed".to_owned();
+    }
+
     pub(crate) fn set_auto_power_off_disabled(&mut self, disabled: bool) {
         if let Some(system) = &mut self.session.system {
             system.set_auto_power_off_disabled(disabled);

@@ -416,8 +416,16 @@ SG2 is an experimental 15-bit noise LFSR, seeded with `0x7fff`, shifting right
 with XOR feedback from bits 0 and 1. Timing/attenuation are documented but the
 noise sequence and reset/enable phase behavior are not. Waveform and noise
 phases freeze when disabled. The mixer integrates signal levels over each
-48 kHz sample interval and clamps to signed 16-bit PCM; analog speaker response
-is not modeled. Register writes are applied at instruction granularity.
+48 kHz sample interval and clamps to signed 16-bit PCM; the analog speaker
+response is modelled only by the host's Speaker output profile (below).
+Register writes are applied at instruction granularity: the bus ticks the
+sound generators after each instruction with the registers as the instruction
+left them, so a write takes effect at the start of its instruction rather than
+at its write cycle, at most one instruction (about 2-4 µs, a fifth of an
+output sample) early. A stream's writes all come from one instruction in one
+routine, so the error is a constant offset, not jitter, and it changes neither
+pitch nor sample spacing. Moving writes to their exact cycle would change no
+measurable output.
 See Sharp's [SM8521 manual, pp. 41-44](https://datasheet.datasheetarchive.com/originals/library/Datasheet-021/DSA00369121.pdf)
 and [compatibility limitations](mame-compat.md).
 
@@ -427,7 +435,8 @@ with `drain_samples()`. The bounded 100 ms queue counts discarded samples via
 `take_dropped_samples()`; frontends report overruns. Desktop playback uses CPAL
 and CLI `run --audio FILE` streams a WAV without storing the whole recording.
 The raw capture retains the centered DAC mapping. For desktop playback,
-`drain_speaker_samples()` returns the raw mix plus a host-only offset. When
+`drain_speaker_frames()` (or `drain_speaker_samples()`, mono) returns the raw
+mix plus a host-only offset. When
 direct DAC mode starts or stops, the offset absorbs the level change so the
 signal stays continuous. It also absorbs SGDA changes of exactly one code that
 arrive less than 256 CPU cycles after the previous change. These are the BIOS
@@ -451,6 +460,16 @@ sequencer tick at volume 0), and the jump with the waveform away from zero is
 a faint pop that hardware produces too. In a 10 s walk in Duke the click
 peaks fell about fivefold. Wave RAM writes are not absorbed (Batman and Robin
 streams sound through wave RAM), and raw PCM is unchanged.
+`Audio::set_render_options` (Preferences → Audio → Enhanced sound) replaces
+this speaker signal with one from `audio::render`, which keeps the four sources
+(SG0, SG1, SG2, DAC) apart: it can integrate over quarter samples and decimate
+through a 97-tap Blackman-windowed sinc (band-limited), draw DAC streams as a
+Catmull-Rom curve that reaches each value two writes later, glide SG0/SG1 between wave
+steps, and pan SG0 left and SG1 right. It takes the speaker model's decisions
+(mode switches, ramp steps, sample starts, note edges) and applies them per
+source, so it absorbs the same clicks. Splitting spans at sub-sample edges
+leaves the integral unchanged, so the raw mix and machine state are identical
+with any option.
 Future overclocking must advance audio on the peripheral clock, not the boosted
 CPU clock.
 
@@ -705,7 +724,9 @@ The source layout is:
 crates/
   gc-core/
     src/
-      audio.rs        Wavetable, experimental noise, DAC and PCM generation
+      audio/          Wavetable, experimental noise, DAC and PCM generation
+                      (mod.rs); speaker.rs: host-only de-popping speaker
+                      model; render.rs: optional enhanced rendering
       bios.rs         BIOS loading and identity, default ROM directory
       bus/            Address map, MMU, ports (mod.rs); DMA, timers, input;
                       probes.rs: host-only watches, logs, traces, undo

@@ -11,6 +11,18 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+### Added
+
+- Preferences > Audio > Enhanced sound, all off by default: Band-limited
+  (high notes and sharp edges no longer turn into harsh noise), Smooth samples
+  (voices and effects without the staircase whine), Smooth music waves
+  (experimental) and Stereo width for headphones.
+
+### Changed
+
+- Audio > Output > Speaker now sounds like a real console's speaker, measured
+  from recordings of one, instead of an estimate.
+
 ## 0.2.4 - 2026-12-19
 
 ### Added

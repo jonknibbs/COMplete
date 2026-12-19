@@ -6,16 +6,23 @@
 //!
 //! - [`OutputProfile::Accurate`] is the original path: AC coupling
 //!   ([`SpeakerFilter`]) and hard clipping at the i16 limits.
-//! - [`OutputProfile::Speaker`] adds an approximation of the console's small
-//!   speaker: little below about 400 Hz and a roll-off above about 5 kHz.
-//!   Its corner frequencies are not yet calibrated against hardware
-//!   recordings.
+//! - [`OutputProfile::Speaker`] adds the console speaker's measured
+//!   response: a first-order roll-off from about 2.2 kHz. Recordings of the
+//!   boot speech and of Batman and Robin's music on a real console, against
+//!   the emulator's output for the same sounds, are flat within 3 dB from
+//!   100 Hz to 1.6 kHz and then fall about 6 dB per octave (-6 dB at 4 kHz,
+//!   -11 at 8 kHz, -14 at 12.7 kHz). The recordings were made through a
+//!   camera microphone, so this is the sound in the room, not a line-out
+//!   capture (`docs/cartridge-survey.md`, hardware recordings).
 //! - [`OutputProfile::Clean`] keeps the full band but softens the
 //!   generator's step edges with a gentle 10 kHz low-pass.
 //!
 //! Speaker and Clean end in a soft limiter, so loud mixes (all channels at
 //! full volume, or direct-DAC streams near full scale) round off instead of
 //! clipping hard.
+//!
+//! The stage works on left and right frames; each side has its own filters.
+//! Without stereo rendering (`Audio::is_stereo`) both sides are the same.
 
 use std::f32::consts::PI;
 
@@ -58,7 +65,7 @@ impl OutputProfile {
         match self {
             OutputProfile::Accurate => "The raw generator output with only DC removed; loud mixes clip.",
             OutputProfile::Speaker => {
-                "Approximates the console's small speaker (thin and tinny). Uncalibrated."
+                "Sounds like the console's own speaker, measured from recordings of a real one."
             }
             OutputProfile::Clean => "Softens harsh step edges and rounds off loud peaks.",
         }
@@ -102,11 +109,11 @@ impl Biquad {
         Self::new([b1 / 2.0, b1, b1 / 2.0], [1.0 + alpha, -2.0 * cos, 1.0 - alpha])
     }
 
-    fn high_pass(hz: f32, q: f32) -> Self {
-        let (cos, sin) = Self::w0(hz);
-        let alpha = sin / (2.0 * q);
-        let b1 = 1.0 + cos;
-        Self::new([b1 / 2.0, -b1, b1 / 2.0], [1.0 + alpha, -2.0 * cos, 1.0 - alpha])
+    /// A first-order low-pass (bilinear transform): -3 dB at `hz`, then
+    /// 6 dB per octave.
+    fn low_pass_first_order(hz: f32) -> Self {
+        let k = (PI * hz / SAMPLE_RATE as f32).tan();
+        Self::new([k, k, 0.0], [1.0 + k, k - 1.0, 0.0])
     }
 
     fn process(&mut self, x: f32) -> f32 {
@@ -135,11 +142,30 @@ fn soft_limit(x: f32) -> f32 {
     (knee + room * over.tanh()).copysign(x)
 }
 
+/// The speaker's measured roll-off (see the module documentation).
+const SPEAKER_CORNER_HZ: f32 = 2_200.0;
+
+/// One side's filters.
+#[derive(Clone, Default)]
+struct Chain {
+    coupling: SpeakerFilter,
+    filters: Vec<Biquad>,
+}
+
+impl Chain {
+    fn process(&mut self, sample: i32, limit: bool) -> f32 {
+        let mut x = self.coupling.process(sample);
+        for f in &mut self.filters {
+            x = f.process(x);
+        }
+        if limit { soft_limit(x) } else { x }
+    }
+}
+
 #[derive(Clone)]
 pub struct OutputStage {
     profile: OutputProfile,
-    coupling: SpeakerFilter,
-    filters: Vec<Biquad>,
+    chains: [Chain; 2],
 }
 
 impl Default for OutputStage {
@@ -152,36 +178,28 @@ impl OutputStage {
     pub fn new(profile: OutputProfile) -> Self {
         let filters = match profile {
             OutputProfile::Accurate => Vec::new(),
-            OutputProfile::Speaker => vec![
-                Biquad::high_pass(400.0, Q),
-                Biquad::low_pass(5_000.0, Q),
-                Biquad::low_pass(5_000.0, Q),
-            ],
+            OutputProfile::Speaker => vec![Biquad::low_pass_first_order(SPEAKER_CORNER_HZ)],
             OutputProfile::Clean => vec![Biquad::low_pass(10_000.0, Q)],
         };
-        OutputStage { profile, coupling: SpeakerFilter::default(), filters }
+        let chain = Chain { coupling: SpeakerFilter::default(), filters };
+        OutputStage { profile, chains: [chain.clone(), chain] }
     }
 
     pub fn profile(&self) -> OutputProfile {
         self.profile
     }
 
-    /// One speaker sample (`Audio::drain_speaker_samples`) to PCM in i16
-    /// range, before the host volume.
-    pub fn process(&mut self, sample: i32) -> f32 {
-        let mut x = self.coupling.process(sample);
-        if self.profile == OutputProfile::Accurate {
-            return x;
-        }
-        for f in &mut self.filters {
-            x = f.process(x);
-        }
-        soft_limit(x)
+    /// One speaker frame (`Audio::drain_speaker_frames`) to left and right
+    /// PCM in i16 range, before the host volume.
+    pub fn process(&mut self, frame: [i32; 2]) -> [f32; 2] {
+        let limit = self.profile != OutputProfile::Accurate;
+        let [left, right] = &mut self.chains;
+        [left.process(frame[0], limit), right.process(frame[1], limit)]
     }
 
     /// [`Self::process`] as i16, clipped at the limits.
-    pub fn process_i16(&mut self, sample: i32) -> i16 {
-        self.process(sample).clamp(-32768.0, 32767.0) as i16
+    pub fn process_i16(&mut self, frame: [i32; 2]) -> [i16; 2] {
+        self.process(frame).map(|x| x.clamp(-32768.0, 32767.0) as i16)
     }
 }
 
@@ -198,7 +216,7 @@ mod tests {
     /// RMS of the second half of the output (filters settled).
     fn rms(profile: OutputProfile, input: impl Iterator<Item = i32>) -> f32 {
         let mut stage = OutputStage::new(profile);
-        let out: Vec<f32> = input.map(|s| stage.process(s)).collect();
+        let out: Vec<f32> = input.map(|s| stage.process([s, s])[0]).collect();
         let tail = &out[out.len() / 2..];
         (tail.iter().map(|x| x * x).sum::<f32>() / tail.len() as f32).sqrt()
     }
@@ -209,9 +227,11 @@ mod tests {
         let mut filter = SpeakerFilter::default();
         for s in tone(440.0, 50_000.0, 4800).chain(std::iter::repeat_n(65_279, 100)) {
             let expected = filter.process(s);
-            assert_eq!(stage.process(s).to_bits(), expected.to_bits());
+            let [left, right] = stage.process([s, s]);
+            assert_eq!(left.to_bits(), expected.to_bits());
+            assert_eq!(right.to_bits(), expected.to_bits());
             assert_eq!(
-                OutputStage::new(OutputProfile::Accurate).process_i16(s),
+                OutputStage::new(OutputProfile::Accurate).process_i16([s, 0])[0],
                 SpeakerFilter::default().process(s).clamp(-32768.0, 32767.0) as i16
             );
         }
@@ -224,8 +244,9 @@ mod tests {
         for profile in [OutputProfile::Speaker, OutputProfile::Clean] {
             let mut stage = OutputStage::new(profile);
             for s in square.clone() {
-                let y = stage.process(s);
-                assert!(y.abs() <= FULL_SCALE, "{profile:?} gave {y}");
+                for y in stage.process([s, -s]) {
+                    assert!(y.abs() <= FULL_SCALE, "{profile:?} gave {y}");
+                }
             }
         }
         assert_eq!(soft_limit(1000.0), 1000.0);
@@ -236,15 +257,31 @@ mod tests {
     #[test]
     fn speaker_profile_shapes_the_band() {
         let n = 48_000;
-        let mid = rms(OutputProfile::Speaker, tone(1_500.0, 10_000.0, n));
-        let low = rms(OutputProfile::Speaker, tone(100.0, 10_000.0, n));
-        let high = rms(OutputProfile::Speaker, tone(15_000.0, 10_000.0, n));
-        assert!(low < mid / 8.0, "low {low} mid {mid}");
-        assert!(high < mid / 8.0, "high {high} mid {mid}");
+        // The measured response: flat from the AC coupling (about 80 Hz) to
+        // about 1.6 kHz, then 6 dB per octave.
+        let speaker = |hz| rms(OutputProfile::Speaker, tone(hz, 10_000.0, n));
+        let accurate = |hz| rms(OutputProfile::Accurate, tone(hz, 10_000.0, n));
+        let db = |hz| 20.0 * (speaker(hz) / accurate(hz)).log10();
+        assert!(db(150.0).abs() < 0.5, "{}", db(150.0));
+        assert!(db(1_000.0) > -1.5, "{}", db(1_000.0));
+        assert!((-7.5..-5.0).contains(&db(4_000.0)), "{}", db(4_000.0));
+        assert!((-13.0..-10.0).contains(&db(8_000.0)), "{}", db(8_000.0));
         // Clean passes the mid band almost unchanged.
         let clean = rms(OutputProfile::Clean, tone(1_500.0, 10_000.0, n));
-        let accurate = rms(OutputProfile::Accurate, tone(1_500.0, 10_000.0, n));
-        assert!((clean / accurate - 1.0).abs() < 0.05, "{clean} vs {accurate}");
+        let plain = rms(OutputProfile::Accurate, tone(1_500.0, 10_000.0, n));
+        assert!((clean / plain - 1.0).abs() < 0.05, "{clean} vs {plain}");
+    }
+
+    #[test]
+    fn sides_are_filtered_apart() {
+        let mut stage = OutputStage::new(OutputProfile::Speaker);
+        let mut heard = 0.0f32;
+        for s in tone(440.0, 10_000.0, 4_800) {
+            let [l, r] = stage.process([s, 0]);
+            assert!(r.abs() < 1e-3, "{r}");
+            heard = heard.max(l.abs());
+        }
+        assert!(heard > 1_000.0);
     }
 
     #[test]

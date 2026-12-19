@@ -364,3 +364,43 @@ fn batman_matches_hardware_update_rate() {
         "{timed} timed-DMA flips in the busy scene"
     );
 }
+
+#[test]
+fn enhanced_sound_rendering_changes_nothing_but_the_speaker_signal() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    // The boot speech: direct-DAC streams, ramps and mode switches. Each run
+    // drains either the raw mix or the speaker signal (they share a queue).
+    let run = |options: gc_core::audio::RenderOptions, speaker: bool| {
+        let mut system = System::new(bios.clone());
+        system.audio_mut().set_render_options(options);
+        system.audio_mut().set_capture(true);
+        let mut out = Vec::new();
+        for _ in 0..300 {
+            system.run_frame();
+            if speaker {
+                out.extend(system.audio_mut().drain_speaker_frames().map(|[l, r]| l ^ r << 1));
+            } else {
+                out.extend(system.audio_mut().drain_samples().map(i32::from));
+            }
+        }
+        (system.save_state(), crc32(&system.framebuffer()[..]), out)
+    };
+    let all = gc_core::audio::RenderOptions {
+        band_limited: true,
+        interpolate_samples: true,
+        smooth_waves: true,
+        stereo_width: 100,
+    };
+    let (state, frame, raw) = run(Default::default(), false);
+    let (enhanced_state, enhanced_frame, enhanced_raw) = run(all, false);
+    assert!(state == enhanced_state, "machine state differs");
+    assert_eq!(frame, enhanced_frame);
+    assert!(raw.iter().any(|&s| s != 0), "the boot speech is heard");
+    assert_eq!(raw, enhanced_raw);
+    let (.., plain) = run(Default::default(), true);
+    let (.., enhanced) = run(all, true);
+    assert_eq!(plain.len(), enhanced.len());
+    assert_ne!(plain, enhanced, "the speaker signal is re-rendered");
+}

@@ -96,6 +96,14 @@ impl DesktopSettings {
                     .filter(|&v| v <= 100)
                     .ok_or_else(|| format!("line {line_no} volume must be 0 to 100"))?;
             }
+            "stereo_width" => {
+                self.audio_render.stereo_width = value
+                    .trim()
+                    .parse::<u8>()
+                    .ok()
+                    .filter(|&v| v <= 100)
+                    .ok_or_else(|| format!("line {line_no} stereo_width must be 0 to 100"))?;
+            }
             "audio_profile" => {
                 self.audio_profile = OutputProfile::parse(value.trim())
                     .ok_or_else(|| format!("line {line_no} must be accurate, speaker or clean"))?;
@@ -155,6 +163,9 @@ impl DesktopSettings {
             "smooth_sample_starts" => settings.smooth_sample_starts = flag(value)?,
             "smooth_note_edges" => settings.smooth_note_edges = flag(value)?,
             "mix_samples_with_music" => settings.mix_samples_with_music = flag(value)?,
+            "band_limited" => settings.audio_render.band_limited = flag(value)?,
+            "interpolate_samples" => settings.audio_render.interpolate_samples = flag(value)?,
+            "smooth_waves" => settings.audio_render.smooth_waves = flag(value)?,
             "muted" => settings.muted = flag(value)?,
             "developer_mode" => settings.developer_mode = flag(value)?,
             "pause_in_background" => settings.pause_in_background = flag(value)?,

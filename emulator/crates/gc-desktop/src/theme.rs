@@ -59,7 +59,7 @@ impl ThemeChoice {
 }
 
 /// The colour tokens of one theme (`docs/ux-design.md`, "Colour").
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Tokens {
     /// Deepest background: text fields, the screen surround, scroll wells.
     pub bg: Color32,

@@ -30,6 +30,8 @@ impl System {
             .set_smooth_note_edges(self.machine.bus.audio.smooth_note_edges());
         twin.audio_mut()
             .set_mix_dac_with_tones(self.machine.bus.audio.mix_dac_setting());
+        twin.audio_mut()
+            .set_render_options(self.machine.bus.audio.render_options());
         twin.set_lcd_pens(*self.lcd_pens());
         twin.load_state(&self.save_state())?;
         Ok(twin)
@@ -54,6 +56,8 @@ mod tests {
         system.set_irq_latch(!system.irq_latch());
         system.audio_mut().set_smooth_note_edges(true);
         system.audio_mut().set_mix_dac_with_tones(true);
+        let render = crate::audio::RenderOptions { band_limited: true, stereo_width: 20, ..Default::default() };
+        system.audio_mut().set_render_options(render);
         system.run_until(123_457);
         let mut twin = system.twin().unwrap();
         assert_eq!(twin.overclock(), 150);
@@ -61,6 +65,7 @@ mod tests {
         assert_eq!(twin.irq_latch(), system.irq_latch());
         assert!(twin.bus().audio().smooth_note_edges());
         assert!(twin.bus().audio().mix_dac_setting());
+        assert_eq!(twin.bus().audio().render_options(), render);
         assert_eq!(twin.save_state(), system.save_state());
         system.run_until(500_000);
         twin.run_until(500_000);
