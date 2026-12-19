@@ -780,6 +780,29 @@ per character were measured before the timer-clock fix. With
 longer), so those runs used 10-frame presses every 150-200 frames; the typing
 rate is the same wherever the scene falls.
 
+### Follow-up: would a lower contention cost help? (2026-12-19)
+
+The blit interrupt-loss model fits FMM at 0.3 cycles per pixel, while
+contention charges 1.0, so a lower contention cost was considered. The two
+remaining gaps against hardware run slow, and a lower cost cannot close
+either:
+
+| Measure | Hardware | Instant DMA (cost 0) | DMA timing (cost 1.0) |
+|---|---|---|---|
+| Boot, first sphere to menu (frames, cold boot, no cart) | ~421 | 426 | 434 |
+| RE2 drop steps (frames) | 10.6 | 11-12 | 11-12 |
+
+The RE2 steps are timer-paced and do not depend on the cost. The boot gains at
+most 8 frames, since even instant DMA gives 426. The remaining error lies
+elsewhere (memory or VRAM wait states, or the cycle table), so the contention
+cost stays at 1.0: lowering it would improve no hardware measurement
+noticeably and would change Castlevania's and Duke's recommended speeds and
+the DMA-timing scenarios without data to fit against.
+
+The boot was timed from `run --frames 700 --dump-frames` (first non-blank
+frame to the frame after the last white one); the RE2 steps from frame
+changes after `--tap 1200:30:40:60`.
+
 ## Suggested follow-up
 
 1. Done in part: interrupt requests now latch, the timers and sound run from
