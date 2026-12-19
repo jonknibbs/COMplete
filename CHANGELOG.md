@@ -11,6 +11,8 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+## 0.2.5 - 2026-12-19
+
 ### Added
 
 - Preferences > Audio > Sound style: Original (the console's own sound),
