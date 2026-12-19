@@ -1,0 +1,25 @@
+description = "Quiz Wiz: question 1 answered right (score 1/1), question 2 answered wrongly (1/2, correct answer C shown with NEXT), then NEXT to question 3."
+fixture = "quiz-wiz-question"
+frames = 1100
+tap = ["10:60:84:6", "60:75:152:6", "440:60:68:6", "480:75:152:6", "800:170:145:6"]
+
+[[check]]
+frame = 300
+not_blank = true
+hash = "E3F5573E"
+[[check]]
+frame = 600
+not_blank = true
+hash = "F5C1C317"
+[[check]]
+frame = 800
+not_blank = true
+hash = "DE51D89B"
+[[check]]
+frame = 900
+not_blank = true
+hash = "B8985ECC"
+[[check]]
+frame = 1100
+not_blank = true
+hash = "D0C4711C"
