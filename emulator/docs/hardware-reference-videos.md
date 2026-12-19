@@ -737,16 +737,21 @@ A triage of those 17 carts (smoke's input, with and without the model) found
 13 harmless shifts of a few frames or a different gameplay path. FMM, RE2 and
 Lost World change in plausibly hardware-like ways: timer-counted waits run
 longer, so RE2 ignores an A press on its title and Lost World can miss a short
-press. Wheel of Fortune is wrong: with the model on, the title letters
-("WHEEL OF FORTUNE", 10 steps of 18 frames after the legal screen) are skipped
-and the game goes straight to HOW MANY CONTESTANTS?, whatever the length of
-the launch tap. The boot reaches the menu one frame later (447 against 446,
+press. Wheel of Fortune skips its title letters ("WHEEL OF FORTUNE", 10 steps
+of 18 frames after the legal screen) and goes straight to HOW MANY
+CONTESTANTS?. That turned out to be a BIOS race, not the model: the
+system-call gate is not re-entrant, and when the auto-power-off timer expires
+on a tick that lands inside it, the game's "get event" call runs service `52`
+and returns a stray input event. Without the model the same skip happens when
+the launch tap starts at frame 1230 or 1250 instead of 1200 (see
+wheel-of-fortune-design.md, "Title animation and a BIOS race"). The boot reaches the menu one frame later (447 against 446,
 421 on hardware), and the RE2 drop steps are unchanged (11.8 frames, 10.6 on
 hardware). Lost World typing could not be measured from smoke's input.
 
-Before it can become the default, the model needs the Wheel of Fortune skip
-explained and fixed, and a save-state field for the open window (a load closes
-it now).
+Before it can become the default, the model needs a save-state field for the
+open window (a load closes it now) and a reason beyond FMM: it does not move
+the boot or the RE2 drop steps toward hardware, and Lost World typing is still
+unmeasured.
 
 The scratch measurements came from `--dump-frames` with the timer ROI (x
 91-109, y 13-23), `ram-trace --vblank --addresses 0000-03FF` (`$0259`, `$015C`,

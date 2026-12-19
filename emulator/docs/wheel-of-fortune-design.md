@@ -90,6 +90,27 @@ run. So the position carries over between sessions: a player keeps getting new
 puzzles instead of restarting the list. How long the slot survives on real
 hardware is not checked.
 
+## Title animation and a BIOS race
+
+After the legal screen, the title spells "WHEEL OF FORTUNE" on the board in
+steps of 18 frames, then asks HOW MANY CONTESTANTS?. Each step waits in the
+loop at `4EF0`: stir the random seed from the clock (`673C`), set the
+reported events (service `30`, r0 = 1), then get an event (service `2F`). The
+caller (`4180`) ends the animation on any event code up to `$82`, so a
+press skips it; the step timer posts `$90`.
+
+The animation is sometimes skipped with no input. If the system tick lands
+between `3D9A` and `3DA0` in the system-call gate while the main code calls
+service `2F`, and the auto-power-off timer expires on that tick, the tick's
+call to service `52` takes over the gate (BIOS map, system-call gate). The
+main code then runs `52`, which returns r0 unchanged: the `$01` loaded for
+service `30` reads as an input event, and the game goes straight to HOW MANY
+CONTESTANTS?. The cause is the timing, not any input. Starting the cartridge
+with a tap at frame 1200 plays the animation; a tap at 1230 or 1250 skips it
+(traced at 1230: the main code asked for `2F` and ran `52`). The experimental
+blit interrupt-loss model shifts the timing enough to skip it from a tap at
+1200 too. Real hardware should skip it occasionally in the same way.
+
 ## Changing the puzzles
 
 **Replace in place.** Overwrite the records with new 36-byte puzzles,

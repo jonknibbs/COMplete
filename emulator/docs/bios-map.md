@@ -161,6 +161,12 @@ found **no other kernel entry points**.
 1. **System-call gate**: `pushw rr6; mov r7,#N; jmp $20F1`. `20F1` jumps to
    `3D90`, which indexes the 133-entry pointer table at `3DA4` (kernel
    `0x5DA4`), restores rr6 and jumps. Every cart links the same stub library.
+   The gate is **not re-entrant**: `3D9A movw $012A, rr6` stores the target
+   in RAM and `3DA0 jmp @$012A` jumps through it two instructions later, with
+   interrupts enabled. An interrupt in between that calls a service itself
+   (the system tick calls `52` when the auto-power-off timer expires)
+   overwrites `$012A`, and the interrupted code runs that service instead of
+   its own. Wheel of Fortune's title shows it (see its design document).
 2. **App entry**: the BIOS calls the cart at `4020` with a message in r2, and
    the cart `ret`urns.
 3. **IRQ tail**: `jmp $2142` to return from a cart interrupt handler.
