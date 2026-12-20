@@ -509,7 +509,7 @@ struct Report {
     blessed: bool,
 }
 
-fn strings(t: &Table, key: &str) -> AnyResult<Vec<String>> {
+pub(crate) fn strings(t: &Table, key: &str) -> AnyResult<Vec<String>> {
     let Some(item) = t.get(key) else {
         return Ok(Vec::new());
     };

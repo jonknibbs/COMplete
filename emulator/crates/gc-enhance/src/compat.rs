@@ -108,7 +108,7 @@ pub static ENTRIES: &[Entry] = &[
         overclock: None,
         notes: &[
             "Gameplay waits for a BIOS software timer and runs about 21 updates/s on hardware.",
-            "The high-refresh enhancement covers the first scenes only.",
+            "The high-refresh enhancement covers every stage; menus and the crosshair stages run at stock speed.",
         ],
     },
     Entry {

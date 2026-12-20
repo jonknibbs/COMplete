@@ -1,0 +1,15 @@
+description = "Batman and Robin high refresh: playing as Robin in level 1, extra renders draw between updates as they do for Batman."
+slow = true  # 6x CPU: fullcheck only, not quickcheck
+fixture = "batman-hr-robin"
+press = ["0:right:150", "0:b:4:30:5", "150:left:60", "220:d:4:30:4"]
+
+[[check]]
+frame = 100
+not_blank = true
+moving = 2
+hash = "1981EFAF"
+
+[[check]]
+frame = 340
+moving = 2
+hash = "66FFE8B3"

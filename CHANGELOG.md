@@ -11,6 +11,13 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+### Fixed
+
+- Batman and Robin 60 fps patch: the title, the menus and the three
+  crosshair stages no longer run too fast. The patch now speeds the CPU up
+  only in the side-scrolling stages, which run at 60 fps through the whole
+  game, as Batman or as Robin.
+
 ## 0.2.5 - 2026-12-19
 
 ### Added

@@ -54,11 +54,13 @@ impl System {
     ) {
         self.enhancements
             .load_states(sections, frame, cycles, &mut self.machine.bus);
+        self.update_overclock();
     }
 
     /// Power-on or reset: enhancements drop their run state and any render
     /// they had in progress on the bus.
     pub(super) fn reset_enhancements(&mut self) {
         self.enhancements.reset(&mut self.machine.bus);
+        self.update_overclock();
     }
 }

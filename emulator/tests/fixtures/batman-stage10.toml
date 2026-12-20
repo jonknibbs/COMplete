@@ -1,0 +1,13 @@
+description = "Batman and Robin: stage 10 (one of the crosshair stages 9-11, whose own main loop has no update gate), started by setting the stage number on the stage card; cheats and DMA timing on."
+cart = "B336E530"  # Batman and Robin (1997) (71-709)
+frames = 4000
+tap = ["1200:30:40:60", "3300:82:135:60"]
+press = ["2100:a:60", "2800:a:60", "3000:a:60"]
+# The stage number ($C8, 0-13), set while the stage card shows (after Start
+# on the equipment screen clears it), picks the stage that loads.
+poke = ["3500:00C8=0A"]
+cheats = ["batman-and-robin/no-damage", "batman-and-robin/infinite-lives"]
+dma_timing = true
+
+[end]
+hash = "937BE4C5"

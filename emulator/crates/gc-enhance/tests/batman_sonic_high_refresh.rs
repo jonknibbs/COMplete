@@ -167,11 +167,13 @@ fn batman_high_refresh_keeps_game_speed() {
             frame = crc;
         }
         let x = u16::from_be_bytes([system.bus().ram()[0x2B0], system.bus().ram()[0x2B1]]);
-        (updates, x, flips, distinct)
+        (updates, x, flips, distinct, system.overclock())
     };
-    let (stock_updates, stock_x, stock_flips, stock_distinct) = run(false);
-    let (updates, x, flips, distinct) = run(true);
-    assert_eq!(system_overclock_of(patch), 600);
+    let (stock_updates, stock_x, stock_flips, stock_distinct, _) = run(false);
+    let (updates, x, flips, distinct, speed) = run(true);
+    // 6x in gameplay; stock speed from power-on until the game reaches it.
+    assert_eq!(speed, 600);
+    assert_eq!(system_overclock_of(patch), 100);
     assert!(
         updates.abs_diff(stock_updates) <= 1,
         "updates {updates} vs stock {stock_updates}"

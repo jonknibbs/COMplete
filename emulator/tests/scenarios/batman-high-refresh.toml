@@ -5,16 +5,16 @@ press = ["0:right:120", "130:b:4", "160:b:4", "190:b:4", "220:b:4", "250:right:2
 
 [[check]]
 frame = 100
-hash = "7980B948"
+hash = "0DDE4520"
 not_blank = true
 moving = 2
 
 [[check]]
 frame = 400
-hash = "912C4754"
+hash = "D67DED35"
 moving = 2
 
 [[check]]
 frame = 600
-hash = "08E42971"
+hash = "4A390442"
 not_blank = true

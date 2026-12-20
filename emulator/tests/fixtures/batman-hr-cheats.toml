@@ -8,4 +8,4 @@ dma_timing = true
 patches = ["batman-and-robin/high-refresh"]
 
 [end]
-hash = "5C91E069"
+hash = "85D9F796"

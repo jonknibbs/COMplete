@@ -170,14 +170,25 @@ frames, D twice, then Right for 40 frames (walking) with D twice.
 | `batman-sewer` | 45,000 | The sewer stage: a fixed spotlight vignette over the scrolling wall |
 
 `batman-hr-cheats`, `batman-hr-museum` and `batman-hr-sewer` are the same
-input with the high-refresh patch. The patched game gets further on it (with
-the current build, `batman-hr-museum` ends just inside the sewer, and changes
-to the patch's rendering shift this), and they take about 4.5 minutes to build
-at 6x CPU. On the
+input with the high-refresh patch. The patch's timing shifts the route, so they
+end in different places (with the current build, `batman-hr-museum` ends in
+the street before the museum and `batman-hr-sewer` in the sewer), and changes
+to the patch's rendering shift this again. They take a few minutes to build,
+mostly the gameplay at 6x CPU. On the
 way the street stage passes the car, a shopfront, a "GO" arrow into an alley
 with a truck and scaffolding, a stone-walled street and a row of parked cars.
 None of these scenes, nor the sewer, uses the renderer's alternate path
 (`$C1` bit 3 stayed clear).
+
+Later stages are reached by setting the stage number (`$C8`) on the stage card
+with the fixtures' `poke` key; see [Beyond level 1](#beyond-level-1).
+
+| Fixture | Where |
+|---|---|
+| `batman-stage10`, `batman-hr-stage10` | Stage 10, a crosshair stage (stock, patched) |
+| `batman-hr-stage6` | Stage 6, the elevator (alternate render path) |
+| `batman-hr-stage13` | Stage 13, the last, at Mr. Freeze's machine |
+| `batman-hr-robin` | Level 1 as Robin (Right on the hero-select screen, A at frame 3100) |
 
 The sewer's spotlight is a fixed vignette: its edges are at the same columns
 in every frame, stock or high refresh, and the pen counts barely change
@@ -592,8 +603,14 @@ It is a runtime patch, so the ROM and its CRC are unchanged. It is off by
 default and marked experimental. Enable it with
 `--patch batman-and-robin/high-refresh` or **Emulation > Patches**.
 
-1. **CPU speed.** While the patch is active the CPU runs at 6× (the
-   enhancement's `overclock`). Vblank, timers and sound stay at real time.
+1. **CPU speed.** In gameplay the CPU runs at 6× (the enhancement's
+   `overclock`); vblank, timers and sound stay at real time. Everywhere else
+   it runs at stock speed: the title, menus, stage cards and the crosshair
+   stages 9-11, which have their own main loop without an update gate and
+   so would run faster. Gameplay counts as left once 8 vblanks pass without
+   a main-loop pass through `21:601B` (at stock speed one comes every three
+   or so vblanks). The enhancement decides this at each vblank and the core
+   re-reads its speed then, so a loaded state resumes at the same speed.
 2. **Native logic.** The stock gate stays in place. Logic and the native
    render run on every gated update, as in the unpatched game.
 3. **Extra renders.** The hook is at `21:601B` (`call $43C9`). On a pass that
@@ -630,10 +647,12 @@ default and marked experimental. Enable it with
    (about 50 ms), as with Sonic's high refresh. Steps over 24 px, new
    objects and gaps over about 10 vblanks are not smoothed.
 6. **Save states.** Every save writes a `batman-and-robin` section (layout
-   version 3). It holds the last flip, the page, the update clock, the gate
+   version 4). It holds the last flip, the page, the update clock, the gate
    timer's history (last interrupt, interrupt period, last tick and slide
-   start), the last two updates' positions, and any render in progress with its start time and
-   true positions. A load restores that run history, so extra renders and
+   start), the last two updates' positions, any render in progress with its
+   start time and true positions, and (version 4) the vblanks since the last
+   gameplay pass with the gameplay-speed flag. Older sections count as in
+   gameplay when they hold an update. A load restores that run history, so extra renders and
    smoothing resume as they would in the uninterrupted run. A render in
    progress puts the true positions back on its return. The core saves the
    undo log of an extra render in progress (format 14) and restores it when
@@ -678,10 +697,8 @@ The streak runs for two or three updates when a thug is knocked down. Its X
 went `78`, `A0`, then `C8` (off screen) in one stock run, and `6A`, `92`,
 `C4`, `C8` in a high-refresh run. Scenario `batman-hr-streak` covers it.
 
-Not yet covered: other levels and bosses, Robin, scenes where `$C1` bit 3
-sends `28:6017` into its alternate path at `28:6000` (which draws through
-`6226`, `626D` and `62A1` without the layer loop), and host speed at 6×.
-Some positions change outside the update passes: the camera X right after
+See [Beyond level 1](#beyond-level-1) for the other stages, the bosses,
+Robin and the alternate render path. Some positions change outside the update passes: the camera X right after
 the `batman-hr-sewer` state loads, and Batman's and the camera's Y in the
 fight at the car and during the grappling-hook climb. The patch records
 positions only at update renders, so the next update used to draw a position
@@ -713,6 +730,60 @@ predict when the next update will come from the game's own state:
 On the `batman-hr-cheats` route (2,119 extra renders), extra renders that
 held a position already reached while the game was still before its next
 update fell from 72 to 0, and renders far behind the truth from 74 to 0.
+
+### Beyond level 1
+
+The stage number is `$C8`, 0-13 (14 and up lead to the "DATA FOUND" save
+prompt). Writing it while the stage card shows, after Start on the equipment
+screen has cleared it (frame 3450 or later on the fixture route), loads that
+stage. The fixtures below do it with the `poke` fixture key (frame 3500).
+Stages seen that way, each measured from its start with the cheats on,
+holding Right and punching:
+
+| `$C8` | Scene | `$C1` | Extra renders (flips in 300 vblanks walking right, stock → patch) |
+|---:|---|---|---|
+| 0 | Level 1 street | 00 | 111 → 314 |
+| 1 | Sewer | 00 | 96 → 306 |
+| 2 | Laboratory with refrigerators | 01 | 111 → 324 |
+| 3 | Observatory, fountain | 01 | 112 → 339 |
+| 4 | Vault, three thugs (Batman held in a fight; little moves) | 00 | 113 → 342 |
+| 5 | Street with fire escape | 00 | 82 → 295 |
+| 6 | Elevator, floor counter (**alternate path**) | 08 | 112 → 353 |
+| 7 | Hotel lobby | 01 | 85 → 297 |
+| 8 | Greenhouse, large thug (one object in the list) | 00 | 111 → 347 |
+| 9-11 | Crosshair stages: Batman in the foreground, enemies on a dock | | 100, 83, 81 (unchanged) |
+| 12 | Poison Ivy boss on a fixed screen | 20 | 101 → 306 |
+| 13 | Mr. Freeze's machine (last stage) | 00 | 110 → 363 |
+
+All the side-scrolling stages and bosses go through the same gameplay main
+(`21:6000`) and renderer, so the hook, the gate timing and the smoothing
+apply unchanged. Each boss checked (stages 8 and 13) is a single record in
+the `F90E` list and slides like any other object. Stage 6 is the only one
+seen with `$C1` bit 3 set, and it is set for the whole stage: `28:6017` takes
+the alternate path at `28:6000` (`6226`, `626D`, `62A1`, no layer loop),
+which still ends in the page flip, so extra renders work there as well.
+Stage 4's fight and stage 12's fixed screen have little to slide, so they gain
+few new pictures.
+
+Stages 9-11 run a different main loop (most time in `2A:57CA`, drawing
+through `2A:5067`), with `$C3` = 1. It is CPU-bound: about 18 updates per
+second stock, two vblanks each, with no timer gate. At 6× they ran about
+three times too fast (856 flips in 300 vblanks), and so did the title and
+menus. Since the patch now returns to stock speed outside `21:601B`, those
+stages and screens match the unpatched game frame for frame
+(`batman-hr-crosshair-stage` keeps `batman-crosshair-stage`'s hashes). They
+get no extra frames; a gated high refresh for them would need that loop
+mapped first.
+
+Robin (Right on the hero-select screen) plays the same stages through the same
+code: 107 → 324 flips, with his X at the end the same as stock.
+
+Host cost: 1,200 vblanks of gameplay at 6× took 11-15 s headless on the
+development machine in level 1 and the later stages alike (1.3-1.8× real
+time), against about 3 s at stock speed, nearly all of it the 6× CPU.
+
+Scenarios: `batman-hr-elevator` (stage 6), `batman-hr-final-stage` (13),
+`batman-hr-robin`, and the crosshair pair above.
 
 ### Where the original code is slow (for a ROM-only patch)
 

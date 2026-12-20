@@ -90,8 +90,12 @@ without a BIOS is an error, not a skip, so a typo cannot pass unnoticed.
 A fixture is a named boot script in `tests/fixtures/<name>.toml`. It takes
 these keys only: `description`, `fixture` (another fixture to build on),
 `cart`, `cart2`, `load_state`, `frames` (required), `press`, `tap`, `type`,
-`patches`, `no_patches`, `cheats`, `overclock`, `dma_timing`, `mame_irq`
-and `[end]` (below); and no `[[check]]` tables. A scenario with `fixture = "<name>"` starts from the fixture's
+`patches`, `no_patches`, `cheats`, `overclock`, `dma_timing`, `mame_irq`,
+`poke` and `[end]` (below); and no `[[check]]` tables. `poke =
+["3500:00C8=0A"]` (`FRAME:ADDR=VALUE`, hex address and value) writes a byte
+as the CPU would, once, before that frame runs: for starting deep in a game
+where no route or cheat gets there, such as setting Batman and Robin's stage
+number while its stage card shows. A scenario with `fixture = "<name>"` starts from the fixture's
 end state, so its frame numbers and input count from there; the machine keys
 (`cart`, `cart2`, `load_state`, `patches`, `no_patches`, `patch_defs`,
 `overclock`, `dma_timing`, `mame_irq`) then come from the fixture

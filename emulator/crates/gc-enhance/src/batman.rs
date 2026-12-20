@@ -18,10 +18,15 @@
 //! game, as in Sonic Jam's high refresh. The knock-down streak (`28:6D71`,
 //! drawn at the screen X in `$020D` while `$020C` bit 7 is set) slides the
 //! same way. The true values are put back as soon
-//! as the renderer returns. See `docs/batman-and-robin-design.md`.
+//! as the renderer returns.
+//!
+//! The CPU runs at 6x only while the game is in this gameplay loop; the
+//! title, menus and the crosshair stages (whose own loop has no update gate)
+//! run at stock speed. See `docs/batman-and-robin-design.md`.
 
 use gc_core::cpu::StepInfo;
-use gc_core::enhance::{Enhancement, GameView, StateSection, StepAction, StepCtx};
+use gc_core::enhance::{Enhancement, GameView, StateSection, StepAction, StepCtx, VblankCtx};
+use gc_core::system::OVERCLOCK_STOCK;
 
 use crate::high_refresh::{
     self, DrawOnlyCall, GateTimer, TICK_PERIOD_RANGE, TickClock, cart_bank_mapped, offset_back,
@@ -31,9 +36,15 @@ use crate::state_io::{Reader, put_option};
 /// Enhancement id of the `batman-and-robin/high-refresh` patch.
 pub const ID: &str = "batman-and-robin/high-refresh";
 
-/// CPU speed (percent). One render takes about 0.54 vblank at 4x with DMA
-/// timing; 6x leaves room for the update pass and busier scenes.
+/// CPU speed (percent) in gameplay. One render takes about 0.54 vblank at
+/// 4x with DMA timing; 6x leaves room for the update pass and busier scenes.
 const OVERCLOCK: u32 = 600;
+/// Outside the gameplay main loop (title, menus, stage cards, and the
+/// crosshair stages 9 to 11, whose own loop has no update gate) the game
+/// would run faster, so the CPU runs at stock speed there. Gameplay counts
+/// as left once this many vblanks go by without a pass through
+/// [`RENDER_CALL`]; at stock speed a pass comes every three or so.
+const GAMEPLAY_VBLANKS: u8 = 8;
 
 /// `21:601B call $43C9`: the gameplay main's call to the renderer.
 const RENDER_CALL: u16 = 0x601B;
@@ -186,6 +197,10 @@ pub struct BatmanHighRefresh {
     restore_pending: bool,
     /// Switched off mid-render: only that render is followed to its end.
     detached: bool,
+    /// Vblanks since the last gameplay main-loop pass (saturating).
+    idle_vblanks: u8,
+    /// In gameplay as of the last vblank: the CPU runs at [`OVERCLOCK`].
+    fast: bool,
 }
 
 impl BatmanHighRefresh {
@@ -201,6 +216,8 @@ impl BatmanHighRefresh {
             gate: GateTimer::default(),
             restore_pending: false,
             detached: false,
+            idle_vblanks: u8::MAX,
+            fast: false,
         }
     }
 
@@ -305,13 +322,14 @@ impl Enhancement for BatmanHighRefresh {
                 }
             }
         }
-        if self.render.is_none()
-            && !self.detached
-            && ctx.cpu.pc == RENDER_CALL
+        let main_pass = ctx.cpu.pc == RENDER_CALL
             && ctx.cpu.irq_depth == 0
             && !ctx.cpu.halted
-            && cart_bank_mapped(&ctx.game, self.slot, RENDER_CALL, STATE_BANK)
-        {
+            && cart_bank_mapped(&ctx.game, self.slot, RENDER_CALL, STATE_BANK);
+        if main_pass {
+            self.idle_vblanks = 0;
+        }
+        if main_pass && self.render.is_none() && !self.detached {
             if ctx.game.ram()[UPDATE_FLAGS] & UPDATE_BIT != 0 {
                 self.start_render(ctx, false);
             } else if self.last_flip.is_some_and(|flip| ctx.frame > flip)
@@ -343,8 +361,13 @@ impl Enhancement for BatmanHighRefresh {
         }
     }
 
+    fn at_vblank(&mut self, _ctx: &VblankCtx) {
+        self.idle_vblanks = self.idle_vblanks.saturating_add(1);
+        self.fast = self.idle_vblanks <= GAMEPLAY_VBLANKS;
+    }
+
     fn overclock(&self) -> Option<u32> {
-        Some(OVERCLOCK)
+        Some(if self.fast { OVERCLOCK } else { OVERCLOCK_STOCK })
     }
 
     fn reset(&mut self) {
@@ -364,6 +387,8 @@ impl Enhancement for BatmanHighRefresh {
             current: self.current.clone(),
             previous: self.previous.clone(),
             render: self.render.clone(),
+            idle_vblanks: self.idle_vblanks,
+            fast: self.fast,
             legacy: false,
         };
         Some((STATE_TAG, saved.encode()))
@@ -400,6 +425,8 @@ impl Enhancement for BatmanHighRefresh {
         self.gate = saved.gate;
         self.current = saved.current;
         self.previous = saved.previous;
+        self.idle_vblanks = saved.idle_vblanks;
+        self.fast = saved.fast;
         // A resumed render puts the true positions back when it returns, as
         // in the uninterrupted run; an extra render's writes are undone from
         // the undo log the core saved with the state (version 14 on). From
@@ -431,13 +458,13 @@ impl Enhancement for BatmanHighRefresh {
 
 const STATE_TAG: &str = "batman-and-robin";
 /// Version 1 held only a render in progress; version 2 adds the run history;
-/// version 3 the gate timer.
-const STATE_VERSION: u8 = 3;
+/// version 3 the gate timer; version 4 the gameplay speed.
+const STATE_VERSION: u8 = 4;
 /// Most position words one update can hold.
 const MAX_WORDS: usize = FIXED_WORDS.len() + 1 + 2 * MAX_OBJECTS;
 
 /// Everything [`BatmanHighRefresh`] keeps across a save state.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Saved {
     last_flip: Option<u64>,
     last_page: u8,
@@ -446,17 +473,48 @@ struct Saved {
     current: Option<Positions>,
     previous: Option<Positions>,
     render: Option<Render>,
+    idle_vblanks: u8,
+    fast: bool,
     /// A version 1 section: the render's start is a guess and RAM holds drawn
     /// positions, so the true ones are put back at once.
     legacy: bool,
 }
 
+impl Default for Saved {
+    fn default() -> Self {
+        Self {
+            last_flip: None,
+            last_page: 0,
+            clock: TickClock::default(),
+            gate: GateTimer::default(),
+            current: None,
+            previous: None,
+            render: None,
+            idle_vblanks: u8::MAX,
+            fast: false,
+            legacy: false,
+        }
+    }
+}
+
 impl Saved {
+    /// Before version 4 the patch always ran at [`OVERCLOCK`]: a state with an
+    /// update behind it, or a render in progress, was in gameplay.
+    fn guess_speed(self) -> Self {
+        let fast = self.current.is_some() || self.render.is_some();
+        Self {
+            idle_vblanks: if fast { 0 } else { u8::MAX },
+            fast,
+            ..self
+        }
+    }
+
     /// Layout: version, render flag (byte 1, so tools can tell whether a
     /// render was in progress), page, last flip, tick, period, current and
     /// previous positions, the render if flagged, then (version 3) the gate
     /// timer: `$B4` flag and value, last interrupt, interrupt period, last
-    /// tick and slide start.
+    /// tick and slide start, then (version 4) the vblanks since the last
+    /// gameplay pass and the gameplay-speed flag.
     fn encode(&self) -> Vec<u8> {
         let mut data = vec![
             STATE_VERSION,
@@ -489,6 +547,8 @@ impl Saved {
         ] {
             put_option(&mut data, value);
         }
+        data.push(self.idle_vblanks);
+        data.push(u8::from(self.fast));
         data
     }
 }
@@ -528,9 +588,20 @@ fn decode(data: &[u8], frame: u64, cycles: u64) -> Result<Saved, String> {
     let bad = || "bad batman-and-robin section".to_string();
     let mut r = Reader(data);
     let saved = match r.u8() {
-        Some(1) => decode_v1(&mut r, frame, cycles),
-        Some(2) => decode_v2(&mut r),
-        Some(STATE_VERSION) => decode_v2(&mut r).and_then(|saved| decode_gate(&mut r, saved)),
+        Some(1) => decode_v1(&mut r, frame, cycles).map(Saved::guess_speed),
+        Some(2) => decode_v2(&mut r).map(Saved::guess_speed),
+        Some(3) => decode_v2(&mut r)
+            .and_then(|saved| decode_gate(&mut r, saved))
+            .map(Saved::guess_speed),
+        Some(STATE_VERSION) => decode_v2(&mut r)
+            .and_then(|saved| decode_gate(&mut r, saved))
+            .and_then(|saved| {
+                Some(Saved {
+                    idle_vblanks: r.u8()?,
+                    fast: r.flag()?,
+                    ..saved
+                })
+            }),
         _ => None,
     }
     .ok_or_else(bad)?;
@@ -635,11 +706,10 @@ fn decode_v2(r: &mut Reader) -> Option<Saved> {
         last_flip,
         last_page,
         clock,
-        gate: GateTimer::default(),
         current,
         previous,
         render,
-        legacy: false,
+        ..Saved::default()
     })
 }
 
@@ -682,6 +752,8 @@ mod tests {
                 },
                 truth: positions(3),
             }),
+            idle_vblanks: 3,
+            fast: true,
             legacy: false,
         }
     }
@@ -702,15 +774,33 @@ mod tests {
     }
 
     #[test]
-    fn version_2_loads_without_a_gate_timer() {
-        // A version 2 section is the version 3 one without the gate timer.
-        let saved = sample(true);
+    fn older_versions_load_without_newer_fields() {
+        // Version 3 lacks the speed (last two bytes), version 2 also the
+        // gate timer. Either had an update behind it, so it was in gameplay.
+        let saved = Saved {
+            fast: false,
+            idle_vblanks: 200,
+            ..sample(true)
+        };
         let mut data = saved.encode();
+        data.truncate(data.len() - 2);
+        data[0] = 3;
+        let back = decode(&data, 100, 2_000).unwrap();
+        assert_eq!(back.gate, saved.gate);
+        assert!(back.fast);
+        assert_eq!(back.idle_vblanks, 0);
         data.truncate(data.len() - 2 - 4 * 9);
         data[0] = 2;
         let back = decode(&data, 100, 2_000).unwrap();
         assert_eq!(back.gate, GateTimer::default());
         assert_eq!(back.current, saved.current);
+        // No update yet: not in gameplay.
+        let mut menu = sample(false);
+        menu.current = None;
+        let mut data = menu.encode();
+        data.truncate(data.len() - 2);
+        data[0] = 3;
+        assert!(!decode(&data, 100, 2_000).unwrap().fast);
     }
 
     #[test]
@@ -738,8 +828,11 @@ mod tests {
             [good.as_slice(), &[0]].concat(),
         ];
         let mut version = good.clone();
-        version[0] = 4;
+        version[0] = 5;
         cases.push(version);
+        let mut fast = good.clone();
+        *fast.last_mut().unwrap() = 2;
+        cases.push(fast);
         let mut page = good.clone();
         page[2] = 2;
         cases.push(page);
@@ -760,6 +853,21 @@ mod tests {
         assert!(decode(&good, 98, 2_000).is_err());
         assert!(decode(&good, 100, 1_050).is_err());
         assert!(decode(&sample(false).encode(), 89, 2_000).is_err());
+    }
+
+    #[test]
+    fn leaves_gameplay_speed_after_eight_idle_vblanks() {
+        let mut hr = BatmanHighRefresh::new(0);
+        let ram = [0; gc_core::bus::RAM_SIZE];
+        let input = gc_core::bus::InputState::default();
+        let ctx = VblankCtx { ram: &ram, input: &input, rom: None };
+        assert_eq!(hr.overclock(), Some(OVERCLOCK_STOCK), "stock from power-on");
+        hr.idle_vblanks = 0; // a gameplay pass
+        for vblank in 1..=12 {
+            hr.at_vblank(&ctx);
+            let expected = if vblank <= 8 { OVERCLOCK } else { OVERCLOCK_STOCK };
+            assert_eq!(hr.overclock(), Some(expected), "vblank {vblank}");
+        }
     }
 
     #[test]

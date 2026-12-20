@@ -214,7 +214,11 @@ pub trait Enhancement: Send {
     }
 
     /// CPU speed (percent of stock) this enhancement requires, overriding the
-    /// host setting while it is active.
+    /// host setting while it is active. Read when the enhancements are built,
+    /// reset or loaded from a state, and after each [`Self::at_vblank`], so
+    /// it may change between scenes. Keep the answer fixed between vblanks
+    /// and in the save state, so that a loaded state resumes at the speed the
+    /// uninterrupted run had.
     fn overclock(&self) -> Option<u32> {
         None
     }

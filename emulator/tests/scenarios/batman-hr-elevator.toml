@@ -1,0 +1,15 @@
+description = "Batman and Robin high refresh: stage 6, the elevator, where the renderer takes its alternate path ($C1 bit 3 set). Extra renders still draw a new picture between updates while Batman walks and fights."
+slow = true  # 6x CPU: fullcheck only, not quickcheck
+fixture = "batman-hr-stage6"
+press = ["0:right:150", "0:b:4:30:5", "150:left:60", "220:d:4:30:4"]
+
+[[check]]
+frame = 103
+not_blank = true
+moving = 2
+hash = "2873C1C5"
+
+[[check]]
+frame = 281
+moving = 2
+hash = "4F830427"
