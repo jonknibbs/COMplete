@@ -1,0 +1,25 @@
+description = "Centipede played to game over: hold fire and sweep left and right from the centipede-play fixture; the score climbs, lives are lost, GAME OVER shows, the main menu appears, and (A still held) a new game starts at score 0."
+fixture = "centipede-play"
+press = ["0:a:5:12:1000", "100:left:30:150:60", "200:right:30:150:60"]
+
+[[check]]
+frame = 3600  # mid-game, score in the hundreds
+not_blank = true
+moving = 120
+hash = "CA2A6D2F"
+
+[[check]]
+frame = 6350  # last life, score 3633, before GAME OVER
+not_blank = true
+hash = "13279A33"
+
+[[check]]
+frame = 6600  # main menu after GAME OVER
+not_blank = true
+hash = "C632C0C4"
+
+[[check]]
+frame = 6700  # new game, score 00
+not_blank = true
+moving = 10
+hash = "0A36E92F"

@@ -1,0 +1,24 @@
+description = "The Lost World, past the area 1 nest entrance (no-damage cheat on): c jumps over the log and stump, the trail drops into the cave with stegosaurs, shots spend ammo."
+fixture = "lost-world-nest1"
+cheats = ["lost-world/no-damage"]
+press = ["0:right:2000", "100:c:30:100:20", "150:d:5:100:20", "900:b:5:40:30"]
+
+[[check]]
+frame = 400
+not_blank = true
+moving = 10
+hash = "AAC4B128"
+# Jungle ledge: the soldier has jumped onto the stump section with a stegosaurus below.
+
+[[check]]
+frame = 1000
+not_blank = true
+hash = "A43DB052"
+# Cave entrance: rock wall at left, HUD intact.
+
+[[check]]
+frame = 1800
+not_blank = true
+moving = 10
+hash = "E3956396"
+# Inside the cave among stalagmites, ammo counter falling after shots.

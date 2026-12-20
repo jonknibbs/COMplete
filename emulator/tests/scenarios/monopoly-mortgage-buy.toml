@@ -1,0 +1,29 @@
+description = "Monopoly mid-game: player one (car) rolls and lands on B's property (pays $26 rent), then player two (dog) opens WHO ARE YOU and the asset menu, mortgages Connecticut Ave. ($906 to $966), rolls onto Short Line and buys it ($766)."
+fixture = "monopoly-midgame"
+frames = 2100
+tap = ["30:100:45:6", "230:20:145:6", "700:125:40:6", "800:100:35:6", "1000:100:35:6", "1100:55:113:6", "1300:160:140:6", "1500:100:45:6", "1800:20:145:6"]
+
+[[check]]
+frame = 400
+not_blank = true
+hash = "6E52ABC7"
+
+[[check]]
+frame = 900
+not_blank = true
+hash = "2424825E"
+
+[[check]]
+frame = 1050
+not_blank = true
+hash = "4B45F95E"
+
+[[check]]
+frame = 1790
+not_blank = true
+hash = "CD910B19"
+
+[[check]]
+frame = 2100
+not_blank = true
+hash = "55CD40FD"

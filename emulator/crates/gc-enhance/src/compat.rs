@@ -121,6 +121,7 @@ pub static ENTRIES: &[Entry] = &[
             "Unreleased prototype.",
             "Gameplay runs about 17 updates/s (every 3-4 vblanks) at 1x to 4x.",
             "With DMA timing the first stage drops to about 13 updates/s at 1x; 1.5x keeps it at 17.",
+            "The lower room past the corridor drop is a dead end, most likely unfinished in the prototype.",
         ],
     },
     Entry {
@@ -251,7 +252,7 @@ pub static ENTRIES: &[Entry] = &[
         cart_size: 1792 * KIB,
         pacing: Pacing::Paced,
         overclock: None,
-        notes: &[],
+        notes: &["Gameplay runs about 18 updates/s (one every three vblanks) at 1x."],
     },
     Entry {
         title: "Scrabble",

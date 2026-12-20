@@ -1,0 +1,22 @@
+description = "CastleVania prototype: from the lower room, walks left to the wall and then right through the gargoyle alcoves to the dead-end east wall (no-damage cheat keeps 100 HP), then MENU opens the BIOS exit dialog."
+fixture = "castlevania-lower-room"
+cheats = ["castlevania-sotn/no-damage"]
+press = ["0:left:300", "300:right:900", "1200:b:40", "1300:up:20", "1350:b:40", "1400:right:30", "1560:menu:5"]
+
+[[check]]
+frame = 300
+ram = ["0273=64"]
+not_blank = true
+hash = "0D70A609"
+
+[[check]]
+frame = 1000
+ram = ["0273=64"]
+moving = 10
+hash = "17E015A7"
+
+[[check]]
+frame = 1600
+ram = ["0273=64"]
+not_blank = true
+hash = "E0884452"
