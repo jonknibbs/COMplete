@@ -64,4 +64,4 @@ gcs asm examples/asm/ring/ring.s -o out/ring.tgc
 Then view a contact sheet and re-bless the scenario
 (`gc-cli check open-bios-demo --bless`), and remake the main README's contact
 sheet and GIF if they changed (`docs/screenshots/README.md`). `demo.tgc` was
-built from studio commit `d82d900`, and `ring.tgc` from the studio as of 2026-12-21.
+built from studio commit `d82d900`, and `ring.tgc` from studio commit `791fcf1`.
