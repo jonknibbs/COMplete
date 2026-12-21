@@ -142,8 +142,8 @@ the studio's ring demo (`demo/carts/ring.tgc`).
   `monopoly/compete-menu`) all work in two consoles. Jeopardy!'s sign-in and Monopoly's first
   turn are also ROM tests on two consoles (`gc-host/tests/link_games.rs`), as is the patch's fix
   for both consoles choosing COMPETE.COM together (link-play-research 4.3). These
-  runs used the pair clock, not the desktop window, which has not been driven by hand with real
-  link games yet.
+  runs used the pair clock headless.
+- The desktop window, by hand (by 2026-12-21): real link games play in Play both here.
 - MKT through the same pair clock and zero-delay cable (2026-12-16):
   `gc-cli link --fixture mkt-menu --press 10:right:4 --press 40:a:4 --press-a 400:a:4
   --press-b 430:right:4 --press-b 460:a:4 --frames 2000`. Right then A is VS KOMBAT. Both
@@ -156,7 +156,7 @@ the studio's ring demo (`demo/carts/ring.tgc`).
 1. Move the stepper into `gc_host::link::clock`. Done.
 2. Add `LocalLink`: console B as a twin, drawn beside A, keyboard to the selected screen,
    per-pad controllers. Done. Headless, six real link games work on the pair clock
-   (section 4); not yet driven by hand in the desktop window.
+   (section 4), and they play by hand in the desktop window.
 3. The items in 3.6, as wanted.
 
 ## 6. Decisions

@@ -835,9 +835,49 @@ console's BIOS (`gc-cli link --consoles 4`, the cart launched from the menu) fou
 give the same result. The studio's test (`crates/gcs/tests/ring.rs`) checks one console
 under either BIOS: it joins, and its HELLOs carry its id.
 
-Next: the pin probe (7.4), then a ring box and real consoles. A larger D, or one the
-consoles agree from their measured round trip, would keep a slow ring (over the network,
-say) at full speed.
+Next: two real consoles (7.7), the pin probe (7.4), then a ring box and four. A larger D,
+or one the consoles agree from their measured round trip, would keep a slow ring (over the
+network, say) at full speed.
+
+### 7.7 Real hardware (not yet tried)
+
+The ring demo has run only in the emulator. What should carry over and what may not:
+
+- **Two consoles is the first test.** A ring of two is the Compete.com cable, so it needs
+  only two flash carts with `ring.tgc`. The cart drives the UART itself (registers, Timer0,
+  its own handler) and needs nothing from the BIOS for the link, and under the console's
+  BIOS in the emulator it behaves as under the open BIOS. It is also the best check of the
+  emulator's UART model against hardware.
+- **Three or four need the pin probe and a ring box** (7.1, 7.4). The plug's pad directions
+  must be known before a ring can be wired, since a ring is not symmetric.
+- **A lost byte is fatal** (7.6): the emulator never loses one, a real cable may. A resend
+  request should come before a four-console ring is tried.
+- **The UART model.** Both ends use the same rate setting (about 22 kbaud in our model), so
+  the rate should match, but errors in the model would show as BAD counts or a frozen game.
+- **Interrupt timing under load.** A slow frame once overflowed the 128-byte receive ring
+  in the emulator (7.6); hardware timing may sit closer to that edge.
+
+### 7.8 Input latency
+
+The demo feels slow to respond: about 6-7 frames (100-115 ms) from press to screen, by
+reading the code (not measured), against 2-3 for a one-console game. Most of it is D = 4,
+which also holds back the player's own sprite; the rest is drawing to the back page and
+flipping at vblank (about a frame), sampling the pad once a tick (up to a frame) and the
+frontend's present (about a frame). The ring needs far less: no waits up to 15 ms a hop
+(7.6). Fixes, cheapest first:
+
+1. **D = 2 (or 1).** One line in `ring.s`; rerun `tests/link_ring.rs` across hop delays
+   and phases. Slow links start waiting sooner.
+2. **D agreed at discovery.** Each console times its own HELLO's trip round the ring and
+   the ring takes the smallest D that covers the slowest: 1-2 frames locally, more over a
+   network, without stalls.
+3. **Rollback.** Run local input at once, predict the others' pads as unchanged, and rewind
+   and replay when real input differs. The game state is four 12-byte objects, so a copy a
+   frame and a few frames' replay are cheap even on this CPU. The own sprite moves on the
+   frame of the press; remote ones may snap. The biggest win, mostly for network rings.
+
+If WAIT keeps climbing during play in the desktop, the ring is stalling instead, which is
+a different fault.
 
 ## Sources
 
