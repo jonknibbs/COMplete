@@ -109,12 +109,22 @@ is real. `smoke` says *which* carts changed; a profile says *why*.
   `gc-cli link --fixture F [--delay-ms MS] [--press-a/--press-b ..] --sheet x.png --log x.txt`.
   The sheet shows A|B pairs; `--log` lists every byte and line change.
   - Stagger A's and B's choices by a few frames: identical consoles pressing together deadlock.
-  - Outcomes can depend on the consoles' relative phase (`--phase-b CYCLES`), so judge a delay over
+  - Outcomes can depend on the consoles' relative phase (`--phase CYCLES`), so judge a delay over
     several phases, not one run.
   - `--tcp` joins them through the network link code over localhost; `--tcp --lockstep --delay-ms N`
     must end in the same states as `--delay-ms N`. `--adapter` wires A to the hardware adapter's
     logic (`gc-link`) on a simulated board.
-  - Results, per-game menu paths and the protocol are in `link-play-research.md` (4.1, 5.1-5.3).
+  - `--consoles 3` or `4` makes the cable a ring (link-play-research section 7): each console reaches
+    only the next, D's reaches A, and `--delay-ms` is per hop. Each console starts `--phase` cycles
+    after the one before; `--press-c`/`--press-d` script C and D, and the sheet shows A|B|C groups.
+    Retail games are two-player only, so a ring is for homebrew built for it, such as the studio's
+    ring demo, `demo/carts/ring.tgc`, which needs no dumps:
+    `gc-cli --roms demo link --cart demo/carts/ring.tgc --consoles 4 --press-a 40:a:4
+    --press-b 47:a:4 --press-c 54:a:4 --press-d 61:a:4 --sheet ring.png --every 150`. Press A on
+    each console on its own frame (`--press` presses on all of them at once, and twins that join
+    on the same frame pick the same id). Its ROM tests are `gc-host`'s `tests/link_ring.rs`.
+  - Results, per-game menu paths and the protocol are in `link-play-research.md` (4.1, 5.1-5.3,
+    and 7 for the ring).
 - **On-screen keyboards.** `run --type 'FRAME:text\n'` / scenario `type` enter text instead of tap
   lists; each cart needs a profile in `gc-host/src/typing/profiles.rs`. To make one, find each cell's
   key by tapping it (watch `modem: console sent` or the screen), then get detection CRCs with

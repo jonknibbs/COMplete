@@ -11,6 +11,12 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+### Added
+
+- Link play: Play here (formerly Play both here) can link three or four
+  consoles in one window, a controller each, for homebrew made for a ring
+  of link cables, such as the new ring demo. Retail games still link two.
+
 ### Fixed
 
 - Batman and Robin 60 fps patch: the title, the menus and the three

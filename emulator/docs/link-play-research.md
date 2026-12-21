@@ -7,6 +7,9 @@ hardware adapter, section 5.3) has its logic written and tested against the emul
 board firmware is parked (2026-12-09) as a future nice-to-have, and emulator-to-emulator
 link play is the goal for now. For play over the internet, option D (both consoles on both
 machines, inputs over the network) is proposed and parked: it needs no game patches.
+Link play for more than two consoles, over a ring of cables, is for homebrew (section 7,
+plan item 50): the emulator models the ring, and a homebrew ring demo plays on up to four
+consoles.
 
 Goal: two-player Compete.com games between two machines: emulator to emulator, over a
 network, and ideally real console to real console (or real console to emulator) through
@@ -112,7 +115,7 @@ console's UART keeps a wire log of its bytes (as each starts to go out) and its 
 changes, in order. The consoles run in 512-cycle slices (about 0.09 ms, a fifth of a byte), and every event
 reaches the other side `--delay-ms` later, one way. A handshake level is held for at least
 one slice, so short strobes survive, and a byte reaching a receiver that is off is lost, as
-on a wire. B starts part of a frame out of phase with A (`--phase-b`), because two real
+on a wire. B starts part of a frame out of phase with A (`--phase`), because two real
 consoles never share a frame phase.
 
 Each game was taken to its two-player mode. Because the outcome can depend on the two
@@ -180,7 +183,7 @@ How the link works, from the code (bank `$23` holds the fighter-select loop, ban
 exchange, both at `6000`):
 
 - **Roles.** `$FA` bit 0 is set while linked, bit 1 on 2P. The consoles settle the roles
-  themselves, so which console is 1P depends on their phase (with `--phase-b 900000` B is
+  themselves, so which console is 1P depends on their phase (with `--phase 900000` B is
   1P and the script above drives the wrong cursors).
 - **Exchange.** Each packet, 1P raises DTR and waits for 2P's DTR (P3 bit 2), sends
   `5A A5`, then its cursor (`$F3`), its key (`$0208`) and `$0247`, `$028A`. 2P answers
@@ -515,7 +518,7 @@ at 40 ms one way, not yet measured over a real network:
 The delay sits on the cable, which is the one place these games cannot take it.
 
 **The idea.** Treat the two consoles and the cable as one machine. Each end emulates **both**
-consoles, joined by the in-process cable (`gc_host::link::pair`, as Play both here does), and
+consoles, joined by the in-process cable (`gc_host::link::clock`, as Play here does), and
 the network carries only each player's input: keys and stylus, a few bytes a frame. This is
 the usual netplay model for one deterministic machine; RetroArch does the same for Game Boy
 link play with its TGB Dual core, which emulates both Game Boys.
@@ -531,7 +534,7 @@ link play with its TGB Dual core, which emulates both Game Boys.
 
 **What is already there.**
 
-- The pair stepper and the in-process cable (`gc_host::link::pair`, `cable`).
+- The stepper and the in-process cable (`gc_host::link::clock`, `cable`).
 - `System::twin`, so both ends can start from the same machine.
 - Save states (`gc-core/src/savestate.rs`).
 - Determinism: TCP lockstep ends in machine states identical to the in-process cable (5.2),
@@ -548,7 +551,7 @@ link play with its TGB Dual core, which emulates both Game Boys.
   and rollback restores them.
 - **An input protocol**: per frame, the frame number and the player's keys and stylus state.
   Its own hello and version, since it replaces the cable events of 5.1 for this mode.
-- **When an input applies.** B's frames end out of phase with A's (`PairClock`), so both ends
+- **When an input applies.** B's frames end out of phase with A's (`LinkClock`), so both ends
   must apply each player's input at the same point: for example, both players' inputs for
   pair frame `n` are set at the start of A's frame `n`, and B's console sees its player's keys
   from there.
@@ -557,7 +560,7 @@ link play with its TGB Dual core, which emulates both Game Boys.
 - **Desync detection**: send a hash of the pair's state every second or so, and stop (or
   resend the host's state) on a mismatch.
 - **Presentation**: each end shows its own player's console and, if wanted, the other's
-  screen too, as Play both here does. Sound follows the local player's console.
+  screen too, as Play here does. Sound follows the local player's console.
 
 **Limits.** Both ends must be emulators, as in A. Each end emulates two consoles, which the
 measured speed allows.
@@ -597,22 +600,48 @@ step's question:
 5. **Hardware adapter**: firmware for a Wi-Fi microcontroller (for example an RP2040 Pico W or
    an ESP32) that sits on the link port, is told the baud, and speaks the same event protocol.
    The logic is done and tested against the emulator (section 5.3); the firmware is parked.
-6. **Two consoles in one desktop window**: Tools > Link play > Play both here (`local-link-play.md`).
+6. **Two consoles in one desktop window**: Tools > Link play > Play here (`local-link-play.md`),
+   since 2026-12-21 up to four.
 7. **Input netplay on a pair** (option D): pair save states first, then the input protocol with
    a fixed input delay, then desync hashes. Rollback only if the input delay feels too slow.
    This becomes the internet mode for every link game; lockstep stays for LAN and for the
    cable-level tests.
 8. **Timeout patches for real hardware**, only once the adapter is picked up again: Scrabble
    and Monopoly first (option D, "Patching the games instead").
+9. **More than two consoles** (homebrew only): a ring of cables, modelled in the emulator
+   first and proved with homebrew test ROMs (section 7).
 
 ## 6. Open questions for real hardware
 
-- **Connector and voltages.** The link port's pinout and logic level (3.3 V or 5 V?) need
-  measuring on a real console before an adapter is wired. The Pocket core says a Pocket
-  cannot link to a real Game.com, so electrical compatibility is not a given. A level
-  shifter on each line is the safe default.
-- **Connector source.** A real Compete.com cable (cut in half) is the easiest source of plugs.
-  Otherwise the connector needs identifying.
+- **Connector and pad map.** zwenergy's game.link (an open DIY Compete.com cable, GPL-3.0)
+  gives the original cable's wiring by plug pad, U1-U9, without signal names:
+
+  | End A | End B |
+  |---|---|
+  | U1 | U8 |
+  | U3 | U3 |
+  | U5 | U6 |
+  | U6 | U5 |
+  | U7 | U9 |
+  | U8 | U1 |
+  | U9 | U7 |
+
+  U2 and U4 are not connected. U3 is the only pad wired straight through, so it is
+  almost certainly ground. The three crossed pairs (U1/U8, U5/U6, U7/U9) are the three
+  crossings of section 1: TXD/RXD, DTR/CTS and RTS/DSR. Which pair is which, and which pad
+  of each pair is the output, is still unknown. A crossover cable does not need to know,
+  because it is symmetric, but a ring (section 7) and an adapter do. The probe ROM in
+  section 7.4 settles it.
+- **Voltages.** The logic level (3.3 V or 5 V?) still needs measuring on a real console
+  before an adapter is wired. The Pocket core says a Pocket cannot link to a real
+  Game.com, so electrical compatibility is not a given. A level shifter on each line is the
+  safe default for an adapter. A ring of real consoles needs none, because every console
+  uses the same level.
+- **Connector source.** game.link's plug (a 4-layer PCB, ENIG, 1.0 mm, soldered to Ethernet
+  cable, in a printed shell) is the easiest source of plugs. Cutting a real Compete.com cable
+  in half is the fallback. Its files are GPL-3.0, so they are used as published and never
+  copied into this repository; a ring box (section 7.1) is our own design that only plugs
+  into it.
 - **Baud detection.** The adapter has to transmit at the console's rate. An emulator peer
   sends the rate (Format, section 5.3). Between two real consoles each adapter has to measure
   its console's start bits (the BIOS table has only 8 entries).
@@ -620,10 +649,202 @@ step's question:
   latency from the start (turn-based, or a delay-based input exchange). These would work on
   real hardware over the internet with the adapter, whatever the commercial games do.
 
+## 7. More than two consoles: a ring
+
+Status: phase 1 (the emulator ring, 7.5) and phase 2 (the ring demo ROM and its tests, 7.4
+and 7.6) done; the pin probe ROM (7.4) and a real ring are next. Plan item 50.
+
+Nothing like this existed in 1997. The goal is three or four real consoles playing one
+homebrew game, so every part of the design must be buildable: a cable anyone can make, a
+protocol that runs on the console's own UART, and
+nothing the emulator can do that hardware cannot. The emulator comes first, so the
+protocol and the test ROMs are proved before anyone builds a cable.
+
+Retail games are not a goal. Their protocols assume one partner (master and slave roles,
+a handshake per packet with that partner, packets that carry "my key and yours"), so a
+third console would need its link code rewritten. Monopoly, which is turn-based and
+already keeps several player records, is the least unlikely candidate, and only after a
+homebrew ring works.
+
+### 7.1 Wiring
+
+Each console has one link port with one TXD and one RXD, so a party line (all TXD pins
+joined) is out: two outputs would fight. A ring needs no extra electronics. Console *i*
+drives console *i+1*, and the last drives the first:
+
+```
+console i:  TXD → RXD of console i+1   (the last console wraps to the first)
+            DTR → CTS of console i+1
+            RTS → DSR of console i+1
+            GND → common ground for every console
+```
+
+Every output drives exactly one input, as in the original cable, and all consoles share a
+logic level, so it needs no level shifting. With two consoles the ring is exactly the
+original crossover cable, so a two-port ring must still link MKT or Joust. That is the
+first test of a built ring, in the emulator and on hardware.
+
+The practical build is a passive **ring box**: one game.link plug per console (section 6),
+each on an Ethernet cable ending in an RJ45 plug, into a box with N RJ45 sockets wired as
+above. An empty socket would break the ring, so each socket has a jumper or switch that
+joins its in-lines to its out-lines when no console is plugged in. One box then serves
+2, 3 or 4 players. The plug's pad directions (section 6) must be known before the box can
+be wired, because a ring, unlike a crossover, is not symmetric.
+
+Never wire the ring to a PC's RS-232 port (±12 V). A PC or adapter needs a USB-UART at the
+console's logic level.
+
+### 7.2 What each console can see
+
+Each console hears only its upstream neighbour, and its DTR and RTS reach only its
+downstream neighbour. So:
+
+- **The handshake lines are local.** They can say "a console is plugged in upstream" (CTS
+  or DSR low), but they cannot carry a global ready signal. The protocol runs on bytes.
+- **Everything is store-and-forward.** A byte for a console two hops away is received and
+  sent again by the console in between.
+- **Forward in the UART interrupt, not the game loop.** Service 40 never blocks, and a
+  game that polls it once a frame adds up to a frame per hop. The BIOS UART handler
+  (`3D0E`) already fills the receive ring in the interrupt, so a ROM that needs low latency
+  should forward from its own handler (or poll many times a frame). Then a hop costs about
+  one byte time plus a little handler time.
+
+### 7.3 The protocol
+
+First sketched here, then built and proved by the ring demo (7.4, 7.6); the details below
+are as built. It runs at the BIOS rate table's fastest entry (index 5), 8N1, which the
+emulator's UART model makes about 22 kbaud: 0.45 ms a byte, about 37 bytes a frame on each
+link. Every packet is 5 bytes, the last a checksum (bytes 0-3 added up, XOR `5A`):
+
+| Packet | Bytes |
+|---|---|
+| HELLO | `F0`, id (word), hops, sum |
+| INPUT | `E0` + seat, the frame it is for (low byte), pad, the sender's state hash, sum |
+
+A receiver that finds a bad checksum counts it and looks for the next type byte from the
+packet's second byte on.
+
+1. **Discovery.** Each console sends a hello with a random id. A console forwards every
+   hello that is not its own. When its own hello comes back, it has seen every id in the
+   ring: their count is the number of players, and the order of the ids gives each console
+   its seat (the lowest id is seat 0, which also picks the game and starts it). A hello that
+   never returns means the ring is open: show "check the cable".
+   As built: the id comes from the tick count and a count of main-loop passes when the
+   player presses A. A hello carries a hop count that each forwarder increments, so when a
+   console's own hello comes back, hops + 1 is the ring's size. It resends its hello every
+   half second until then, and plays once it has also seen size - 1 other ids. Consoles
+   that haven't joined yet still forward and note every hello, so the order in which players
+   press A doesn't matter. Two consoles with the same id would both take the other's hello
+   for their own; emulated twins pressing A on the very same frame do that, so tests press
+   on different frames.
+2. **Play, in lockstep with a fixed input delay.** Each frame, each console sends its input
+   for frame *f + D* tagged with its seat. A console forwards every input that is not its
+   own, so each input crosses N-1 links. Each link carries N-1 small packets a frame
+   (about 9-12 bytes with four players): well inside the budget. A console runs frame *f*
+   once it holds every seat's input for *f*, and waits otherwise, so all consoles stay in
+   step whatever the hop latency. D is chosen so that waits are rare: with forwarding in
+   the interrupt, a four-console ring's worst path is three hops, about 2 ms, so D = 1
+   should be enough.
+   As built: D = 4, and forwarding happens in the main loop, not the interrupt. The UART
+   interrupt only moves bytes between the UART and two 128-byte rings; the main loop
+   parses and forwards whenever it isn't drawing, which is most of each frame, since it
+   waits for vblank in a loop that polls the link. Four players' INPUTs fill 15 of a link's
+   37 bytes a frame. A console that runs ahead of its inputs waits, and each tick that
+   passes with a frame still owed counts as a wait.
+3. **Checks.** A checksum per packet, a sequence number per seat, and a hash of the game
+   state every second or so, so a desync is reported rather than played through.
+   As built: the frame byte is the sequence number (a seat's inputs arrive in order, so a
+   slot only needs the frame's low byte), and every INPUT carries a hash of the sender's
+   state D frames before the frame it is for, compared with ours as the frame runs.
+
+### 7.4 Test ROMs
+
+Homebrew, built with the studio, our own code under MIT. They must run on the open BIOS
+as well as on the retail BIOS.
+
+1. **Pin probe** (still to do; one console, a meter or logic analyser on the plug's pads).
+   It steps through: DTR low, DTR high, RTS low, RTS high, then a slow repeating byte on
+   TXD, and shows each step on screen. The pad that moves in each step is that output, and
+   its partner (section 6) is the matching input. It also gives the logic level. This is
+   what the ring box and the adapter need.
+2. **Ring discovery** and **N-player demo** (done, as one cart): the **ring demo**, studio
+   `examples/asm/ring/ring.s`, built into COMplete's `demo/carts/ring.tgc`. Press A to
+   join; it shows how many consoles it has found and the ring's size, then seats every
+   player and runs a lockstep game in which each player moves a sprite, with the frame
+   number and counters for waits, bad checksums and desyncs. It shows no round-trip time
+   yet. It drives the UART itself (its registers, Timer0 as the baud clock, and its own
+   UART handler), so it needs no BIOS link services and runs on the console's BIOS and on
+   the open BIOSes. Getting there showed that the studio's small open BIOS entered the UART
+   handler the wrong way: the console's BIOS calls it on the interrupted register bank,
+   and the handler returns with `ret` (the open BIOS's `docs/bios-spec.md`, 3.5). The
+   studio's BIOS now does the same.
+
+### 7.5 What the emulator has (phase 1, done)
+
+- **The cable is a ring.** `gc_host::link::cable::Cable` joins as many consoles as the
+  first exchange passes, and routes TXD, DTR and RTS from console *i* to console *i+1*,
+  the last to the first. With two consoles that is the crossover cable, so there is one
+  model, not two. A ring of two gives exactly the old cable's results: `gc-host`'s link
+  ROM tests pass, and a 1,200-frame Fighters MegaMix run and a 600-frame MKT run with a
+  20 ms delay give byte-identical summaries and wire logs (10,397 and 8,440 events)
+  before and after the change. An empty socket with its bypass jumper is electrically a
+  smaller ring, so it is not modelled separately.
+- **The clock steps N consoles.** `gc_host::link::clock::LinkClock` (formerly
+  `pair::PairClock`) runs every console to the first one's next vblank, exchanging every
+  slice. Each console starts `PHASE` cycles (about 0.4 frame) after the one before, so a
+  ring of four sits at phases 0, 0.4, 0.8 and 0.2 frame, never all in step.
+- **`gc-cli link --consoles 3` or `4`** runs a ring: `--delay-ms` is per hop, `--phase`
+  (`--phase-b` still works) is the step between consoles, `--press-c`/`--press-d` and
+  `--tap-c`/`--tap-d` script C and D, the sheet shows A|B|C(|D) groups and the log names
+  the sender. `--tcp` and `--adapter` stay two-console.
+- **Phase 2, done:** the ring demo's ROM tests (7.6).
+- The desktop's Play here (item 45) links two, three or four consoles in one window, in a
+  2x2 grid with a controller each (`local-link-play.md` 3.7, 2026-12-21). The headless runs
+  are what prove the protocol.
+
+Nothing in the ring should depend on the emulator: no instant hops, no shared clock that
+real consoles lack. Testing with a per-hop delay and the phase offsets keeps it honest.
+
+### 7.6 Results (phase 2)
+
+`gc-host`'s `tests/link_ring.rs` runs the ring demo on the open BIOS in `demo/` (so it needs
+no dumps). Each console joins on its own frame and walks its player in its own direction.
+After 700 frames, every console must be playing, in a seat of its own, with the ring's
+size right, no bad packets and no desyncs, within D frames of the others, and with every
+player in the same place on every screen:
+
+| Consoles | Delay a hop | Phase step | Result |
+|---|---|---|---|
+| 2, 3, 4 | 0 | 37,000 cycles | In step; no waits after start-up |
+| 4 | 10 ms | 37,000 | In step; no waits after start-up |
+| 3 | 5 ms | 0 and 80,000 | In step; no waits after start-up |
+| 4 | 30 ms | 37,000 | In step, but three 30 ms hops are more than D covers, so the ring waits for its inputs and runs at about 0.8 of full speed |
+
+Waits only come at the start, while the last players are still joining. A wider sweep (2-4
+consoles, 0-45 ms a hop, phase steps of 0 to 61,000 cycles; 60 runs) lost no byte and saw no
+bad packet or desync. Up to 15 ms a hop every ring keeps full speed. Four consoles at 45 ms
+run at about 0.55 of it, three at about 0.8.
+
+Two things the tests found in the cart. Drawing a line of text takes most of a frame, and a
+slow ring dirtied its counters every tick, so for several frames running the console
+drained nothing and its 128-byte receive ring overflowed. It now handles the link between
+characters and between ticks, and redraws the counters at most every 16 ticks. And a lost
+byte is fatal: the packet it was in never arrives, and lockstep waits for it for ever. A
+resend request would recover; on a real cable, a byte lost to noise needs one. Under the
+console's BIOS (`gc-cli link --consoles 4`, the cart launched from the menu) four consoles
+give the same result. The studio's test (`crates/gcs/tests/ring.rs`) checks one console
+under either BIOS: it joins, and its HELLOs carry its id.
+
+Next: the pin probe (7.4), then a ring box and real consoles. A larger D, or one the
+consoles agree from their measured round trip, would keep a slow ring (over the network,
+say) at full speed.
+
 ## Sources
 
 - Analogue Pocket Game.com core: `pocket_link.sv`, `sim/link_game_tb.sv`, README "Link cable"
   (github.com/jakesjews/Analogue_Pocket_GameCom).
+- game.link, an open-source DIY Compete.com cable: plug PCB, shell and the original cable's
+  pad map (github.com/zwenergy/game.link, GPL-3.0; pinout credited to Xiden).
 - Kernel disassembly (`gc-cli disasm kernel`), `docs/bios-map.md` link-port services.
 - Fighters MegaMix US manual (Sega Retro); diskman.com Game.com fan site (Pocket Pro link
   reliability); Jeopardy! listing on gamesdatabase.org (1-2 players via Compete.com).

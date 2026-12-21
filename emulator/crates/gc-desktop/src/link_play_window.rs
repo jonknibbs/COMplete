@@ -4,7 +4,7 @@
 //! exchange link bytes and handshake changes as on a cable. The host chooses
 //! real time (the network's latency is the cable's) or lockstep (a fixed
 //! cable delay; the game slows down when the network is slower).
-//! Play both here instead links a second console on this computer
+//! Play here instead links one to three more consoles on this computer
 //! (`crate::local_link`), drawn beside the first.
 
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
@@ -17,7 +17,8 @@ use gc_core::system::{CPU_HZ, StopReason};
 use gc_host::link::net::{NetHost, NetLink};
 use gc_host::link::protocol::LinkMode;
 
-use crate::local_link::LocalLink;
+use crate::gamepad::PLAYERS;
+use crate::local_link::{LocalLink, MAX_CONSOLES, place_name};
 
 /// The port offered for hosting.
 const DEFAULT_PORT: u16 = 7457;
@@ -52,7 +53,7 @@ enum Connection {
     /// A background thread is connecting to the address.
     Joining(Receiver<Result<TcpStream, String>>),
     Connected(Box<NetLink>),
-    /// A second console on this computer.
+    /// More consoles on this computer.
     Local(Box<LocalLink>),
 }
 
@@ -71,9 +72,11 @@ pub(crate) struct LinkPlayWindow {
     /// Whether a link turned on the console's wire log, which must be
     /// stopped once the link ends.
     recording: bool,
-    /// Play both here was clicked: the second console starts at the next
+    /// Play here was clicked: the other consoles start at the next
     /// [`Self::show`], which has the first to copy.
     start_local: bool,
+    /// How many consoles Play here links, the first included.
+    pub(crate) local_consoles: usize,
 }
 
 impl Default for LinkPlayWindow {
@@ -89,6 +92,7 @@ impl Default for LinkPlayWindow {
             rect: None,
             recording: false,
             start_local: false,
+            local_consoles: 2,
         }
     }
 }
@@ -99,7 +103,7 @@ impl LinkPlayWindow {
         matches!(self.connection, Connection::Connected(_) | Connection::Local(_))
     }
 
-    /// The second console, while playing both here.
+    /// The other consoles, while playing here.
     pub(crate) fn local_mut(&mut self) -> Option<&mut LocalLink> {
         match &mut self.connection {
             Connection::Local(local) => Some(local),
@@ -107,12 +111,12 @@ impl LinkPlayWindow {
         }
     }
 
-    /// Splits the held buttons between the consoles while playing both
-    /// here (see [`LocalLink::route_buttons`]); otherwise A gets them all.
-    pub(crate) fn route_buttons(&mut self, keyboard: u16, pads: [u16; 2]) -> u16 {
+    /// Splits the held buttons between the consoles while playing here
+    /// (see [`LocalLink::route_buttons`]); otherwise the first gets them all.
+    pub(crate) fn route_buttons(&mut self, keyboard: u16, pads: [u16; PLAYERS]) -> u16 {
         match self.local_mut() {
             Some(local) => local.route_buttons(keyboard, pads),
-            None => keyboard | pads[0] | pads[1],
+            None => pads.iter().fold(keyboard, |all, &held| all | held),
         }
     }
 
@@ -123,7 +127,7 @@ impl LinkPlayWindow {
         if let Connection::Local(local) = &self.connection
             && !local.same_machine(system)
         {
-            self.end("The first console's cartridge or BIOS changed, so the second was unplugged");
+            self.end("The first console's cartridge or BIOS changed, so the others were unplugged");
         }
         let link = match &mut self.connection {
             Connection::Connected(link) => link,
@@ -221,12 +225,12 @@ impl LinkPlayWindow {
         self.notice = None;
     }
 
-    /// Starts the second console as a twin of `system`.
+    /// Starts the other consoles as twins of `system`.
     fn start_local_link(&mut self, system: Option<&mut System>) {
         let Some(system) = system else {
-            return self.fail("Start a game first: the second console copies it".into());
+            return self.fail("Start a game first: the other consoles copy it".into());
         };
-        match LocalLink::start(system) {
+        match LocalLink::start(system, self.local_consoles) {
             Ok(local) => {
                 self.connection = Connection::Local(Box::new(local));
                 self.notice = None;
@@ -306,9 +310,9 @@ impl LinkPlayWindow {
 
     fn ui(&mut self, ui: &mut egui::Ui) {
         ui.label(
-            "A link cable to another player's emulator over the network, or to a second \
-             console beside this one. Both consoles play the same game; pick its two-player \
-             link mode once connected.",
+            "A link cable to another player's emulator over the network, or to more \
+             consoles beside this one. Every console plays the same game; pick its link \
+             mode once connected.",
         );
         ui.weak(
             "In real time some games give up on a slow link: Mortal Kombat Trilogy needs a \
@@ -341,20 +345,19 @@ impl LinkPlayWindow {
                 }
             }
             Connection::Local(local) => {
-                let keyboard = match local.selected() {
-                    crate::local_link::Side::A => "left",
-                    crate::local_link::Side::B => "right",
-                };
+                let consoles = local.consoles();
+                let keyboard = place_name(local.selected(), consoles);
                 ui.horizontal(|ui| {
                     ui.colored_label(crate::theme::tokens(ui).ok, "●");
-                    ui.label("Two consoles linked on this computer");
+                    ui.label(local_status(consoles));
                 });
                 ui.label(format!(
                     "The keyboard plays the {keyboard} screen: click a screen to choose. \
-                     The first controller plays the left console and the second the right."
+                     {}",
+                    controllers_text(consoles)
                 ));
                 if ui.button("Unplug").clicked() {
-                    self.end("Unplugged the second console");
+                    self.end("Unplugged the other consoles");
                 }
             }
             Connection::Connected(link) => {
@@ -420,17 +423,48 @@ impl LinkPlayWindow {
             }
         });
         ui.separator();
-        if ui
-            .button("Play both here")
-            .on_hover_text(
-                "Start a second console beside this one, as it is now, joined by a link \
-                 cable: two players on one computer",
+        ui.horizontal(|ui| {
+            if ui
+                .button("Play here")
+                .on_hover_text(
+                    "Start more consoles beside this one, as it is now, joined by link \
+                     cables: a player each on one computer",
+                )
+                .clicked()
+            {
+                self.start_local = true;
+            }
+            ui.add(
+                egui::DragValue::new(&mut self.local_consoles)
+                    .range(2..=MAX_CONSOLES)
+                    .suffix(" consoles"),
             )
-            .clicked()
-        {
-            self.start_local = true;
-        }
+            .on_hover_text(
+                "Two is the Compete.com cable, for any link game. Three or four make a \
+                 ring, for homebrew made for it, such as the ring demo; retail games link \
+                 two only",
+            );
+        });
     }
+}
+
+/// The first line of the status while playing here.
+fn local_status(consoles: usize) -> String {
+    let count = ["Two", "Three", "Four"][consoles.clamp(2, MAX_CONSOLES) - 2];
+    format!("{count} consoles linked on this computer")
+}
+
+/// Which controller plays which console while playing here.
+fn controllers_text(consoles: usize) -> String {
+    if consoles == 2 {
+        return "The first controller plays the left console and the others the right.".into();
+    }
+    let places: Vec<&str> = (0..consoles).map(|n| place_name(n, consoles)).collect();
+    format!(
+        "Controllers play the consoles in order: {}, then {}; any more play the last.",
+        places[..consoles - 1].join(", "),
+        places[consoles - 1]
+    )
 }
 
 /// Connects to `target` (`host:port`), trying each address it resolves to.
@@ -534,7 +568,22 @@ mod tests {
         assert_eq!(system.frame(), 1);
         window.end("Unplugged");
         assert_eq!(window.run_frame(&mut system), None);
-        assert_eq!(window.route_buttons(1, [2, 4]), 7);
+        assert_eq!(window.route_buttons(1, [2, 4, 8, 16]), 31);
+    }
+
+    #[test]
+    fn playing_here_links_as_many_consoles_as_chosen() {
+        let mut window = LinkPlayWindow {
+            local_consoles: 4,
+            ..Default::default()
+        };
+        let mut system = zero_bios_system();
+        window.start_local_link(Some(&mut system));
+        assert_eq!(window.local_mut().map(|local| local.consoles()), Some(4));
+        assert_eq!(window.run_frame(&mut system), Some(StopReason::Done));
+        assert_eq!(local_status(4), "Four consoles linked on this computer");
+        assert!(!controllers_text(3).contains("bottom right"));
+        assert!(controllers_text(4).ends_with("then bottom right; any more play the last."));
     }
 
     #[test]

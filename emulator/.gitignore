@@ -18,3 +18,4 @@ traces/
 !/demo/open-internal.bin
 !/demo/open-kernel.bin
 !/demo/carts/demo.tgc
+!/demo/carts/ring.tgc

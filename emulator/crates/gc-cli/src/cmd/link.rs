@@ -1,8 +1,9 @@
 //! `link`: two consoles joined by a Compete.com cable, with an adjustable
 //! delay, to see how each link game copes with latency
-//! (`docs/link-play-research.md`, step 2).
+//! (`docs/link-play-research.md`, step 2). With `--consoles 3` or 4 the cable
+//! is a ring (research section 7): each console reaches only the next.
 //!
-//! Both consoles start from the same cart, state or fixture (B can start from
+//! The consoles start from the same cart, state or fixture (B can start from
 //! another fixture) and exchange every `--slice` CPU cycles of link time,
 //! from the moment the cable is plugged in. At each exchange the cable
 //! ([`gc_host::link::cable`]) moves bytes and handshake changes, each
@@ -15,11 +16,11 @@ use std::path::{Path, PathBuf};
 
 use gc_core::crc32::crc32;
 use gc_core::system::{CPU_HZ, REFRESH_UHZ, StopReason};
-use gc_core::uart::WireEvent;
+use gc_core::uart::{Uart, WireEvent};
 use gc_core::{SCREEN_HEIGHT, SCREEN_WIDTH, System};
 use gc_host::link::cable::{Cable, Sent};
+use gc_host::link::clock::{LinkClock, LinkStop, PHASE};
 use gc_host::link::net::{NetHost, NetLink};
-use gc_host::link::pair::{PHASE_B, PairClock, PairStop};
 use gc_host::link::protocol::LinkMode;
 
 use super::link_adapter::{AdapterJoint, describe};
@@ -30,7 +31,7 @@ use crate::harness::{apply_input, finish_state, start_system_with_carts};
 
 #[derive(clap::Args)]
 pub struct LinkArgs {
-    /// Cartridge for both consoles (or use --fixture / --load-state).
+    /// Cartridge for every console (or use --fixture / --load-state).
     #[arg(long)]
     pub cart: Option<PathBuf>,
     /// Start console B from this fixture instead of A's start.
@@ -38,7 +39,11 @@ pub struct LinkArgs {
     pub fixture_b: Option<String>,
     #[arg(long, default_value_t = 600)]
     pub frames: u64,
-    /// Milliseconds each byte or line change takes to reach the other console.
+    /// Consoles on the cable: 2 is the Compete.com cable, 3 or 4 a ring in
+    /// which each console's output reaches only the next (D's reaches A).
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u8).range(2..=4))]
+    pub consoles: u8,
+    /// Milliseconds each byte or line change takes to reach the next console.
     #[arg(long, value_name = "MS", default_value_t = 0.0)]
     pub delay_ms: f64,
     /// Join the consoles through two network link ends over a localhost TCP
@@ -60,13 +65,14 @@ pub struct LinkArgs {
     /// at the BIOS's 9600-baud rate, 248 at the 22-kbaud rate MKT and Joust use).
     #[arg(long, value_name = "CYCLES", default_value_t = 512)]
     pub slice: u64,
-    /// CPU cycles B runs ahead of A before the cable is plugged in. Two real
-    /// consoles never share a frame phase; with none, both send their
-    /// probes at the same moment and can both claim the master role. The
-    /// default is about 0.4 frame, as the desktop's Play both here uses.
-    #[arg(long, value_name = "CYCLES", default_value_t = PHASE_B)]
-    pub phase_b: u64,
-    /// Scripted input for both consoles, as for `run`.
+    /// CPU cycles each console runs ahead of the one before it (B of A, C
+    /// of B) before the cable is plugged in. Two real consoles never share a
+    /// frame phase; with none, both send their probes at the same moment and
+    /// can both claim the master role. The default is about 0.4 frame, as
+    /// the desktop's Play here uses.
+    #[arg(long, alias = "phase-b", value_name = "CYCLES", default_value_t = PHASE)]
+    pub phase: u64,
+    /// Scripted input for every console, as for `run`.
     #[arg(long, value_parser = parse_press)]
     pub press: Vec<Press>,
     /// Scripted input for console A only.
@@ -75,24 +81,35 @@ pub struct LinkArgs {
     /// Scripted input for console B only.
     #[arg(long, value_parser = parse_press)]
     pub press_b: Vec<Press>,
-    /// Stylus taps for both consoles, as for `run`.
+    /// Scripted input for console C only (with --consoles 3 or 4).
+    #[arg(long, value_parser = parse_press)]
+    pub press_c: Vec<Press>,
+    /// Scripted input for console D only (with --consoles 4).
+    #[arg(long, value_parser = parse_press)]
+    pub press_d: Vec<Press>,
+    /// Stylus taps for every console, as for `run`.
     #[arg(long, value_parser = parse_tap)]
     pub tap: Vec<Tap>,
     #[arg(long, value_parser = parse_tap)]
     pub tap_a: Vec<Tap>,
     #[arg(long, value_parser = parse_tap)]
     pub tap_b: Vec<Tap>,
-    /// Write a contact sheet: A and B side by side, every --every frames.
+    #[arg(long, value_parser = parse_tap)]
+    pub tap_c: Vec<Tap>,
+    #[arg(long, value_parser = parse_tap)]
+    pub tap_d: Vec<Tap>,
+    /// Write a contact sheet: the consoles side by side (A|B, or A|B|C...),
+    /// every --every frames.
     #[arg(long, value_name = "FILE")]
     pub sheet: Option<PathBuf>,
     #[arg(long, value_name = "N", requires = "sheet")]
     pub every: Option<u64>,
-    /// A/B pairs per sheet row.
+    /// Console groups (A|B, A|B|C...) per sheet row.
     #[arg(long, default_value_t = 2, requires = "sheet")]
     pub pairs: usize,
     /// Write every cable event to this file, one line each: A's frame, the
-    /// time in ms since the cable was plugged in, the side, and the byte or
-    /// the new DTR/RTS.
+    /// time in ms since the cable was plugged in, the sending console, and
+    /// the byte or the new DTR/RTS.
     #[arg(long, value_name = "FILE")]
     pub log: Option<PathBuf>,
     /// Save console B's state here at the end (--save-state saves A's).
@@ -102,8 +119,11 @@ pub struct LinkArgs {
     pub state: StateArgs,
 }
 
-/// Most A/B pairs a sheet holds.
-const MAX_SHEET_PAIRS: usize = 32;
+/// Most console groups a sheet holds.
+const MAX_SHEET_GROUPS: usize = 32;
+
+/// The consoles' names, in cable order.
+const NAMES: [&str; 4] = ["A", "B", "C", "D"];
 
 /// One console: its machine, the frame its script counts from, its input.
 struct Console {
@@ -139,39 +159,136 @@ impl Console {
 }
 
 pub fn run(roms: &Option<PathBuf>, args: LinkArgs) -> AnyResult<()> {
-    let both = |own: &[Press]| [&args.press[..], own].concat();
-    let taps = |own: &[Tap]| [&args.tap[..], own].concat();
-    let (sys_a, start_a) = start_system_with_carts(roms, [args.cart.clone(), None], &args.state)?;
-    let mut state_b = args.state.clone();
-    state_b.save_state = args.save_state_b.clone();
-    let mut cart_b = args.cart.clone();
-    if let Some(fixture) = &args.fixture_b {
-        // The fixture supplies B's cart, patches and state.
-        state_b.fixture = Some(fixture.clone());
-        state_b.load_state = None;
-        state_b.patches = crate::args::PatchArgs::default();
-        cart_b = None;
+    if args.consoles > 2 && (args.tcp || args.adapter) {
+        return Err("--tcp and --adapter join two consoles; a ring of more uses the cable".into());
     }
-    let (sys_b, start_b) = start_system_with_carts(roms, [cart_b, None], &state_b)?;
-    let mut consoles = [
-        Console::new(sys_a, start_a, both(&args.press_a), taps(&args.tap_a)),
-        Console::new(sys_b, start_b, both(&args.press_b), taps(&args.tap_b)),
-    ];
-    let b = &mut consoles[1].sys;
-    let reason = b.run_until(b.cycles() + args.phase_b);
-    if reason != StopReason::Done {
-        eprintln!("stopped: {reason:?}");
+    let scripted = |press: &[Press], tap: &[Tap]| !press.is_empty() || !tap.is_empty();
+    if (args.consoles < 3 && scripted(&args.press_c, &args.tap_c))
+        || (args.consoles < 4 && scripted(&args.press_d, &args.tap_d))
+    {
+        return Err("--press-c/--tap-c need --consoles 3 or 4, and --press-d/--tap-d --consoles 4".into());
     }
+    let (mut consoles, states) = start_consoles(roms, &args)?;
     let delay = (args.delay_ms.max(0.0) * CPU_HZ as f64 / 1000.0).round() as u64;
     let slice = args.slice.max(1);
-    let mut joint = if args.adapter {
-        if delay > 0 {
-            return Err(
-                "an adapter link has the network's delay; --delay-ms does not apply".into(),
-            );
+    let mut joint = Joint::new(&args, delay, slice)?;
+    // The cable is plugged in: the first exchange, before any console runs.
+    let mut clock = LinkClock::plug_in(&consoles.iter().map(|c| &c.sys).collect::<Vec<_>>(), slice);
+    let mut uarts: Vec<_> = consoles.iter_mut().map(|c| c.sys.link_mut()).collect();
+    joint.exchange(0, &mut uarts)?;
+    let mut log = String::new();
+    let every = args.every.unwrap_or(args.frames / 16).max(1);
+    let mut sheet: Vec<Vec<u8>> = Vec::new();
+
+    for n in 1..=args.frames {
+        for c in &mut consoles {
+            apply_input(&mut c.sys, c.start, &c.press, &c.tap);
         }
-        Joint::adapter()?
-    } else if args.tcp {
+        let mut systems: Vec<_> = consoles.iter_mut().map(|c| &mut c.sys).collect();
+        match clock.run_frame(&mut systems, |now, uarts| joint.exchange(now, uarts)) {
+            Ok(()) => {}
+            Err(LinkStop::Console { side, reason }) => {
+                eprintln!("{} stopped: {reason:?}", NAMES[side]);
+            }
+            Err(LinkStop::Exchange(error)) => return Err(error),
+        }
+        for c in &mut consoles {
+            c.frame_done();
+        }
+        if let (Some(_), Joint::Cable(cable)) = (&args.log, &mut joint) {
+            write_log(&mut log, &cable.take_log(), consoles[0].sys.frame());
+        }
+        if args.sheet.is_some()
+            && n.is_multiple_of(every)
+            && sheet.len() < consoles.len() * MAX_SHEET_GROUPS
+        {
+            sheet.extend(consoles.iter().map(|c| c.sys.framebuffer_rgba()));
+        }
+    }
+
+    print_summary(&consoles, &joint, args.frames, args.delay_ms);
+    if let Some(path) = &args.log {
+        std::fs::write(path, log)?;
+        println!("wrote {}", path.display());
+    }
+    if let Some(path) = &args.sheet {
+        write_sheet(path, &sheet, consoles.len(), args.pairs, every)?;
+    }
+    for (c, state) in consoles.iter().zip(&states) {
+        finish_state(&c.sys, state)?;
+    }
+    Ok(())
+}
+
+/// Starts `--consoles` consoles, each `--phase` cycles ahead of the one
+/// before it, with the state options each one ends with. All start as A
+/// does, except that B can start from `--fixture-b` and save its state to
+/// `--save-state-b`; C and D save nothing.
+fn start_consoles(
+    roms: &Option<PathBuf>,
+    args: &LinkArgs,
+) -> AnyResult<(Vec<Console>, Vec<StateArgs>)> {
+    let own = [
+        (&args.press_a, &args.tap_a),
+        (&args.press_b, &args.tap_b),
+        (&args.press_c, &args.tap_c),
+        (&args.press_d, &args.tap_d),
+    ];
+    let mut consoles = Vec::new();
+    let mut states = Vec::new();
+    for (side, (press, tap)) in own.into_iter().enumerate().take(usize::from(args.consoles)) {
+        let mut state = args.state.clone();
+        let mut cart = args.cart.clone();
+        if side > 0 {
+            state.save_state = (side == 1).then(|| args.save_state_b.clone()).flatten();
+        }
+        if let (1, Some(fixture)) = (side, &args.fixture_b) {
+            // The fixture supplies B's cart, patches and state.
+            state.fixture = Some(fixture.clone());
+            state.load_state = None;
+            state.patches = crate::args::PatchArgs::default();
+            cart = None;
+        }
+        let (mut sys, start) = start_system_with_carts(roms, [cart, None], &state)?;
+        let reason = sys.run_until(sys.cycles() + side as u64 * args.phase);
+        if reason != StopReason::Done {
+            eprintln!("{} stopped: {reason:?}", NAMES[side]);
+        }
+        let press = [&args.press[..], press].concat();
+        let tap = [&args.tap[..], tap].concat();
+        consoles.push(Console::new(sys, start, press, tap));
+        states.push(state);
+    }
+    Ok((consoles, states))
+}
+
+/// How long the localhost link may take to connect or to answer.
+const LOCALHOST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What joins the two consoles.
+enum Joint {
+    Cable(Cable),
+    /// Two network link ends connected over localhost.
+    Tcp(Box<[NetLink; 2]>),
+    /// A's adapter joined over localhost to B's link end.
+    Adapter(Box<AdapterJoint>),
+}
+
+impl Joint {
+    /// What `--adapter`, `--tcp` and `--lockstep` ask for, with the cable's
+    /// `delay` and `slice` in CPU cycles.
+    fn new(args: &LinkArgs, delay: u64, slice: u64) -> AnyResult<Self> {
+        if args.adapter {
+            if delay > 0 {
+                return Err(
+                    "an adapter link has the network's delay; --delay-ms does not apply".into(),
+                );
+            }
+            return Joint::adapter();
+        }
+        if !args.tcp {
+            return Ok(Joint::Cable(Cable::new(delay)));
+        }
         if !args.lockstep && delay > 0 {
             return Err(
                 "a real-time network link has the network's delay; add --lockstep to set one"
@@ -189,69 +306,9 @@ pub fn run(roms: &Option<PathBuf>, args: LinkArgs) -> AnyResult<()> {
         if !mode.is_valid() {
             return Err("--slice or --delay-ms is out of range for lockstep".into());
         }
-        Joint::tcp(mode)?
-    } else {
-        Joint::Cable(Cable::new(delay))
-    };
-    // The cable is plugged in: the first exchange, before either runs.
-    let [a, b] = &mut consoles;
-    let mut clock = PairClock::plug_in([&a.sys, &b.sys], slice);
-    joint.exchange(0, a.sys.link_mut(), b.sys.link_mut())?;
-    let mut log = String::new();
-    let every = args.every.unwrap_or(args.frames / 16).max(1);
-    let mut sheet: Vec<Vec<u8>> = Vec::new();
-
-    for n in 1..=args.frames {
-        for c in &mut consoles {
-            apply_input(&mut c.sys, c.start, &c.press, &c.tap);
-        }
-        let [a, b] = &mut consoles;
-        match clock.run_frame([&mut a.sys, &mut b.sys], |now, [a, b]| {
-            joint.exchange(now, a, b)
-        }) {
-            Ok(()) => {}
-            Err(PairStop::Console { side, reason }) => {
-                eprintln!("{} stopped: {reason:?}", ["A", "B"][side]);
-            }
-            Err(PairStop::Exchange(error)) => return Err(error),
-        }
-        for c in &mut consoles {
-            c.frame_done();
-        }
-        if let (Some(_), Joint::Cable(cable)) = (&args.log, &mut joint) {
-            write_log(&mut log, &cable.take_log(), consoles[0].sys.frame());
-        }
-        if args.sheet.is_some() && n.is_multiple_of(every) && sheet.len() < 2 * MAX_SHEET_PAIRS {
-            sheet.extend(consoles.iter().map(|c| c.sys.framebuffer_rgba()));
-        }
+        Joint::tcp(mode)
     }
 
-    print_summary(&consoles, &joint, args.frames, args.delay_ms);
-    if let Some(path) = &args.log {
-        std::fs::write(path, log)?;
-        println!("wrote {}", path.display());
-    }
-    if let Some(path) = &args.sheet {
-        write_sheet(path, &sheet, args.pairs, every)?;
-    }
-    let [a, b] = &consoles;
-    finish_state(&a.sys, &args.state)?;
-    finish_state(&b.sys, &state_b)
-}
-
-/// How long the localhost link may take to connect or to answer.
-const LOCALHOST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// What joins the two consoles.
-enum Joint {
-    Cable(Cable),
-    /// Two network link ends connected over localhost.
-    Tcp(Box<[NetLink; 2]>),
-    /// A's adapter joined over localhost to B's link end.
-    Adapter(Box<AdapterJoint>),
-}
-
-impl Joint {
     /// Two link ends connected to each other over localhost, B hosting in
     /// `mode`, once A has heard the mode.
     fn tcp(mode: LinkMode) -> AnyResult<Self> {
@@ -280,23 +337,23 @@ impl Joint {
     }
 
     /// The exchange at `now` cycles of link time; in lockstep, both ends
-    /// wait for each other.
-    fn exchange(
-        &mut self,
-        now: u64,
-        a: &mut gc_core::uart::Uart,
-        b: &mut gc_core::uart::Uart,
-    ) -> AnyResult<()> {
+    /// wait for each other. The network and the adapter join two consoles,
+    /// which `run` has checked.
+    fn exchange(&mut self, now: u64, uarts: &mut [&mut Uart]) -> AnyResult<()> {
         let links = match self {
             Joint::Cable(cable) => {
-                cable.exchange(now, [a, b]);
+                cable.exchange(now, uarts);
                 return Ok(());
             }
             Joint::Tcp(links) => links,
-            Joint::Adapter(joint) => return joint.exchange(now, a, b),
+            Joint::Adapter(joint) => {
+                let [a, b] = uarts else {
+                    return Err("the adapter joins two consoles".into());
+                };
+                return joint.exchange(now, a, b);
+            }
         };
         let started = std::time::Instant::now();
-        let uarts = [a, b];
         let mut done = [false; 2];
         while done != [true; 2] {
             for side in 0..2 {
@@ -361,7 +418,7 @@ impl Joint {
 /// the new DTR/RTS.
 fn write_log(out: &mut String, sent: &[Sent], frame: u64) {
     for s in sent {
-        let side = ["A", "B"][s.side];
+        let side = NAMES[s.side];
         let ms = s.time as f64 * 1000.0 / CPU_HZ as f64;
         let _ = match s.event {
             WireEvent::Byte(byte) => writeln!(out, "{frame} {ms:.3} {side} {byte:02X}"),
@@ -383,7 +440,7 @@ fn write_log(out: &mut String, sent: &[Sent], frame: u64) {
     }
 }
 
-fn print_summary(consoles: &[Console; 2], joint: &Joint, frames: u64, delay_ms: f64) {
+fn print_summary(consoles: &[Console], joint: &Joint, frames: u64, delay_ms: f64) {
     let ms = |cycles: u64| cycles as f64 * 1000.0 / CPU_HZ as f64;
     match joint {
         Joint::Cable(_) => println!("delay {delay_ms} ms, {frames} frames"),
@@ -424,7 +481,7 @@ fn print_summary(consoles: &[Console; 2], joint: &Joint, frames: u64, delay_ms: 
         let fps = REFRESH_UHZ as f64 / 1e6;
         println!(
             "{}: sent {} bytes, {} lost (receiver off), last {last}; {} screen changes ({:.1}/s); frame crc {:08X}",
-            ["A", "B"][side],
+            NAMES[side],
             sent,
             lost,
             c.screen_changes,
@@ -434,16 +491,23 @@ fn print_summary(consoles: &[Console; 2], joint: &Joint, frames: u64, delay_ms: 
     }
 }
 
-/// A sheet of A/B pairs, `pairs` pairs per row.
-fn write_sheet(path: &Path, tiles: &[Vec<u8>], pairs: usize, every: u64) -> AnyResult<()> {
+/// A sheet of console groups (one screen per console), `groups` per row.
+fn write_sheet(
+    path: &Path,
+    tiles: &[Vec<u8>],
+    consoles: usize,
+    groups: usize,
+    every: u64,
+) -> AnyResult<()> {
     let refs: Vec<&[u8]> = tiles.iter().map(|t| &t[..]).collect();
-    let cols = 2 * pairs.max(1);
+    let cols = consoles * groups.max(1);
     let (w, h, rgba) = png::contact_sheet(SCREEN_WIDTH, SCREEN_HEIGHT, cols, &refs, [255, 0, 255]);
     std::fs::write(path, png::encode_rgba(w, h, &rgba))?;
     println!(
-        "wrote {} ({w}x{h}): {} A|B pairs, every {every} frames",
+        "wrote {} ({w}x{h}): {} {} groups, every {every} frames",
         path.display(),
-        tiles.len() / 2
+        tiles.len() / consoles,
+        NAMES[..consoles].join("|"),
     );
     Ok(())
 }
