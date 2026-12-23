@@ -28,9 +28,12 @@ const DELAY: u16 = 4;
 /// Where each player starts.
 const START: [(u8, u8); 4] = [(24, 64), (72, 64), (120, 64), (168, 64)];
 
-/// Frames the first console runs alone before the cable goes in: the open
-/// BIOS starts the cart at once, and it is waiting for A well before this.
-const BOOT_FRAMES: u64 = 60;
+/// The open BIOS boots to its menu, up by frame 300, where A (held from
+/// `MENU_PRESS`) starts the cart. Its start screen follows, and the cart
+/// waits for A from about frame 700. The first console runs alone for
+/// `BOOT_FRAMES` before the cable goes in.
+const MENU_PRESS: u64 = 300;
+const BOOT_FRAMES: u64 = 760;
 /// Linked frames in each run. Every console has joined by about frame 70,
 /// the last input ends at frame 330, and the run goes on long enough for
 /// a slow ring to catch up.
@@ -103,7 +106,9 @@ fn run_ring(n: usize, delay_ms: u64, phase: u64) -> Vec<(Status, u16)> {
     let mut first = System::new(open_bios());
     let cart = Cart::from_bytes(include_bytes!("../../../demo/carts/ring.tgc")).expect("cart");
     first.insert_cart(0, cart);
-    for _ in 0..BOOT_FRAMES {
+    for frame in 0..BOOT_FRAMES {
+        let menu = (MENU_PRESS..MENU_PRESS + 8).contains(&frame);
+        first.input_mut().buttons = if menu { A } else { 0 };
         first.run_frame();
     }
     let mut consoles = vec![first];

@@ -36,10 +36,10 @@ draws its first frame about 300 frames after the press.
 cargo run -p gc-cli -- --roms demo run --cart demo/carts/demo.tgc --frames 1100 --press 300:a:8 --press 900:right:60 --sheet demo.png --every 100
 ```
 
-The ring demo on four consoles, each joining on its own frame:
+The ring demo on four consoles: A on every menu at once, then each joins on its own frame:
 
 ```sh
-cargo run -p gc-cli -- --roms demo link --cart demo/carts/ring.tgc --consoles 4 --frames 600 --press-a 40:a:4 --press-b 47:a:4 --press-c 54:a:4 --press-d 61:a:4 --press-a 200:right:60 --sheet ring.png --every 150
+cargo run -p gc-cli -- --roms demo link --cart demo/carts/ring.tgc --consoles 4 --frames 1300 --press 300:a:8 --press-a 700:a:4 --press-b 707:a:4 --press-c 714:a:4 --press-d 721:a:4 --press-a 900:right:60 --sheet ring.png --every 100
 ```
 
 In the desktop app, choose **File → BIOS → Load BIOS…** and pick

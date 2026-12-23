@@ -777,7 +777,8 @@ as well as on the retail BIOS.
    the open BIOSes. Getting there showed that the studio's small open BIOS entered the UART
    handler the wrong way: the console's BIOS calls it on the interrupted register bank,
    and the handler returns with `ret` (the open BIOS's `docs/bios-spec.md`, 3.5). The
-   studio's BIOS now does the same.
+   studio's BIOS now does the same. Since 2026-12-23 `demo/` holds the full COMplete open
+   BIOS instead, whose menu starts the cart, and the ring demo runs on it too.
 
 ### 7.5 What the emulator has (phase 1, done)
 
@@ -808,7 +809,9 @@ real consoles lack. Testing with a per-hop delay and the phase offsets keeps it 
 ### 7.6 Results (phase 2)
 
 `gc-host`'s `tests/link_ring.rs` runs the ring demo on the open BIOS in `demo/` (so it needs
-no dumps). Each console joins on its own frame and walks its player in its own direction.
+no dumps). The first console presses A on the BIOS's menu at frame 300 and runs alone to
+frame 760, with the cart waiting for A, before the others are made from it and the cable
+goes in. Each console joins on its own frame and walks its player in its own direction.
 After 700 frames, every console must be playing, in a seat of its own, with the ring's
 size right, no bad packets and no desyncs, within D frames of the others, and with every
 player in the same place on every screen:

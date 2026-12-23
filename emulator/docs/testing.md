@@ -119,8 +119,9 @@ is real. `smoke` says *which* carts changed; a profile says *why*.
     after the one before; `--press-c`/`--press-d` script C and D, and the sheet shows A|B|C groups.
     Retail games are two-player only, so a ring is for homebrew built for it, such as the studio's
     ring demo, `demo/carts/ring.tgc`, which needs no dumps:
-    `gc-cli --roms demo link --cart demo/carts/ring.tgc --consoles 4 --press-a 40:a:4
-    --press-b 47:a:4 --press-c 54:a:4 --press-d 61:a:4 --sheet ring.png --every 150`. Press A on
+    `gc-cli --roms demo link --cart demo/carts/ring.tgc --consoles 4 --frames 1300 --press 300:a:8
+    --press-a 700:a:4 --press-b 707:a:4 --press-c 714:a:4 --press-d 721:a:4 --sheet ring.png
+    --every 100`. The first A starts the cart from the open BIOS's menu. Then press A on
     each console on its own frame (`--press` presses on all of them at once, and twins that join
     on the same frame pick the same id). Its ROM tests are `gc-host`'s `tests/link_ring.rs`.
   - Results, per-game menu paths and the protocol are in `link-play-research.md` (4.1, 5.1-5.3,
