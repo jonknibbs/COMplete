@@ -11,6 +11,7 @@ clone can boot something, and `gc-cli check` always has a scenario to run
 | `SHA256SUMS` | The two images' checksums, as the release publishes them |
 | `THIRD-PARTY-NOTICES` | The notices for the BIOS's start-up voice |
 | `carts/demo.tgc` | The homebrew studio's demo project (`examples/demo`): a room with a hero to walk around and an old man to talk to |
+| `carts/ring.tgc` | The studio's ring demo (`examples/asm/ring`): two to four consoles in one lockstep game over a ring of link cables ([`docs/link-play-research.md`](../docs/link-play-research.md) section 7). Each player presses A to join, then moves a sprite. Tested by `gc-host`'s `tests/link_ring.rs` |
 
 The cart is kept in `carts/`, so `--roms demo` holds only the BIOS images.
 
@@ -35,6 +36,12 @@ draws its first frame about 300 frames after the press.
 cargo run -p gc-cli -- --roms demo run --cart demo/carts/demo.tgc --frames 1100 --press 300:a:8 --press 900:right:60 --sheet demo.png --every 100
 ```
 
+The ring demo on four consoles: A on every menu at once, then each joins on its own frame:
+
+```sh
+cargo run -p gc-cli -- --roms demo link --cart demo/carts/ring.tgc --consoles 4 --frames 1300 --press 300:a:8 --press-a 700:a:4 --press-b 707:a:4 --press-c 714:a:4 --press-d 721:a:4 --press-a 900:right:60 --sheet ring.png --every 100
+```
+
 In the desktop app, choose **File → BIOS → Load BIOS…** and pick
 `open-internal.bin`, then `open-kernel.bin`. Then open `carts/demo.tgc`.
 
@@ -51,9 +58,10 @@ The demo cart, from the studio's repository:
 
 ```sh
 gcs studio build examples/demo    # writes examples/demo/build/demo.tgc
+gcs asm examples/asm/ring/ring.s -o out/ring.tgc
 ```
 
 Then view a contact sheet and re-bless the scenario
 (`gc-cli check open-bios-demo --bless`), and remake the main README's contact
 sheet and GIF if they changed (`docs/screenshots/README.md`). `demo.tgc` was
-built from studio commit `d82d900`.
+built from studio commit `d82d900`, and `ring.tgc` from studio commit `791fcf1`.

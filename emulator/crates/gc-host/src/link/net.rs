@@ -664,7 +664,7 @@ mod tests {
         let slice = 100;
         for delay in [0u32, 1, 3] {
             let mut cable = Cable::new(slice * u64::from(delay));
-            let expected = scripted(300, slice, |now, [a, b]| cable.exchange(now, [a, b]));
+            let expected = scripted(300, slice, |now, [a, b]| cable.exchange(now, &mut [a, b]));
 
             let host = NetHost::listen(
                 "127.0.0.1:0",

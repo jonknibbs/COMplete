@@ -9,17 +9,18 @@
 //! it unplugs it when the machine goes back in time, so the CLI and the
 //! desktop treat a reset, rewind or state load the same way.
 //!
-//! [`cable`] is not a peer: it joins two emulated consoles directly (a
-//! Compete.com cable, for `gc-cli link` and local two-player play), and
-//! [`pair`] runs those two consoles' frames, exchanging between slices.
+//! [`cable`] is not a peer: it joins emulated consoles directly (a
+//! Compete.com cable, or a ring of them for more than two, for `gc-cli link`
+//! and local link play), and [`clock`] runs those consoles' frames,
+//! exchanging between slices.
 //! [`net`] joins two consoles over a network instead, speaking
 //! [`protocol`] (from `gc-link`, which the hardware adapter shares).
 
 pub mod cable;
+pub mod clock;
 pub mod modem;
 pub mod net;
 pub mod online_service;
-pub mod pair;
 pub use gc_link::protocol;
 pub mod web_link;
 

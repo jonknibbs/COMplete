@@ -8,12 +8,10 @@ use gc_core::button::{A, DOWN, RIGHT, UP};
 use gc_core::uart::WireEvent;
 use gc_core::{Cart, System};
 use gc_host::link::cable::{Cable, Sent};
-use gc_host::link::pair::PairClock;
+use gc_host::link::clock::{LinkClock, PHASE};
 
 const JEOPARDY: &str = "Jeopardy! (1998) (71-726).tgc";
 const MONOPOLY: &str = "Monopoly (1999) (71-752) [!].tgc";
-/// Cycles B runs ahead before the cable goes in, as `gc-cli link` does.
-const PHASE_B: u64 = 37_000;
 
 /// What a scripted input does while it is held.
 #[derive(Clone, Copy)]
@@ -80,20 +78,20 @@ fn apply(system: &mut System, script: &[Press], frame: u64) {
     }
 }
 
-/// Starts B as a twin of `a`, `PHASE_B` cycles ahead, plugs the cable in
+/// Starts B as a twin of `a`, `PHASE` cycles ahead, plugs the cable in
 /// and runs both `frames` frames with their scripts. Returns the cable log.
 fn play_linked(a: &mut System, frames: u64, scripts: [&[Press]; 2]) -> (System, Vec<Sent>) {
     let mut b = a.twin().expect("twin");
-    b.run_until(b.cycles() + PHASE_B);
-    let mut clock = PairClock::plug_in([&*a, &b], 512);
+    b.run_until(b.cycles() + PHASE);
+    let mut clock = LinkClock::plug_in(&[&*a, &b], 512);
     let mut cable = Cable::new(0);
-    cable.exchange(0, [a.link_mut(), b.link_mut()]);
+    cable.exchange(0, &mut [a.link_mut(), b.link_mut()]);
     let mut log = Vec::new();
     for frame in 0..frames {
         apply(a, scripts[0], frame);
         apply(&mut b, scripts[1], frame);
         clock
-            .run_frame([&mut *a, &mut b], |now, uarts| {
+            .run_frame(&mut [&mut *a, &mut b], |now, uarts| {
                 cable.exchange(now, uarts);
                 Ok::<(), ()>(())
             })

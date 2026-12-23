@@ -3,7 +3,8 @@
 //!
 //! - [`link`]: the far end of the link cable: peers (modem and mock online
 //!   service, Web Link PC) with [`link::LinkPort`], which unplugs them on a
-//!   rewind; two consoles joined by a cable ([`link::cable`], [`link::pair`]);
+//!   rewind; two or more consoles joined by a cable or a ring of them
+//!   ([`link::cable`], [`link::clock`]);
 //!   and link play over a network ([`link::net`], [`link::protocol`])
 //! - [`colour_pack`], [`sprite_frames`]: colour packs, applied through the
 //!   core's `Colouriser` hook, and the sprite-frame sheets they are edited on

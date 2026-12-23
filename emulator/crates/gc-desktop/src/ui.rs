@@ -417,7 +417,7 @@ impl DesktopApp {
                 self.input.controls
                     .keyboard
                     .update(input, keyboard_enabled, &self.input.controls.bindings);
-            let pads = if shortcuts_enabled { pad_buttons } else { [0; 2] };
+            let pads = if shortcuts_enabled { pad_buttons } else { [0; gamepad::PLAYERS] };
             let buttons = self.link_play.route_buttons(keyboard, pads);
             Shortcuts::read(input, buttons, shortcuts_enabled, typing)
         })
@@ -718,11 +718,11 @@ impl DesktopApp {
                 pixels_per_point: ui.ctx().pixels_per_point(),
             };
             let mut area = ui.available_rect_before_wrap();
-            // Local link play: the second console takes the right half.
-            let second = self.link_play.local_mut().is_some().then(|| {
-                let (left, right) = crate::local_link::split(area);
-                area = left;
-                right
+            // Local link play: the other consoles share the area with the first.
+            let others = self.link_play.local_mut().map(|local| {
+                let mut places = crate::local_link::layout(area, local.consoles());
+                area = places.remove(0);
+                places
             });
             let (target, frame) = style.place(area);
             let now = ui.ctx().input(|input| input.time);
@@ -742,8 +742,8 @@ impl DesktopApp {
                 self.display.screen_rect = Some(rect);
                 self.paint_screen_overlays(ui, rect);
                 let (look, bios_colour) = (self.look(), self.settings.bios_colour);
-                if let (Some(area), Some(local)) = (second, self.link_play.local_mut()) {
-                    local.show(ui, area, rect, &style, look, bios_colour);
+                if let (Some(places), Some(local)) = (others, self.link_play.local_mut()) {
+                    local.show(ui, &places, rect, &style, look, bios_colour);
                 }
             } else {
                 self.display.screen_rect = None;

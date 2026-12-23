@@ -29,6 +29,10 @@ pub(crate) fn is_news(status: &str) -> bool {
 /// How far the left stick must lean to press a direction.
 pub(crate) const STICK_THRESHOLD: f32 = 0.5;
 
+/// Players the pads are split between: one console each in local link play
+/// (`crate::local_link`).
+pub(crate) const PLAYERS: usize = crate::local_link::MAX_CONSOLES;
+
 /// The pad buttons that can be bound, with their names in `gamepad.txt`
 /// (gilrs's positional names).
 const BUTTONS: [(Button, &str); 19] = [
@@ -422,8 +426,8 @@ pub(crate) struct Gamepads {
     /// The pretend pad's right stick.
     #[cfg(test)]
     pub(crate) fake_stick: (f32, f32),
-    /// Two players: only the first pad moves and taps the stylus cursor
-    /// (the others play the second console in local link play).
+    /// Consoles linked here: only the first pad moves and taps the stylus
+    /// cursor (the others play the other consoles).
     pub(crate) first_pad_stylus: bool,
 }
 
@@ -489,24 +493,26 @@ impl Gamepads {
 
     /// The console buttons held across all connected pads.
     pub(crate) fn buttons(&self, bindings: &PadBindings) -> u16 {
-        let [first, others] = self.buttons_per_player(bindings);
-        first | others
+        self.buttons_per_player(bindings)
+            .iter()
+            .fold(0, |all, &held| all | held)
     }
 
-    /// The console buttons held on the first connected pad, and across the
-    /// others: player 1's and player 2's in local link play.
-    pub(crate) fn buttons_per_player(&self, bindings: &PadBindings) -> [u16; 2] {
+    /// The console buttons held on each of the first three connected pads,
+    /// and across the rest: players 1 to 4's in local link play.
+    pub(crate) fn buttons_per_player(&self, bindings: &PadBindings) -> [u16; PLAYERS] {
+        let mut buttons = [0; PLAYERS];
         #[cfg(test)]
         if let Some((_, held)) = &self.fake {
-            return [held_buttons(|button| held.contains(&button), |_| 0.0, bindings), 0];
+            buttons[0] = held_buttons(|button| held.contains(&button), |_| 0.0, bindings);
+            return buttons;
         }
         let Some(gilrs) = &self.gilrs else {
-            return [0; 2];
+            return buttons;
         };
-        let mut buttons = [0; 2];
         let connected = gilrs.gamepads().filter(|(_, pad)| pad.is_connected());
         for (n, (_, pad)) in connected.enumerate() {
-            buttons[n.min(1)] |= held_buttons(
+            buttons[n.min(PLAYERS - 1)] |= held_buttons(
                 |button| pad.is_pressed(button),
                 |axis| pad.value(axis),
                 bindings,
