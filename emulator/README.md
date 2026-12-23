@@ -441,7 +441,7 @@ recordings or save-state previews, which stay exact:
 - **Picture** (`brightness=`, `contrast=`, `gamma=`): sliders and a Reset,
   applied after the palette and colour pack. Brightness is -50 to 50, contrast
   50 to 150 %, and gamma 0.50 to 2.00 (stored as 50 to 200).
-- **LCD effects**: **Pixel grid** (`lcd_grid=true`, off by default) draws light
+- **LCD effects**: **Pixel grid** (`lcd_grid=true`, off by default) draws dark
   lines between pixels from 3x up. **Ghosting** (`lcd_ghosting=off|subtle|hardware`,
   off by default) makes pixels lighten and darken over time. **Ghosting like the
   real LCD** (`hardware`) uses the fitted response; **Subtle ghosting** (`subtle`)

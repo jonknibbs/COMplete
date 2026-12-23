@@ -174,8 +174,8 @@ impl Ghosting {
     }
 }
 
-/// How much a grid line moves a pixel toward the unlit panel colour.
-const GRID_STRENGTH: f32 = 0.2;
+/// How much a grid line moves a pixel toward the palette's darkest shade.
+const GRID_STRENGTH: f32 = 0.3;
 /// How long a crossfade between two looks of the screen takes, in seconds.
 pub(crate) const FADE_SECONDS: f64 = 0.25;
 /// The smallest whole scale with room for a grid line between pixels.
@@ -454,17 +454,17 @@ impl Ghost {
     }
 }
 
-/// The unlit panel's colour: the lightest of the palette's shades, through
-/// the picture adjustment. Colour packs and BIOS colour keep the palette's
-/// panel, as the glass does.
-pub(crate) fn unlit_colour(pens: &[[u8; 3]], adjust: PictureAdjust) -> Color32 {
+/// The pixel grid's colour: the darkest of the palette's shades, through
+/// the picture adjustment, like the dark gaps between real LCD cells.
+/// Colour packs and BIOS colour keep the palette's shades, as the glass does.
+pub(crate) fn grid_colour(pens: &[[u8; 3]], adjust: PictureAdjust) -> Color32 {
     let luma =
         |[r, g, b]: &[u8; 3]| 299 * u32::from(*r) + 587 * u32::from(*g) + 114 * u32::from(*b);
     let [r, g, b] = pens
         .iter()
-        .max_by_key(|pen| luma(pen))
+        .min_by_key(|pen| luma(pen))
         .copied()
-        .unwrap_or([255; 3]);
+        .unwrap_or([0; 3]);
     let table = adjust.table();
     Color32::from_rgb(
         table[usize::from(r)],
@@ -475,14 +475,14 @@ pub(crate) fn unlit_colour(pens: &[[u8; 3]], adjust: PictureAdjust) -> Color32 {
 
 /// Video > LCD effects > Pixel grid: thin lines between the console's
 /// pixels on the screen in `rect`, one device pixel wide and on whole device
-/// pixels, where the unlit panel shows through. Drawn over the picture, so
+/// pixels, in `shade` (see [`grid_colour`]). Drawn over the picture, so
 /// it follows the pixel edges at any size and with any filter; nothing below
 /// 3 device pixels per console pixel.
 pub(crate) fn paint_pixel_grid(
     painter: &egui::Painter,
     rect: egui::Rect,
     pixels_per_point: f32,
-    unlit: Color32,
+    shade: Color32,
 ) {
     let device = rect.size() * pixels_per_point;
     if (device.x / SCREEN_WIDTH as f32).min(device.y / SCREEN_HEIGHT as f32) < GRID_MIN_SCALE as f32
@@ -490,9 +490,9 @@ pub(crate) fn paint_pixel_grid(
         return;
     }
     let colour = Color32::from_rgba_unmultiplied(
-        unlit.r(),
-        unlit.g(),
-        unlit.b(),
+        shade.r(),
+        shade.g(),
+        shade.b(),
         (GRID_STRENGTH * 255.0).round() as u8,
     );
     // The last device pixel before each pixel edge, like the gap after
@@ -839,23 +839,23 @@ mod tests {
     }
 
     #[test]
-    fn the_unlit_colour_is_the_palettes_lightest_shade() {
+    fn the_grid_colour_is_the_palettes_darkest_shade() {
         let pens = [
-            [0, 0, 0],
-            [15, 79, 47],
             [223, 255, 143],
             [111, 143, 79],
+            [15, 79, 47],
             [143, 207, 143],
+            [255, 255, 255],
         ];
         assert_eq!(
-            unlit_colour(&pens, PictureAdjust::NEUTRAL),
-            Color32::from_rgb(223, 255, 143)
+            grid_colour(&pens, PictureAdjust::NEUTRAL),
+            Color32::from_rgb(15, 79, 47)
         );
-        let darker = PictureAdjust {
-            brightness: -20,
+        let brighter = PictureAdjust {
+            brightness: 20,
             ..PictureAdjust::NEUTRAL
         };
-        assert!(unlit_colour(&pens, darker).g() < 255);
+        assert!(grid_colour(&pens, brighter).g() > 79);
     }
 
     #[test]

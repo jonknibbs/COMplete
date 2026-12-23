@@ -23,6 +23,8 @@ starts (see "Packaging" in emulator/README.md).
   crosshair stages no longer run too fast. The patch now speeds the CPU up
   only in the side-scrolling stages, which run at 60 fps through the whole
   game, as Batman or as Robin.
+- Video > LCD effects > Pixel grid draws dark lines between the pixels, like
+  the gaps on the real LCD, instead of light ones.
 
 ## 0.2.5 - 2026-12-19
 

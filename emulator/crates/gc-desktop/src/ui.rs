@@ -713,7 +713,7 @@ impl DesktopApp {
                 scaling: self.settings.scaling,
                 device_frame: self.settings.device_frame,
                 grid: self.settings.lcd_grid.then(|| {
-                    crate::presentation::unlit_colour(&self.settings.lcd_pens(), self.settings.picture)
+                    crate::presentation::grid_colour(&self.settings.lcd_pens(), self.settings.picture)
                 }),
                 pixels_per_point: ui.ctx().pixels_per_point(),
             };
