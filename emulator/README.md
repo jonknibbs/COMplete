@@ -28,9 +28,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p gc-cli -- bios
 ```
 
-No dumps? [demo/](demo/README.md) holds an open BIOS and a demo cart from the
-homebrew studio, written without any Tiger code:
-`cargo run -p gc-cli -- --roms demo run --cart demo/carts/demo.tgc --frames 600 --screenshot demo.png`.
+No dumps? [demo/](demo/README.md) holds the COMplete open BIOS and a demo cart from the
+homebrew studio, written without any Tiger code (A on the BIOS's menu starts the cart):
+`cargo run -p gc-cli -- --roms demo run --cart demo/carts/demo.tgc --frames 1000 --press 300:a:8 --screenshot demo.png`.
 
 ROM-backed integration tests are skipped when the required BIOS or cartridge
 images are absent. With the known images, they check the main-menu framebuffer
@@ -284,7 +284,7 @@ cargo build --release -q -p gc-cli
 
 (`./target/release/gc-cli` works as written in PowerShell, Git Bash, Linux and
 macOS.) Without a ROM folder, `check` runs only the `open_bios` scenarios, which
-boot the homebrew studio's demo cart on its open BIOS ([demo/](demo/README.md)),
+boot the homebrew studio's demo cart on the COMplete open BIOS ([demo/](demo/README.md)),
 and says how many it skipped; `smoke` is skipped. The check scripts, fixtures and
 profiling workflow are described in [docs/testing.md](docs/testing.md).
 

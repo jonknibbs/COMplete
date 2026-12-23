@@ -90,13 +90,13 @@ This contact sheet is one command:
 
 ```sh
 cd emulator
-cargo run --release -p gc-cli -- --roms demo run --cart demo/carts/demo.tgc --frames 800 \
-  --press 150:up:18 --press 175:right:100 --press 290:a:8 --press 400:a:8 \
-  --press 470:a:8 --press 540:a:8 --press 640:down:22 --press 665:right:120 \
+cargo run --release -p gc-cli -- --roms demo run --cart demo/carts/demo.tgc --frames 1400 --press 300:a:8 \
+  --press 754:up:18 --press 779:right:100 --press 894:a:8 --press 1004:a:8 \
+  --press 1074:a:8 --press 1144:a:8 --press 1244:down:22 --press 1269:right:120 \
   --sheet sheet.png --every 100
 ```
 
-![A contact sheet of eight frames: the hero walks to the old man, talks to him, and reaches the garden](emulator/docs/screenshots/contact-sheet.png)
+![A contact sheet of fourteen frames: the open BIOS's start-up, its menu with the demo cart, the cart's start screen, then the hero walks to the old man, talks to him, and reaches the garden](emulator/docs/screenshots/contact-sheet.png)
 
 ## Getting started
 
@@ -126,12 +126,13 @@ cargo run --release -p gc-desktop
 hardware. Put them in a `Roms/` folder beside `emulator/`, set `GC_ROM_DIR`, or
 choose them in the app.
 
-**No dumps?** [`emulator/demo/`](emulator/demo/README.md) has an open BIOS and
-a demo cart from the COMplete homebrew studio, written without any Tiger code:
+**No dumps?** [`emulator/demo/`](emulator/demo/README.md) has the COMplete open
+BIOS, a full replacement written without any Tiger code, and a demo cart from the
+COMplete homebrew studio. A press of A on the BIOS's menu starts the cart:
 
 ```sh
 cd emulator
-cargo run --release -p gc-cli -- --roms demo run --cart demo/carts/demo.tgc --frames 600 --screenshot demo.png
+cargo run --release -p gc-cli -- --roms demo run --cart demo/carts/demo.tgc --frames 1000 --press 300:a:8 --screenshot demo.png
 ```
 
 ## Documentation

@@ -82,8 +82,8 @@ When no ROM folder is configured (no `Roms` folder, `GC_ROM_DIR` or `--roms`), `
 the `open_bios = true` scenarios and says how many others it skipped; `smoke`
 says it skipped. That keeps a fresh clone and CI green. A configured folder
 without a BIOS is an error, not a skip, so a typo cannot pass unnoticed.
-`open-bios-demo` boots the homebrew studio's demo cart on its open BIOS
-([demo/](../../demo/README.md)).
+`open-bios-demo` boots the homebrew studio's demo cart on the COMplete open BIOS
+([demo/](../../demo/README.md)), through the BIOS's menu.
 
 ## Fixtures
 

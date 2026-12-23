@@ -6,7 +6,7 @@ commercial cartridges. Keep it that way when you replace one.
 
 | File | How it was made |
 |---|---|
-| `demo-gameplay.gif` | `gc-cli run --record`, frames 140 to 880 of the contact-sheet script in the main README (with `--press 790:down:40` added), encoded with ffmpeg at 30 fps and 2× nearest-neighbour scaling |
+| `demo-gameplay.gif` | `gc-cli run --record`, frames 744 to 1484 of the contact-sheet script in the main README (with `--frames 1484 --dump-from 744 --press 1394:down:40`), encoded with ffmpeg at 30 fps and 2× nearest-neighbour scaling |
 | `contact-sheet.png` | The `gc-cli run --sheet` command in the main README |
 | `device-frame.png`, `light-theme.png`, `game-library.png`, `developer-mode.png` | The desktop app's window, captured shortly after start-up with the settings for each shot set in `desktop.txt` (`device_frame`, `lcd_grid`, `lcd_ghosting=hardware`; `theme=light` and `palette=Paper`; no cartridge, for the library; `developer_mode`) |
 | `screen-looks.png` | The same 250×180 crop from five window captures (default, `palette=Greyscale`, `palette=Paper`, `lcd_grid`, `screen_filter=smooth-edges`) |
