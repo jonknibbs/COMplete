@@ -16,7 +16,7 @@ clone can boot something, and `gc-cli check` always has a scenario to run
 The cart is kept in `carts/`, so `--roms demo` holds only the BIOS images.
 
 The BIOS is the [COMplete open BIOS](https://github.com/jonknibbs/COMplete-open-bios),
-release v1.3.1. It is a clean-room replacement for the console's BIOS, MIT-licensed
+release v1.3.2. It is a clean-room replacement for the console's BIOS, MIT-licensed
 like the rest of this repository, with no Tiger code, art or sound. It does what the
 console's BIOS does: the start-up, a menu for both slots, the services carts call,
 saved games and settings, and some built-in apps. So it runs commercial cartridges
