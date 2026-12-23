@@ -54,6 +54,9 @@ Bundled unmodified, with their licences in
 
 ## Demo BIOS and cart
 
-`emulator/demo/` holds an open BIOS and a demo cartridge built by the COMplete
-homebrew studio (MIT, same author). They contain no Tiger code or data. See
-`emulator/demo/README.md`.
+`emulator/demo/` holds the COMplete open BIOS, the images of one of its releases
+(MIT, same author), and a demo cartridge built by the COMplete homebrew studio
+(MIT, same author). They contain no Tiger code or data. See
+`emulator/demo/README.md`. The BIOS's start-up voice was synthesised with Flite
+(Carnegie Mellon University) from CMU's ARCTIC "awb" recordings; its notices are
+in `emulator/demo/THIRD-PARTY-NOTICES`, as their licences ask.

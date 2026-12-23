@@ -13,8 +13,8 @@ traces/
 *.trace
 *.log
 
-# The open BIOS and demo cart from the homebrew studio (demo/README.md): no
-# Tiger code, so they ship; every other ROM image stays out.
+# The COMplete open BIOS's release images and the homebrew studio's demo cart
+# (demo/README.md): no Tiger code, so they ship; every other ROM image stays out.
 !/demo/open-internal.bin
 !/demo/open-kernel.bin
 !/demo/carts/demo.tgc

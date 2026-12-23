@@ -1,0 +1,5 @@
+# The open BIOS release as published (README.md): byte for byte, so SHA256SUMS holds.
+open-internal.bin binary
+open-kernel.bin binary
+SHA256SUMS -text
+THIRD-PARTY-NOTICES -text

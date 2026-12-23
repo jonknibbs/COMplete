@@ -4,7 +4,7 @@
 //! scenarios with `--skip-slow`, colour-pack scenarios without the colour
 //! packs folder, and every scenario that needs the console's BIOS dumps when
 //! no ROM folder is configured. `open_bios = true` scenarios run on the repository's
-//! `demo/` folder (the homebrew studio's open BIOS and demo cart), so a clone
+//! `demo/` folder (the COMplete open BIOS and the studio's demo cart), so a clone
 //! without ROMs still checks something real. Scenarios named on the command
 //! line always run, so they report why they cannot.
 

@@ -3,7 +3,7 @@
 Rust emulator workspace in `emulator/`; ROMs and BIOS in `Roms/` (used by default, no `--roms` needed).
 
 - **Public repo** (github.com/jonknibbs/COMplete, MIT): no ROMs, BIOS dumps or personal paths in tracked
-  files. `emulator/demo/` holds the studio's open BIOS and demo cart. With no ROM folder, `check` runs
+  files. `emulator/demo/` holds the COMplete open BIOS (a release's images) and the studio's demo cart. With no ROM folder, `check` runs
   only `open_bios = true` scenarios and `smoke` skips, so a fresh clone and CI stay green.
 - **Homebrew studio** (assembler, ROM packer, engine, editor): `../Game.com development tooling`
   (github.com/jonknibbs/gamecom-studio). It uses `gc-core` as a git dependency pinned to a tag, so keep
