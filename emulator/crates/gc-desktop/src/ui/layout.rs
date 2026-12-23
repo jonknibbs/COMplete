@@ -121,8 +121,8 @@ impl ScreenStyle {
         }
         let response = ui.allocate_rect(rect, egui::Sense::hover());
         egui::Image::new((texture, rect.size())).paint_at(ui, rect);
-        if let Some(unlit) = self.grid {
-            crate::presentation::paint_pixel_grid(ui.painter(), rect, self.pixels_per_point, unlit);
+        if let Some(shade) = self.grid {
+            crate::presentation::paint_pixel_grid(ui.painter(), rect, self.pixels_per_point, shade);
         }
         response.rect
     }
