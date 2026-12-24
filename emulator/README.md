@@ -283,9 +283,10 @@ cargo build --release -q -p gc-cli
 ```
 
 (`./target/release/gc-cli` works as written in PowerShell, Git Bash, Linux and
-macOS.) Without a ROM folder, `check` runs only the `open_bios` scenarios, which
-boot the homebrew studio's demo cart on the COMplete open BIOS ([demo/](demo/README.md)),
-and says how many it skipped; `smoke` is skipped. The check scripts, fixtures and
+macOS.) Without a ROM folder, `check` runs only the `open_bios` scenarios: the
+homebrew studio's demo cart booting on the COMplete open BIOS, and the open
+BIOS's keyboard typing tests ([demo/](demo/README.md)). It says how many it
+skipped; `smoke` is skipped. The check scripts, fixtures and
 profiling workflow are described in [docs/testing.md](docs/testing.md).
 
 **Scenarios.** Each file in [tests/scenarios](tests/scenarios/README.md) is one

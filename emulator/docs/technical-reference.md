@@ -792,7 +792,7 @@ crates/
   gc-host/
     src/
       link/           LinkPeer, LinkPort; modem, mock online service, Web Link PC, cable.rs (two consoles), net.rs (link play over TCP)
-      typing.rs       On-screen keyboard typing; typing/profiles.rs per cart
+      typing.rs       On-screen keyboard typing; typing/profiles.rs (one profile per keyboard)
       softpatch.rs    IPS/BPS soft patches
       audio_output.rs Host audio output stages
       png.rs          PNG encoder

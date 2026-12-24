@@ -127,7 +127,9 @@ is real. `smoke` says *which* carts changed; a profile says *why*.
   - Results, per-game menu paths and the protocol are in `link-play-research.md` (4.1, 5.1-5.3,
     and 7 for the ring).
 - **On-screen keyboards.** `run --type 'FRAME:text\n'` / scenario `type` enter text instead of tap
-  lists; each cart needs a profile in `gc-host/src/typing/profiles.rs`. To make one, find each cell's
+  lists; each keyboard needs a profile in `gc-host/src/typing/profiles.rs`: one per cart, plus the
+  BIOS apps and the COMplete open BIOS's keyboards (tested by the `open-bios-*-typing` scenarios, no
+  dumps needed). To make one, find each cell's
   key by tapping it (watch `modem: console sent` or the screen), then get detection CRCs with
   `run --probe X,Y,W,H`.
 

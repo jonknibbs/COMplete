@@ -1,8 +1,9 @@
 # Demo: an open BIOS and a demo cart
 
 With these files the emulator runs without the console's BIOS dumps. A fresh
-clone can boot something, and `gc-cli check` always has a scenario to run
-([`open-bios-demo`](../tests/scenarios/open-bios-demo.toml)).
+clone can boot something, and `gc-cli check` always has scenarios to run
+([`open-bios-demo`](../tests/scenarios/open-bios-demo.toml) and the
+`open-bios-*-typing` keyboard tests).
 
 | File | What |
 |---|---|
