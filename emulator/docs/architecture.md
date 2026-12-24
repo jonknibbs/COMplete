@@ -512,6 +512,7 @@ cmd/audio_profile.rs  audio-profile
 cmd/coverage.rs  coverage: which kernel (external BIOS) code runs, entry and exit
                  points from cartridge code; --map merges byte maps across runs
 cmd/profile.rs   profile: routines by cycles, syscalls, interrupts, hot instructions
+cmd/bench.rs     bench: host time per frame with the Original and Enhanced sound
 cmd/check/       check: scenario runner (mod.rs), fixture and scenario
                  selection (select.rs), tests.rs
 cmd/smoke.rs     smoke: every cart against tests/smoke-baseline.tsv
@@ -556,6 +557,7 @@ games, which the core must not.
 | `patch_defs.rs` | Patch definition files: built-in style patches (ROM edits with expected bytes, display holds) in TOML, parsed into `gc_core::patches::Patch` values. Each frontend (and each `gc-cli check` scenario) adds them to its own `gc_enhance::patches::PatchSet`, whose `find`, `resolve` and `available` offer them after the built-in table; the free functions of the same names cover built-ins only, and nothing is process-wide. Used by `--patch-defs`, scenario `patch_defs` and the desktop's `patches/` folder |
 | `softpatch.rs` | IPS and BPS patch files (translations, hacks, fixes) applied in memory before a `Cart` exists. The result has its own CRC-32, so save states, built-in patches and the compatibility database treat it as a different cart. BPS checks source and target CRCs; IPS cannot |
 | `audio_output.rs` | Turns the emulated speaker signal into PCM for the host: `Accurate` (AC coupling, hard clipping), `Speaker` (the console speaker's response measured from recordings) or `Clean`, per side of a stereo frame. Runs after emulation and never changes machine state or save states |
+| `sound_choice.rs` | The host sound options and the Original and Enhanced sets of them, shared by the desktop's sound styles and `gc-cli bench` |
 | `png.rs` | PNG encoding for screenshots and contact sheets |
 
 The per-cart compatibility database is not here: it sits in

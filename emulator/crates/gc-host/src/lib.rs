@@ -13,6 +13,7 @@
 //! - [`softpatch`]: IPS/BPS patch files applied to ROM bytes before loading
 //! - [`patch_defs`]: built-in style patch definitions read from TOML files
 //! - [`audio_output`]: filtering and limiting sound for a host device
+//! - [`sound_choice`]: the sound options, and the Original and Enhanced sets
 //! - [`png`]: a minimal PNG encoder
 
 pub mod audio_output;
@@ -22,5 +23,6 @@ pub mod link;
 pub mod patch_defs;
 pub mod png;
 pub mod softpatch;
+pub mod sound_choice;
 pub mod sprite_frames;
 pub mod typing;

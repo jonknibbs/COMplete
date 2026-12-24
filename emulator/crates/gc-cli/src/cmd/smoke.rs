@@ -10,7 +10,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use gc_core::crc32::crc32;
+use gc_core::crc32::{Crc32, crc32};
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::StopReason;
 use gc_host::png;
@@ -39,13 +39,16 @@ struct Row {
     distinct: usize,
     last_change: u64,
     hash: u32,
+    /// CRC-32 of the raw mix of every frame run. It is all integers, so it
+    /// is the same on every host.
+    sound: u32,
     rgba: Vec<u8>,
 }
 
 impl Row {
     /// The fields compared against the baseline.
     fn key(&self) -> String {
-        format!("{}\t{}\t{:08X}", self.status, self.distinct, self.hash)
+        format!("{}\t{}\t{:08X}\t{:08X}", self.status, self.distinct, self.hash, self.sound)
     }
 }
 
@@ -110,6 +113,7 @@ fn run_cart(roms: &Option<PathBuf>, name: &str, path: &Path, o: &Options) -> Row
         distinct: 0,
         last_change: 0,
         hash: 0,
+        sound: 0,
         rgba: vec![0; SCREEN_WIDTH * SCREEN_HEIGHT * 4],
     };
     let state = StateArgs::plain();
@@ -117,6 +121,8 @@ fn run_cart(roms: &Option<PathBuf>, name: &str, path: &Path, o: &Options) -> Row
         Ok(s) => s,
         Err(e) => return fail(format!("ERR {e}")),
     };
+    sys.audio_mut().set_capture(true);
+    let mut sound = Crc32::default();
     let mut seen = HashSet::new();
     let mut last = crc32(&sys.framebuffer()[..]);
     let mut last_change = 0;
@@ -124,6 +130,9 @@ fn run_cart(roms: &Option<PathBuf>, name: &str, path: &Path, o: &Options) -> Row
     while sys.frame() - start < o.frames {
         apply_input(&mut sys, start, &o.press, &o.tap);
         let reason = sys.run_frame();
+        for sample in sys.audio_mut().drain_samples() {
+            sound.update(&sample.to_le_bytes());
+        }
         let f = sys.frame() - start;
         let c = crc32(&sys.framebuffer()[..]);
         seen.insert(c);
@@ -153,6 +162,7 @@ fn run_cart(roms: &Option<PathBuf>, name: &str, path: &Path, o: &Options) -> Row
         distinct: seen.len(),
         last_change,
         hash: last,
+        sound: sound.finish(),
         rgba: sys.framebuffer_rgba(),
     }
 }
@@ -182,6 +192,15 @@ fn run_all(roms: &Option<PathBuf>, list: &[(String, PathBuf)], o: &Options) -> A
     Ok(rows.into_inner()?.into_iter().flatten().collect())
 }
 
+/// A note for a changed row whose picture is the same as before: a contact
+/// sheet shows nothing for it.
+fn sound_only(was: &str, now: &str) -> &'static str {
+    match (was.rsplit_once('\t'), now.rsplit_once('\t')) {
+        (Some((was, _)), Some((now, _))) if was == now => "sound only, ",
+        _ => "",
+    }
+}
+
 /// Prints the rows that differ from `baseline` (every row with `all`, or
 /// when not comparing); returns how many differ.
 fn print_rows(rows: &[Row], baseline: &BTreeMap<String, String>, compare: bool, all: bool) -> usize {
@@ -194,19 +213,19 @@ fn print_rows(rows: &[Row], baseline: &BTreeMap<String, String>, compare: bool, 
         if all || !compare || differs {
             if !printed_header {
                 println!(
-                    "{:<14} {:>8} {:>6} {:>8}  cart",
-                    "status", "distinct", "last", "hash"
+                    "{:<14} {:>8} {:>6} {:>8} {:>8}  cart",
+                    "status", "distinct", "last", "hash", "sound"
                 );
                 printed_header = true;
             }
             let note = match (differs, was) {
-                (true, Some(w)) => format!("  (was {})", w.replace('\t', " ")),
+                (true, Some(w)) => format!("  ({}was {})", sound_only(w, &r.key()), w.replace('\t', " ")),
                 (true, None) => "  (new)".into(),
                 _ => String::new(),
             };
             println!(
-                "{:<14} {:>8} {:>6} {:08X}  {}{note}",
-                r.status, r.distinct, r.last_change, r.hash, r.name
+                "{:<14} {:>8} {:>6} {:08X} {:08X}  {}{note}",
+                r.status, r.distinct, r.last_change, r.hash, r.sound, r.name
             );
         }
     }
@@ -253,7 +272,7 @@ pub fn run(roms: &Option<PathBuf>, o: Options) -> AnyResult<()> {
     if compare {
         for name in baseline.keys().filter(|n| !rows.iter().any(|r| &r.name == *n)) {
             changed += 1;
-            println!("{:<14} {:>8} {:>6} {:>8}  {name}  (missing)", "MISSING", "", "", "");
+            println!("{:<14} {:>8} {:>6} {:>8} {:>8}  {name}  (missing)", "MISSING", "", "", "", "");
         }
     }
 
@@ -312,4 +331,17 @@ pub fn run(roms: &Option<PathBuf>, o: Options) -> AnyResult<()> {
             .into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sound_only;
+
+    #[test]
+    fn a_change_of_sound_alone_is_named() {
+        assert_eq!(sound_only("OK\t9\tAA\t11", "OK\t9\tAA\t22"), "sound only, ");
+        assert_eq!(sound_only("OK\t9\tAA\t11", "OK\t9\tBB\t22"), "");
+        // A baseline row from before the sound column.
+        assert_eq!(sound_only("OK\t9\tAA", "OK\t9\tAA\t22"), "");
+    }
 }

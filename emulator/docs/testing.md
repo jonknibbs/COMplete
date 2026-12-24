@@ -58,9 +58,14 @@ replace fullcheck.
   packs from `../COMplete-colour-packs/packs/` (or `$GC_COLOUR_PACKS`) and skip when it is missing.
   Per-game colour scenarios live in that repo's `tests/scenarios/`; its `tools/check.py` runs them
   through `gc-cli check --dir`.
-- **Smoke** (`gc-cli smoke`, all carts, ~15 s) prints only carts whose output changed against
-  `tests/smoke-baseline.tsv`. Investigate with `smoke --sheet x.png`; `smoke --bless` only once the
-  change is confirmed intended.
+- **Smoke** (`gc-cli smoke`, all carts, ~15 s) prints only carts whose picture or sound changed
+  against `tests/smoke-baseline.tsv`. Investigate with `smoke --sheet x.png`; `smoke --bless` only
+  once the change is confirmed intended.
+  - The `sound` column is a CRC-32 of the raw mix of every frame run. It covers the emulated sound,
+    not the speaker model or the enhanced rendering, which have unit tests.
+  - `sound only` marks a cart whose picture is unchanged, so a sheet shows nothing. Record it with
+    `run --cart X.tgc --frames 4000 --audio x.wav` from both builds (with smoke's input, README
+    "All carts at once") and compare the two.
 
 ## 3. Looking at a run cheaply
 
@@ -81,6 +86,9 @@ replace fullcheck.
 - The `routine_profile` example in `gc-enhance` (usage in its header) measures a game's routines:
   cycles, blits, and RAM written outside interrupts.
 
+- `gc-cli bench --cart X.tgc|--fixture F [--frames 300] [--runs 5]` times the emulator itself on
+  this computer: ms per frame with the Original and the Enhanced sound (section 4.3).
+
 ### 4.2 Using profiles to test changes
 
 The profile is deterministic (same state and input, same report), so any difference between two runs
@@ -97,6 +105,21 @@ is real. `smoke` says *which* carts changed; a profile says *why*.
   that new routines appear by their `.sym` names at the expected cost.
 - **Changes to the profiler or to `System::step`**: run `cargo test -p gc-core --test profiler`. It
   checks that profiling leaves emulation byte-identical and that every cycle is charged to a routine.
+
+### 4.3 Timing the emulator
+
+`bench` gives different numbers on every computer and run, so nothing checks it automatically. To see
+what a change does to speed, save results from the old build and compare the new one on the same scene:
+
+```
+gc-cli bench --fixture duke-level1 --save before.tsv
+gc-cli bench --fixture duke-level1 --against before.tsv
+```
+
+- Compare the best runs: other programs can only slow a run down. If best and median are far apart,
+  the computer was busy; close programs or raise `--runs`.
+- Don't run it beside a build or a check. Treat a change under about 5% as noise unless it repeats.
+- It times emulation only, not drawing the window or the sound output stage.
 
 ## 5. Link port, modem and typing
 
