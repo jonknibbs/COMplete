@@ -30,7 +30,8 @@ cargo build --release -q -p gc-cli
 - **smoke** (`gc-cli smoke`) after CPU, timing, memory or video changes: it prints only carts that
   changed. Investigate with `--sheet`; `--bless` only once the change is confirmed intended.
 - **Never bless** a scenario, fixture or smoke change without viewing its image first. A failing check
-  writes `target/check/<scenario>_<frame>.png`; view it only on failure.
+  writes `target/check/<scenario>_<frame>.png`; view it only on failure. A smoke change marked
+  `sound only` has no image to view: compare recordings from both builds instead (testing.md 2, Smoke).
 - **Test game behaviour** with a scenario in `tests/scenarios/*.toml` (format in its README), not
   throwaway `examples/*_tmp.rs` programs. To start deep in a game, use or add a fixture
   (`tests/fixtures/<cart>-<state>.toml`, which needs an `[end]` table). Run `check --fixtures` after core changes.
