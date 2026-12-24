@@ -9,6 +9,7 @@ pub mod batman;
 pub mod bios_colour;
 pub mod compat;
 pub mod detect;
+pub mod direct_launch;
 pub mod duke;
 pub mod high_refresh;
 pub mod music_and_samples;

@@ -11,6 +11,7 @@ use gc_core::cart::CartError;
 use gc_core::patches::Patch;
 use gc_core::system::{OVERCLOCK_MAX, OVERCLOCK_MIN, OVERCLOCK_STOCK};
 
+use crate::cart_start::CartStart;
 use crate::palettes::{self, Palette};
 use crate::presentation::{Ghosting, PictureAdjust, ScreenFilter};
 use crate::sibling_patch::SiblingPatchMode;
@@ -90,7 +91,8 @@ pub(crate) struct DesktopSettings {
     /// Most recently used first.
     pub recent: Vec<RememberedCart>,
     pub auto_load: bool,
-    pub auto_launch: bool,
+    /// What a power-on with slot 1 filled leads to (`auto_launch` in the file).
+    pub cart_start: CartStart,
     pub show_touch_grid: bool,
     /// Type on the cart's on-screen keyboard with the PC keyboard (F8).
     pub keyboard_typing: bool,
@@ -185,7 +187,7 @@ impl Default for DesktopSettings {
             cart2: None,
             recent: Vec::new(),
             auto_load: true,
-            auto_launch: false,
+            cart_start: CartStart::Menu,
             show_touch_grid: false,
             keyboard_typing: false,
             bios_colour: false,
@@ -370,7 +372,7 @@ impl DesktopSettings {
     /// written only when it differs from its default (a few always).
     fn serialize_options(&self, out: &mut String) {
         out.push_str(&format!("auto_load={}\n", self.auto_load));
-        out.push_str(&format!("auto_launch={}\n", self.auto_launch));
+        out.push_str(&format!("auto_launch={}\n", self.cart_start.id()));
         out.push_str(&format!("show_touch_grid={}\n", self.show_touch_grid));
         if self.keyboard_typing {
             out.push_str("keyboard_typing=true\n");
@@ -570,7 +572,7 @@ mod tests {
                 directory.join("external.bin"),
             )),
             auto_load: false,
-            auto_launch: true,
+            cart_start: CartStart::Direct,
             show_touch_grid: true,
             keyboard_typing: true,
             bios_colour: true,
@@ -782,6 +784,21 @@ mod tests {
     }
 
     #[test]
+    fn auto_launch_reads_the_earlier_flag_and_the_direct_choice() {
+        let start = |contents: &str| {
+            let (settings, skipped) = DesktopSettings::read(contents).unwrap();
+            (settings.cart_start, settings.volume, skipped)
+        };
+        assert_eq!(start("version=1\nauto_launch=false\n").0, CartStart::Menu);
+        assert_eq!(start("version=1\nauto_launch=true\n").0, CartStart::Select);
+        assert_eq!(start("version=1\nauto_launch=direct\n").0, CartStart::Direct);
+        let (choice, volume, skipped) = start("version=1\nauto_launch=yes\nvolume=25\n");
+        assert_eq!(choice, CartStart::Menu, "a bad value keeps the default");
+        assert_eq!(volume, 25, "and costs no other setting");
+        assert!(skipped[0].contains("line 2") && skipped[0].contains("direct"), "{skipped:?}");
+    }
+
+    #[test]
     fn a_bad_line_costs_only_its_own_setting_and_unknown_keys_are_kept() {
         let contents = "version=1\nvolume=25\nscaling=zoom\nno equals sign\n\
                         future_setting=42\nbios_internal=a.bin\ntheme=light\n";
@@ -850,7 +867,7 @@ mod tests {
         let directory = test_directory("failed-save");
         let path = directory.join(FILE_NAME);
         let settings = DesktopSettings {
-            auto_launch: true,
+            cart_start: CartStart::Select,
             ..Default::default()
         };
         settings.save(&path).unwrap();

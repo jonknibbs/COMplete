@@ -8,6 +8,7 @@ mod app_state;
 mod audio;
 mod battery;
 mod cart_panel;
+mod cart_start;
 mod colourizer;
 mod controls;
 mod cpu_window;
@@ -55,6 +56,7 @@ mod welcome;
 mod whats_new;
 
 use cart_panel::*;
+use cart_start::CartStart;
 use options::*;
 use session::*;
 use ui::*;
@@ -496,7 +498,8 @@ impl eframe::App for DesktopApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        if let Some(system) = &self.session.system {
+        if let Some(system) = &mut self.session.system {
+            self.session.carts.end_auto_launch(system);
             self.session.battery.save(system);
         }
         if self.library.unsaved_frames > 0 {

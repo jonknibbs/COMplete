@@ -48,6 +48,7 @@ const TOP_KEYS: &[&str] = &[
     "overclock",
     "dma_timing",
     "mame_irq",
+    "direct_launch",
     "bios_colour",
     "bios_color", // the earlier spelling, still accepted
     "colour_pack",
@@ -68,6 +69,7 @@ const MACHINE_KEYS: &[&str] = &[
     "overclock",
     "dma_timing",
     "mame_irq",
+    "direct_launch",
 ];
 const CHECK_KEYS: &[&str] = &[
     "frame",
@@ -675,6 +677,7 @@ pub(crate) fn parse_setup(roms: &Option<PathBuf>, top: &Table, base: &Path) -> A
         overclock: parse_overclock(top.get("overclock").and_then(Item::as_str).unwrap_or("1"))?,
         dma_timing: flag(top, "dma_timing")?,
         mame_irq: flag(top, "mame_irq")?,
+        direct_launch: flag(top, "direct_launch")?,
         fixture: None,
     };
     Ok(Setup {

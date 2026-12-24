@@ -54,8 +54,8 @@ pub(crate) fn failed_path(dir: &Path, crc: u32) -> PathBuf {
 /// The largest picture read, on either side.
 pub(crate) const MAX_PICTURE_SIDE: u32 = 4096;
 
-/// Boots `cart` on its own machine, launches it from the BIOS menu as the
-/// desktop does, and returns its title screen: of the screens sampled over
+/// Boots `cart` on its own machine, launches it as the desktop's Boot into
+/// game does, and returns its title screen: of the screens sampled over
 /// [`WATCH_FRAMES`] after the cartridge first draws, the one shown longest
 /// (the latest on a tie), leaving out blank ones. `None` if the cartridge
 /// never draws anything.
@@ -65,7 +65,7 @@ pub(crate) fn capture_title(bios: &Bios, cart: Cart, paused: &AtomicBool) -> Opt
     system.insert_cart(0, cart);
     system.power_on();
     let mut tap = CartridgeTap::default();
-    let mut auto = Some(AutoLaunch::for_boot(&system));
+    let mut auto = Some(AutoLaunch::direct(&mut system));
     let mut drawn_at = None;
     // Each distinct screen: how often it was seen, the last time, the pixels.
     let mut seen: HashMap<u64, (u32, u64, Vec<u8>)> = HashMap::new();
@@ -93,7 +93,9 @@ pub(crate) fn capture_title(bios: &Bios, cart: Cart, paused: &AtomicBool) -> Opt
             .and_then(|auto| auto.frame_completed(&system, &mut tap))
         {
             match event {
-                AutoLaunchEvent::Launched | AutoLaunchEvent::GaveUp => auto = None,
+                AutoLaunchEvent::Launched
+                | AutoLaunchEvent::GaveUp
+                | AutoLaunchEvent::LeftToBios => auto = None,
                 AutoLaunchEvent::Attempt(_) => {}
             }
         }

@@ -1,0 +1,11 @@
+description = "Lights Out: a direct launch (no BIOS intro or wait on the menu) reaches the game as a launch from the menu does."
+cart = "496EFA62"  # Lights Out (1997) (71-735)
+direct_launch = true
+
+# The BIOS starts its Cartridge application at frame 67 here and at frame
+# 1265 in lights-out-start (touched at 1200), so this is that scenario's
+# frame 1800, 1198 frames sooner, with the same picture.
+[[check]]
+frame = 602
+not_blank = true
+hash = "2DB1924B"

@@ -3,6 +3,7 @@
 mod battery;
 mod cart_panel;
 mod cpu;
+mod direct_launch;
 mod fullscreen;
 mod game_library;
 mod gamepad;

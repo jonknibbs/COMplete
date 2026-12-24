@@ -1,0 +1,10 @@
+description = "The demo cart on the COMplete open BIOS (demo/) with a direct launch: the BIOS's own start-with-the-cartridge and no-intro settings take it to the cart's start screen and the room, with no tap on its menu."
+open_bios = true
+cart = "carts/demo.tgc"
+direct_launch = true
+
+# The room, after the cart's start screen.
+[[check]]
+frame = 400
+not_blank = true
+hash = "EF693061"  # the picture of open-bios-demo at frame 800

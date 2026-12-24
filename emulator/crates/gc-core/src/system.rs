@@ -37,6 +37,8 @@ pub const DMA_CYCLES_PER_KILOPIXEL: u32 = 1000;
 pub use crate::lcd::{PENS, lcd_palette};
 
 mod access;
+mod boot_shortcut;
+pub use boot_shortcut::BootRedirect;
 
 mod diagnostics;
 
@@ -194,6 +196,8 @@ pub struct System {
     enhancements: crate::enhance::set::Enhancements,
     /// Host-only CPU profiler, while profiling is on; not machine state.
     profiler: Option<Box<crate::profiler::Profiler>>,
+    /// Redirects through the BIOS boot a frontend armed; not machine state.
+    boot_shortcut: Option<boot_shortcut::ArmedShortcut>,
 }
 
 /// Progress of the BIOS cartridge launch, used only for presentation.
@@ -241,6 +245,7 @@ impl System {
             presenter: crate::presentation::Presenter::new(),
             enhancements: crate::enhance::set::Enhancements::new(registry),
             profiler: None,
+            boot_shortcut: None,
         };
         s.power_on();
         s.refresh_enhancements();
@@ -563,6 +568,7 @@ impl System {
         self.display_hold = None;
         self.machine.launch = LaunchState::Bios;
         self.machine.frame_owner = FrameOwner::Bios;
+        self.disarm_boot_shortcut();
         self.clear_graphics_trace(false);
         self.clear_provenance();
         self.profiler_lost_stack();
@@ -579,6 +585,7 @@ impl System {
         self.reset_enhancements();
         // The presented frame keeps its owner until the BIOS draws.
         self.machine.launch = LaunchState::Bios;
+        self.disarm_boot_shortcut();
         self.clear_graphics_trace(true);
         self.profiler_lost_stack();
     }
@@ -690,8 +697,11 @@ impl System {
             trace.in_cpu_step = true;
             trace.dmc_written = false;
         }
-        let launch_from = (self.machine.launch != LaunchState::Launched)
-            .then_some((self.machine.cpu.pc, self.machine.cpu.sp));
+        let in_bios = self.machine.launch != LaunchState::Launched;
+        if in_bios && self.boot_shortcut_armed() {
+            self.take_boot_redirect();
+        }
+        let launch_from = in_bios.then_some((self.machine.cpu.pc, self.machine.cpu.sp));
         self.machine.bus.probes.undo_paused = self.machine.cpu.irq_depth != 0;
         let info = if self.enhancements.cpu_hooks() {
             let (cycles, frame) = (self.machine.cycles, self.machine.frame);
@@ -761,6 +771,7 @@ impl System {
             && self.in_cart_window(self.machine.cpu.pc)
         {
             self.machine.launch = LaunchState::Launched;
+            self.disarm_boot_shortcut();
             self.presenter.launched();
         }
     }

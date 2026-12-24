@@ -133,8 +133,9 @@ impl DesktopApp {
         if let Some(system) = &mut self.session.system {
             self.session.cartridge_tap.cancel(system.input_mut());
         }
-        self.session.carts.auto_launch = None;
-        self.session.carts.fast_launch = false;
+        self.session
+            .carts
+            .cancel_launch(self.session.system.as_mut());
         self.session.pacing.restart(Instant::now());
     }
 

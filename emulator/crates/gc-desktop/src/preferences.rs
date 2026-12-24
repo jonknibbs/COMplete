@@ -114,9 +114,9 @@ pub(crate) const ENTRIES: &[Entry] = &[
     entry(
         Page::General,
         "Startup",
-        "auto-launch cartridge bios menu select automatically",
+        "auto-launch cartridge bios menu select automatically boot straight into game skip intro",
         |app, ui, r| {
-            app.auto_launch_setting(ui, r);
+            app.cart_start_setting(ui, r);
         },
     ),
     entry(
@@ -542,7 +542,7 @@ impl DesktopApp {
             Page::General => {
                 s.theme == d.theme
                     && s.auto_load == d.auto_load
-                    && s.auto_launch == d.auto_launch
+                    && s.cart_start == d.cart_start
                     && s.pause_in_background == d.pause_in_background
                     && s.single_window == d.single_window
                     && s.sibling_patches == d.sibling_patches
@@ -589,14 +589,13 @@ impl DesktopApp {
                 requests.push(ToolbarRequest::SetTheme(d.theme));
                 let s = &mut *self.settings;
                 s.auto_load = d.auto_load;
-                s.auto_launch = d.auto_launch;
+                s.cart_start = d.cart_start;
                 s.pause_in_background = d.pause_in_background;
                 s.single_window = d.single_window;
                 s.sibling_patches = d.sibling_patches;
-                if !d.auto_launch {
-                    self.session.carts.auto_launch = None;
-                    self.session.carts.fast_launch = false;
-                }
+                self.session
+                    .carts
+                    .cancel_launch(self.session.system.as_mut());
             }
             Page::Video => {
                 let s = &mut *self.settings;
