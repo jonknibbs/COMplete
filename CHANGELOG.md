@@ -16,6 +16,8 @@ starts (see "Packaging" in emulator/README.md).
 - Link play: Play here (formerly Play both here) can link three or four
   consoles in one window, a controller each, for homebrew made for a ring
   of link cables, such as the new ring demo. Retail games still link two.
+- Keyboard typing works in the COMplete open BIOS: your name in Settings, the
+  Terminal, Board posts and the Calculator.
 
 ### Fixed
 

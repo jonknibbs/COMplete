@@ -179,7 +179,19 @@ pub fn profile_for(cart_crc: u32, cart_size: usize) -> Option<&'static Profile> 
         .find(|p| p.cart_size != 0 && p.cart_crc == cart_crc && p.cart_size == cart_size)
 }
 
-/// Profiles for the BIOS's own apps (Phone Book, Calculator).
+/// The profiles' names for messages, each once (both BIOSes have a Calculator).
+pub fn names(profiles: &[&Profile]) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for profile in profiles {
+        if !names.contains(&profile.name) {
+            names.push(profile.name);
+        }
+    }
+    names.join(" / ")
+}
+
+/// Profiles for the BIOS's own apps: the console BIOS's Phone Book and
+/// Calculator, and the COMplete open BIOS's keyboards.
 pub fn bios_profiles() -> impl Iterator<Item = &'static Profile> {
     PROFILES.iter().filter(|p| p.cart_size == 0)
 }
@@ -238,14 +250,6 @@ impl Typist {
         self.profiles
             .iter()
             .find_map(|&p| Some((p, p.detect(framebuffer)?)))
-    }
-
-    fn names(&self) -> String {
-        self.profiles
-            .iter()
-            .map(|p| p.name)
-            .collect::<Vec<_>>()
-            .join(" / ")
     }
 
     /// Queues text; `\r` and `\r\n` count as Enter.
@@ -326,7 +330,7 @@ impl Typist {
             if !self.profiles.iter().any(|p| p.ignored.contains(queued)) {
                 self.notices.push(format!(
                     "{} has no key for {}",
-                    self.names(),
+                    names(&self.profiles),
                     describe(queued)
                 ));
             }

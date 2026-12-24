@@ -897,6 +897,11 @@ Supported so far:
   lock and the shift key for symbols; Enter moves to the next line.
 - **BIOS Calculator**: digits, `. + - * / % =` (also `x` and Enter), and
   `c` for C/AC.
+- **COMplete open BIOS**: your name in Settings (Enter saves it), the Terminal
+  (typing shows its keyboard if it is hidden; Enter is Return; the BIOS ignores
+  text until you dial with A), a Board post
+  (Enter sends it), and the Calculator: digits, `. + - * / =` (also `x` and
+  Enter), `c` for C, `e` for CE, `~` for +/- and Backspace for DEL.
 
 No on-screen keyboard was found in the other carts' setup and menu screens
 (Monopoly, Scrabble and Tiger Casino use touch menus; high scores are kept by
@@ -904,7 +909,7 @@ the BIOS without names; Tiger Web Link's text comes from the PC). Scrabble's
 blank-tile letter picker has not been checked.
 
 Profiles live in
-`crates/gc-core/src/typing/profiles.rs`; `gc-cli run --probe X,Y,W,H` prints the
+`crates/gc-host/src/typing/profiles.rs`; `gc-cli run --probe X,Y,W,H` prints the
 screen-region CRCs they use to recognise each keyboard.
 
 The status bar, at its right-hand end, includes an FPS monitor. **Emu** is the number of

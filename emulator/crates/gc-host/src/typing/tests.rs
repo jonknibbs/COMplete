@@ -84,6 +84,12 @@ fn shipped_profiles_are_valid() {
 }
 
 #[test]
+fn names_each_profile_once() {
+    let profile = test_profile();
+    assert_eq!(names(&[profile, &PROFILES[0], profile]), "Test / Game.com Internet");
+}
+
+#[test]
 fn finds_cells_and_skips_gaps() {
     let screen = &test_profile().screens[0];
     assert_eq!(screen.cell_for('a'), Some((0, 5)));

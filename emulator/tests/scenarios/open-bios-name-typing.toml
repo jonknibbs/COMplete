@@ -1,0 +1,10 @@
+description = "COMplete open BIOS, Settings > Your name: a name typed through the keyboard profile, switching between capitals and small letters with the case key both plain and highlighted, with a Backspace; Enter is OK, which saves it."
+open_bios = true
+press = ["300:c:5", "400:down:4:20:8", "600:a:5"]
+type = ['660:QJ\b\bJo B-5!\n']
+
+[[check]]
+frame = 1300   # back in Settings, the name saved
+not_blank = true
+ram = ["FFE6=4A", "FFE7=6F", "FFE8=20", "FFE9=42", "FFEA=2D", "FFEB=35", "FFEC=21", "FFED=00"]
+hash = "9AAAF3D7"

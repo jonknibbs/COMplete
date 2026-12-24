@@ -40,11 +40,7 @@ impl Typing {
             self.typist = None;
             return None;
         }
-        let names = profiles
-            .iter()
-            .map(|p| p.name)
-            .collect::<Vec<_>>()
-            .join(" / ");
+        let names = gc_host::typing::names(&profiles);
         if !self.typist.as_ref().is_some_and(same) {
             self.typist = Some(Typist::with_profiles(profiles));
         }
