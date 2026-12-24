@@ -443,9 +443,10 @@ noise sequence and reset/enable phase behavior are not. Waveform and noise
 phases freeze when disabled. The mixer integrates signal levels over each
 48 kHz sample interval and clamps to signed 16-bit PCM; the analog speaker
 response is modelled only by the host's Speaker output profile (below).
-Register writes are applied at instruction granularity: the bus ticks the
-sound generators after each instruction with the registers as the instruction
-left them, so a write takes effect at the start of its instruction rather than
+Register writes are applied at instruction granularity: an instruction's
+cycles are mixed with the registers as the instruction left them (the mixing
+itself is deferred until a sound register changes, a frame ends or the host
+looks, which gives the same samples; see `audio/deferred.rs`), so a write takes effect at the start of its instruction rather than
 at its write cycle, at most one instruction (about 2-4 µs, a fifth of an
 output sample) early. A stream's writes all come from one instruction in one
 routine, so the error is a constant offset, not jitter, and it changes neither

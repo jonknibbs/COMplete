@@ -19,6 +19,11 @@ starts (see "Packaging" in emulator/README.md).
 - Keyboard typing works in the COMplete open BIOS: your name in Settings, the
   Terminal, Board posts and the Calculator.
 
+### Changed
+
+- Games need less processor time, about a third less with Enhanced sound. The
+  sound itself is unchanged.
+
 ### Fixed
 
 - Batman and Robin 60 fps patch: the title, the menus and the three

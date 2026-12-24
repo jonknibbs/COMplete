@@ -24,6 +24,7 @@ const fn step_phase(n: u16) -> u64 {
 pub(crate) const MAX_PHASE: u64 = step_phase(4095);
 const QUEUE_LIMIT: usize = SAMPLE_RATE as usize / 10;
 
+pub(crate) mod deferred;
 pub(crate) mod overlap;
 mod render;
 mod speaker;
@@ -77,6 +78,8 @@ pub struct Audio {
     /// The ghosts' sum integrated over the current output sample, for the
     /// speaker signal only.
     ghost_integral: i64,
+    /// Cycles run but not yet mixed (see [`deferred`]).
+    deferred: deferred::Deferred,
 }
 
 impl Audio {
@@ -241,6 +244,7 @@ impl Audio {
 
     pub(crate) fn reset(&mut self) {
         self.state = AudioState::default();
+        self.deferred = deferred::Deferred::default();
         self.speaker = Speaker::new(false, 0, self.speaker.smooth_starts, self.speaker.smooth_notes);
         self.restart_renderer();
         self.overlap.clear();
@@ -291,6 +295,8 @@ impl Audio {
         }
     }
 
+    /// Mixes `cycles` with the sound registers in `ram`. The machine goes
+    /// through [`Self::run`], which calls this as rarely as it can.
     pub(crate) fn tick(&mut self, cycles: u32, ram: &[u8; crate::bus::RAM_SIZE]) {
         let control = ram[regs::SGC as usize];
         let periods: [u64; 3] = std::array::from_fn(|i| {

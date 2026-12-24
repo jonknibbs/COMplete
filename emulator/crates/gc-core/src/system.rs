@@ -598,6 +598,18 @@ impl System {
 
     /// Executes one CPU step, servicing DMA, timers and peripheral IRQs.
     pub fn step(&mut self) -> StepInfo {
+        let info = self.step_unsettled();
+        self.settle_audio();
+        info
+    }
+
+    /// Mixes the sound of every step so far (see [`crate::audio::deferred`]).
+    fn settle_audio(&mut self) {
+        self.machine.bus.audio.settle(&self.machine.bus.ram);
+    }
+
+    /// One step, whose sound may be left to mix later.
+    fn step_unsettled(&mut self) -> StepInfo {
         if self.profiler.is_some() {
             return self.step_profiled();
         }
@@ -739,7 +751,7 @@ impl System {
             cycles += self.machine.bus.dma_contention(cycles, info.halted);
         }
         self.machine.bus.tick_timers(cycles);
-        self.machine.bus.audio.tick(cycles, &self.machine.bus.ram);
+        self.machine.bus.audio.run(cycles, &self.machine.bus.ram);
         self.machine.cycles += cycles as u64;
         self.flush_irqs();
         if !self.display_holds.is_empty() {
@@ -832,6 +844,8 @@ impl System {
     }
 
     fn vblank(&mut self) {
+        // At least once a frame, so a long run cannot overflow the count.
+        self.machine.bus.audio.catch_up(&self.machine.bus.ram);
         self.machine.frame += 1;
         let held = self
             .display_hold
@@ -853,9 +867,15 @@ impl System {
 
     /// Runs until `target` cycles have elapsed or a debug stop condition occurs.
     pub fn run_until(&mut self, target: u64) -> StopReason {
+        let reason = self.run_steps(target);
+        self.settle_audio();
+        reason
+    }
+
+    fn run_steps(&mut self, target: u64) -> StopReason {
         let check_bp = !self.breakpoints.is_empty();
         while self.machine.cycles < target {
-            let info = self.step();
+            let info = self.step_unsettled();
             if let Some(hit) = self.machine.bus.probes.take_watch_hit() {
                 return StopReason::WriteWatch {
                     pc: self.machine.cpu.last_pc,
