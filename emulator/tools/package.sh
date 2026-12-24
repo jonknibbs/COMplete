@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Packages the desktop app for the platform it runs on:
 #   Windows  target/package/COMplete-<version>-windows-x64.zip       (portable)
-#   Linux    target/package/COMplete-<version>-linux-<arch>.tar.gz   (portable)
+#   Linux    target/package/COMplete-<version>-linux-<arch>.tar.gz   (portable; x64 or arm64)
 #   macOS    target/package/COMplete-<version>-macos-universal.zip   (COMplete.app)
 # It builds the app (the dist profile: release without debug info), stages it
 # with README.txt, CHANGELOG.txt and the licences (plus portable.txt on

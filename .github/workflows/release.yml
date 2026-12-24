@@ -1,5 +1,6 @@
-# Builds the desktop app for Windows, Linux and macOS with tools/package.sh.
-# Pushing a tag v<version> (it must match Cargo.toml) puts the three packages
+# Builds the desktop app for Windows, Linux (x64, and arm64 for the Raspberry
+# Pi) and macOS with tools/package.sh.
+# Pushing a tag v<version> (it must match Cargo.toml) puts the four packages
 # on a draft GitHub release, made if the tag has none yet, with a SHA256SUMS
 # file and a build provenance attestation: check them, then publish it by
 # hand. The release notes are the version's section of CHANGELOG.md, and a
@@ -41,6 +42,10 @@ jobs:
           - platform: linux
             os: ubuntu-22.04
             args: ""
+          # 64-bit Raspberry Pi OS 12 (Bookworm) or later, and other arm64 Linux.
+          - platform: linux-arm64
+            os: ubuntu-22.04-arm
+            args: ""
           - platform: macos
             os: macos-latest
             args: ""
@@ -64,7 +69,7 @@ jobs:
           rustup default stable-x86_64-pc-windows-gnu
           command -v windres strip
       - name: Rust (Linux)
-        if: matrix.platform == 'linux'
+        if: runner.os == 'Linux'
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Rust (macOS, both architectures)
         if: matrix.platform == 'macos'
@@ -72,11 +77,23 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - name: Linux packages (build, and a virtual display for the start check)
-        if: matrix.platform == 'linux'
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y libudev-dev libasound2-dev pkg-config \
             xvfb libgl1-mesa-dri libegl1 libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6
+      # A Raspberry Pi 4 or 5 has OpenGL 3.1 and OpenGL ES 3.1, below the 3.3
+      # the app asks for first: hold the start check to the same limits.
+      - name: OpenGL limits of a Raspberry Pi
+        if: matrix.platform == 'linux-arm64'
+        run: |
+          export MESA_GL_VERSION_OVERRIDE=3.1 MESA_GLES_VERSION_OVERRIDE=3.1
+          sudo apt-get install -y mesa-utils
+          info=$(xvfb-run -a glxinfo -B)
+          echo "$info"
+          grep -q "OpenGL version string: 3\.1 " <<< "$info"
+          echo "MESA_GL_VERSION_OVERRIDE=3.1" >> "$GITHUB_ENV"
+          echo "MESA_GLES_VERSION_OVERRIDE=3.1" >> "$GITHUB_ENV"
       # No build cache: release builds start clean.
       - name: Package
         run: bash tools/package.sh ${{ matrix.args }}
