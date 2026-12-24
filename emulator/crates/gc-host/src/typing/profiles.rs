@@ -17,6 +17,8 @@ pub static PROFILES: &[Profile] = &[
     QUIZ_WIZ,
     BIOS_PHONE_BOOK,
     BIOS_CALCULATOR,
+    OPEN_BIOS,
+    OPEN_BIOS_CALCULATOR,
 ];
 
 // Game.com Internet (71-529): the terminal's keyboard, opened with Ky in the
@@ -295,4 +297,128 @@ const BIOS_CALCULATOR: Profile = Profile {
         ],
         links: &[],
     }],
+};
+
+// The COMplete open BIOS (demo/): the name editor (Settings, Your name) and
+// the keyboard its Terminal and Board share. Both are 4 rows of 13 keys on
+// touch rows 6-9, with the key that changes case or shift at the bottom left.
+// That key is drawn inverted while the D-pad's highlight is on it (a touch
+// moves the highlight there in the name editor), so each state has two looks.
+const OPEN_NAME_TITLE: Probe = probe(0, 0, 80, 16, 0x6905_0804);
+const OPEN_CASE_KEY: (u8, u8) = (0, 9);
+
+const fn open_corner_key(crc: u32) -> Probe {
+    probe(0, 144, 15, 16, crc)
+}
+
+// OK, which saves the name, is Enter.
+const OPEN_NAME_SYMBOLS: (u8, &str) = (9, "\0 !?&+'@#*/\x08\n");
+const OPEN_NAME_CAPITALS: Screen = Screen {
+    name: "name capitals",
+    detect: &[OPEN_NAME_TITLE, open_corner_key(0x3DCF_FC2C)],
+    rows: &[
+        (6, "ABCDEFGHIJKLM"),
+        (7, "NOPQRSTUVWXYZ"),
+        (8, "0123456789-._"),
+        OPEN_NAME_SYMBOLS,
+    ],
+    links: &[("name small letters", OPEN_CASE_KEY)],
+};
+const OPEN_NAME_SMALL: Screen = Screen {
+    name: "name small letters",
+    detect: &[OPEN_NAME_TITLE, open_corner_key(0xCE84_F021)],
+    rows: &[
+        (6, "abcdefghijklm"),
+        (7, "nopqrstuvwxyz"),
+        (8, "0123456789-._"),
+        OPEN_NAME_SYMBOLS,
+    ],
+    links: &[("name capitals", OPEN_CASE_KEY)],
+};
+
+// SH shifts the next key only. RT (Enter) sends the post on the Board.
+const OPEN_KEYS: Screen = Screen {
+    name: "keyboard",
+    detect: &[open_corner_key(0x1F96_CDCD)],
+    rows: &[
+        (6, "1234567890-=\x08"),
+        (7, "qwertyuiop@./"),
+        (8, "asdfghjkl:;'\n"),
+        (9, "\0zxcvbnm,?!  "),
+    ],
+    links: &[("shifted keyboard", OPEN_CASE_KEY)],
+};
+const OPEN_KEYS_SHIFTED: Screen = Screen {
+    name: "shifted keyboard",
+    detect: &[open_corner_key(0x957F_6E15)],
+    rows: &[
+        (6, "!\"#$%^&*()_+\x08"),
+        (7, "QWERTYUIOP[]\\"),
+        (8, "ASDFGHJKL<>|\n"),
+        (9, "\0ZXCVBNM~`-  "),
+    ],
+    links: &[("keyboard", OPEN_CASE_KEY)],
+};
+
+const OPEN_BIOS: Profile = Profile {
+    name: "COMplete BIOS",
+    cart_crc: 0,
+    cart_size: 0,
+    press_frames: 6,
+    gap_frames: 10,
+    settle_frames: 20,
+    stable_frames: 4,
+    ignored: "",
+    screens: &[
+        OPEN_NAME_CAPITALS,
+        Screen {
+            detect: &[OPEN_NAME_TITLE, open_corner_key(0x7B35_09C9)],
+            ..OPEN_NAME_CAPITALS
+        },
+        OPEN_NAME_SMALL,
+        Screen {
+            detect: &[OPEN_NAME_TITLE, open_corner_key(0x46D2_1792)],
+            ..OPEN_NAME_SMALL
+        },
+        OPEN_KEYS,
+        Screen {
+            detect: &[open_corner_key(0x3F87_6A0B)],
+            ..OPEN_KEYS
+        },
+        OPEN_KEYS_SHIFTED,
+        Screen {
+            detect: &[open_corner_key(0xFD92_031F)],
+            ..OPEN_KEYS_SHIFTED
+        },
+        // The Terminal with its keyboard hidden: a touch anywhere shows it.
+        Screen {
+            name: "Terminal",
+            detect: &[probe(0, 0, 60, 8, 0x2329_07AD)],
+            rows: &[],
+            links: &[("keyboard", (6, 5))],
+        },
+    ],
+};
+
+// The open BIOS's Calculator: 5 columns of keys, with gaps between the
+// digits, the operations and C, CE, DEL (Backspace) and "=" (also Enter).
+// "c" is C, "e" is CE and "~" changes the sign.
+const OPEN_BIOS_CALCULATOR: Profile = Profile {
+    name: "Calculator",
+    ignored: " ",
+    screens: &[Screen {
+        name: "calculator",
+        detect: &[probe(0, 0, 80, 16, 0xB9E6_59A5)],
+        rows: &[
+            (5, "778899\0//\0ccc"),
+            (6, "445566\0**\0eee"),
+            (7, "112233\0--\0\x08\x08\x08"),
+            (8, "00..~~\0++\0==="),
+            // Second characters for the same keys.
+            (6, "\0\0\0\0\0\0\0x"),
+            (8, "\0\0\0\0\0\0\0\0\0\0\n"),
+        ],
+        links: &[],
+    }],
+    ..OPEN_BIOS
 };

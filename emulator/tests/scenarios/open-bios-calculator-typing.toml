@@ -1,0 +1,14 @@
+description = "COMplete open BIOS, Calculator: sums typed through the keyboard profile: 12.5*4= is 50, then c, 97 with a Backspace, sign change, /3 and Enter is -3."
+open_bios = true
+press = ["300:menu:5", "400:down:4:20:4", "500:a:5"]
+type = ['560:12.5 * 4=', '900:c97\b~/3\n']
+
+[[check]]
+frame = 860   # 50
+not_blank = true
+hash = "93731690"
+
+[[check]]
+frame = 1200   # -3
+not_blank = true
+hash = "E0E7ADE9"

@@ -1,0 +1,11 @@
+description = "COMplete open BIOS, Terminal: text typed with the keyboard hidden opens it, then goes to the emulated modem, with the one-shot shift for capitals and symbols, Backspace and Enter."
+open_bios = true
+modem = true
+press = ["300:menu:5", "400:down:4:20:2", "500:a:5", "560:a:5"]
+type = ['1000:aB~"[c\b0 \n']
+
+[[check]]
+frame = 1700
+not_blank = true
+link_sent = "41 54 5A 0D 41 54 44 54 30 0D 61 42 7E 22 5B 63 08 30 20 0D"
+hash = "86D56761"

@@ -1,0 +1,16 @@
+description = "COMplete open BIOS, Board: a post typed with the D-pad's highlight on SH, so the shift key is recognised inverted. The link host's scripted bytes play the modem and an empty board service (OK, CONNECT, OK, END|00)."
+open_bios = true
+press = ["300:menu:5", "400:down:4:20:5", "520:a:5", "1200:a:5", "1260:down:4"]
+link_send = ["640:4F4B0D0A", "760:434F4E4E45435420393630300D0A", "900:4F4B0D0A", "1000:454E447C30300D0A"]
+type = ['1300:Hi, Bob!\n']
+
+[[check]]
+frame = 1460   # part way: SH highlighted
+not_blank = true
+hash = "A6AC69AD"
+
+[[check]]
+frame = 1800   # sent
+not_blank = true
+link_sent = "41 54 5A 0D 41 54 44 54 30 0D 42 4F 41 52 44 20 31 0D 52 45 41 44 7C 30 30 0D 50 4F 53 54 7C 2D 2D 2D 7C 48 69 2C 20 42 6F 62 21 0D"
+hash = "6C5A9A7A"
