@@ -226,3 +226,53 @@ fn oversized_dma_time_is_rejected() {
     ));
     assert!(sys.save_state() == before);
 }
+
+/// Byte offset of the blit interrupt-loss window in a current state.
+fn blit_window_offset(state: &[u8]) -> usize {
+    state.len() - TRAILER_LEN - SECTIONS_LEN - WINDOW_LEN
+}
+
+#[test]
+fn an_open_blit_window_survives_a_save_state() {
+    let mut sys = fixture();
+    sys.set_blit_irq_loss(true);
+    let tim1 = 1 << Irq::Tim1 as u8;
+    sys.machine.bus.blit_mask.restore((5000, tim1, tim1));
+    let state = sys.save_state();
+    let mut other = fixture();
+    other.set_blit_irq_loss(true);
+    other.load_state(&state).unwrap();
+    assert_eq!(other.machine.bus.blit_mask.window(), (5000, tim1, tim1));
+    assert_eq!(other.save_state(), state);
+    // With the model off here, the window is dropped.
+    let mut off = fixture();
+    off.load_state(&state).unwrap();
+    assert_eq!(off.machine.bus.blit_mask.window(), (0, 0, 0));
+}
+
+#[test]
+fn rejects_a_corrupt_blit_window_and_loads_older_states_without_one() {
+    let mut sys = fixture();
+    sys.set_blit_irq_loss(true);
+    let good = sys.save_state();
+    let at = blit_window_offset(&good);
+    let corrupt = |bytes: [u8; 8]| {
+        let mut state = good.clone();
+        state[at..at + 8].copy_from_slice(&bytes);
+        reseal(state)
+    };
+    let uart = 1u16 << Irq::Uart as u8;
+    for bad in [
+        [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0],
+        [10, 0, 0, 0, uart as u8, (uart >> 8) as u8, 0, 0],
+        [10, 0, 0, 0, 0, 0, 1 << Irq::Tim1 as u8, 0],
+    ] {
+        assert!(matches!(sys.load_state(&corrupt(bad)), Err(StateError::Invalid(_))));
+    }
+    let truncated = reseal(good[..good.len() - 6].to_vec());
+    assert!(sys.load_state(&truncated).is_err());
+    let v15 = with_tail(&good, 15, &[0]);
+    sys.machine.bus.blit_mask.restore((5000, 1 << Irq::Tim1 as u8, 0));
+    sys.load_state(&v15).unwrap();
+    assert_eq!(sys.machine.bus.blit_mask.window(), (0, 0, 0));
+}

@@ -26,9 +26,6 @@ starts (see "Packaging" in emulator/README.md).
 - Boot into game, and starting a game from the library, is several times
   quicker with the original BIOS and the COMplete open BIOS: the BIOS leaves
   out its intro and launches the cartridge as soon as it has started up.
-
-### Changed
-
 - Games need less processor time, about a third less with Enhanced sound. The
   sound itself is unchanged.
 
@@ -40,6 +37,9 @@ starts (see "Packaging" in emulator/README.md).
   game, as Batman or as Robin.
 - Video > LCD effects > Pixel grid draws dark lines between the pixels, like
   the gaps on the real LCD, instead of light ones.
+- Fighters MegaMix: the round clock no longer runs about 13% fast during busy
+  fights. The new "Round timer at hardware speed" patch, on by default, slows
+  it as the console does.
 
 ## 0.2.5 - 2026-12-19
 

@@ -318,7 +318,10 @@ one request, so a 24 kHz Timer1 (Fighters MegaMix's sample streamer) loses all
 but one during a long blit, and FMM's round timer runs about 13% fast without
 it. `System::set_blit_irq_loss(true)` (CLI `--blit-irq-loss`, scenario key
 `blit_irq_loss`; experimental and off by default) models the loss without the
-delay: a blit started with lines masked opens a window of
+delay. An enhancement can also ask for it (`Enhancement::blit_irq_loss`): the
+`blit-irq-loss` enhancement does, and FMM's default-on
+`fighters-megamix/hardware-round-timer` patch names it, so the model runs for
+that cart only (unless the host setting turns it on for all). A blit started with lines masked opens a window of
 `BLIT_MASK_CYCLES_PER_KILOPIXEL` (300) machine cycles per 1,000 pixels, in
 which each masked timer line (Timer0, Timer1, clock timer) passes its first
 request and drops the rest; one-off events such as the UART's are kept
@@ -342,8 +345,9 @@ redistributes a fitted cost. There is no per-transfer overhead or dependence
 on source, palette or transparency. Fighters MegaMix's round timer is now
 about 47 frames per tick with DMA timing and 49 with instant DMA, against
 about 55 on hardware (it was about 38 before the timer-clock fix); the
-experimental blit interrupt-loss model below brings it to about 59 over the
-first ticks of a fight, against about 57 on hardware. Lost
+blit interrupt-loss model above (on by default for FMM through its patch)
+leaves quiet ticks at 47 and stretches busy ones to 55-70, against 46-62 and
+about 57 over the first ticks on hardware. Lost
 World's text typing now matches hardware (8.83 frames per character against
 8-10, with or without that model). The boot sequence was measured before
 that fix and has not been re-measured. See
@@ -524,7 +528,7 @@ emulated.
 
 ## 7. Save-state format
 
-Save states use the `.gcs` extension and version 15 format. They represent the
+Save states use the `.gcs` extension and version 16 format. They represent the
 machine at an instruction boundary and are independent of host frontend state.
 
 The file envelope is little-endian:
@@ -532,7 +536,7 @@ The file envelope is little-endian:
 | Offset | Size | Contents |
 |---:|---:|---|
 | 0 | 8 | Magic `GCSTATE\x1A` |
-| 8 | 4 | Format version (`15`; `2` to `14` are still read) |
+| 8 | 4 | Format version (`16`; `2` to `15` are still read) |
 | 12 | 4 | Payload length |
 | 16 | variable | Machine identity and serialized snapshot |
 | End - 4 | 4 | CRC-32 of the entire preceding file |
@@ -555,6 +559,10 @@ dropped otherwise. From version 15 these are followed by the key-matrix select
 lines (the `u16` last written through P1/P2) and the input last latched into
 P0/P1 (same encoding as the current input); older states rebuild the select
 lines from P1/P2 in RAM and take the current input as latched. From version
+16 these are followed by the open blit interrupt-loss window: its remaining
+cycles (`u32`, at most the DMA busy limit), then the gated lines and the lines
+already passed (`u16` request bits each, timer lines only, passed a subset of
+gated); older states load with no window open. From version
 12 the machine fields are followed by enhancement sections: a `u8` count, then
 per section a `u8`-length tag, a `u32` length and the bytes (Sonic Jam's
 physics state, and from version 14 its dispatcher run, enemy motion history
@@ -772,7 +780,7 @@ crates/
                       overlap.rs: host-only finishing of cut-off samples
       bios.rs         BIOS loading and identity, default ROM directory
       bus/            Address map, MMU, ports (mod.rs); DMA, timers, input;
-                      blit_mask.rs: experimental blit interrupt loss;
+                      blit_mask.rs: blit interrupt loss (opt-in);
                       probes.rs: host-only watches, logs, traces, undo
       cart.rs         Cartridge validation, normalization, header parsing
       crc32.rs        CRC-32 helper
@@ -790,7 +798,9 @@ crates/
       system/         access.rs (accessors, debugging hooks), diagnostics.rs (tracing, profiler),
                       enhancements.rs (building enhancements, what they ask of the machine),
                       sample_overlap.rs (watching the BIOS sample player for cuts),
-                      boot_shortcut.rs (redirects through the BIOS boot a frontend arms)
+                      boot_shortcut.rs (redirects through the BIOS boot a frontend arms),
+                      timing.rs (the timing models a host can switch: DMA time, blit
+                      interrupt loss, interrupt latching)
   gc-enhance/
     src/
       bios_colour/    BIOS colour scenes, palettes, Solitaire table

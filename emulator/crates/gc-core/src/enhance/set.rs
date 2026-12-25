@@ -356,6 +356,12 @@ impl Enhancements {
         self.active.iter().any(|e| e.mixes_dac_with_tones())
     }
 
+    /// Whether an active enhancement asks for blit interrupt loss (see
+    /// [`Enhancement::blit_irq_loss`]).
+    pub(crate) fn blit_irq_loss(&self) -> bool {
+        self.active.iter().any(|e| e.blit_irq_loss())
+    }
+
     /// Whether an active enhancement asks for overlapping samples (see
     /// [`Enhancement::overlaps_samples`]).
     pub(crate) fn overlaps_samples(&self) -> bool {

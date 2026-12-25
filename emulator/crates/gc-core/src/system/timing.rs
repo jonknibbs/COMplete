@@ -1,7 +1,7 @@
 //! The timing models a host can switch: DMA transfer time, interrupt
 //! requests lost during masked blits, and interrupt request latching.
 
-use super::{BLIT_MASK_CYCLES_PER_KILOPIXEL, DMA_CYCLES_PER_KILOPIXEL, OVERCLOCK_STOCK, System};
+use super::{DMA_CYCLES_PER_KILOPIXEL, OVERCLOCK_STOCK, System};
 
 impl System {
     /// Whether DMA transfers take time (see [`Self::set_dma_timing`]).
@@ -35,24 +35,30 @@ impl System {
         };
     }
 
-    /// Whether blits drop masked interrupt requests (see [`Self::set_blit_irq_loss`]).
+    /// Whether blits drop masked interrupt requests: the host setting or an
+    /// active enhancement asks for it (see [`Self::set_blit_irq_loss`]).
     pub fn blit_irq_loss(&self) -> bool {
-        self.machine.bus.blit_mask.cycles_per_kilopixel != 0
+        self.machine.bus.blit_mask.active()
     }
 
-    /// Experimental, off by default. Each blit started with interrupt lines
+    /// The host setting for [`Self::blit_irq_loss`].
+    pub fn blit_irq_loss_setting(&self) -> bool {
+        self.machine.bus.blit_mask.host()
+    }
+
+    /// Off by default; a patch's enhancement can also ask for it (Fighters
+    /// MegaMix's round-timer patch does). Each blit started with interrupt lines
     /// masked (as the kernel blit routine masks all but DMA) opens a window
     /// as long as the transfer's estimated hardware time
-    /// ([`BLIT_MASK_CYCLES_PER_KILOPIXEL`], not shortened by the overclock), in
+    /// ([`crate::system::BLIT_MASK_CYCLES_PER_KILOPIXEL`], not shortened by the overclock), in
     /// which each masked timer line passes one request and drops the rest, as its
     /// one-request latch does on hardware. Nothing is delayed. Fighters
     /// MegaMix's round timer, paced by a 24 kHz Timer1, runs about 13% fast
     /// without it. Independent of [`Self::set_dma_timing`]; survives resets
-    /// and state loads, though a load closes any open window.
+    /// and state loads, and save states keep an open window. Turning it off
+    /// closes the window.
     pub fn set_blit_irq_loss(&mut self, enabled: bool) {
-        let mask = &mut self.machine.bus.blit_mask;
-        mask.cycles_per_kilopixel = if enabled { BLIT_MASK_CYCLES_PER_KILOPIXEL } else { 0 };
-        mask.clear();
+        self.machine.bus.blit_mask.set_host(enabled);
     }
 
     /// Whether interrupt requests latch as on hardware (see [`Self::set_irq_latch`]).

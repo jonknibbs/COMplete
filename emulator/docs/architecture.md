@@ -144,7 +144,7 @@ the other console's bytes and line changes from its UART wire log.
 | Host peers and battery | `link_mut()` (link-port UART), `set_battery_ram`, `battery_ram`, `ext_ram`, `load_ext_ram` |
 | Run | `step`, `run_frame`, `run_frame_linked`, `run_until`, `power_on`, `reset` |
 | Carts and enhancements | `insert_cart`, `eject_cart`, `requested_enhancements`, `active_enhancements`, `patch_overclock` |
-| Host options | `set_overclock`, `set_dma_timing`, `set_irq_latch`, `set_blit_irq_loss` (experimental), `set_auto_power_off_disabled`, `set_cheats`, `set_colouriser` (a colour pack: `gc_host::colour_pack::install`), colour-tracking methods |
+| Host options | `set_overclock`, `set_dma_timing`, `set_irq_latch`, `set_blit_irq_loss` (experimental; an enhancement can also request it), `set_auto_power_off_disabled`, `set_cheats`, `set_colouriser` (a colour pack: `gc_host::colour_pack::install`), colour-tracking methods |
 | Output | `framebuffer_rgba()`, `framebuffer_rgba_with_bios_colour(bool)`, `bios_colour_supported()` |
 | Save states | `save_state()`, `load_state(&[u8])`, `twin()` (a second console in the same state, for local link play) |
 | Files the user opens | `file::read_capped(path, limit)`: checks the size and reads through the limit. Used for carts, the BIOS, save states, remembered carts, IPS/BPS files and Web Link records; colour packs use it too. Patch definition files and the cheats file are read through `file::read_text_capped`. `file::write_atomic(path, data)` writes through a temporary file and a rename; save states, the desktop's settings files and its PNGs use it |
@@ -336,10 +336,10 @@ pub struct Request<'a> {
 Without a registry nothing is built. That is the state in core unit tests,
 which install a small stub registry where they need one.
 
-### 2.6 Save states (format 15)
+### 2.6 Save states (format 16)
 
 ```text
-"GCSTATE\x1A" | u32 version (15) | u32 payload length
+"GCSTATE\x1A" | u32 version (16) | u32 payload length
 payload:
   machine identity (BIOS CRCs, cart size+CRC per slot)
   CPU, RAM, VRAM, ext RAM, MMU/slot, timers, clock timer, input, IRQs,
@@ -347,7 +347,8 @@ payload:
   cycles, frame, framebuffer, launch state, frame owner,
   overclock percent and sub-cycle remainder (u16 each),
   undo log and blit shift of a draw-only render (version 14),
-  key-matrix select and latched input (version 15)
+  key-matrix select and latched input (version 15),
+  open blit interrupt-loss window (version 16)
   u8 section count
   per section: u8 tag length, tag (UTF-8), u32 data length, data
 u32 CRC-32 of everything before
@@ -409,6 +410,10 @@ pub trait Enhancement: Send {
 
     // audio (read when built)
     fn mixes_dac_with_tones(&self) -> bool { false }
+    fn overlaps_samples(&self) -> bool { false }
+
+    // timing (read when built)
+    fn blit_irq_loss(&self) -> bool { false }
 
     // presentation
     fn present(&self, ctx: &PresentCtx, rgba: &mut [u8]) -> bool { false }
@@ -460,6 +465,7 @@ back is replaced.
 | `robotron.rs` | `williams-arcade-classics/robotron-high-refresh`, `williams-arcade-classics/robotron-hud-skip` | `before_step`, `after_step`, `overclock`, `reset`, `save_state`, `check_state`, `load_state`, `state_tag`, `detach`, `reattach` | Robotron's sprite draws (`85:717F`) take their pixel position from a per-sprite glide: a one-cell move is chased at 9/8 of a cell per step interval, and the offset goes into `r8`/`r9` for the draw only. While anything slides, an extra playfield render (`7189` to `71B6`) runs once a vblank at the end of a gameplay pass, with its RAM writes undone. The HUD skip (`85:71F5`) jumps over the HUD text redraw while its inputs match the last full draw, drawing only the lives icons; a full draw runs at least every 30 vblanks. The player steps on shot ticks, as the walk patch does. High refresh is 4x CPU; the HUD skip alone has no overclock. Its state is one section: `williams-robotron` (version 2, glide and HUD cache) in high refresh, `williams-robotron-hud` for the HUD skip alone. |
 | `music_and_samples.rs` | `music-and-samples` | `mixes_dac_with_tones`, `overlaps_samples` | For any game a patch changes to leave its music on while a sample plays. The core then hears the DAC whenever SGC bits 7 and 3 are set, mixed with the enabled tone channels, instead of only in exclusive DAC mode (`SGC & 0x8f == 0x88`), and a sample the BIOS player cuts off finishes under the new one, as with `sample-overlap`. No state, no CPU hooks; the ROM edits that keep the music running are in the game's patch. |
 | `sample_overlap.rs` | `sample-overlap` | `overlaps_samples` | For any game a patch makes start sounds over one another. A sample the BIOS player cuts off keeps playing in the speaker signal under the new one (technical-reference.md, the sound section). No state, no CPU hooks. |
+| `blit_irq_loss.rs` | `blit-irq-loss` | `blit_irq_loss` | For any game a patch needs hardware-like timer loss during blits (Fighters MegaMix's round timer). Turns on the core's blit interrupt-loss model (`System::set_blit_irq_loss`, technical-reference.md 6.2) while the enhancement is active. No state, no CPU hooks. |
 
 `high_refresh.rs` holds the technique the high-refresh enhancements use:
 `DrawOnlyCall` follows a call to the game's drawing routine and undoes its

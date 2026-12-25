@@ -1,8 +1,8 @@
 description = "Fighters MegaMix: MODE SELECT menu, cursor on 1P MODE."
 cart = "061E943F"  # Fighters MegaMix (1998) (71-739)
-frames = 4200
+frames = 4400
 tap = ["1200:30:40:60"]
-press = ["4100:a:5"]
+press = ["4300:a:5"]  # the title takes A from about 4250 (hardware round-timer patch)
 
 [end]
 hash = "F24A72D5"

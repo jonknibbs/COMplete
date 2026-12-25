@@ -750,9 +750,14 @@ wheel-of-fortune-design.md, "Title animation and a BIOS race"). The boot reaches
 hardware). Lost World typing is unchanged too (8.83 frames per character;
 see the next section).
 
-Before it can become the default, the model needs a save-state field for the
-open window (a load closes it now) and a reason beyond FMM: it does not move
-the boot, the RE2 drop steps or Lost World typing.
+It stays off by default for other carts: it does not move the boot, the RE2
+drop steps or Lost World typing. For FMM it is on by default through the
+`fighters-megamix/hardware-round-timer` patch, which names the `blit-irq-loss`
+enhancement (no ROM edits). Save states (version 16) keep an open window. With
+the patch the title takes A from about frame 4250 rather than 4100, so the FMM
+fixtures press later; from the new `fighters-megamix-fight` fixture the first
+nine ticks are quiet (63 then 47-49 frames) and the fighting that follows
+gives 55-70, against 46-53 with the patch off.
 
 The scratch measurements came from `--dump-frames` with the timer ROI (x
 91-109, y 13-23), `ram-trace --vblank --addresses 0000-03FF` (`$0259`, `$015C`,

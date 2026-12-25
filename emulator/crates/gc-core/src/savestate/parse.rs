@@ -156,6 +156,13 @@ pub(super) fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
     } else {
         None
     };
+    let blit_window = if version >= 16 {
+        let window = (r.u32()?, r.u16()?, r.u16()?);
+        crate::bus::BlitMask::check_window(window).map_err(invalid)?;
+        window
+    } else {
+        (0, 0, 0)
+    };
     let sections = sections(&mut r, version)?;
     if r.pos != r.data.len() {
         return Err(invalid(format!(
@@ -189,6 +196,7 @@ pub(super) fn parse(data: &[u8]) -> Result<Snapshot, StateError> {
         undo,
         blit_shift,
         input_latch,
+        blit_window,
         sections,
     })
 }

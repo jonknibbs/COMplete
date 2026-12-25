@@ -67,6 +67,14 @@ prints as `cart1:0430F1`.
   second is 0.80 s. Hardware takes about 0.92 s, probably because Timer1
   requests are lost during blits; see
   [hardware-reference-videos.md](hardware-reference-videos.md#follow-up-why-the-fmm-round-timer-runs-fast-2026-12-19).
+  The default-on patch `fighters-megamix/hardware-round-timer` (no ROM edits)
+  turns on the core's blit interrupt-loss model for this cart through the
+  `blit-irq-loss` enhancement. From the `fighters-megamix-fight` fixture,
+  quiet ticks stay at 47 frames and busy fighting stretches them to 55-70
+  (46-53 without it; 46-62 on hardware). The title then takes A from about
+  frame 4250 instead of 4100, so the FMM fixtures press later. That
+  later title is not checked against hardware: the reference recording
+  (`fighters_megamix.mp4`) shows only the stage 1 fight.
 
 ## Sound driver
 
