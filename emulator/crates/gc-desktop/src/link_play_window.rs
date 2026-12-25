@@ -244,11 +244,19 @@ impl LinkPlayWindow {
         self.notice = Some(why);
     }
 
+    /// Hosts for players on other computers.
     fn host(&mut self) {
+        self.host_on("0.0.0.0");
+    }
+
+    /// Hosts on one of this computer's addresses. The tests use loopback:
+    /// listening anywhere else makes Windows Firewall ask about each new
+    /// test binary.
+    fn host_on(&mut self, ip: &str) {
         let Ok(port) = self.port.trim().parse::<u16>() else {
             return self.fail("The port must be a number from 0 to 65535".into());
         };
-        match NetHost::listen(&format!("0.0.0.0:{port}"), self.mode()) {
+        match NetHost::listen(&format!("{ip}:{port}"), self.mode()) {
             Ok(host) => {
                 self.connection = Connection::Hosting(host);
                 self.notice = None;
@@ -535,7 +543,7 @@ mod tests {
         windows[0].port = "0".into();
         windows[0].lockstep = lockstep;
         windows[0].delay_ms = delay_ms;
-        windows[0].host();
+        windows[0].host_on("127.0.0.1");
         let Connection::Hosting(host) = &windows[0].connection else {
             panic!("not hosting: {:?}", windows[0].notice);
         };
