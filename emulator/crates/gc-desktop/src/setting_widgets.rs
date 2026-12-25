@@ -87,6 +87,36 @@ impl SettingsContext<'_> {
         )
     }
 
+    /// How fast fast-forward and slow motion run.
+    pub(crate) fn game_speed_setting(&mut self, ui: &mut egui::Ui, requests: &mut Requests) -> bool {
+        use crate::speed::{FastRate, SlowRate};
+        let speed = &mut self.settings.game_speed;
+        let mut changed = false;
+        ui.horizontal(|ui| {
+            ui.label("Fast-forward:");
+            changed |= choice(
+                ui,
+                &mut speed.fast,
+                &FastRate::ALL,
+                FastRate::label,
+                FastRate::hint,
+                requests,
+            );
+        });
+        ui.horizontal(|ui| {
+            ui.label("Slow motion:");
+            changed |= choice(
+                ui,
+                &mut speed.slow,
+                &SlowRate::ALL,
+                SlowRate::label,
+                SlowRate::hint,
+                requests,
+            );
+        });
+        changed
+    }
+
     pub(crate) fn single_window_setting(
         &mut self,
         ui: &mut egui::Ui,

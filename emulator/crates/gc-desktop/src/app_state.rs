@@ -208,6 +208,8 @@ pub(crate) struct Session {
     pub(crate) audio: AudioState,
     /// When the next emulated frame runs.
     pub(crate) pacing: FramePacer,
+    /// Fast-forward and slow motion.
+    pub(crate) speed: crate::speed::GameSpeed,
     pub(crate) emu_fps: FpsCounter,
     pub(crate) status: String,
     pub(crate) cartridge_tap: CartridgeTap,
@@ -284,6 +286,7 @@ impl Session {
             system,
             running,
             pacing: FramePacer::new(Instant::now()),
+            speed: crate::speed::GameSpeed::default(),
             status,
             cartridge_tap: CartridgeTap::default(),
             emu_fps: FpsCounter::new(Instant::now()),

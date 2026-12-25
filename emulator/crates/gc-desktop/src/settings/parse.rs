@@ -162,6 +162,15 @@ impl DesktopSettings {
             "muted" => settings.muted = flag(value)?,
             "developer_mode" => settings.developer_mode = flag(value)?,
             "pause_in_background" => settings.pause_in_background = flag(value)?,
+            "fast_forward" | "slow_motion" => {
+                let speed = &mut settings.game_speed;
+                let read = if name == "fast_forward" {
+                    speed.parse_fast(value)
+                } else {
+                    speed.parse_slow(value)
+                };
+                read.map_err(|error| format!("line {line_no} {error}"))?;
+            }
             "single_window" => settings.single_window = flag(value)?,
             "library_folder" => settings.library_folder = Some(path(value)?),
             "lcd_grid" => settings.lcd_grid = flag(value)?,

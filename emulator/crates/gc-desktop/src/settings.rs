@@ -151,6 +151,8 @@ pub(crate) struct DesktopSettings {
     pub frame_blending: bool,
     /// Emulation -> Pause in background.
     pub pause_in_background: bool,
+    /// How fast fast-forward and slow motion run.
+    pub(crate) game_speed: crate::speed::SpeedSettings,
     /// A cartridge opened while the app runs goes to the running window
     /// instead of starting another (see `instance`). Read at startup.
     pub single_window: bool,
@@ -215,6 +217,7 @@ impl Default for DesktopSettings {
             display_sync: true,
             frame_blending: false,
             pause_in_background: false,
+            game_speed: crate::speed::SpeedSettings::default(),
             single_window: true,
             library_folder: None,
             welcome_done: false,
@@ -396,6 +399,7 @@ impl DesktopSettings {
         if self.pause_in_background {
             out.push_str("pause_in_background=true\n");
         }
+        out.push_str(&self.game_speed.serialize());
         if !self.single_window {
             out.push_str("single_window=false\n");
         }
@@ -605,6 +609,10 @@ mod tests {
             display_sync: false,
             frame_blending: true,
             pause_in_background: true,
+            game_speed: crate::speed::SpeedSettings {
+                fast: crate::speed::FastRate::X8,
+                slow: crate::speed::SlowRate::Quarter,
+            },
             single_window: false,
             library_folder: Some(directory.join("my = games")),
             last_seen_version: Version::parse("0.2.3"),

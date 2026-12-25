@@ -257,6 +257,8 @@ pub(crate) fn unavailable_key_reason(key: Key) -> Option<&'static str> {
         Key::F8 => Some("F8 is reserved for keyboard typing."),
         Key::F11 => Some("F11 is reserved for fullscreen."),
         Key::Backspace => Some("Backspace is reserved for rewinding."),
+        Key::Backtick => Some("` is reserved for fast-forward."),
+        Key::F1 | Key::F12 => Some("F1 and F12 are reserved for slow motion and frame advance."),
         Key::Copy | Key::Cut | Key::Paste => Some("Choose a physical keyboard key."),
         _ => None,
     }

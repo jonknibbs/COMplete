@@ -398,6 +398,7 @@ fn help_lists_the_keyboard_shortcuts() {
         "Keyboard shortcuts",
         "Ctrl+O",
         "Run or pause",
+        "Slow motion on or off",
         "Console controls",
     ] {
         assert!(visible_text_position(&output, text).is_some(), "{text:?}");

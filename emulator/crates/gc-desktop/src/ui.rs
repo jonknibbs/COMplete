@@ -16,6 +16,9 @@ pub(crate) const TARGET_FPS: f64 = 59.732155;
 
 pub(crate) const MAX_FRAMES_PER_UPDATE: u32 = 4;
 
+/// The longest one update spends running fast-forward frames.
+const FAST_FORWARD_BUDGET: Duration = Duration::from_millis(12);
+
 pub(crate) const FPS_WINDOW: Duration = Duration::from_millis(500);
 
 /// Run controls asked for this frame, from the toolbar, the Colourizer or
@@ -24,6 +27,8 @@ pub(crate) const FPS_WINDOW: Duration = Duration::from_millis(500);
 pub(crate) struct RunRequests {
     pub(crate) toggle: bool,
     pub(crate) step: bool,
+    /// Pause and run one frame.
+    pub(crate) frame_advance: bool,
     pub(crate) reset: bool,
 }
 
@@ -39,6 +44,11 @@ pub(crate) struct Shortcuts {
     pub(crate) touch_grid: bool,
     pub(crate) colourize: bool,
     pub(crate) rewind: bool,
+    /// The fast-forward key is held.
+    pub(crate) fast_forward: bool,
+    pub(crate) slow_motion: bool,
+    /// Pressed, or repeating while held.
+    pub(crate) frame_advance: bool,
     pub(crate) typing: bool,
     /// Ctrl+O: File > Open cartridge.
     pub(crate) open_cart: bool,
@@ -50,7 +60,7 @@ pub(crate) struct Shortcuts {
 
 impl Shortcuts {
     /// The shortcuts pressed this frame; none when `enabled` is false.
-    /// Backspace rewinds only while typing is off.
+    /// Backspace rewinds and ` fast-forwards only while typing is off.
     pub(crate) fn read(
         input: &egui::InputState,
         buttons: u16,
@@ -67,6 +77,7 @@ impl Shortcuts {
                 )
             })
         };
+        let held = |key| enabled && !typing && input.modifiers.is_none() && input.key_down(key);
         Shortcuts {
             buttons,
             toggle: shortcut(Hotkey::RunPause.key()),
@@ -76,10 +87,12 @@ impl Shortcuts {
             load: shortcut(Hotkey::LoadState.key()),
             touch_grid: shortcut(Hotkey::TouchGrid.key()),
             colourize: shortcut(Hotkey::Colourize.key()),
-            rewind: enabled
-                && !typing
+            rewind: held(Hotkey::Rewind.key()),
+            fast_forward: held(Hotkey::FastForward.key()),
+            slow_motion: shortcut(Hotkey::SlowMotion.key()),
+            frame_advance: enabled
                 && input.modifiers.is_none()
-                && input.key_down(Hotkey::Rewind.key()),
+                && input.num_presses(Hotkey::FrameAdvance.key()) > 0,
             typing: shortcut(Hotkey::Typing.key()),
             open_cart: command(Hotkey::OpenCart.key()),
             library: command(Hotkey::Library.key()),
@@ -187,6 +200,8 @@ impl DesktopApp {
         }
         run.toggle |= keys.toggle;
         run.step |= keys.step && self.settings.developer_mode;
+        run.frame_advance |= keys.frame_advance;
+        run.frame_advance &= self.game_speed_available();
         run.reset |= keys.reset;
         self.apply_shortcuts(ctx, &keys);
         if keys.open_cart && self.session.system.is_some() {
@@ -221,6 +236,7 @@ impl DesktopApp {
             match request {
                 ToolbarRequest::Toggle => run.toggle = true,
                 ToolbarRequest::Step => run.step = true,
+                ToolbarRequest::FrameAdvance => run.frame_advance = true,
                 ToolbarRequest::Reset => run.reset = true,
                 ToolbarRequest::Cart(action) => cart_action = Some(action),
                 request => self.apply_toolbar_request(ctx, request),
@@ -247,9 +263,10 @@ impl DesktopApp {
             // The game waits behind the home screen.
             run.toggle = false;
             run.step = false;
+            run.frame_advance = false;
         }
         self.route_stylus(ctx, controls_were_open);
-        run.toggle |= self.background_pause(ctx, run.toggle || run.step);
+        run.toggle |= self.background_pause(ctx, run.toggle || run.step || run.frame_advance);
         self.apply_run_requests(ctx, &run);
         if self.library.open {
             // Nothing runs behind the home screen.
@@ -257,7 +274,7 @@ impl DesktopApp {
         }
         let frame_before = self.session.system.as_ref().map(System::frame);
         let counting = !self.session.carts.fast_launch;
-        self.advance_emulation(ctx, run.step);
+        self.advance_emulation(ctx, &run);
         if let (Some(before), Some(system)) = (frame_before, &self.session.system)
             && counting
         {
@@ -405,6 +422,10 @@ impl DesktopApp {
             }
         }
         self.capture_pad_button(ctx, &news.pressed);
+        let (pad_fast, pad_slow) = self
+            .input
+            .gamepads
+            .speed_buttons(&self.input.controls.pad, &news.pressed);
         self.input.gamepads.first_pad_stylus = self.link_play.local_mut().is_some();
         let pad_buttons = self.input.gamepads.buttons_per_player(&self.input.controls.pad);
         ctx.input(|input| {
@@ -419,7 +440,13 @@ impl DesktopApp {
                     .update(input, keyboard_enabled, &self.input.controls.bindings);
             let pads = if shortcuts_enabled { pad_buttons } else { [0; gamepad::PLAYERS] };
             let buttons = self.link_play.route_buttons(keyboard, pads);
-            Shortcuts::read(input, buttons, shortcuts_enabled, typing)
+            let mut keys = Shortcuts::read(input, buttons, shortcuts_enabled, typing);
+            // Off while the Controls window is open, as the keys are.
+            if shortcuts_enabled {
+                keys.fast_forward |= pad_fast;
+                keys.slow_motion |= pad_slow;
+            }
+            keys
         })
     }
 
@@ -457,6 +484,10 @@ impl DesktopApp {
         if keys.load {
             self.quick_load();
             ctx.request_repaint();
+        }
+        self.session.speed.hold(keys.fast_forward);
+        if keys.slow_motion && self.game_speed_available() {
+            self.apply_toolbar_request(ctx, ToolbarRequest::ToggleSlowMotion);
         }
         self.update_rewind_hold(keys.rewind, Instant::now());
         if self.session.states.rewind_hold.is_some() {
@@ -515,7 +546,7 @@ impl DesktopApp {
                 self.session.pacing.restart(Instant::now());
             }
         }
-        if run.step {
+        if run.step || run.frame_advance {
             self.session.running = false;
         }
         if run.reset
@@ -540,8 +571,8 @@ impl DesktopApp {
 
     /// Runs the frames that are due (or one instruction when stepping) and
     /// feeds the audio device.
-    fn advance_emulation(&mut self, ctx: &egui::Context, step: bool) {
-        if step {
+    fn advance_emulation(&mut self, ctx: &egui::Context, run: &RunRequests) {
+        if run.step {
             // As the frame loop does, wait for the patch question: stepping
             // the unpatched cart would be thrown away when it is answered.
             if self.session.carts.sibling.question().is_none()
@@ -556,6 +587,11 @@ impl DesktopApp {
                 ctx.request_repaint();
             }
             self.run_due_frames();
+            if run.frame_advance && self.session.carts.sibling.question().is_none() {
+                // Paused by the request, so no due frame ran.
+                self.run_one_frame();
+                ctx.request_repaint();
+            }
             let now = Instant::now();
             self.submit_audio();
             // A lockstep link that waited a little catches up; one that
@@ -571,16 +607,26 @@ impl DesktopApp {
     }
 
     /// Runs the frames that are due (see [`crate::pacing`]), at most
-    /// `MAX_FRAMES_PER_UPDATE`, while running and not rewinding or fast-launching.
+    /// [`pacing::max_frames_per_update`], while running and not rewinding or
+    /// fast-launching. Fast-forward also stops at [`FAST_FORWARD_BUDGET`], so
+    /// a computer too slow for the speed chosen stays responsive.
     fn run_due_frames(&mut self) {
         let sync = self.settings.display_sync;
-        self.session.pacing.begin(Instant::now(), sync);
+        let started = Instant::now();
+        let rate = self
+            .session
+            .speed
+            .rate(self.settings.game_speed, self.link_play.remote());
+        self.session.pacing.set_rate(rate, started);
+        self.session.pacing.begin(started, sync);
+        let max_frames = pacing::max_frames_per_update(rate);
         let mut frames_run = 0;
         while self.session.running
             && self.session.carts.sibling.question().is_none()
             && self.session.states.rewind_hold.is_none()
             && !self.session.fast_launching()
-            && frames_run < MAX_FRAMES_PER_UPDATE
+            && frames_run < max_frames
+            && (frames_run == 0 || rate <= 1.0 || started.elapsed() < FAST_FORWARD_BUDGET)
             && self.session.pacing.due()
         {
             self.run_one_frame();
@@ -611,6 +657,7 @@ impl DesktopApp {
                         && !self.session.audio.muted
                         && self.session.carts.prompt.is_none()
                         && !fast_launching
+                        && !self.session.speed.silent(self.link_play.remote())
                         && self.session.states.rewind_hold.is_none(),
                     self.session.audio.volume,
                     self.settings.sound.current().output,

@@ -11,6 +11,20 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+### Added
+
+- Fast-forward: hold the backtick key (above Tab) or a controller's right
+  trigger, or tick Emulation > Fast-forward. It runs at 2×, 3×, 4× or 8×,
+  without sound.
+- Slow motion (F1 or a controller's left trigger), at half or quarter speed.
+- Frame advance (F12): pauses, then runs one frame at each press.
+
+### Changed
+
+- The backtick key, F1 and F12 can no longer be bound to console buttons. If
+  your keyboard controls used one of them, all the keys go back to their
+  defaults; set them again in Input > Controls.
+
 ## 0.2.6 - 2026-12-25
 
 ### Added

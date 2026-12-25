@@ -36,8 +36,9 @@ fresh clone.
 - **Input**: keyboard, game controllers, and the mouse or a controller stick as
   the stylus on the touch screen. Rebindable keys, per-game input profiles,
   and typing on a cart's on-screen keyboard from your real one.
-- **Speed**: a CPU overclock from 1× to 8× that keeps sound and timers at real
-  speed, and real-hardware DMA timing so games run at their original pace.
+- **Speed**: fast-forward (up to 8×), slow motion and frame advance; a CPU
+  overclock from 1× to 8× that keeps sound and timers at real speed; and
+  real-hardware DMA timing so games run at their original pace.
 - **Two cartridge slots**, soft patches (IPS or BPS files beside a cartridge),
   built-in per-game patches and cheats.
 - **Dark and light themes**, fullscreen, and Fit, Integer or Stretch scaling.

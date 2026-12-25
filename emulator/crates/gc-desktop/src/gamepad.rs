@@ -336,6 +336,13 @@ pub(crate) const CURSOR_SHOW_SECONDS: f64 = 3.0;
 /// uses them: RB/R1/R, and pressing the right stick.
 pub(crate) const TAP_BUTTONS: [Button; 2] = [Button::RightTrigger, Button::RightThumb];
 
+/// Fast-forwards while held (RT), unless bound to a console control.
+pub(crate) const FAST_FORWARD_BUTTON: Button = Button::RightTrigger2;
+
+/// Switches slow motion on or off at a press (LT), unless bound to a console
+/// control.
+pub(crate) const SLOW_MOTION_BUTTON: Button = Button::LeftTrigger2;
+
 /// The stylus cursor the right stick moves over the screen, in console
 /// pixels.
 #[derive(Default)]
@@ -547,13 +554,26 @@ impl Gamepads {
     /// Whether a tap button is held on any pad. A tap button bound to a
     /// console control presses that control instead.
     pub(crate) fn tapping(&self, bindings: &PadBindings) -> bool {
-        let free = |button: &Button| !bindings.is_bound(*button);
+        self.holding(&TAP_BUTTONS, bindings, self.stylus_pads())
+    }
+
+    /// Whether the fast-forward button is held on any pad, and whether the
+    /// slow-motion button is among those just `pressed`. A button bound to a
+    /// console control presses that control instead.
+    pub(crate) fn speed_buttons(&self, bindings: &PadBindings, pressed: &[Button]) -> (bool, bool) {
+        (
+            self.holding(&[FAST_FORWARD_BUTTON], bindings, usize::MAX),
+            !bindings.is_bound(SLOW_MOTION_BUTTON) && pressed.contains(&SLOW_MOTION_BUTTON),
+        )
+    }
+
+    /// Whether one of `buttons` that no console control uses is held on one
+    /// of the first `pads` connected pads.
+    fn holding(&self, buttons: &[Button], bindings: &PadBindings, pads: usize) -> bool {
+        let free = |button: &&Button| !bindings.is_bound(**button);
         #[cfg(test)]
         if let Some((_, held)) = &self.fake {
-            return TAP_BUTTONS
-                .iter()
-                .filter(|b| free(b))
-                .any(|b| held.contains(b));
+            return buttons.iter().filter(free).any(|b| held.contains(b));
         }
         let Some(gilrs) = &self.gilrs else {
             return false;
@@ -561,13 +581,8 @@ impl Gamepads {
         gilrs
             .gamepads()
             .filter(|(_, pad)| pad.is_connected())
-            .take(self.stylus_pads())
-            .any(|(_, pad)| {
-                TAP_BUTTONS
-                    .iter()
-                    .filter(|b| free(b))
-                    .any(|&b| pad.is_pressed(b))
-            })
+            .take(pads)
+            .any(|(_, pad)| buttons.iter().filter(free).any(|&b| pad.is_pressed(b)))
     }
 
     /// How many pads, in connection order, work the stylus cursor.

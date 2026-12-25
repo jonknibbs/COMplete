@@ -1,5 +1,5 @@
 //! What a player sees of the emulator's state: the cartridge title and the
-//! short-lived icons in the status bar (paused, fast, rewinding,
+//! short-lived icons in the status bar (paused, fast, slow, rewinding,
 //! overclocked), the paused overlay on the screen, and pausing while the
 //! window is in the background (Emulation > Pause in background).
 
@@ -124,6 +124,25 @@ impl DesktopApp {
                 tokens.accent,
                 "Running unthrottled and silent to boot into the game",
             );
+        }
+        let speed = self.settings.game_speed;
+        match self.session.speed.mode(self.link_play.remote()) {
+            crate::speed::Mode::Fast => badge(
+                ui,
+                format!("{} Fast {}", icon::FAST_FORWARD, speed.fast.label()),
+                tokens.accent,
+                "Fast-forwarding, without sound (Emulation > Fast-forward)",
+            ),
+            crate::speed::Mode::Slow => badge(
+                ui,
+                format!("{} Slow {}", icon::HOURGLASS, speed.slow.label()),
+                tokens.accent,
+                &format!(
+                    "Slow motion; {} switches it off",
+                    Hotkey::SlowMotion.keys()
+                ),
+            ),
+            crate::speed::Mode::Normal => {}
         }
         let overclock = self.session.effective_overclock(self.settings.overclock);
         if overclock != OVERCLOCK_STOCK {

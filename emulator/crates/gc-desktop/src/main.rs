@@ -42,6 +42,7 @@ mod setting_widgets;
 mod settings;
 mod sibling_patch;
 mod sound;
+mod speed;
 mod state_picker;
 mod state_preview;
 mod stylus;
@@ -302,6 +303,7 @@ impl DesktopApp {
         match request {
             ToolbarRequest::Toggle
             | ToolbarRequest::Step
+            | ToolbarRequest::FrameAdvance
             | ToolbarRequest::Reset
             | ToolbarRequest::Cart(_) => unreachable!("handled by update_ui"),
             ToolbarRequest::SaveSettings => self.save_settings(),
@@ -319,6 +321,12 @@ impl DesktopApp {
             ToolbarRequest::QuickSave => self.quick_save(),
             ToolbarRequest::QuickLoad => self.quick_load(),
             ToolbarRequest::Rewind => self.rewind(),
+            ToolbarRequest::ToggleFastForward => {
+                self.session.status = self.session.speed.toggle_fast(self.settings.game_speed);
+            }
+            ToolbarRequest::ToggleSlowMotion => {
+                self.session.status = self.session.speed.toggle_slow(self.settings.game_speed);
+            }
             ToolbarRequest::SaveStateDialog => self.save_state_dialog(),
             ToolbarRequest::LoadStateDialog => self.load_state_dialog(),
             ToolbarRequest::LaunchCart => self.session.launch_from_bios_menu(),
@@ -354,6 +362,12 @@ impl DesktopApp {
             self.display.presenter.restart();
         }
         self.power_cycle();
+    }
+
+    /// Whether fast-forward, slow motion and frame advance can be used: with
+    /// a machine, and not linked to another one, which must stay in step.
+    pub(crate) fn game_speed_available(&self) -> bool {
+        self.session.system.is_some() && !self.link_play.remote()
     }
 
     /// Runs one emulated frame with the cartridge tap, auto-launch and the
