@@ -34,6 +34,14 @@ pub const OVERCLOCK_MAX: u32 = 800;
 /// update), as in a hardware recording of a scrolling scene; see
 /// `docs/batman-and-robin-design.md`.
 pub const DMA_CYCLES_PER_KILOPIXEL: u32 = 1000;
+/// How long a blit keeps its masked timer lines down, in machine cycles
+/// per 1000 pixels, for [`System::set_blit_irq_loss`] (0.3 cycles per pixel,
+/// about one VRAM byte of four pixels per cycle). Fitted to Fighters
+/// MegaMix's round timer: about 59 frames per tick over the first ten ticks of
+/// a fight, against about 57 over the hardware recording's first ticks (about
+/// 55 overall, 46-62); 200 gives 52 and 500 over 100. Shorter than
+/// [`DMA_CYCLES_PER_KILOPIXEL`], which no game constrains well.
+pub const BLIT_MASK_CYCLES_PER_KILOPIXEL: u32 = 300;
 pub use crate::lcd::{PENS, lcd_palette};
 
 mod access;
@@ -45,6 +53,7 @@ mod diagnostics;
 mod enhancements;
 mod sample_overlap;
 
+mod timing;
 mod twin;
 
 pub const SCREEN_WIDTH: usize = 200;
@@ -384,11 +393,6 @@ impl System {
         }
     }
 
-    /// Whether DMA transfers take time (see [`Self::set_dma_timing`]).
-    pub fn dma_timing(&self) -> bool {
-        self.dma_timing
-    }
-
     /// Whether BIOS auto power-off is disabled for this machine.
     pub fn auto_power_off_disabled(&self) -> bool {
         self.auto_power_off_disabled
@@ -436,45 +440,6 @@ impl System {
     /// Replaces extended RAM, such as with battery RAM saved by the host.
     pub fn load_ext_ram(&mut self, ram: &[u8; crate::bus::EXT_RAM_SIZE]) {
         self.machine.bus.ext_ram.copy_from_slice(ram);
-    }
-
-    /// Gives each DMA transfer an estimated hardware cost
-    /// ([`DMA_CYCLES_PER_KILOPIXEL`]) instead of making it free as in MAME.
-    /// The transfer still completes and raises its interrupt at once, so the
-    /// halted CPU wakes without delay; the cost is then paid as bus
-    /// contention, slowing the CPU to half speed until it has been absorbed
-    /// (a halted CPU absorbs it without slowing). Keeping the wait out of the
-    /// interrupt-masked blit routine means latched timer requests are taken
-    /// promptly, as games such as Batman and Robin require. The overclock
-    /// shortens the cost in proportion. Disabling it drops any outstanding
-    /// cost. The setting survives resets and save-state loads.
-    pub fn set_dma_timing(&mut self, enabled: bool) {
-        self.dma_timing = enabled;
-        self.update_dma_cost();
-        if !enabled {
-            self.machine.bus.dma_busy = 0;
-        }
-    }
-
-    fn update_dma_cost(&mut self) {
-        self.machine.bus.dma_cycles_per_kilopixel = if self.dma_timing {
-            DMA_CYCLES_PER_KILOPIXEL * OVERCLOCK_STOCK / self.overclock
-        } else {
-            0
-        };
-    }
-
-    /// Whether interrupt requests latch as on hardware (see [`Self::set_irq_latch`]).
-    pub fn irq_latch(&self) -> bool {
-        self.machine.cpu.irq_latch
-    }
-
-    /// Latches maskable interrupt requests in IR0/IR1 until the CPU can
-    /// accept them, as the SM8521 does, instead of dropping requests that
-    /// arrive while interrupts are masked (MAME).
-    pub fn set_irq_latch(&mut self, enabled: bool) {
-        self.machine.cpu.irq_latch = enabled;
-        self.machine.bus.irq_latch = enabled;
     }
 
     /// Converts a step's CPU cycles into machine-clock cycles. Halted slices

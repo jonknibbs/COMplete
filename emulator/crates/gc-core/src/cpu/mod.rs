@@ -56,7 +56,7 @@ pub enum Irq {
 
 impl Irq {
     /// The IR0/IR1 request bit for this line: (register, mask).
-    fn request_bit(self) -> Option<(u16, u8)> {
+    pub(crate) fn request_bit(self) -> Option<(u16, u8)> {
         Some(match self {
             Irq::Dma => (regs::IR0, 0x80),
             Irq::Tim0 => (regs::IR0, 0x40),

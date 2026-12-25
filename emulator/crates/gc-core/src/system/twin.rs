@@ -22,6 +22,7 @@ impl System {
         twin.set_overclock(self.overclock_setting);
         twin.set_dma_timing(self.dma_timing);
         twin.set_irq_latch(self.irq_latch());
+        twin.set_blit_irq_loss(self.blit_irq_loss());
         twin.set_auto_power_off_disabled(self.auto_power_off_disabled);
         twin.set_battery_ram(self.battery_ram());
         twin.audio_mut()
@@ -56,6 +57,7 @@ mod tests {
         system.set_overclock(150);
         system.set_dma_timing(true);
         system.set_irq_latch(!system.irq_latch());
+        system.set_blit_irq_loss(true);
         system.audio_mut().set_smooth_note_edges(true);
         system.audio_mut().set_mix_dac_with_tones(true);
         let render = crate::audio::RenderOptions { band_limited: true, stereo_width: 20, ..Default::default() };
@@ -66,6 +68,7 @@ mod tests {
         assert_eq!(twin.overclock(), 150);
         assert!(twin.dma_timing());
         assert_eq!(twin.irq_latch(), system.irq_latch());
+        assert!(twin.blit_irq_loss());
         assert!(twin.bus().audio().smooth_note_edges());
         assert!(twin.bus().audio().mix_dac_setting());
         assert_eq!(twin.bus().audio().render_options(), render);

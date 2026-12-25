@@ -425,13 +425,23 @@ impl GameComBus {
     }
 
     /// Ends a transfer: clears the busy bit, raises the DMA interrupt and,
-    /// with DMA timing on, charges the transfer's time to the bus.
+    /// with DMA timing on, charges the transfer's time to the bus. With
+    /// blit interrupt loss on, it opens the window in which masked lines
+    /// keep one request.
     fn finish_dma(&mut self, blit: &Blit) {
         self.ram[regs::DMC as usize] &= 0x7F;
         self.request_irq(Irq::Dma);
         let pixels = (u32::from(blit.block_width) + 1) * (u32::from(blit.block_height) + 1);
         let cost = pixels * self.dma_cycles_per_kilopixel / 1000;
         self.dma_busy = self.dma_busy.saturating_add(cost).min(MAX_DMA_BUSY);
+        self.open_blit_mask(pixels);
+    }
+
+    /// Opens the interrupt-loss window for a blit of `pixels` with the
+    /// current interrupt masks (see [`super::blit_mask`]).
+    pub(crate) fn open_blit_mask(&mut self, pixels: u32) {
+        let (ie0, ie1, ps1) = (self.reg(regs::IE0), self.reg(regs::IE1), self.reg(regs::PS1));
+        self.blit_mask.open(pixels, ie0, ie1, ps1);
     }
 
     /// Charges DMA bus contention for a step of `cycles` machine cycles and

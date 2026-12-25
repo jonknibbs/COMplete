@@ -150,6 +150,10 @@ desktop enables it by default (**Emulation → Speed → Real-hardware DMA timin
 Interrupt requests latch until the CPU can take them, as on the SM8521;
 `--mame-irq` drops requests that arrive while interrupts are masked, as MAME
 does, which loses timer interrupts and runs some games too fast.
+`--blit-irq-loss` (experimental) goes the other way for blits: a blit started
+with interrupts masked keeps one request per masked timer for its estimated
+hardware time and drops the rest, as the hardware latch does. Fighters
+MegaMix's round timer then matches hardware.
 Save states store none of these settings.
 `--direct-launch` (from power-on) has the BIOS launch the slot 1 cartridge
 straight after its start-up, as the desktop's Boot into game does. With the
@@ -325,7 +329,7 @@ whose end state is built on first use and cached in `target/fixtures/`, so
 scenarios and runs can start at, say, Sonic Jam level 1 instead of power-on:
 `fixture = "sonic-jam-level1"` in a scenario, or `--fixture sonic-jam-level1`
 on `run`, `trace`, `dump` and the other commands that take `--load-state`.
-The timing flags `--overclock`, `--dma-timing` and `--mame-irq` apply on top of
+The timing flags `--overclock`, `--dma-timing`, `--mame-irq` and `--blit-irq-loss` apply on top of
 a fixture's state.
 States are never committed, and the cache key includes the gc-cli binary, so
 every rebuild regenerates them from the script. Details are in the

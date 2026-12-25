@@ -92,5 +92,6 @@ impl GameComBus {
                 self.request_irq(Irq::Ck);
             }
         }
+        self.blit_mask.elapse(cycles);
     }
 }

@@ -6,11 +6,13 @@
 //!
 //! - this file: the bus struct, address decoding, MMU banks and ports
 //! - [`dma`]: the blitter (MAME `gamecom_handle_dma`) and its bus contention
+//! - [`blit_mask`]: interrupt requests lost while a blit runs masked (opt-in)
 //! - [`timers`]: the two prescaled timers, the clock timer and the UART tick
 //! - [`input`]: buttons, the touch grid and the key-matrix mux
 //! - `probes`: host-only debug state (watches, logs, traces, undo), never
 //!   part of machine state
 
+mod blit_mask;
 mod dma;
 mod input;
 mod probes;
@@ -86,6 +88,9 @@ pub struct GameComBus {
     /// Estimated DMA transfer time in machine cycles per 1000 pixels; 0
     /// makes transfers free, as in MAME. Set by [`crate::System`].
     pub(crate) dma_cycles_per_kilopixel: u32,
+    /// Requests dropped while a blit runs with lines masked; off unless
+    /// [`crate::System::set_blit_irq_loss`] turns it on.
+    pub(crate) blit_mask: blit_mask::BlitMask,
     /// Timer matches always set their IR bit (hardware latching) instead of
     /// only when the interrupt would be taken (MAME). Set by [`crate::System`].
     pub(crate) irq_latch: bool,
@@ -124,6 +129,7 @@ impl GameComBus {
             probes: Probes::default(),
             dma_busy: 0,
             dma_cycles_per_kilopixel: 0,
+            blit_mask: blit_mask::BlitMask::default(),
             irq_latch: true,
             battery_ram: false,
             dma_shift: None,
@@ -143,6 +149,7 @@ impl GameComBus {
         self.clock_timer_period = None;
         self.clock_timer_count = 0;
         self.dma_busy = 0;
+        self.blit_mask.clear();
         self.probes.clear_hits();
         self.machine_reset();
     }
@@ -273,6 +280,9 @@ impl GameComBus {
 
 impl GameComBus {
     fn request_irq(&mut self, line: Irq) {
+        if !self.blit_mask.admit(line) {
+            return;
+        }
         self.irq_requests |= 1 << line as u8;
     }
 
@@ -498,6 +508,28 @@ mod tests {
 
         bus.tick_timers(1);
         assert_ne!(bus.irq_requests & (1 << Irq::Tim1 as u8), 0);
+    }
+
+    #[test]
+    fn a_masked_blit_keeps_one_timer1_request_for_its_window() {
+        let bios = Bios::from_bytes(&vec![0; INTERNAL_SIZE], &vec![0; KERNEL_SIZE]).unwrap();
+        let mut bus = GameComBus::new(bios);
+        bus.blit_mask.cycles_per_kilopixel = 300;
+        // Timer1 requests every 1132.46 CPU cycles, as in the test above.
+        bus.write(regs::TM1D, 1);
+        bus.write(regs::TM1C, 0x81);
+        // The kernel blit routine: only DMA enabled, interrupts off.
+        bus.ram[regs::IE0 as usize] = 0x80;
+        bus.ram[regs::PS1 as usize] = 0;
+        bus.open_blit_mask(12_000); // a 3,600-cycle window
+        let tim1 = 1 << Irq::Tim1 as u8;
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            bus.tick_timers(1133);
+            seen.push(bus.irq_requests & tim1 != 0);
+            bus.irq_requests = 0;
+        }
+        assert_eq!(seen, [true, false, false, false, true]);
     }
 
     #[test]

@@ -452,6 +452,7 @@ impl System {
             // DMA timing is off here, so outstanding transfer time is dropped.
             bus.dma_busy = 0;
         }
+        bus.blit_mask.clear();
         let _ = bus.probes.take_watch_hit();
         bus.audio.restore(
             snap.audio,

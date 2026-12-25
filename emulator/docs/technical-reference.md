@@ -313,6 +313,18 @@ timer loop, an expired timer wrapped from 0 to `FFFF`, and gameplay froze
 for about 24 minutes. Bus contention keeps the per-blit cost but leaves the
 masked window as short as instant DMA.
 
+That short window loses fewer requests than hardware: a masked line latches
+one request, so a 24 kHz Timer1 (Fighters MegaMix's sample streamer) loses all
+but one during a long blit, and FMM's round timer runs about 13% fast without
+it. `System::set_blit_irq_loss(true)` (CLI `--blit-irq-loss`, scenario key
+`blit_irq_loss`; experimental and off by default) models the loss without the
+delay: a blit started with lines masked opens a window of
+`BLIT_MASK_CYCLES_PER_KILOPIXEL` (300) machine cycles per 1,000 pixels, in
+which each masked timer line (Timer0, Timer1, clock timer) passes its first
+request and drops the rest; one-off events such as the UART's are kept
+(`bus/blit_mask.rs`). The measurements are in
+[hardware-reference-videos.md](hardware-reference-videos.md#follow-up-why-the-fmm-round-timer-runs-fast-2026-12-19).
+
 The cost is an estimate. It was fitted with latched interrupts (§6.2.1), bus
 contention and the then too-fast timers to Batman and Robin's gameplay. The
 recording shows a scrolling scene with enemies at 2.82-2.94 vblanks per
@@ -329,9 +341,12 @@ slowdown come from elsewhere (for example wait states); the model only
 redistributes a fitted cost. There is no per-transfer overhead or dependence
 on source, palette or transparency. Fighters MegaMix's round timer is now
 about 47 frames per tick with DMA timing and 49 with instant DMA, against
-about 55 on hardware (it was about 38 before the timer-clock fix). Lost
-World's text typing (about 6 frames per character against 8-10) and the boot
-sequence were measured before that fix and have not been re-measured. See
+about 55 on hardware (it was about 38 before the timer-clock fix); the
+experimental blit interrupt-loss model below brings it to about 59 over the
+first ticks of a fight, against about 57 on hardware. Lost
+World's text typing now matches hardware (8.83 frames per character against
+8-10, with or without that model). The boot sequence was measured before
+that fix and has not been re-measured. See
 `docs/hardware-reference-videos.md` and `docs/batman-and-robin-design.md`.
 
 #### 6.2.1 Interrupt requests
@@ -757,6 +772,7 @@ crates/
                       overlap.rs: host-only finishing of cut-off samples
       bios.rs         BIOS loading and identity, default ROM directory
       bus/            Address map, MMU, ports (mod.rs); DMA, timers, input;
+                      blit_mask.rs: experimental blit interrupt loss;
                       probes.rs: host-only watches, logs, traces, undo
       cart.rs         Cartridge validation, normalization, header parsing
       crc32.rs        CRC-32 helper
