@@ -47,14 +47,18 @@ impl System {
         match self.machine.cpu.last_pc {
             CUT_PC if self.runs_bios_code(1, CUT_BANK, CUT_CODE) && !self.restarts_sample() => {
                 if let Some(cut) = self.sample_cut() {
-                    self.machine.bus.audio.add_ghost(cut);
+                    let bus = &mut self.machine.bus;
+                    bus.audio.before_change(&bus.ram);
+                    bus.audio.add_ghost(cut);
                 }
             }
             CONTROL_PC
                 if self.runs_bios_code(0, CONTROL_BANK, CONTROL_CODE)
                     && matches!(self.machine.cpu.r(0) & 3, 0 | 2) =>
             {
-                self.machine.bus.audio.stop_ghosts();
+                let bus = &mut self.machine.bus;
+                bus.audio.before_change(&bus.ram);
+                bus.audio.stop_ghosts();
             }
             _ => {}
         }

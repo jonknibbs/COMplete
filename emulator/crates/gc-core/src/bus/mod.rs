@@ -373,6 +373,9 @@ impl GameComBus {
             }
             _ => {}
         }
+        if crate::audio::deferred::is_input(addr) && self.ram[addr as usize] != data {
+            self.audio.before_change(&self.ram);
+        }
         self.ram[addr as usize] = data;
         if addr == regs::P3C {
             self.uart.port3_written(&self.ram);

@@ -97,6 +97,8 @@ impl GameView<'_> {
     }
 
     pub fn ram_mut(&mut self) -> &mut [u8; RAM_SIZE] {
+        // The caller may write the sound registers.
+        self.bus.audio.before_change(&self.bus.ram);
         &mut self.bus.ram
     }
 
