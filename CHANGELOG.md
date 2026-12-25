@@ -11,17 +11,20 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+## 0.2.6 - 2026-12-25
+
 ### Added
 
 - Link play: Play here (formerly Play both here) can link three or four
   consoles in one window, a controller each, for homebrew made for a ring
-  of link cables, such as the new ring demo. Retail games still link two.
+  of link cables. Retail games still link two.
 - Keyboard typing works in the COMplete open BIOS: your name in Settings, the
   Terminal, Board posts and the Calculator.
 - Preferences > General > Startup: Boot straight into the game starts the
   slot 1 cartridge at every power-on, without the BIOS intro and menu.
 - A download for the Raspberry Pi 4 and 5 (linux-arm64), for 64-bit
   Raspberry Pi OS 12 or later. It should run on other 64-bit ARM Linux too.
+  It has not yet been tried on a real Raspberry Pi.
 
 ### Changed
 

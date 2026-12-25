@@ -32,7 +32,7 @@ fields. The core has no third-party crate dependencies. The CLI uses `clap`; the
 desktop frontend uses `eframe`/egui, `rfd` for native file dialogs, and `ureq`
 with `rustls` (ring, built-in Mozilla roots) for the update check.
 
-The project uses Rust edition 2024. The workspace version is `0.2.5`, and
+The project uses Rust edition 2024. The workspace version is `0.2.6`, and
 publishing is disabled.
 
 ## 2. System configuration

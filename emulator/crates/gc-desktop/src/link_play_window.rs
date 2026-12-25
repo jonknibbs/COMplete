@@ -441,8 +441,7 @@ impl LinkPlayWindow {
             )
             .on_hover_text(
                 "Two is the Compete.com cable, for any link game. Three or four make a \
-                 ring, for homebrew made for it, such as the ring demo; retail games link \
-                 two only",
+                 ring, for homebrew made for it; retail games link two only",
             );
         });
     }
