@@ -28,6 +28,10 @@ pub(crate) enum ToolbarRequest {
     QuickSave,
     QuickLoad,
     Rewind,
+    ToggleFastForward,
+    ToggleSlowMotion,
+    /// Pause and run one frame.
+    FrameAdvance,
     SaveStateDialog,
     LoadStateDialog,
     LaunchCart,
@@ -290,29 +294,13 @@ impl DesktopApp {
             requests.push(ToolbarRequest::Step);
             ui.close_menu();
         }
-        let history = self.session.system.as_ref().map_or(0.0, |system| {
-            self.session
-                .states
-                .rewind
-                .seconds_available(system.frame(), TARGET_FPS)
-        });
-        if ui
-            .add_enabled(
-                self.session.states.rewind.len() > 0,
-                egui::Button::new(format!("Rewind ({history:.0} s kept)"))
-                    .shortcut_text(Hotkey::Rewind.menu_keys()),
-            )
-            .on_hover_text(format!(
-                "Step back to an earlier moment; hold {} to keep going back \
-                 (with keyboard typing off)",
-                Hotkey::Rewind.key().name()
-            ))
-            .on_disabled_hover_text("Nothing to rewind yet")
-            .clicked()
-        {
-            requests.push(ToolbarRequest::Rewind);
-            ui.close_menu();
-        }
+        self.rewind_item(ui, requests);
+        self.session.speed.menu(
+            ui,
+            self.settings.game_speed,
+            self.game_speed_available(),
+            requests,
+        );
         ui.separator();
         let cart_loaded = self
             .session
@@ -577,12 +565,41 @@ impl DesktopApp {
         }
     }
 
+    /// Emulation > Rewind, with how much history is kept.
+    fn rewind_item(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
+        let history = self.session.system.as_ref().map_or(0.0, |system| {
+            self.session
+                .states
+                .rewind
+                .seconds_available(system.frame(), TARGET_FPS)
+        });
+        if ui
+            .add_enabled(
+                self.session.states.rewind.len() > 0,
+                egui::Button::new(format!("Rewind ({history:.0} s kept)"))
+                    .shortcut_text(Hotkey::Rewind.menu_keys()),
+            )
+            .on_hover_text(format!(
+                "Step back to an earlier moment; hold {} to keep going back \
+                 (with keyboard typing off)",
+                Hotkey::Rewind.key().name()
+            ))
+            .on_disabled_hover_text("Nothing to rewind yet")
+            .clicked()
+        {
+            requests.push(ToolbarRequest::Rewind);
+            ui.close_menu();
+        }
+    }
+
     fn speed_menu(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
         if self.settings_ctx().cpu_speed_setting(ui, requests) {
             ui.close_menu();
         }
         ui.separator();
         self.settings_ctx().dma_timing_setting(ui, requests);
+        ui.separator();
+        self.settings_ctx().game_speed_setting(ui, requests);
     }
 
     /// The patches for the inserted cartridges, as checkboxes.

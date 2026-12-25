@@ -129,6 +129,14 @@ pub(crate) const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::General,
+        "Game speed",
+        "fast-forward fast forward turbo slow motion game speed 2x 4x 8x half quarter",
+        |app, ui, r| {
+            app.game_speed_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::General,
         "Window",
         "pause in background inactive focus",
         |app, ui, r| {
@@ -544,6 +552,7 @@ impl DesktopApp {
                     && s.auto_load == d.auto_load
                     && s.cart_start == d.cart_start
                     && s.pause_in_background == d.pause_in_background
+                    && s.game_speed == d.game_speed
                     && s.single_window == d.single_window
                     && s.sibling_patches == d.sibling_patches
             }
@@ -591,6 +600,7 @@ impl DesktopApp {
                 s.auto_load = d.auto_load;
                 s.cart_start = d.cart_start;
                 s.pause_in_background = d.pause_in_background;
+                s.game_speed = d.game_speed;
                 s.single_window = d.single_window;
                 s.sibling_patches = d.sibling_patches;
                 self.session

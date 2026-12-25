@@ -5,7 +5,9 @@ use eframe::egui;
 
 use crate::DesktopApp;
 use crate::controls::{Control, KeyBindings};
-use crate::gamepad::{PadBindings, PadFamily, TAP_BUTTONS};
+use crate::gamepad::{
+    FAST_FORWARD_BUTTON, PadBindings, PadFamily, SLOW_MOTION_BUTTON, TAP_BUTTONS,
+};
 
 /// One titled table of the reference: (keys, what they do).
 pub(crate) struct Section {
@@ -28,6 +30,9 @@ pub(crate) enum Hotkey {
     SaveState,
     LoadState,
     Rewind,
+    FastForward,
+    SlowMotion,
+    FrameAdvance,
     Step,
     TouchGrid,
     Colourize,
@@ -36,7 +41,7 @@ pub(crate) enum Hotkey {
 
 impl Hotkey {
     /// In reference order.
-    pub(crate) const ALL: [Hotkey; 15] = [
+    pub(crate) const ALL: [Hotkey; 18] = [
         Hotkey::OpenCart,
         Hotkey::Library,
         Hotkey::Preferences,
@@ -48,6 +53,9 @@ impl Hotkey {
         Hotkey::SaveState,
         Hotkey::LoadState,
         Hotkey::Rewind,
+        Hotkey::FastForward,
+        Hotkey::SlowMotion,
+        Hotkey::FrameAdvance,
         Hotkey::Step,
         Hotkey::TouchGrid,
         Hotkey::Colourize,
@@ -68,6 +76,9 @@ impl Hotkey {
             Hotkey::SaveState => egui::Key::F6,
             Hotkey::LoadState => egui::Key::F9,
             Hotkey::Rewind => egui::Key::Backspace,
+            Hotkey::FastForward => egui::Key::Backtick,
+            Hotkey::SlowMotion => egui::Key::F1,
+            Hotkey::FrameAdvance => egui::Key::F12,
             Hotkey::Step => egui::Key::F10,
             Hotkey::TouchGrid => egui::Key::F3,
             Hotkey::Colourize => egui::Key::F7,
@@ -89,6 +100,9 @@ impl Hotkey {
             Hotkey::SaveState => "F6",
             Hotkey::LoadState => "F9",
             Hotkey::Rewind => "Hold Backspace",
+            Hotkey::FastForward => "Hold `",
+            Hotkey::SlowMotion => "F1",
+            Hotkey::FrameAdvance => "F12",
             Hotkey::Step => "F10",
             Hotkey::TouchGrid => "F3",
             Hotkey::Colourize => "F7",
@@ -120,6 +134,9 @@ impl Hotkey {
             Hotkey::SaveState => "Save state (current slot)",
             Hotkey::LoadState => "Load state (current slot)",
             Hotkey::Rewind => "Rewind (while keyboard typing is off)",
+            Hotkey::FastForward => "Fast-forward (while keyboard typing is off)",
+            Hotkey::SlowMotion => "Slow motion on or off",
+            Hotkey::FrameAdvance => "Pause and advance one frame",
             Hotkey::Step => "Step one instruction (developer mode)",
             Hotkey::TouchGrid => "Show the touch grid",
             Hotkey::Colourize => "Colourizer",
@@ -140,6 +157,9 @@ impl Hotkey {
             | Hotkey::SaveState
             | Hotkey::LoadState
             | Hotkey::Rewind
+            | Hotkey::FastForward
+            | Hotkey::SlowMotion
+            | Hotkey::FrameAdvance
             | Hotkey::Step => "Emulation",
             Hotkey::TouchGrid | Hotkey::Colourize | Hotkey::Typing => "Tools",
         }
@@ -187,6 +207,14 @@ pub(crate) fn reference(keys: &KeyBindings, pad: &PadBindings, family: PadFamily
     ];
     if !taps.is_empty() {
         controller.push((taps.join(" or "), "Tap at the stylus cursor".to_owned()));
+    }
+    for (button, action) in [
+        (FAST_FORWARD_BUTTON, "Fast-forward (while held)"),
+        (SLOW_MOTION_BUTTON, "Slow motion on or off"),
+    ] {
+        if !pad.is_bound(button) {
+            controller.push((family.label(button).to_owned(), action.to_owned()));
+        }
     }
     sections.push(Section {
         title: "Controller",
@@ -287,6 +315,7 @@ impl DesktopApp {
         egui::Window::new("Keyboard shortcuts")
             .open(&mut open)
             .resizable(false)
+            .default_height(640.0)
             .vscroll(true)
             .show(ctx, |ui| {
                 ui.set_max_width(460.0);
@@ -440,7 +469,9 @@ mod tests {
             assert!(
                 listed
                     .iter()
-                    .any(|keys| keys.split([' ', '+']).any(|word| word == key.name())),
+                    .any(|keys| keys
+                        .split([' ', '+'])
+                        .any(|word| word == key.name() || word == key.symbol_or_name())),
                 "{} is reserved but not in the reference",
                 key.name()
             );

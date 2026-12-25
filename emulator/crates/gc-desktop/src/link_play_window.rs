@@ -103,6 +103,11 @@ impl LinkPlayWindow {
         matches!(self.connection, Connection::Connected(_) | Connection::Local(_))
     }
 
+    /// Whether the link is to another machine, which must stay in step.
+    pub(crate) fn remote(&self) -> bool {
+        matches!(self.connection, Connection::Connected(_))
+    }
+
     /// The other consoles, while playing here.
     pub(crate) fn local_mut(&mut self) -> Option<&mut LocalLink> {
         match &mut self.connection {

@@ -16,6 +16,7 @@ mod preferences;
 mod screen_picture;
 mod session;
 mod sibling_patch;
+mod speed;
 mod startup;
 mod theme;
 mod ui;

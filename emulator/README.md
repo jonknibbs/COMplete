@@ -951,8 +951,23 @@ buttons and the touched stylus cell light up; hover over it to list them.
 
 At the left-hand end, the status bar shows the cartridge's name (from its file
 name) and short-lived icons that appear only while they apply: Paused,
-Rewinding, Fast (boot into game) and the overclock. Fast-forward is not a
-feature yet, so Fast covers only boot-into-game.
+Rewinding, Fast (fast-forward, with its speed, or boot into game), Slow (slow
+motion, with its speed) and the overclock.
+
+**Game speed.** Hold `` ` `` (the key above Tab) or a controller's right
+trigger to fast-forward, or tick **Emulation → Fast-forward** to keep it on.
+F1 or the left trigger switches slow motion on and off (a trigger bound to a
+console button in Input → Controls presses that button instead). F12 pauses
+and runs one frame at each press; hold it to keep stepping.
+Fast-forward runs at 2×, 3×, 4× (the default) or 8× and is silent; slow
+motion runs at ½× (the default) or ¼× and plays its sound at the slower
+speed. Choose the speeds in **Emulation → Speed** or Preferences > General
+(`fast_forward=` and `slow_motion=` in `desktop.txt`, in percent). The
+machine itself runs as always, so save states and rewind work as usual; a
+computer too slow for the chosen speed fast-forwards as fast as it can.
+Speed changes and frame advance are off while linked to another machine
+(Play here, with every console in one window, allows them). This is not the
+CPU speed slider in the same menu, which overclocks the console.
 
 Results of things you do, such as a save or load state, a rewind, or a cheat or
 patch change, and errors you can recover from, appear as toasts in the bottom-right
@@ -971,6 +986,9 @@ Default controls:
 | Show touch grid | F3 |
 | Keyboard typing on/off | F8 |
 | Run or pause | F5 |
+| Fast-forward (while held; keyboard typing off) | ` |
+| Slow motion on/off | F1 |
+| Pause and advance one frame | F12 |
 | Single-step (Developer mode) | F10 |
 | Reset | F2 |
 | Save/load selected state slot | F6 / F9 |
@@ -986,6 +1004,8 @@ PlayStation and Switch pads play alike:
 | A / B / C / D | Bottom / right / left / top face buttons |
 | Menu / Pause / Sound / Power | Select (View, Share or −) / Start (Menu, Options or +) / LB / unbound |
 | Stylus | Right stick moves a cursor; RB, R1, R or pressing the right stick taps |
+| Fast-forward (while held) | Right trigger (RT, R2 or ZR) |
+| Slow motion on/off | Left trigger (LT, L2 or ZL) |
 
 The stylus cursor hides three seconds after the stick or tap button was last
 used. A tap while it is hidden only shows it. A mouse press takes precedence
@@ -1000,7 +1020,9 @@ button already in use swaps the two bindings. **Unassign** clears a cell, and
 button is held. Controller bindings are kept in `gamepad.txt`, beside
 `controls.txt`. Tab is reserved for interface navigation, and F2, F3, F5, and
 F10 are reserved for debugger and display shortcuts; F6 and F9 are reserved for
-save states, F7 opens the Colourizer, and F11 is reserved for fullscreen.
+save states, F7 opens the Colourizer, and F11 is reserved for fullscreen. The
+backtick key, F1 and F12 are reserved for fast-forward, slow motion and frame
+advance.
 Bindings use single logical keys, not modifier keys or combinations.
 
 The **Separate controls for** checkbox in the Controls window (it names the

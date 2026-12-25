@@ -9,10 +9,13 @@
 //! refresh rate is within [`SYNC_TOLERANCE`] of a multiple of the frame rate;
 //! the game then runs that much off real time, and [`FramePacer::speed`] tells
 //! the audio output to play its samples at the same rate.
+//!
+//! Fast-forward and slow motion ([`FramePacer::set_rate`]) shorten or
+//! lengthen the period between frames; display sync waits while they are on.
 
 use std::time::{Duration, Instant};
 
-use crate::ui::TARGET_FPS;
+use crate::ui::{MAX_FRAMES_PER_UPDATE, TARGET_FPS};
 
 /// Shortest and longest display refresh interval [`PresentClock`] will track.
 const PRESENT_INTERVAL_RANGE: (f64, f64) = (1.0 / 400.0, 1.0 / 20.0);
@@ -24,9 +27,16 @@ pub(crate) const SYNC_TOLERANCE: f64 = 0.01;
 /// The most refreshes one synced frame may span (four: a 240 Hz display).
 const MAX_SYNC_MULTIPLE: f64 = 4.0;
 
-/// The length of one emulated frame.
+/// The length of one emulated frame at normal speed.
 fn frame_period() -> Duration {
     Duration::from_secs_f64(1.0 / TARGET_FPS)
+}
+
+/// The most frames one update may run at game speed `rate`: twice what a
+/// 60 Hz display needs, so a late update catches up, and never under
+/// [`MAX_FRAMES_PER_UPDATE`].
+pub(crate) fn max_frames_per_update(rate: f64) -> u32 {
+    ((rate * 2.0).ceil() as u32).max(MAX_FRAMES_PER_UPDATE)
 }
 
 /// Smooths the times at which vsync-paced updates arrive onto a regular
@@ -147,7 +157,11 @@ pub(crate) struct FramePacer {
     clock: PresentClock,
     /// This update's time on the refresh grid.
     present: Instant,
+    /// When this update began, on the raw clock.
+    began: Instant,
     sync: Option<DisplaySync>,
+    /// Game speed against real time: above 1 fast-forwards, below is slow motion.
+    rate: f64,
 }
 
 impl FramePacer {
@@ -156,7 +170,23 @@ impl FramePacer {
             next_frame_at: now,
             clock: PresentClock::new(),
             present: now,
+            began: now,
             sync: None,
+            rate: 1.0,
+        }
+    }
+
+    /// The time between frames at the current game speed.
+    fn period(&self) -> Duration {
+        frame_period().div_f64(self.rate)
+    }
+
+    /// Sets the game speed against real time (1 is normal). A change takes
+    /// effect within one new period, not when a slow-motion frame was due.
+    pub(crate) fn set_rate(&mut self, rate: f64, now: Instant) {
+        if rate != self.rate {
+            self.rate = rate;
+            self.next_frame_at = self.next_frame_at.min(now + self.period());
         }
     }
 
@@ -173,9 +203,10 @@ impl FramePacer {
     /// the refresh when its rate allows.
     pub(crate) fn begin(&mut self, now: Instant, sync_to_display: bool) {
         self.present = self.clock.tick(now);
+        self.began = now;
         let interval = self.clock.interval();
         let multiple = interval
-            .filter(|_| sync_to_display)
+            .filter(|_| sync_to_display && self.rate == 1.0)
             .and_then(DisplaySync::multiple);
         let (Some(interval), Some(per_frame)) = (interval, multiple) else {
             self.sync = None;
@@ -216,7 +247,7 @@ impl FramePacer {
                 // a refresh early), judged on the smoothed refresh clock so
                 // jitter cannot flip it.
                 let lead = self.clock.interval().map_or(Duration::ZERO, |interval| {
-                    (interval / 2).min(frame_period() / 2)
+                    (interval / 2).min(self.period() / 2)
                 });
                 self.present + lead >= self.next_frame_at
             }
@@ -232,13 +263,17 @@ impl FramePacer {
                 self.next_frame_at =
                     self.present + Duration::from_secs_f64(f64::from(left) * sync.interval);
             }
-            None => self.next_frame_at += frame_period(),
+            None => self.next_frame_at += self.period(),
         }
     }
 
     /// Ends an update at `now`. Frames more than `slack` overdue (the window
     /// was blocked, or the game paused) are dropped rather than run in a burst.
+    /// Fast-forward judges overdue from when the update began: its frames are
+    /// due every few milliseconds, so the time spent running this update's
+    /// would otherwise count as lateness and hold it under its speed.
     pub(crate) fn end(&mut self, now: Instant, slack: Duration) {
+        let now = if self.rate > 1.0 { self.began } else { now };
         if now >= self.next_frame_at + slack {
             self.next_frame_at = now;
         }
@@ -250,10 +285,10 @@ impl FramePacer {
         }
     }
 
-    /// How fast the game runs against real time: 1 unless display sync has
-    /// moved it to the display's rate.
+    /// How fast the game runs against real time: the game speed, unless
+    /// display sync has moved it to the display's rate.
     pub(crate) fn speed(&self) -> f64 {
-        self.sync.map_or(1.0, |sync| {
+        self.sync.map_or(self.rate, |sync| {
             frame_period().as_secs_f64() / sync.frame_seconds(self.present)
         })
     }
@@ -265,12 +300,13 @@ impl FramePacer {
 
     /// How far this update lies between the last frame's deadline and the
     /// next one's, from 0 to 1, for frame blending; `None` when frames are
-    /// synced to the display (nothing to blend) or updates are irregular.
+    /// synced to the display (nothing to blend), fast-forwarding (frames
+    /// pass faster than refreshes) or updates are irregular.
     pub(crate) fn phase(&self) -> Option<f32> {
-        if self.sync.is_some() || self.clock.interval().is_none() {
+        if self.sync.is_some() || self.rate > 1.0 || self.clock.interval().is_none() {
             return None;
         }
-        let period = frame_period().as_secs_f64();
+        let period = self.period().as_secs_f64();
         let ahead = if self.next_frame_at >= self.present {
             (self.next_frame_at - self.present).as_secs_f64()
         } else {
@@ -357,6 +393,61 @@ mod tests {
             let rate = holds.len() as f64 / f64::from(holds.iter().sum::<u32>()) * hz;
             assert!((rate - TARGET_FPS).abs() < 0.1, "{hz} Hz: {rate}");
         }
+    }
+
+    /// Frames run in `seconds` of 60 Hz updates at game speed `rate`, each
+    /// frame taking a millisecond to emulate.
+    fn frames_at_rate(rate: f64, seconds: f64) -> (u32, FramePacer) {
+        let start = Instant::now();
+        let mut pacer = FramePacer::new(start);
+        pacer.set_rate(rate, start);
+        let mut frames = 0;
+        for k in 0..(seconds * 60.0) as u32 {
+            let now = start + Duration::from_secs_f64(f64::from(k) / 60.0);
+            pacer.begin(now, true);
+            let mut run = 0;
+            while pacer.due() && run < max_frames_per_update(rate) {
+                pacer.frame_done();
+                run += 1;
+            }
+            pacer.end(now + Duration::from_millis(1) * run, Duration::ZERO);
+            frames += run;
+        }
+        (frames, pacer)
+    }
+
+    #[test]
+    fn game_speed_scales_the_frame_rate_and_waives_sync() {
+        for rate in [0.25, 0.5, 2.0, 3.0, 4.0, 8.0] {
+            let (frames, pacer) = frames_at_rate(rate, 10.0);
+            let expected = 10.0 * TARGET_FPS * rate;
+            assert!(
+                (f64::from(frames) - expected).abs() < expected * 0.01 + 2.0,
+                "{rate}×: {frames} frames, expected {expected}"
+            );
+            assert_eq!(pacer.synced(), None, "{rate}×");
+            assert_eq!(pacer.speed(), rate);
+        }
+        let (_, pacer) = frames_at_rate(1.0, 2.0);
+        assert_eq!(pacer.synced(), Some(1));
+    }
+
+    #[test]
+    fn leaving_slow_motion_does_not_wait_out_the_slow_frame() {
+        let start = Instant::now();
+        let mut pacer = FramePacer::new(start);
+        pacer.set_rate(0.25, start);
+        pacer.begin(start, false);
+        assert!(pacer.due());
+        pacer.frame_done();
+        pacer.end(start, Duration::ZERO);
+        // The next slow frame is four periods away; back at full speed it
+        // comes within one.
+        let now = start + Duration::from_millis(1);
+        pacer.set_rate(1.0, now);
+        let soon = now + frame_period();
+        pacer.begin(soon, false);
+        assert!(pacer.due());
     }
 
     #[test]

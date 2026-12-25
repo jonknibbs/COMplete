@@ -273,6 +273,10 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         display_sync: false,
         frame_blending: true,
         pause_in_background: true,
+        game_speed: crate::speed::SpeedSettings {
+            fast: crate::speed::FastRate::X8,
+            slow: crate::speed::SlowRate::Quarter,
+        },
         single_window: false,
         library_folder: Some(directory.join("games")),
         welcome_done: true,
