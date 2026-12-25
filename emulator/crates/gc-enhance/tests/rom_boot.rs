@@ -482,11 +482,16 @@ fn duke_music_plays_under_the_opening_voice() {
 /// Speaker frames (left and right folded together) over `frames` frames of
 /// firing every 15 frames.
 fn duke_speaker(system: &mut System, frames: u64) -> Vec<i32> {
+    duke_speaker_by(system, frames, |system| assert_eq!(system.run_frame(), StopReason::Done))
+}
+
+/// [`duke_speaker`], with `run` running each frame.
+fn duke_speaker_by(system: &mut System, frames: u64, run: impl Fn(&mut System)) -> Vec<i32> {
     system.audio_mut().set_capture(true);
     let mut out = Vec::new();
     for k in 0..frames {
         system.bus_mut().input_mut().buttons = if k % 15 < 3 { gc_core::button::A } else { 0 };
-        assert_eq!(system.run_frame(), StopReason::Done);
+        run(system);
         out.extend(system.audio_mut().drain_speaker_frames().map(|[l, r]| l ^ r << 1));
     }
     out
@@ -538,7 +543,19 @@ fn duke_music_and_sounds_overlap_only_in_the_speaker_signal() {
         system.load_state(&start).unwrap();
         system.audio_mut().set_render_options(all);
     }
-    assert_ne!(duke_speaker(&mut ghosts, 130), duke_speaker(&mut plain, 130));
+    let with = duke_speaker(&mut ghosts, 130);
+    assert_ne!(with, duke_speaker(&mut plain, 130));
+
+    // Sound is mixed in batches within a frame. The cut must land where the
+    // game made it: stepping, which mixes after every step, sounds the same.
+    ghosts.load_state(&start).unwrap();
+    let stepped = duke_speaker_by(&mut ghosts, 130, |system| {
+        let frame = system.frame();
+        while system.frame() == frame {
+            system.step();
+        }
+    });
+    assert!(with == stepped, "a cut-off sample starts at the wrong time");
 }
 
 #[test]

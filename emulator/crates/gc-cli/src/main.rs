@@ -108,6 +108,8 @@ enum Cmd {
     Coverage(cmd::coverage::CoverageArgs),
     /// Profile where the emulated CPU spends its cycles (routines, interrupts, hot spots).
     Profile(cmd::profile::ProfileArgs),
+    /// Time emulation on this computer, with the Original and the Enhanced sound.
+    Bench(cmd::bench::BenchArgs),
 }
 
 fn main() -> ExitCode {
@@ -142,6 +144,7 @@ fn run(cli: Cli) -> AnyResult<()> {
         Cmd::RamTrace(args) => cmd::ram_trace::run(roms, args),
         Cmd::Coverage(args) => cmd::coverage::run(roms, args),
         Cmd::Profile(args) => cmd::profile::run(roms, args),
+        Cmd::Bench(args) => cmd::bench::run(roms, args),
         Cmd::Check(args) => cmd::check::run(roms, args),
         Cmd::Smoke {
             frames,

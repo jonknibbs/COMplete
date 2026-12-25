@@ -1,6 +1,7 @@
 //! One module per subcommand.
 
 pub mod audio_profile;
+pub mod bench;
 pub mod check;
 pub mod coverage;
 pub mod disasm;

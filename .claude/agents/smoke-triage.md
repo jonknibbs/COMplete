@@ -24,6 +24,11 @@ You are told which carts or scenarios changed and, ideally, what code change cau
 2. For each changed cart: `smoke --sheet <out>.png` (or `run --cart "../Roms/<cart>.tgc" --frames N
    --sheet out.png --every K`) and view the sheet once. Images are cheap (~43 tokens a frame); never
    upscale them, never take many single screenshots instead of one sheet.
+   A cart marked `sound only` has an unchanged picture, so skip the sheet. Record it with
+   `run --cart "../Roms/<cart>.tgc" --frames 4000 --audio after.wav` (with smoke's input,
+   `emulator/README.md` "All carts at once") and compare it with the caller's "before" recording:
+   where they first differ and by how much. With no "before" recording, say so, and give the
+   verdict as unclear unless the code change alone explains the difference.
 3. When the change touches CPU, timing, DMA, interrupts or overclock, compare profiles. Profile now
    with `profile --fixture F --frames 300 --top 10 -o after.txt` (or `--cart`). If the caller gave a
    "before" profile, `diff` the two files rather than printing both; if not, say so and reason from
@@ -35,7 +40,7 @@ You are told which carts or scenarios changed and, ideally, what code change cau
 
 One block per cart or scenario:
 - **Verdict**: intended / regression / unclear
-- **Evidence**: what the sheet shows (frame numbers), what moved in the profile
+- **Evidence**: what the sheet shows (frame numbers) or where the recordings differ, what moved in the profile
 - **Cause**: the code change responsible, as `file:line`
 - **Next step**: bless (for the user to do), fix (where), or what to look at to decide
 
