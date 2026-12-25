@@ -15,11 +15,16 @@ if ! apt-cache show libudev-dev > /dev/null 2>&1; then
   keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
   signed=""
   if [ -f "$keyring" ]; then signed=" [signed-by=$keyring]"; fi
+  # Ubuntu serves every architecture but x86 from a separate archive.
+  case "$(dpkg --print-architecture)" in
+    amd64 | i386) archive=http://archive.ubuntu.com/ubuntu security=http://security.ubuntu.com/ubuntu ;;
+    *) archive=http://ports.ubuntu.com/ubuntu-ports security=http://ports.ubuntu.com/ubuntu-ports ;;
+  esac
   echo "The Ubuntu archive is not in the apt sources; adding it for $codename"
   {
-    echo "deb$signed http://archive.ubuntu.com/ubuntu $codename main universe"
-    echo "deb$signed http://archive.ubuntu.com/ubuntu $codename-updates main universe"
-    echo "deb$signed http://security.ubuntu.com/ubuntu $codename-security main universe"
+    echo "deb$signed $archive $codename main universe"
+    echo "deb$signed $archive $codename-updates main universe"
+    echo "deb$signed $security $codename-security main universe"
   } | sudo tee /etc/apt/sources.list.d/ubuntu-archive.list > /dev/null
   sudo apt-get update
 fi

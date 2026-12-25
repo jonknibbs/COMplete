@@ -1078,6 +1078,7 @@ platform it runs on, in `target/package/`:
 |---|---|---|
 | Windows | `COMplete-<version>-windows-x64.zip` | `COMplete.exe`, portable |
 | Linux | `COMplete-<version>-linux-x64.tar.gz` | `COMplete`, portable |
+| Linux on 64-bit ARM (Raspberry Pi) | `COMplete-<version>-linux-arm64.tar.gz` | `COMplete`, portable |
 | macOS | `COMplete-<version>-macos-universal.zip` | `COMplete.app` (Apple Silicon and Intel, ad-hoc signed) |
 
 Each also holds `README.txt`, `CHANGELOG.txt` (the repository's `CHANGELOG.md`),
@@ -1092,10 +1093,11 @@ cold-start time from its log (from stderr on Linux and macOS, where release buil
 log file; about 0.4 s to the first frame on the development machine). On Linux without a display it runs the check under `xvfb-run`.
 
 Releases are built by `.github/workflows/release.yml`: pushing a tag `v<version>` (matching
-`Cargo.toml`) runs `package.sh` on Windows (GNU toolchain), Ubuntu 22.04 and macOS and puts
-the three packages on a draft release to check and publish by hand, with a `SHA256SUMS` file and
+`Cargo.toml`) runs `package.sh` on Windows (GNU toolchain), Ubuntu 22.04 (x64 and arm64) and macOS and puts
+the four packages on a draft release to check and publish by hand, with a `SHA256SUMS` file and
 a build provenance attestation covering them (checking a download is in `SECURITY.md`). The Windows runner skips
-the start check (no usable OpenGL), so start that zip once before publishing. Running the
+the start check (no usable OpenGL), so start that zip once before publishing. The arm64
+start check runs with Mesa held to the Raspberry Pi's OpenGL 3.1 and OpenGL ES 3.1. Running the
 workflow by hand builds the packages as artifacts only.
 
 The release notes are the version's section of `CHANGELOG.md` (`tools/changelog-notes.sh`

@@ -20,6 +20,8 @@ starts (see "Packaging" in emulator/README.md).
   Terminal, Board posts and the Calculator.
 - Preferences > General > Startup: Boot straight into the game starts the
   slot 1 cartridge at every power-on, without the BIOS intro and menu.
+- A download for the Raspberry Pi 4 and 5 (linux-arm64), for 64-bit
+  Raspberry Pi OS 12 or later. It should run on other 64-bit ARM Linux too.
 
 ### Changed
 

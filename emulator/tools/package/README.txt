@@ -31,7 +31,17 @@ macOS    Move COMplete.app to Applications. The app is not notarized by
          choosing Open also works.) It runs natively on Apple Silicon and
          Intel Macs.
 Linux    Run ./COMplete. It needs ALSA (libasound2) and udev (libudev1),
-         which most distributions include, and an OpenGL driver.
+         which most distributions include, and an OpenGL driver. On an X11
+         desktop it also needs libxkbcommon-x11 (libxkbcommon-x11-0).
+Raspberry Pi
+         Use the linux-arm64 download, on a Raspberry Pi 4 or 5 with the
+         desktop version of 64-bit Raspberry Pi OS 12 (Bookworm) or later.
+         Run ./COMplete as on Linux. If it does not start, install what it
+         needs: sudo apt install libasound2 libudev1 libxkbcommon-x11-0
+         If the windows for choosing files do not open:
+         sudo apt install xdg-desktop-portal-gtk zenity
+         If games run slowly, leave Video > Filter on Pixels and CPU
+         overclocking off.
 
 Where things are kept
 ---------------------
