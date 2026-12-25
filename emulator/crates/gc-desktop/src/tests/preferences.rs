@@ -238,7 +238,7 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         cart2: None,
         recent: Vec::new(),
         auto_load: false,
-        auto_launch: true,
+        cart_start: CartStart::Direct,
         show_touch_grid: true,
         keyboard_typing: true,
         bios_colour: true,

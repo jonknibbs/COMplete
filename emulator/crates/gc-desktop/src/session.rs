@@ -26,6 +26,12 @@ pub(crate) const FAST_LAUNCH_BUDGET: Duration = Duration::from_millis(25);
 /// launch was seen, so a cart the BIOS will not start cannot spin forever.
 pub(crate) const FAST_LAUNCH_FRAME_LIMIT: u64 = 3600;
 
+/// Frames after power-on by which a BIOS sent straight to its cartridge
+/// launch has handed over (it does at about frame 310, later after its
+/// keep-data prompt). Past this it is showing something that waits for the
+/// player: its two-cartridge chooser, or its menu when no cart can run.
+pub(crate) const DIRECT_LAUNCH_FRAMES: u64 = 720;
+
 #[derive(Default)]
 pub(crate) struct CartridgeTap {
     pub(crate) frames_left: u8,
@@ -71,6 +77,8 @@ pub(crate) enum AutoLaunchEvent {
     Attempt(u8),
     Launched,
     GaveUp,
+    /// A direct launch ended on a BIOS screen that waits for the player.
+    LeftToBios,
 }
 
 /// Frames after a warm power-on during which auto-launch holds A to answer
@@ -78,7 +86,8 @@ pub(crate) enum AutoLaunchEvent {
 pub(crate) const KEEP_DATA_FRAMES: std::ops::Range<u64> = 60..120;
 
 /// Runs the cartridge tap once the BIOS menu should be up, retrying until
-/// cartridge code is seen running.
+/// cartridge code is seen running. With [`Self::direct`], the original BIOS
+/// and the open BIOS launch the cartridge by themselves, with no tap.
 #[derive(Debug)]
 pub(crate) struct AutoLaunch {
     pub(crate) next_attempt_frame: u64,
@@ -86,6 +95,9 @@ pub(crate) struct AutoLaunch {
     /// The boot is warm: answer the BIOS's keep-data prompt with A.
     pub(crate) keep_data: bool,
     keep_held: bool,
+    /// The BIOS was sent straight to its cartridge launch: no tap is needed.
+    /// Ended by [`Self::release`].
+    direct: Option<gc_enhance::direct_launch::DirectLaunch>,
 }
 
 impl AutoLaunch {
@@ -95,6 +107,7 @@ impl AutoLaunch {
             attempts: 0,
             keep_data: false,
             keep_held: false,
+            direct: None,
         }
     }
 
@@ -103,6 +116,24 @@ impl AutoLaunch {
         Self {
             keep_data: system.battery_ram() && system.battery_ram_signed(),
             ..Self::new()
+        }
+    }
+
+    /// As [`Self::for_boot`], with the BIOS sent straight to its cartridge
+    /// launch (no intro, no wait on the menu) if it is the original or the
+    /// open BIOS; with another the tap on its menu does the launch.
+    pub(crate) fn direct(system: &mut System) -> Self {
+        Self {
+            direct: gc_enhance::direct_launch::arm(system),
+            ..Self::for_boot(system)
+        }
+    }
+
+    /// Ends a direct launch, at the hand-over or when it is abandoned: the
+    /// BIOS is left as the player has it.
+    pub(crate) fn release(&mut self, system: &mut System) {
+        if let Some(direct) = self.direct.take() {
+            direct.finish(system);
         }
     }
 
@@ -122,8 +153,16 @@ impl AutoLaunch {
         system: &System,
         tap: &mut CartridgeTap,
     ) -> Option<AutoLaunchEvent> {
-        if self.attempts > 0 && running_cart_code(system) {
+        // The BIOS handed over (a direct launch needs no tap), or its
+        // Cartridge application is calling the cart after a tap.
+        if system.frame_owner() == FrameOwner::Cartridge
+            || (self.attempts > 0 && running_cart_code(system))
+        {
             return Some(AutoLaunchEvent::Launched);
+        }
+        if self.direct.is_some() {
+            return (system.frame() >= DIRECT_LAUNCH_FRAMES)
+                .then_some(AutoLaunchEvent::LeftToBios);
         }
         if tap.active() || system.frame() < self.next_attempt_frame {
             return None;
@@ -272,8 +311,7 @@ impl crate::app_state::Session {
 
     /// Emulation > Launch cartridge: selects Cartridge on the BIOS menu.
     pub(crate) fn launch_from_bios_menu(&mut self) {
-        self.carts.auto_launch = None;
-        self.carts.fast_launch = false;
+        self.carts.cancel_launch(self.system.as_mut());
         self.cartridge_tap.start();
         self.running = true;
         self.pacing.restart(Instant::now());
@@ -421,7 +459,9 @@ impl DesktopApp {
         let Some(system) = &mut self.session.system else {
             return;
         };
-        // Switching off: what the batteries keep is saved first.
+        // Switching off: what the batteries keep is saved first, without
+        // what an unfinished direct launch changed.
+        self.session.carts.end_auto_launch(system);
         self.session.battery.save(system);
         system.power_on();
         self.web_link.unplug();
@@ -429,10 +469,16 @@ impl DesktopApp {
         self.session.states.rewind.clear();
         self.debugger.memory.heatmap.reset();
         self.session.cartridge_tap.cancel(system.input_mut());
-        self.session.carts.auto_launch = (self.settings.auto_launch
-            && system.bus().carts()[0].is_some())
-        .then(|| AutoLaunch::for_boot(system));
-        self.session.carts.fast_launch = false;
+        let start = match system.bus().carts()[0] {
+            Some(_) => self.settings.cart_start,
+            None => CartStart::Menu,
+        };
+        self.session.carts.auto_launch = match start {
+            CartStart::Menu => None,
+            CartStart::Select => Some(AutoLaunch::for_boot(system)),
+            CartStart::Direct => Some(AutoLaunch::direct(system)),
+        };
+        self.session.carts.fast_launch = start == CartStart::Direct;
         self.session.pacing.restart(Instant::now());
         // A new start belongs on the game screen, not behind the home screen.
         self.library.open = false;
@@ -440,8 +486,10 @@ impl DesktopApp {
         self.library.resume_on_close = false;
     }
 
-    /// Power-cycles and fast-forwards silently through the BIOS boot and the
-    /// Cartridge selection, so play starts at the slot 1 cartridge's own start.
+    /// Power-cycles and has the BIOS launch the slot 1 cartridge without its
+    /// intro and menu, fast-forwarding silently through what is left (its
+    /// start-up and cartridge animation), so play starts at the cartridge's
+    /// own start.
     pub(crate) fn boot_into_game(&mut self) {
         if !self
             .session
@@ -453,8 +501,14 @@ impl DesktopApp {
             return;
         }
         self.boot();
-        self.session.carts.auto_launch = self.session.system.as_ref().map(AutoLaunch::for_boot);
-        self.session.carts.fast_launch = true;
+        // With the startup setting, the power-on has done this already.
+        if !self.session.carts.fast_launch
+            && let Some(system) = &mut self.session.system
+        {
+            self.session.carts.end_auto_launch(system);
+            self.session.carts.auto_launch = Some(AutoLaunch::direct(system));
+            self.session.carts.fast_launch = true;
+        }
         self.session.running = true;
         self.session.status = "Booting into the cartridge…".to_owned();
     }
@@ -530,17 +584,21 @@ impl DesktopApp {
                     }
                 }
                 Some(AutoLaunchEvent::Launched) => {
-                    self.session.carts.auto_launch = None;
+                    self.session.carts.end_auto_launch(system);
                     if !self.session.carts.fast_launch {
                         self.session.status = "Cartridge launched".to_owned();
                     }
                 }
                 Some(AutoLaunchEvent::GaveUp) => {
-                    self.session.carts.auto_launch = None;
-                    self.session.carts.fast_launch = false;
+                    self.session.carts.cancel_launch(Some(system));
                     self.session.status =
                         "Auto-launch did not start the cartridge; choose Emulation > Launch cartridge on the BIOS menu"
                             .to_owned();
+                }
+                Some(AutoLaunchEvent::LeftToBios) => {
+                    self.session.carts.cancel_launch(Some(system));
+                    self.session.status =
+                        "The BIOS is waiting for a choice before it starts a cartridge".to_owned();
                 }
                 None => {}
             }
@@ -692,6 +750,9 @@ impl DesktopApp {
         self.boot();
         self.session.running = true;
         self.session.status = match (slot, self.session.carts.auto_launch.is_some()) {
+            (0, true) if self.session.carts.fast_launch => {
+                format!("Loaded {title} into slot 1; booting into it…")
+            }
             (0, true) => {
                 format!("Loaded {title} into slot 1; it will be launched from the BIOS menu")
             }

@@ -18,6 +18,14 @@ starts (see "Packaging" in emulator/README.md).
   of link cables, such as the new ring demo. Retail games still link two.
 - Keyboard typing works in the COMplete open BIOS: your name in Settings, the
   Terminal, Board posts and the Calculator.
+- Preferences > General > Startup: Boot straight into the game starts the
+  slot 1 cartridge at every power-on, without the BIOS intro and menu.
+
+### Changed
+
+- Boot into game, and starting a game from the library, is several times
+  quicker with the original BIOS and the COMplete open BIOS: the BIOS leaves
+  out its intro and launches the cartridge as soon as it has started up.
 
 ### Changed
 

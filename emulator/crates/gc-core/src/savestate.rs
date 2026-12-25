@@ -482,6 +482,7 @@ impl System {
         };
         self.machine.launch = snap.launch;
         self.machine.frame_owner = snap.frame_owner;
+        self.disarm_boot_shortcut();
         // The launch carry-over is not resumed.
         self.presenter.loaded_state();
         self.clear_graphics_trace(true);

@@ -245,6 +245,26 @@ The core keeps only what launch tracking needs, in `presentation.rs`:
 LCD palette. The menu signature tells the core when the BIOS is back in
 charge, and that state is saved.
 
+A frontend can shorten the BIOS boot with `System::arm_boot_shortcut`
+(`system/boot_shortcut.rs`). It takes a list of `BootRedirect`s: a kernel ROM
+offset, RAM bytes to write and the address to continue at. Each is taken once,
+while the BIOS owns the machine, and all are dropped at the hand-over to a
+cartridge, at power-on, at reset and when a state is loaded. The core holds
+no BIOS addresses: `gc_enhance::direct_launch` has the two redirects for the
+original BIOS (leave out the intro; start the Cartridge application as a
+touch on its icon does). The BIOS still runs its own start-up and its own
+launch, so a cart starts in the same state as from the menu.
+
+`gc_enhance::direct_launch::arm` is what frontends call (the desktop's Boot
+into game, `gc-cli --direct-launch`). It arms those redirects on the original
+BIOS. On the COMplete open BIOS, recognised by the name at the start of its
+kernel bank 2, it instead switches on that BIOS's own two settings in battery
+RAM (start with the cartridge in slot 1, no intro; the open BIOS's guide
+documents them for emulators). The `DirectLaunch` it returns puts the
+player's settings back in `finish`, which the desktop calls at the hand-over
+and whenever the launch is abandoned, before battery RAM is saved. For any
+other BIOS `arm` returns `None` and changes nothing.
+
 ### 2.5 Patches and the registry
 
 A `Patch` (`gc_core::patches`) is pure data, matched to a cartridge by
@@ -590,6 +610,8 @@ session.rs         BIOS install and startup lookup, cart slots and prompt,
                    auto-launch; session/states.rs: save-state slots, quick
                    save/load, previews, rewind
 cart_panel.rs      cartridge slot panel (Developer mode), patches, cheats
+cart_start.rs      the startup choice: BIOS menu, auto-launch or boot
+                   straight into the game
 options.rs         CPU speed, DMA timing, auto power-off, settings persistence
 input.rs           controls window, key capture
 stylus.rs          mouse and pad stylus on the screen, touch grid

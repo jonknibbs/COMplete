@@ -364,6 +364,26 @@ pub(crate) struct CartSlots {
     pub(crate) sibling: crate::sibling_patch::SiblingPatches,
 }
 
+impl CartSlots {
+    /// Stops an auto-launch or Boot into game in progress; `system`
+    /// carries on from where it is, as the BIOS would by itself.
+    pub(crate) fn cancel_launch(&mut self, system: Option<&mut gc_core::System>) {
+        match system {
+            Some(system) => self.end_auto_launch(system),
+            None => self.auto_launch = None,
+        }
+        self.fast_launch = false;
+    }
+
+    /// Drops the auto-launch, ending its direct launch if it has one (the
+    /// hand-over to the cartridge, or the launch is abandoned).
+    pub(crate) fn end_auto_launch(&mut self, system: &mut gc_core::System) {
+        if let Some(mut auto) = self.auto_launch.take() {
+            auto.release(system);
+        }
+    }
+}
+
 /// Keyboard and controller bindings, the keys held and the Controls window.
 pub(crate) struct ControlsState {
     pub(crate) bindings: ConfigFile<KeyBindings>,

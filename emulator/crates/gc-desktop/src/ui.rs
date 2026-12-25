@@ -533,8 +533,7 @@ impl DesktopApp {
                 self.session.audio.error = audio.clear().err();
             }
             self.session.cartridge_tap.cancel(system.input_mut());
-            self.session.carts.auto_launch = None;
-            self.session.carts.fast_launch = false;
+            self.session.carts.cancel_launch(Some(system));
             self.session.status = "Machine reset".to_owned();
         }
     }

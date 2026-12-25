@@ -44,6 +44,9 @@ cheats = []
 overclock = "1"
 dma_timing = false
 mame_irq = false
+direct_launch = true                   # the BIOS launches slot 1 straight after its start-up,
+                                       # as `run --direct-launch` (no `tap` on the menu needed);
+                                       # from power-on only: not with `fixture` or `load_state`
 bios_colour = false                     # present with BIOS colour (affects rgba_hash); bios_color also accepted
 slow = true                            # left out of quickcheck (`check --skip-slow`); fullcheck runs it.
                                        # For scenarios costing a minute or more with cold fixtures

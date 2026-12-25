@@ -108,6 +108,9 @@ pub fn start_system_with_carts(
     carts: [Option<PathBuf>; 2],
     state: &StateArgs,
 ) -> AnyResult<(System, u64)> {
+    if state.direct_launch && (state.fixture.is_some() || state.load_state.is_some()) {
+        return Err("a direct launch starts from power-on: not with a fixture or a loaded state".into());
+    }
     if let Some(name) = &state.fixture {
         if carts.iter().any(Option::is_some)
             || !state.patches.enable.is_empty()
@@ -183,6 +186,12 @@ pub fn start_system_with_carts(
     }
     note_overclock(&sys);
     install_cheats(&mut sys, &state.cheats, state.cheats_file.as_deref())?;
+    if state.direct_launch {
+        // Never finished: the machine is cold-booted and its RAM not kept.
+        gc_enhance::direct_launch::arm(&mut sys)
+            .ok_or("a direct launch needs the original BIOS or the COMplete open BIOS")?;
+        note!("direct cartridge launch armed");
+    }
     if let Some(path) = &state.load_state {
         let data = savestate::read_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
         sys.load_state(&data)

@@ -148,7 +148,11 @@ impl DesktopSettings {
         };
         match name {
             "auto_load" => settings.auto_load = flag(value)?,
-            "auto_launch" => settings.auto_launch = flag(value)?,
+            "auto_launch" => {
+                settings.cart_start = CartStart::from_id(value.trim()).ok_or_else(|| {
+                    format!("line {line_no} auto_launch must be true, false or direct")
+                })?;
+            }
             "show_touch_grid" => settings.show_touch_grid = flag(value)?,
             "keyboard_typing" => settings.keyboard_typing = flag(value)?,
             // `bios_color` is the spelling settings files used before 2026-12-05.

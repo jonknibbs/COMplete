@@ -135,6 +135,16 @@ cartridge like a built-in app**, through the vector at `@$017A` (cart
 `4020`), with the same r2 message protocol. When the cart returns, control
 comes back to the shell (`25F7`/`2601`). Service `6E` is "exit to BIOS".
 
+**Direct launch** (emulator only, `gc_enhance::direct_launch`): entering the
+main loop at `2416` instead of `2413` leaves out the intro, and continuing at
+`256B` with `$0168 = 4` the first time the loop reaches `241E` starts
+Cartridge as a touch on its icon does (the icon's animation, then `25ED`).
+The Cartridge application then starts at frame 67 instead of 1265 for a
+touch at frame 1200, and all 24 dumps show the same frames from there on.
+Going from `2413` straight to `25ED` does not work: `25ED` calls `23D5` with
+`r0 = 0`, which rewrites the Timer1 vector (`0102`) from registers that are
+still zero before the menu has been set up, and the next tick jumps to `0000`.
+
 **Power**: auto-power-off uses the countdown at `0165-0167` (default `0A00`,
 set by services `5D`/`5E`, reset by `52`) and a counter at `$012F` (`5A` or
 `96`, service `7F`). Expiry reaches the power-off routine (`26C5`, which loops

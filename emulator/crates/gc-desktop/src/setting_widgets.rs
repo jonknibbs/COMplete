@@ -133,21 +133,25 @@ impl SettingsContext<'_> {
         )
     }
 
-    pub(crate) fn auto_launch_setting(
+    /// What a power-on with slot 1 filled leads to. Takes effect at the
+    /// next power-on; choosing the BIOS menu also stops a launch in progress.
+    pub(crate) fn cart_start_setting(
         &mut self,
         ui: &mut egui::Ui,
         requests: &mut Requests,
     ) -> bool {
-        let changed = flag(
+        let changed = choice(
             ui,
-            &mut self.settings.auto_launch,
-            "Auto-launch cartridge",
-            "After inserting a slot 1 cartridge, select it on the BIOS menu automatically",
+            &mut self.settings.cart_start,
+            &CartStart::ALL,
+            CartStart::label,
+            CartStart::hint,
             requests,
         );
-        if changed && !self.settings.auto_launch {
-            self.session.carts.auto_launch = None;
-            self.session.carts.fast_launch = false;
+        if changed && self.settings.cart_start == CartStart::Menu {
+            self.session
+                .carts
+                .cancel_launch(self.session.system.as_mut());
         }
         changed
     }

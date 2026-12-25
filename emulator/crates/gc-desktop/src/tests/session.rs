@@ -1,7 +1,6 @@
 //! BIOS loading, cartridge slots, auto-launch and save-state slots.
 
 use super::*;
-use gc_core::presentation::FrameOwner;
 
 #[test]
 fn ejecting_slot_2_is_remembered_across_launches() {
@@ -79,7 +78,7 @@ fn startup_remembers_both_cartridge_slots() {
     assert!(app.session.running);
     assert_eq!(slot_crc(&app, 0), None);
     assert_eq!(slot_crc(&app, 1), Some(beta_crc));
-    app.settings.auto_launch = true;
+    app.settings.cart_start = CartStart::Select;
     app.boot();
     assert!(
         app.session.carts.auto_launch.is_none(),
@@ -215,7 +214,7 @@ fn auto_launch_setting_arms_on_slot_1_boot_and_reset_cancels_it() {
     app.insert_cart_file(0, &game).unwrap();
     assert!(app.session.carts.auto_launch.is_none());
 
-    app.settings.auto_launch = true;
+    app.settings.cart_start = CartStart::Select;
     app.insert_cart_file(0, &game).unwrap();
     assert!(app.session.carts.auto_launch.is_some());
     assert!(
@@ -507,7 +506,7 @@ fn cartridge_tap_is_held_for_completed_frames_and_released() {
 /// Skips a ROM test, or fails it with `GC_REQUIRE_ROMS` set: `skip()` in
 /// `gc-core/tests/common/roms.rs`. That file is shared by `#[path]` among
 /// the integration-test crates; this crate's tests are unit tests.
-fn skip_rom_test(why: &str) {
+pub(super) fn skip_rom_test(why: &str) {
     assert!(
         !std::env::var("GC_REQUIRE_ROMS").is_ok_and(|v| v != "0"),
         "GC_REQUIRE_ROMS is set, but {why}"
@@ -587,62 +586,6 @@ fn cartridge_tap_enters_real_cartridge_code() {
             );
         }
     }
-}
-
-#[test]
-fn boot_into_game_needs_a_slot_1_cartridge() {
-    let mut app = test_app(test_directory("boot-into-game-empty").join("controls.txt"));
-    app.boot_into_game();
-    assert!(!app.session.fast_launching());
-    assert!(!app.session.running);
-    assert!(app.session.status.contains("slot 1"), "{}", app.session.status);
-}
-
-/// With the real BIOS and Sonic Jam available, Boot into game reaches the
-/// cartridge's own code without any paced frames.
-#[test]
-fn boot_into_game_fast_forwards_into_the_cartridge() {
-    let Some(dir) = gc_core::bios::default_rom_dir() else {
-        skip_rom_test("no ROM folder");
-        return;
-    };
-    let cart_path = dir.join("Sonic Jam (1998) (71-734).tgc");
-    let (Ok(bios), Ok(rom)) = (Bios::find_in_dir(&dir), fs::read(&cart_path)) else {
-        skip_rom_test(&format!("BIOS or {} missing", cart_path.display()));
-        return;
-    };
-    let mut app = DesktopApp::with_settings(
-        Some(System::with_registry(bios, gc_enhance::REGISTRY)),
-        "Test machine".to_owned(),
-        Ok(test_directory("boot-into-game").join("controls.txt")),
-    );
-    app.session.running = false;
-    app.session.system
-        .as_mut()
-        .unwrap()
-        .insert_cart(0, Cart::from_bytes(&rom).unwrap());
-    app.boot_into_game();
-    assert!(app.session.fast_launching() && app.session.running);
-    for _ in 0..1000 {
-        if !app.session.fast_launching() {
-            break;
-        }
-        app.run_fast_launch(Duration::from_millis(25));
-    }
-    assert!(!app.session.fast_launching(), "{}", app.session.status);
-    assert_eq!(app.session.status, "Booted into the cartridge");
-    let system = app.session.system.as_ref().unwrap();
-    assert_eq!(system.frame_owner(), FrameOwner::Cartridge);
-    assert!(
-        system.frame() > AUTO_LAUNCH_FRAME + 200,
-        "stopped at frame {}, before the BIOS cartridge animation ends",
-        system.frame()
-    );
-    assert!(
-        app.session.carts.auto_launch.is_none(),
-        "no further taps once in the game"
-    );
-    eprintln!("boot into game reached frame {}", system.frame());
 }
 
 #[test]

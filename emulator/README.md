@@ -151,6 +151,12 @@ Interrupt requests latch until the CPU can take them, as on the SM8521;
 `--mame-irq` drops requests that arrive while interrupts are masked, as MAME
 does, which loses timer interrupts and runs some games too fast.
 Save states store none of these settings.
+`--direct-launch` (from power-on) has the BIOS launch the slot 1 cartridge
+straight after its start-up, as the desktop's Boot into game does. With the
+original BIOS its Cartridge application starts at frame 67 instead of about
+65 frames after a `--tap`, so a run reaches the game some 1,200 frames
+sooner. With the COMplete open BIOS (`--roms demo`) the game runs by frame
+250.
 
 `run` supports scripted controller input (`--press FRAME:BUTTON[:FRAMES]`),
 stylus input (`--tap FRAME:X:Y[:FRAMES]`, screen pixels), breakpoints, and
@@ -823,9 +829,14 @@ startup settings are on the **General** page of Preferences:
 
 - **Auto-load last cartridge at startup** (on by default) restores both slots.
   When off, the startup prompt is shown every time.
-- **Auto-launch cartridge** (off by default). After a boot with slot 1 filled,
-  the app selects the Cartridge icon once the BIOS menu is reached, retrying a
-  few times until cartridge code runs, so the remembered game starts directly.
+- What a boot with slot 1 filled leads to:
+  - **Start on the BIOS menu** (the default). The BIOS plays its intro and
+    waits on its menu, as the console does.
+  - **Auto-launch cartridge**. The app selects the Cartridge icon once the
+    BIOS menu is reached, retrying a few times until cartridge code runs, so
+    the remembered game starts without a click.
+  - **Boot straight into the game**. Every such boot is a Boot into game
+    (below): no intro and no menu. A reset still stops at the BIOS menu.
 
 **Emulation → Patches** lists the built-in patches for the inserted
 cartridges, with a description on hover. The choices are saved in
@@ -861,10 +872,21 @@ icon with the mouse for about a second. A brief click can be missed because
 the BIOS polls the touch grid infrequently; the A key alone is not a reliable
 way to launch a cartridge.
 
-To skip the BIOS entirely, select **Emulation → Boot into game**. It
-restarts the console and fast-forwards silently through the BIOS boot, the
-Cartridge selection and the BIOS cartridge animation (a second or two), then
-resumes at normal speed from the slot 1 cartridge's first frame.
+To skip the BIOS intro and menu, select **Emulation → Boot into game**. It
+restarts the console and has the BIOS launch the slot 1 cartridge as soon as
+its start-up is done, as if the Cartridge icon had been touched the moment
+the menu came up. What is left (the start-up and the BIOS cartridge
+animation, about 5 emulated seconds instead of 25) is fast-forwarded
+silently, and play resumes at normal speed from the cartridge's first frame.
+The BIOS still does the whole launch itself, so the game starts as it does
+after a launch from the menu. With two cartridges that can both run, the
+BIOS shows its chooser and waits for the pick.
+
+The COMplete open BIOS has settings for this (**Start with** the cartridge in
+slot 1, and no start-up intro), and Boot into game switches both on for that
+one boot: the game runs by frame 250. Your own settings are back as soon as
+the game has started. With any other BIOS the app fast-forwards through the
+intro and selects Cartridge on the menu.
 
 To see which stylus cell a pointer selects, choose **Video → Show touch grid**
 or press **F3**. The overlay highlights the pointer cell and the cell currently

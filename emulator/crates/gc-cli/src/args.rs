@@ -40,6 +40,12 @@ pub struct StateArgs {
     /// the hardware does. Games then run faster than on hardware.
     #[arg(long)]
     pub mame_irq: bool,
+    /// Make the BIOS launch the slot 1 cartridge straight after its
+    /// start-up, without its intro and menu (as the desktop's Boot into
+    /// game does). Needs the original BIOS or the COMplete open BIOS, and
+    /// a power-on start.
+    #[arg(long, conflicts_with_all = ["load_state", "fixture"])]
+    pub direct_launch: bool,
     /// Start from a fixture's end state (tests/fixtures/NAME.toml), built and
     /// cached on first use. The fixture supplies the cart, patches and options.
     #[arg(long, value_name = "NAME", conflicts_with = "load_state")]
@@ -63,6 +69,7 @@ impl StateArgs {
             overclock: gc_core::system::OVERCLOCK_STOCK,
             dma_timing: false,
             mame_irq: false,
+            direct_launch: false,
             fixture: None,
         }
     }

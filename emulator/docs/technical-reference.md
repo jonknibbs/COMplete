@@ -773,12 +773,15 @@ crates/
       system.rs       System (host layer) over Machine; stepping, timing, rendering
       system/         access.rs (accessors, debugging hooks), diagnostics.rs (tracing, profiler),
                       enhancements.rs (building enhancements, what they ask of the machine),
-                      sample_overlap.rs (watching the BIOS sample player for cuts)
+                      sample_overlap.rs (watching the BIOS sample player for cuts),
+                      boot_shortcut.rs (redirects through the BIOS boot a frontend arms)
   gc-enhance/
     src/
       bios_colour/    BIOS colour scenes, palettes, Solitaire table
       sonic_jam/      Sonic Jam physics, high refresh, ROM hooks (hooks.rs), state section
       detect.rs       Shared frame-recognition helpers
+      direct_launch.rs  A launch without intro and menu: the original BIOS's redirects,
+                      the open BIOS's settings
       batman.rs       Batman & Robin high refresh
       high_refresh.rs Shared high-refresh technique (draw-only renders, tick clock, GateTimer)
       williams.rs     Williams Arcade Classics high refresh (Defender, Joust, Sinistar)
@@ -837,6 +840,7 @@ crates/
                       log, search and sort), view.rs (home screen, launch, pausing,
                       play time), thumbs.rs (thumbnail worker, box art PNGs)
       cart_panel.rs   Cartridge slot panel (Developer mode), patches, cheats
+      cart_start.rs   The startup choice: BIOS menu, auto-launch or boot straight into the game
       input.rs, controls.rs  Input bindings, controls window, stylus
       gamepad.rs      Game controllers (gilrs): pad bindings (gamepad.txt), default layout, stylus cursor
       input_profile.rs Per-game key and controller bindings (profiles/<CRC32>/)
