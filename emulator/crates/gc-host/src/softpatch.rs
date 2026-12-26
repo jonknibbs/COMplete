@@ -11,6 +11,7 @@
 //!   3-byte truncation size. IPS has no checksum, so it cannot tell whether
 //!   it was made for this image.
 //! - BPS: `BPS1` with source, target and patch CRC-32s, all checked.
+//!   [`create_bps`] makes one.
 
 use std::fmt;
 use std::path::Path;
@@ -268,22 +269,76 @@ fn apply_bps(patch: &[u8], source: &[u8]) -> Result<Vec<u8>, SoftPatchError> {
     Ok(out)
 }
 
+/// Shortest run of unchanged or repeated bytes that gets its own action.
+const MIN_RUN: usize = 8;
+
+/// Makes the BPS patch that turns `source` into `target`. Bytes that match
+/// the source at the same offset are referred to, not copied (except for a
+/// few between changes), so the patch holds the changes only.
+pub fn create_bps(source: &[u8], target: &[u8]) -> Vec<u8> {
+    let mut actions = Vec::new();
+    // Bytes from `literal` to `at` are waiting to be written out.
+    let (mut at, mut literal) = (0, 0);
+    // Where the last target copy ended.
+    let mut target_rel = 0;
+    let flush = |actions: &mut Vec<u8>, from: usize, to: usize| {
+        if from < to {
+            number((to - from - 1) << 2 | 1, actions);
+            actions.extend_from_slice(&target[from..to]);
+        }
+    };
+    while at < target.len() {
+        let rest = &target[at..];
+        let same = rest.iter().zip(source.iter().skip(at)).take_while(|(a, b)| a == b).count();
+        let repeat = rest.iter().take_while(|&&b| b == rest[0]).count();
+        if same >= MIN_RUN || same == rest.len() {
+            flush(&mut actions, literal, at);
+            number((same - 1) << 2, &mut actions);
+            at += same;
+            literal = at;
+        } else if repeat > MIN_RUN {
+            // The first byte, then a copy that overlaps itself.
+            flush(&mut actions, literal, at + 1);
+            number((repeat - 2) << 2 | 3, &mut actions);
+            number((at - target_rel) << 1, &mut actions);
+            target_rel = at + repeat - 1;
+            at += repeat;
+            literal = at;
+        } else {
+            at += 1;
+        }
+    }
+    flush(&mut actions, literal, at);
+
+    let mut patch = b"BPS1".to_vec();
+    for n in [source.len(), target.len(), 0] {
+        number(n, &mut patch);
+    }
+    patch.extend_from_slice(&actions);
+    patch.extend_from_slice(&crc32(source).to_le_bytes());
+    patch.extend_from_slice(&crc32(target).to_le_bytes());
+    let crc = crc32(&patch);
+    patch.extend_from_slice(&crc.to_le_bytes());
+    patch
+}
+
+/// Writes a BPS variable-length number.
+fn number(mut n: usize, out: &mut Vec<u8>) {
+    loop {
+        let x = (n & 0x7F) as u8;
+        n >>= 7;
+        if n == 0 {
+            out.push(0x80 | x);
+            return;
+        }
+        out.push(x);
+        n -= 1;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn number(mut n: usize, out: &mut Vec<u8>) {
-        loop {
-            let x = (n & 0x7F) as u8;
-            n >>= 7;
-            if n == 0 {
-                out.push(0x80 | x);
-                return;
-            }
-            out.push(x);
-            n -= 1;
-        }
-    }
 
     /// A BPS patch built from `actions` (already encoded).
     fn bps(source: &[u8], target: &[u8], actions: &[u8]) -> Vec<u8> {
@@ -344,6 +399,22 @@ mod tests {
         damaged[6] ^= 1;
         assert!(matches!(apply(&damaged, &source), Err(SoftPatchError::PatchCrc { .. })));
         assert_eq!(apply(b"nope", &source), Err(SoftPatchError::UnknownFormat));
+    }
+
+    #[test]
+    fn created_patches_apply_and_hold_only_the_changes() {
+        let source: Vec<u8> = (0..4000u32).map(|n| ((n * n) >> 3) as u8).collect();
+        let mut target = source.clone();
+        target[100..103].copy_from_slice(b"new");
+        target[107] ^= 1; // too close to the last change for its own copy
+        target[1000..2000].fill(0);
+        target[2500..2600].fill(0xFF);
+        let patch = create_bps(&source, &target);
+        assert_eq!(apply(&patch, &source).unwrap(), target);
+        assert!(patch.len() < 80, "{} bytes", patch.len());
+        for other in [&source[..], &source[..3000], &[], &[7; 5000], b"ab"] {
+            assert_eq!(apply(&create_bps(&source, other), &source).unwrap(), other);
+        }
     }
 
     #[test]

@@ -538,6 +538,7 @@ cmd/audio_profile.rs  audio-profile
 cmd/coverage.rs  coverage: which kernel (external BIOS) code runs, entry and exit
                  points from cartridge code; --map merges byte maps across runs
 cmd/profile.rs   profile: routines by cycles, syscalls, interrupts, hot instructions
+cmd/question_pack.rs  question-pack: new questions for a quiz cart, built into a patch
 cmd/bench.rs     bench: host time per frame with the Original and Enhanced sound
 cmd/check/       check: scenario runner (mod.rs), fixture and scenario
                  selection (select.rs), tests.rs
@@ -581,10 +582,11 @@ games, which the core must not.
 | `cheats.rs` | The cheat text format, its parser and the built-in list. The core only applies a `Cheat` (1 to 16 bytes frozen while cart code runs). See `docs/cheats.md` |
 | `colour_pack.rs`, `colour_pack/text.rs`, `sprite_frames.rs` | Colour packs: colour ramps attached to a cart's source artwork and drawing routines, applied through provenance tags (section 2.4); `install`, `coverage` and probes for the colouriser tooling. `colour_pack/text.rs` reads, parses and writes the pack text format. A pack file over 64 MiB is refused and never read past that limit. `sprite_frames.rs` groups a sprite's animation frames from the ROM blits the game makes, so a pack can colour every frame of a character at once |
 | `patch_defs.rs` | Patch definition files: built-in style patches (ROM edits with expected bytes, display holds) in TOML, parsed into `gc_core::patches::Patch` values. Each frontend (and each `gc-cli check` scenario) adds them to its own `gc_enhance::patches::PatchSet`, whose `find`, `resolve` and `available` offer them after the built-in table; the free functions of the same names cover built-ins only, and nothing is process-wide. Used by `--patch-defs`, scenario `patch_defs` and the desktop's `patches/` folder |
-| `softpatch.rs` | IPS and BPS patch files (translations, hacks, fixes) applied in memory before a `Cart` exists. The result has its own CRC-32, so save states, built-in patches and the compatibility database treat it as a different cart. BPS checks source and target CRCs; IPS cannot |
+| `softpatch.rs` | IPS and BPS patch files (translations, hacks, fixes) applied in memory before a `Cart` exists. The result has its own CRC-32, so save states, built-in patches and the compatibility database treat it as a different cart. BPS checks source and target CRCs; IPS cannot. `create_bps` makes a BPS patch |
 | `audio_output.rs` | Turns the emulated speaker signal into PCM for the host: `Accurate` (AC coupling, hard clipping), `Speaker` (the console speaker's response measured from recordings) or `Clean`, per side of a stereo frame. Runs after emulation and never changes machine state or save states |
 | `sound_choice.rs` | The host sound options and the Original and Enhanced sets of them, shared by the desktop's sound styles and `gc-cli bench` |
 | `png.rs` | PNG encoding for screenshots and contact sheets |
+| `question_pack.rs`, `question_pack/` | Question packs for the quiz carts: the text format, shared by all games, and `quiz_wiz.rs`, which encodes, lays out and reads back Quiz Wiz's questions. `gc-cli question-pack` builds them into a BPS patch |
 
 The per-cart compatibility database is not here: it sits in
 `gc-enhance/src/compat.rs`, beside the patch table it refers to. It records
