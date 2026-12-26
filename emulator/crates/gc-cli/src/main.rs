@@ -108,6 +108,9 @@ enum Cmd {
     Coverage(cmd::coverage::CoverageArgs),
     /// Profile where the emulated CPU spends its cycles (routines, interrupts, hot spots).
     Profile(cmd::profile::ProfileArgs),
+    /// Build new questions for a quiz cartridge into a patch, or write out its own.
+    #[command(subcommand)]
+    QuestionPack(cmd::question_pack::QuestionPackCmd),
     /// Time emulation on this computer, with the Original and the Enhanced sound.
     Bench(cmd::bench::BenchArgs),
 }
@@ -144,6 +147,7 @@ fn run(cli: Cli) -> AnyResult<()> {
         Cmd::RamTrace(args) => cmd::ram_trace::run(roms, args),
         Cmd::Coverage(args) => cmd::coverage::run(roms, args),
         Cmd::Profile(args) => cmd::profile::run(roms, args),
+        Cmd::QuestionPack(cmd) => cmd::question_pack::run(cmd),
         Cmd::Bench(args) => cmd::bench::run(roms, args),
         Cmd::Check(args) => cmd::check::run(roms, args),
         Cmd::Smoke {

@@ -2,9 +2,8 @@
 
 These notes describe how the Game.com *Quiz Wiz - Cyber Trivia* cartridge
 stores its questions, worked out in this emulator by tracing the decode into
-RAM. They are the groundwork for a modern question pack (PLAN.md item 47).
-Addresses, banks and bytes are hexadecimal. Nothing here has been changed in a
-ROM yet.
+RAM. `gc-cli question-pack` uses them to build new questions into a patch
+(see "Building a pack"). Addresses, banks and bytes are hexadecimal.
 
 ## Identity
 
@@ -50,11 +49,16 @@ CD 37 16   D7 8C 1C   E2 BD 11   EC 7E 0C   F5 66 0F
 ```
 
 At boot (`40BE`), the game reads the table through its byte reader with `F7 =
-CD`, `F8 = 1628` and stores the starts at `$0210`-`$021E`. It also either fills the
-current positions (`$C1`-`$D3`) from the same table, or restores them from its
-save slot (found by header ID `2351`, the call at `405D`). So a player keeps
-getting new questions between sessions. Which path the boot takes, and how long
-the save survives on real hardware, is not yet checked.
+CD`, `F8 = 1628` and stores the starts at `$0210`-`$021E`. The current
+positions (`$C1`-`$D3`) come from the game's save slot in the console's
+battery-backed RAM, found by header ID `2351` (the call at `405D`; `4D7D`
+copies the slot to `$C0`-`$DF`). Only when there is no slot yet does the game
+make one and fill the positions from the table (`$C4` bit 2 chooses). The slot
+is written only when the player leaves through the game's Exit dialog (`41C7`).
+After that, a player gets new questions in the next session, and a save made
+with the original cartridge is also used with a pack. Switching off during the
+first game leaves the slot's positions at zero, so every category starts from
+its first question.
 
 ## Record format
 
@@ -69,7 +73,10 @@ The end of a category is the first byte after a record that is not `#`. The
 first four categories end with `%` (`25`); the last ends at `00`. Routine
 `57F2`/`5808` checks for `#` and the caller goes back to the category start
 when it is missing. So a stale saved position that doesn't land on a `#`
-resets to the start of that category, not into garbage.
+resets to the start of that category. One that does land on a `#` inside other
+data is dangerous: the reader takes the next two bytes as the length and counts
+it down by 3 until it is exactly 0, so a garbage length overruns the text buffer
+and may never end.
 
 **Text packing.** Every 3 bytes hold four 6-bit codes, most significant
 first (routine `5838-58AA`, writing to RAM from `0243`):
@@ -104,47 +111,79 @@ filler, usually `01` and leftover bytes from the authoring tool. The game
 ignores them.
 
 **Line layout.** The text is pre-wrapped, with no line-break codes. A
-question is laid out in 21-character lines and an answer in 20-character
-lines. Where a word wraps, the space is dropped, so the stored text reads
+question and its answers are all laid out in 21-character lines. Where a word wraps, the space is dropped, so the stored text reads
 `the gameof basketball?` for "the game / of basketball?". A line that ends
 before its last column is padded with spaces (`Which team has the   longest
 current      sellout`). A pack tool has to do this
 wrapping. The existing questions run from 1 to 8 lines (most 3-5), the answers
 from 1 to 5 (almost all 1). Records average 101 bytes; the largest is 205.
 
+**On the screen** (`592A`-`5A04`), the question and each answer take their number
+of lines rounded up to an even number of rows, and a short question gets two more
+rows as a gap. There is no scrolling. Not counting that gap, no original question
+takes more than 16 rows, so an 8-line question leaves room for four answers of
+up to two lines. The longest question with its answers is 265 characters in the
+buffer at `0243`, counting line padding and the five string ends.
+
 The correct answers are spread fairly evenly: A 966, B 1,037, C 1,109,
 D 888.
 
-## Changing the questions
+## Building a pack
 
-Because nothing indexes the records, a pack can rebuild the whole area:
+A pack is a text file of questions. The format is described in
+`gc_host::question_pack`, with an example in
+`crates/gc-host/tests/data/quiz-wiz-sample.txt`:
 
-1. Encode each question as a record (wrap, pack, pad to 3 bytes, header).
-2. Write each category's records back to back, then a `%` marker.
-3. Point the five start-table entries at the categories.
+```text
+[Sports]
+Q: Which country won the men's football World Cup in Qatar in 2022?
+A: France
+B: Croatia
+C: Argentina
+D: Morocco
+Answer: C
+```
 
-Categories can hold any number of questions and can sit anywhere in the
-ROM, since the start table holds a bank for each and the byte reader (`58E1`)
-moves on to the next bank at the end of a page. The space available is the
-current area (`9B637-FE61E`, about 400 KB, about 4,000 questions at the
-current average size), plus `19E1` bytes after it to the end of the ROM. Other
-free runs add up to about 43 KB in all, the largest `1B65` bytes at `7A49B`.
-More questions than that would need a larger ROM image, which changes how
-every bank number maps to the file, so it is not a simple patch.
+```
+gc-cli question-pack build "Quiz Wiz.tgc" questions.txt -o "Quiz Wiz.bps"
+gc-cli question-pack export "Quiz Wiz.tgc" -o original.txt    # for your own use only
+```
 
-The category pictures stay as they are, so a pack keeps the five themes unless
-it also redraws them.
+The BPS patch holds the new questions and none of the original ones, so it can be
+shared. Named like the cartridge and put beside it, the desktop applies it by
+itself; `gc-cli run --patch-file` takes it too. The game asks the questions in
+the order of the file. The build:
 
-**Open questions before a pack ships:**
+1. Wraps and packs each question. It lists every question that has a character
+   the game lacks, or that breaks the limits above (16 rows, 265 characters).
+2. Clears the space of the categories the pack covers and writes the new
+   records there, each category followed by a `%`. Categories that are not in
+   the file keep their questions.
+3. Points the start table at the new categories.
+4. Keeps every `#` byte off the places where the original records began, apart
+   from records of the same category, by adding filler to the record before. So
+   a save from the original cartridge starts a category from its first new
+   question or carries on at one of its records.
 
-- Whether the BIOS or game checks a cartridge checksum.
-- Which boot path restores the saved positions, and what an old save does
-  with a new pack (likely a reset to each category's start, see above, unless
-  the saved position happens to land on a `#` byte).
-- How an 8-line question with long answers fits on the screen (scrolling,
-  or the answers move down); the safe limit for new questions.
+A category can hold any number of questions. The space for all five is about
+412 KB: some 4,000 questions of the original average size. More would need
+a larger ROM image, which changes how every bank number maps to the file. The
+category pictures stay as they are, so a pack keeps the five themes unless it
+also redraws them.
+
+Checked in the emulator with the original BIOS: neither the BIOS nor the game
+refuses a changed cartridge, a pack goes back to its first question after its last,
+and an old save works (`crates/gc-host/tests/quiz_wiz_pack.rs`).
+
+**Still open:**
+
+- A save made with one version of a pack, then used with another. Step 4 only
+  covers the original's positions. About 0.4% of the packed bytes are a `#`, so
+  the risk is small, but a published pack should not be changed
+  without checking it against the version before.
 - Whether any of the game's PCM voice clips belong to particular questions.
   The ones heard so far (right, wrong) are generic.
+- A pack has not been run on real hardware.
 
 ## How this was found
 
