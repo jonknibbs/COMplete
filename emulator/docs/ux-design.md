@@ -149,8 +149,9 @@ miniature 13 × 10 touch grid in the `lcd` colour. Held parts fill with
 **Phosphor Icons**, Regular weight (MIT), through `egui-phosphor`. Put an
 icon before the label with two spaces, as in `format!("{}  About", INFO)`.
 Icons support a label and never replace it, except in tight toolbars where
-the button has a tooltip. The Library and Favourite rows are in use (item 30).
-The other rows are the planned mapping for items 31-34:
+the button has a tooltip. The Library and Favourite rows are in use (item 30),
+and the status bar's Fast icon is the Fast-forward one (item 29). The other rows
+are the planned mapping for items 31-34:
 
 | Command | Icon |
 |---|---|

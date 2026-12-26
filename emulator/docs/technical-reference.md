@@ -670,11 +670,15 @@ Default Game.com-to-key mappings are:
 | Save/load selected state slot | F6 / F9 |
 | Open the Colourizer | F7 |
 | Fullscreen (Esc leaves) | F11 or Alt+Enter |
+| Fast-forward (while held; keyboard typing off) | ` (backtick) |
+| Slow motion on/off | F1 |
+| Pause and advance one frame | F12 |
 
 Gamepads use a positional default layout (D-pad or left stick for directions,
 the face buttons for A-D, Start for Pause, Select for Menu, LB for Sound, and
 Power unbound). The right stick moves a stylus cursor, and RB/R1/R or the
-right-stick press taps it unless bound to a console control. Pad input is
+right-stick press taps it unless bound to a console control. The right trigger
+fast-forwards while held and the left trigger toggles slow motion. Pad input is
 read only while the window is focused and the game is shown.
 
 Bindings can be changed through the controls UI, where each control has a
@@ -682,7 +686,7 @@ key and a controller column. Controller bindings are saved in `gamepad.txt`.
 A game can have its own bindings in `profiles/<CRC32>/`, keyed by the CRC-32 of
 its unpatched cartridge file. Tab is reserved for interface
 navigation, F2/F3/F5/F10 for debugger and display actions, F6/F9 for save states, F7 for the
-Colourizer, and F11 for fullscreen. Help > Keyboard shortcuts lists the
+Colourizer, F11 for fullscreen, and the backtick key, F1 and F12 for game speed. Help > Keyboard shortcuts lists the
 shortcuts and can save a printable HTML page. Key handling, menu shortcut text,
 that window and the tooltips all read one table in `hotkeys.rs`. The app has nine
 per-game state slots, a File > Save states window with thumbnails, and file-based save/load. Slot files are grouped by cartridge title and CRC under a

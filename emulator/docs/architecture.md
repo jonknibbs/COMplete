@@ -598,7 +598,7 @@ main.rs            DesktopApp (18 fields: the sub-states below, settings, the
                    window structs, startup), constructors, argument parsing, main()
 app_state.rs       DesktopApp's sub-states: Session (machine, carts, states,
                    battery, audio, frame clocks, status, cheats, patches, BIOS
-                   problem, focus pause), Input (bindings, controllers, stylus,
+                   problem, focus pause, game speed), Input (bindings, controllers, stylus,
                    typing), Display (screen texture, presenter, layout,
                    fullscreen), plus AudioState, SaveStates, CartSlots,
                    ControlsState, Debugger and ConfigFile<T>
@@ -623,7 +623,8 @@ input.rs           controls window, key capture
 stylus.rs          mouse and pad stylus on the screen, touch grid
 controls.rs        key bindings model and file format
 gamepad.rs         game controllers (gilrs): hot-plugging, pad bindings (gamepad.txt),
-                   default layout, right-stick stylus cursor and tap buttons
+                   default layout, right-stick stylus cursor and tap buttons, and
+                   the triggers for fast-forward and slow motion
 input_profile.rs   per-game key and controller bindings in profiles/<CRC32>/
 hotkeys.rs         the Hotkey table (key handling, menu text, tooltips); Help > Keyboard
                    shortcuts window and printable HTML page
@@ -653,7 +654,13 @@ presentation.rs    Output stage from the frame to the screen texture: Video > Fi
                    Smooth transitions. Screenshots and previews bypass it.
 pacing.rs          FramePacer: when each emulated frame runs against the display
                    refresh (PresentClock), and Video > Frame pacing > Sync to display;
-                   its speed() sets the audio output's playback rate.
+                   its speed() sets the audio output's playback rate. set_rate() is
+                   the game speed: sync is waived while it is not 1x.
+speed.rs           game speed: fast-forward (2x-8x, silent), slow motion (1/2 or 1/4,
+                   with sound) and its Emulation menu items; GameSpeed (Session) holds
+                   what is switched on or held, and sets the pacer's rate. Frame
+                   advance (F12) is a ToolbarRequest handled in main.rs. Off while
+                   linked to a remote machine.
 frame_blend.rs     Video > Frame pacing > Frame blending: mixes the last two frames
                    by the pacer's phase before presentation.rs.
 screen_frame.rs    Preferences > Video > Device frame: the handheld shell around the screen, and the
