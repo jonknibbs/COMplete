@@ -193,7 +193,7 @@ impl Default for DesktopSettings {
             show_touch_grid: false,
             keyboard_typing: false,
             bios_colour: false,
-            disable_auto_power_off: false,
+            disable_auto_power_off: true,
             patches: BTreeMap::new(),
             overclock: OVERCLOCK_STOCK,
             dma_timing: true,
@@ -383,8 +383,8 @@ impl DesktopSettings {
         if self.bios_colour {
             out.push_str("bios_colour=true\n");
         }
-        if self.disable_auto_power_off {
-            out.push_str("disable_auto_power_off=true\n");
+        if !self.disable_auto_power_off {
+            out.push_str("disable_auto_power_off=false\n");
         }
         out.push_str(&format!("dma_timing={}\n", self.dma_timing));
         self.serialize_audio(out);
@@ -580,7 +580,7 @@ mod tests {
             show_touch_grid: true,
             keyboard_typing: true,
             bios_colour: true,
-            disable_auto_power_off: true,
+            disable_auto_power_off: false,
             patches: BTreeMap::from([
                 ("lights-out/no-flicker".to_owned(), true),
                 ("future/patch".to_owned(), false),
@@ -730,7 +730,7 @@ mod tests {
         );
         assert!(!DesktopSettings::parse("version=1\n").unwrap().bios_colour);
         assert!(
-            !DesktopSettings::parse("version=1\n")
+            DesktopSettings::parse("version=1\n")
                 .unwrap()
                 .disable_auto_power_off
         );
