@@ -242,7 +242,7 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         show_touch_grid: true,
         keyboard_typing: true,
         bios_colour: true,
-        disable_auto_power_off: true,
+        disable_auto_power_off: false,
         patches: std::collections::BTreeMap::from([("a/b".to_owned(), true)]),
         overclock: 300,
         dma_timing: false,

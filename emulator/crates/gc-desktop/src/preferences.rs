@@ -337,7 +337,7 @@ pub(crate) const ENTRIES: &[Entry] = &[
     entry(
         Page::Enhancements,
         "BIOS",
-        "disable bios auto power-off sleep inactivity",
+        "disable bios auto power-off sleep inactivity idle setting requires known internal external roms",
         |app, ui, r| {
             app.auto_power_off_setting(ui, r);
         },

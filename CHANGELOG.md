@@ -24,6 +24,14 @@ starts (see "Packaging" in emulator/README.md).
 - The backtick key, F1 and F12 can no longer be bound to console buttons. If
   your keyboard controls used one of them, all the keys go back to their
   defaults; set them again in Input > Controls.
+- The console no longer switches itself off when left idle. To have it do so
+  as the real one does, untick Preferences > Enhancements > Disable BIOS auto
+  power-off.
+
+### Fixed
+
+- Disable BIOS auto power-off now also works in homebrew games that count
+  idle time themselves, which went to a black screen after a few minutes.
 
 ## 0.2.6 - 2026-12-25
 

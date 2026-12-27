@@ -99,7 +99,7 @@ System (pub)                                  host-side, never saved
 │                                             RAM writes before matching code (one list)
 ├── display_holds, display_hold               patch-driven "keep last frame"
 ├── overclock, overclock_setting, ...         CPU speed (machine clock unchanged)
-├── dma_timing, auto_power_off_*              host options
+├── dma_timing, auto_power_off                host options
 ├── presenter: Presenter                      presentation.rs: frames_since_launch,
 │                                             last_bios_frame, colouriser, lcd_pens
 ├── enhancements: Enhancements                enhance/set.rs: registry, active, keys,
@@ -109,7 +109,8 @@ System (pub)                                  host-side, never saved
 
 The split is internal: frontends see only `System`, so the layout can change
 without touching them. In the source, `system.rs` holds stepping and timing,
-`system/access.rs` the accessors and debugging hooks, and
+`system/access.rs` the accessors and debugging hooks,
+`system/auto_power_off.rs` the option that keeps an idle console on, and
 `system/diagnostics.rs` the host-only tracing and profiler hooks.
 
 The far end of the link cable is a host-side peer in `gc_host::link` that

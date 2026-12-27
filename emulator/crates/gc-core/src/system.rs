@@ -38,6 +38,7 @@ pub use crate::bus::BLIT_MASK_CYCLES_PER_KILOPIXEL;
 pub use crate::lcd::{PENS, lcd_palette};
 
 mod access;
+mod auto_power_off;
 mod boot_shortcut;
 pub use boot_shortcut::BootRedirect;
 
@@ -51,10 +52,6 @@ mod twin;
 
 pub const SCREEN_WIDTH: usize = 200;
 pub const SCREEN_HEIGHT: usize = 160;
-// This inactivity countdown is specific to the verified BIOS pair.
-const BIOS_AUTO_POWER_OFF_COUNTER: u16 = 0x012F;
-const BIOS_AUTO_POWER_OFF_RESET: u8 = 0x5A;
-const BIOS_AUTO_POWER_OFF_COUNTER_READ: u32 = 0x0B234;
 
 /// Machine cycle at which vblank `n` (1-based) begins.
 ///
@@ -187,9 +184,8 @@ pub struct System {
     pub(crate) overclock_remainder: u32,
     /// Whether DMA transfers take time; a host setting, not machine state.
     dma_timing: bool,
-    /// Prevents the known BIOS's inactivity shutdown; not machine state.
-    auto_power_off_disabled: bool,
-    auto_power_off_disable_supported: bool,
+    /// Keeps an idle console on; not machine state.
+    auto_power_off: auto_power_off::AutoPowerOff,
     /// Turns the framebuffer into presented RGBA frames (LCD pens, colour
     /// pack, launch carry-over); not machine state.
     pub(crate) presenter: crate::presentation::Presenter,
@@ -220,8 +216,7 @@ impl System {
     /// A powered-on console whose carts' patches can request the
     /// enhancements `registry` builds (frontends pass `gc_enhance::REGISTRY`).
     pub fn with_registry(bios: Bios, registry: crate::enhance::Registry) -> Self {
-        let auto_power_off_disable_supported =
-            crate::presentation::bios_colour_supported(bios.info());
+        let known_bios = crate::presentation::bios_colour_supported(bios.info());
         let mut s = System {
             machine: Machine {
                 cpu: Cpu::new(),
@@ -242,8 +237,7 @@ impl System {
             overclock_setting: OVERCLOCK_STOCK,
             overclock_remainder: 0,
             dma_timing: false,
-            auto_power_off_disabled: false,
-            auto_power_off_disable_supported,
+            auto_power_off: auto_power_off::AutoPowerOff::new(known_bios),
             presenter: crate::presentation::Presenter::new(),
             enhancements: crate::enhance::set::Enhancements::new(registry),
             profiler: None,
@@ -317,16 +311,7 @@ impl System {
                 })
             })
             .collect();
-        if self.auto_power_off_disabled && self.auto_power_off_disable_supported {
-            // Refresh the inactivity countdown just before the shared BIOS
-            // routine reads and decrements it, including during cartridge
-            // gameplay.
-            self.freezes.push(Freeze {
-                at: FreezeAt::Kernel(BIOS_AUTO_POWER_OFF_COUNTER_READ),
-                address: BIOS_AUTO_POWER_OFF_COUNTER,
-                value: BIOS_AUTO_POWER_OFF_RESET,
-            });
-        }
+        self.freezes.extend(self.auto_power_off.freeze());
     }
 
     /// Writes each freeze whose code is the one about to execute.
@@ -384,23 +369,6 @@ impl System {
             self.overclock_remainder = 0;
             self.update_dma_cost();
         }
-    }
-
-    /// Whether BIOS auto power-off is disabled for this machine.
-    pub fn auto_power_off_disabled(&self) -> bool {
-        self.auto_power_off_disabled
-    }
-
-    /// Whether this BIOS is verified for auto-power-off control.
-    pub fn auto_power_off_disable_supported(&self) -> bool {
-        self.auto_power_off_disable_supported
-    }
-
-    /// Disables the known BIOS's inactivity shutdown. This host setting
-    /// survives resets and save-state loads.
-    pub fn set_auto_power_off_disabled(&mut self, disabled: bool) {
-        self.auto_power_off_disabled = disabled;
-        self.refresh_freezes();
     }
 
     /// Keep extended RAM (0xE000-0xFFFF) through power-on, as the console's
@@ -826,6 +794,7 @@ impl System {
         if let Some(trace) = self.machine.bus.probes.graphics_trace_mut() {
             trace.finish_frame(self.machine.frame);
         }
+        self.track_power_key();
         self.enhancements.at_vblank(&mut self.machine.bus);
         // An enhancement may ask for a different speed in another scene.
         self.update_overclock();

@@ -199,7 +199,7 @@ fn auto_power_off_override_only_targets_the_verified_kernel_counter_read() {
     let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
     let mut system = System::with_registry(bios, STUB_REGISTRY);
     // Exercise address scoping without requiring local BIOS ROM files.
-    system.auto_power_off_disable_supported = true;
+    system.auto_power_off.supported = true;
     system.set_auto_power_off_disabled(true);
 
     for launch in [
@@ -214,11 +214,11 @@ fn auto_power_off_override_only_targets_the_verified_kernel_counter_read() {
                 source: BankSource::Kernel,
                 offset: 0xA000,
             };
-            system.machine.bus.ram[usize::from(BIOS_AUTO_POWER_OFF_COUNTER)] = 1;
+            system.machine.bus.ram[usize::from(auto_power_off::COUNTER)] = 1;
             system.apply_freezes();
             assert_eq!(
-                system.machine.bus.ram[usize::from(BIOS_AUTO_POWER_OFF_COUNTER)],
-                BIOS_AUTO_POWER_OFF_RESET
+                system.machine.bus.ram[usize::from(auto_power_off::COUNTER)],
+                auto_power_off::COUNTER_RESET
             );
         }
     }
@@ -236,11 +236,11 @@ fn auto_power_off_override_only_targets_the_verified_kernel_counter_read() {
         system.machine.cpu.pc = pc;
         system.machine.bus.banks[0] = Bank { source, offset };
         system.set_auto_power_off_disabled(enabled);
-        system.auto_power_off_disable_supported = supported;
+        system.auto_power_off.supported = supported;
         system.refresh_freezes();
-        system.machine.bus.ram[usize::from(BIOS_AUTO_POWER_OFF_COUNTER)] = 1;
+        system.machine.bus.ram[usize::from(auto_power_off::COUNTER)] = 1;
         system.apply_freezes();
-        assert_eq!(system.machine.bus.ram[usize::from(BIOS_AUTO_POWER_OFF_COUNTER)], 1);
+        assert_eq!(system.machine.bus.ram[usize::from(auto_power_off::COUNTER)], 1);
     }
 }
 
