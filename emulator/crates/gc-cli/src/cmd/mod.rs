@@ -10,6 +10,7 @@ pub mod info;
 pub mod link;
 mod link_adapter;
 pub mod profile;
+pub mod question_pack;
 pub mod ram_trace;
 pub mod run;
 pub mod smoke;

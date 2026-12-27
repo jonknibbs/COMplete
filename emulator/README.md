@@ -61,6 +61,7 @@ cargo run -p gc-cli -- run --cart "../Roms/Lights Out (1997) (71-735).tgc" --fra
 cargo run -p gc-cli -- run --cart "../Roms/Lights Out (1997) (71-735).tgc" --frames 3000 --colour-pack "../../COMplete-colour-packs/packs/lights-out.gcpack" --tap 1200:30:40:60 --tap 1900:100:103:60 --tap 2501:180:151:20 --tap 2621:18:18:25 --tap 2696:68:18:25 --tap 2771:118:18:25 --screenshot lights-out.ppm
 cargo run -p gc-cli -- run --frames 1200 --bios-colour --screenshot bios-menu.ppm
 cargo run -p gc-cli -- cheats
+cargo run -p gc-cli -- question-pack build "../Roms/Quiz Wiz - Cyber Trivia (1997) (71-524).tgc" crates/gc-host/tests/data/quiz-wiz-sample.txt -o quiz-wiz.bps
 cargo run -p gc-cli -- run --cart "../Roms/Batman and Robin (1997) (71-709).tgc" --load-state batman.gcs --frames 3000 --cheat batman-and-robin/no-damage
 ```
 

@@ -1,0 +1,38 @@
+; A short Quiz Wiz question pack, used by the tests and as an example of the
+; format (see docs/quiz-wiz-design.md). Build it with:
+;   gc-cli question-pack build "Quiz Wiz.tgc" quiz-wiz-sample.txt -o "Quiz Wiz.bps"
+; Categories that are not here keep the cartridge's own questions.
+
+[Sports]
+
+Q: Which country won the men's football World Cup in Qatar in 2022?
+A: France
+B: Croatia
+C: Argentina
+D: Morocco
+Answer: C
+
+; The most the screen holds: an eight-line question.
+Q: Skateboarding, surfing and climbing were all new to the Olympics at a Summer Games held a year later than planned. Which city was the host?
+A: Tokyo
+B: Paris
+C: Rio de Janeiro
+D: London
+Answer: A
+
+; Full-width and two-line answers, and characters that need an escape code.
+Q: What is "VAR", used in football (soccer) since 2018?
+A: Very Accurate Referee
+B: Video assistant referee, who reviews replays
+C: A quick warm-up drill
+D: 50% of a season's prize money & bonuses
+Answer: B
+
+[General Knowledge]
+
+Q: Which planet has the most known moons?
+A: Jupiter
+B: Mars
+C: Neptune
+D: Saturn
+Answer: D
