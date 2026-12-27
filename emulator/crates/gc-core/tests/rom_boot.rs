@@ -29,6 +29,45 @@ fn disabling_bios_auto_power_off_keeps_the_console_awake() {
     );
 }
 
+/// Whether a game that looks for the BIOS power-off routine at `26C5`, as
+/// homebrew with its own idle timer does, finds it.
+fn game_finds_power_off(system: &mut System) -> bool {
+    use gc_core::bus::{Bank, BankSource};
+    let banks = std::mem::replace(
+        &mut system.bus_mut().banks_mut()[0],
+        Bank {
+            source: BankSource::Kernel,
+            offset: 0x4000,
+        },
+    );
+    let bytes = [0x26C5, 0x26C6, 0x26C7, 0x26C8]
+        .map(|addr| gc_core::cpu::Bus::read(system.bus_mut(), addr));
+    system.bus_mut().banks_mut()[0] = banks;
+    bytes == [0x00, 0x00, 0x39, 0x80]
+}
+
+#[test]
+fn games_find_the_bios_power_off_only_around_a_power_press_when_it_is_disabled() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let mut system = System::new(bios);
+    system.run_frame();
+    assert!(game_finds_power_off(&mut system));
+    system.set_auto_power_off_disabled(true);
+    assert!(!game_finds_power_off(&mut system));
+
+    system.input_mut().buttons = gc_core::bus::button::POWER;
+    system.run_frame();
+    system.input_mut().buttons = 0;
+    system.run_frame();
+    assert!(game_finds_power_off(&mut system), "a slow game acts after the release");
+    for _ in 0..60 {
+        system.run_frame();
+    }
+    assert!(!game_finds_power_off(&mut system));
+}
+
 #[test]
 fn graphics_tracing_preserves_known_bios_instruction_trace() {
     let Some(bios) = known_bios() else {

@@ -148,7 +148,9 @@ still zero before the menu has been set up, and the next tick jumps to `0000`.
 **Power**: auto-power-off uses the countdown at `0165-0167` (default `0A00`,
 set by services `5D`/`5E`, reset by `52`) and a counter at `$012F` (`5A` or
 `96`, service `7F`). Expiry reaches the power-off routine (`26C5`, which loops
-on `stop`). The Power button wakes it.
+on `stop`). The Power button wakes it. Homebrew with its own idle timer jumps to
+`26C5` after checking its first bytes (`00 00 39 80`); the emulator's
+auto-power-off option makes that check fail (`system/auto_power_off.rs`).
 
 Built-in sound effects (key click and others, service `4E`) and the system
 dialogs (exit confirmation, likely services `79`/`81`) are also kernel code.

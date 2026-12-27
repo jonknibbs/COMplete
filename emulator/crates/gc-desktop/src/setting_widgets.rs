@@ -584,8 +584,8 @@ impl SettingsContext<'_> {
         let changed = ui
             .checkbox(&mut disabled, "Disable BIOS auto power-off")
             .on_hover_text(
-                "Prevents the verified BIOS from powering off after inactivity. \
-                 If the console is already off, press Power to wake it.",
+                "Keeps the console on when it is left idle, in the BIOS and in games. \
+                 The Power key still switches it off and on.",
             )
             .changed();
         if changed {
@@ -598,10 +598,8 @@ impl SettingsContext<'_> {
                 .as_ref()
                 .is_some_and(|system| !system.auto_power_off_disable_supported())
         {
-            ui.colored_label(
-                ui.visuals().warn_fg_color,
-                "This setting requires the known internal and external BIOS ROMs.",
-            );
+            // On by default, so a plain note rather than a warning.
+            ui.weak("This setting requires the known internal and external BIOS ROMs.");
         }
         changed
     }

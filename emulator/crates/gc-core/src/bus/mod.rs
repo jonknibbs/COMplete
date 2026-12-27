@@ -103,7 +103,21 @@ pub struct GameComBus {
     /// blit, clipped to the page; set by an enhancement for presentation
     /// (see [`Self::shift_next_blit`]).
     pub(crate) dma_shift: Option<(i32, i32)>,
+    /// A game looking for the BIOS power-off routine does not find it. Set by
+    /// [`crate::System::set_auto_power_off_disabled`].
+    pub(crate) power_off_hidden: bool,
 }
+
+/// The BIOS power-off routine: its CPU address and the kernel bank mapped
+/// there. It starts with `clr r0` (`00 00`).
+const POWER_OFF: u16 = 0x26C5;
+const POWER_OFF_BANK: Bank = Bank {
+    source: BankSource::Kernel,
+    offset: 0x4000,
+};
+/// Read in place of the routine's first byte while it is hidden. It makes the
+/// instruction `mov r0, #0`, which does the same when the BIOS runs it.
+const POWER_OFF_HIDDEN: u8 = 0xC0;
 
 impl GameComBus {
     pub fn new(bios: Bios) -> Self {
@@ -135,6 +149,7 @@ impl GameComBus {
             irq_latch: true,
             battery_ram: false,
             dma_shift: None,
+            power_off_hidden: false,
         }
     }
 
@@ -281,6 +296,19 @@ impl GameComBus {
 }
 
 impl GameComBus {
+    /// What a read of [`POWER_OFF`] gives, where `value` is mapped. Kept out of
+    /// `read`, the hottest function: checking it all there cost 20% speed.
+    #[cold]
+    #[inline(never)]
+    fn read_power_off(&self, value: u8) -> u8 {
+        // A game can act on Power in the frame it goes down, before the vblank
+        // that clears `power_off_hidden`.
+        let hidden = self.power_off_hidden
+            && self.banks[0] == POWER_OFF_BANK
+            && self.input.buttons & button::POWER == 0;
+        if hidden { POWER_OFF_HIDDEN } else { value }
+    }
+
     fn request_irq(&mut self, line: Irq) {
         if !self.blit_mask.admit(line) {
             return;
@@ -408,6 +436,9 @@ impl Bus for GameComBus {
         }
         if matches!(addr, regs::URTR | regs::URTS) {
             crate::uart::Uart::read(&mut self.ram, addr);
+        }
+        if addr == POWER_OFF {
+            return self.read_power_off(value);
         }
         value
     }

@@ -187,41 +187,7 @@ fn auto_power_off_setting_applies_and_persists_across_bios_loads() {
     let path = directory.join("controls.txt");
     let mut app = test_app(path.clone());
     assert!(
-        !app.session
-            .system
-            .as_ref()
-            .unwrap()
-            .auto_power_off_disabled()
-    );
-
-    app.settings_ctx().set_auto_power_off_disabled(true);
-    assert!(
         app.session
-            .system
-            .as_ref()
-            .unwrap()
-            .auto_power_off_disabled()
-    );
-    assert_eq!(app.session.status, "BIOS auto power-off disabled");
-    let settings_path = path.with_file_name(settings::FILE_NAME);
-    assert!(
-        DesktopSettings::load(&settings_path)
-            .unwrap()
-            .disable_auto_power_off
-    );
-
-    app.install_bios(zero_bios(), None, "BIOS reloaded");
-    assert!(
-        app.session
-            .system
-            .as_ref()
-            .unwrap()
-            .auto_power_off_disabled()
-    );
-    let reopened = test_app(path.clone());
-    assert!(
-        reopened
-            .session
             .system
             .as_ref()
             .unwrap()
@@ -236,8 +202,42 @@ fn auto_power_off_setting_applies_and_persists_across_bios_loads() {
             .unwrap()
             .auto_power_off_disabled()
     );
+    assert_eq!(app.session.status, "BIOS auto power-off enabled");
+    let settings_path = path.with_file_name(settings::FILE_NAME);
     assert!(
         !DesktopSettings::load(&settings_path)
+            .unwrap()
+            .disable_auto_power_off
+    );
+
+    app.install_bios(zero_bios(), None, "BIOS reloaded");
+    assert!(
+        !app.session
+            .system
+            .as_ref()
+            .unwrap()
+            .auto_power_off_disabled()
+    );
+    let reopened = test_app(path.clone());
+    assert!(
+        !reopened
+            .session
+            .system
+            .as_ref()
+            .unwrap()
+            .auto_power_off_disabled()
+    );
+
+    app.settings_ctx().set_auto_power_off_disabled(true);
+    assert!(
+        app.session
+            .system
+            .as_ref()
+            .unwrap()
+            .auto_power_off_disabled()
+    );
+    assert!(
+        DesktopSettings::load(&settings_path)
             .unwrap()
             .disable_auto_power_off
     );
@@ -264,6 +264,10 @@ fn auto_power_off_option_is_on_the_enhancements_page() {
     ui_frame(&ctx, &mut app, vec![]);
     let output = ui_frame(&ctx, &mut app, vec![]);
     assert!(visible_text_position(&output, "Disable BIOS auto power-off").is_some());
+    // On by default: one click turns it off, a second turns it back on.
+    click_text(&ctx, &mut app, &output, "Disable BIOS auto power-off");
+    assert!(!app.settings.disable_auto_power_off);
+    let output = ui_frame(&ctx, &mut app, vec![]);
     click_text(&ctx, &mut app, &output, "Disable BIOS auto power-off");
 
     assert!(app.settings.disable_auto_power_off);

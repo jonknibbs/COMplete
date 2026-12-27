@@ -27,14 +27,14 @@ fn cheat_test_system() -> (System, Cheat) {
 #[test]
 fn cheats_and_the_auto_power_off_override_share_the_freeze_list() {
     let (mut system, cheat) = cheat_test_system();
-    system.auto_power_off_disable_supported = true;
+    system.auto_power_off.supported = true;
     system.set_auto_power_off_disabled(true);
     system.set_cheats(vec![cheat]).unwrap();
     assert_eq!(system.freezes.len(), 2);
     // Replacing the cheats keeps the override, and the reverse.
     system.set_cheats(Vec::new()).unwrap();
     assert_eq!(system.freezes.len(), 1);
-    assert_eq!(system.freezes[0].at, FreezeAt::Kernel(BIOS_AUTO_POWER_OFF_COUNTER_READ));
+    assert_eq!(system.freezes[0].at, FreezeAt::Kernel(auto_power_off::COUNTER_READ));
     system.set_auto_power_off_disabled(false);
     assert!(system.freezes.is_empty());
 }
