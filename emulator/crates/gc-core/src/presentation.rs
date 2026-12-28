@@ -75,10 +75,10 @@ pub fn lcd_rgba(framebuffer: &Framebuffer) -> Vec<u8> {
 
 /// The frame with each pen drawn in `pens` (a display palette).
 pub fn lcd_rgba_with(framebuffer: &[u8], pens: &LcdPens) -> Vec<u8> {
-    let mut output = Vec::with_capacity(framebuffer.len() * 4);
-    for &pen in framebuffer.iter() {
-        let [r, g, b] = pens[pen as usize];
-        output.extend_from_slice(&[r, g, b, 0xFF]);
+    let pens = pens.map(|[r, g, b]| [r, g, b, 0xFF]);
+    let mut output = vec![0; framebuffer.len() * 4];
+    for (out, &pen) in output.as_chunks_mut::<4>().0.iter_mut().zip(framebuffer) {
+        *out = pens[usize::from(pen)];
     }
     output
 }
@@ -120,8 +120,7 @@ pub(crate) struct Presenter {
 pub(crate) struct Frame<'a> {
     pub framebuffer: &'a Framebuffer,
     pub owner: FrameOwner,
-    /// The BIOS; its CRCs are only computed when an enhancement presents.
-    pub bios: &'a crate::bios::Bios,
+    pub bios: BiosInfo,
     /// Provenance tag of each pixel, while colour tracking is on.
     pub tags: Option<&'a [u32]>,
     pub carts: &'a [Option<crate::Cart>; 2],
@@ -191,7 +190,7 @@ impl Presenter {
         }
         let ctx = crate::enhance::PresentCtx {
             framebuffer: frame.framebuffer,
-            bios: frame.bios.info(),
+            bios: frame.bios,
             owner: frame.owner,
             bios_colour,
             last_bios_frame: &self.last_bios_frame,
@@ -265,7 +264,7 @@ mod tests {
         let frame = Frame {
             framebuffer: &framebuffer,
             owner: FrameOwner::Cartridge,
-            bios: &bios,
+            bios: bios.info(),
             tags: Some(&tags),
             carts: &[None, None],
         };

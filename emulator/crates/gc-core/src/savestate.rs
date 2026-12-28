@@ -310,7 +310,7 @@ fn checked_vblank_cycle(n: u64) -> Option<u64> {
 impl System {
     /// Identity of the BIOS and cartridge images currently installed.
     pub fn machine_id(&self) -> MachineId {
-        let info = self.machine.bus.bios.info();
+        let info = self.machine.bus.bios_info();
         MachineId {
             internal_crc: info.internal_crc,
             kernel_crc: info.kernel_crc,
