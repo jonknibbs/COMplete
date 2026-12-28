@@ -42,8 +42,12 @@ effect fires, and the three sound patches.
 - **Pacing**: the loop busy-polls (0% halted), draws in place with no page
   flip, and is paced by 1-unit BIOS software timers. Overclocking does not
   speed it up (4x: 177 draws per 600 vblanks against 175 at 1x). With
-  `--dma-timing` it falls slightly short at 1x (156); 1.5x restores 175, as
-  `enhancement-status.md` already says.
+  `--dma-timing` it falls short at 1x, badly in a fight (about 12 updates a
+  second instead of 20, because the sample player takes half the CPU); the
+  `duke-nukem-3d/steady-speed` patch (2x, on by default) holds the timer's
+  pace. Each hit also stops the game for 6 timer units; the optional
+  `duke-nukem-3d/short-hit-flash` patch cuts that to 2. See
+  [Fight pace and the two speed patches](#fight-pace-and-the-two-speed-patches).
 
 Sound driver (details in [Sound driver](#sound-driver)):
 
@@ -103,9 +107,9 @@ Sound driver (details in [Sound driver](#sound-driver)):
 | Size | 2,097,152 bytes |
 | CRC32 | `884568D1` |
 | Header | file `040000`, title `DUKENUKEM`, id `1B2B`, entry `20:4020` |
-| Existing patch | `duke-nukem-3d/no-flicker` (display hold on `20:4389`) |
+| Existing patch | `duke-nukem-3d/no-flicker` (display hold on `20:4389`); `gc-cli patches` lists the others |
 | Existing cheat | `duke-nukem-3d/no-damage` (health digits `0208`-`020A`) |
-| Fixtures | `duke-title`, `duke-level1` (L.A. Meltdown), `duke-lunar-apocalypse`, `duke-shrapnel-city` |
+| Fixtures | `duke-title`, `duke-level1` (L.A. Meltdown), `duke-level1-stock` (steady-speed off), `duke-level1-dma`, `duke-level1-short-flash`, `duke-lunar-apocalypse`, `duke-shrapnel-city` |
 | BIOS | external `E235A589`; sample step table at kernel `0x56D4` (CPU `36D4`) |
 
 Banks: `20` sits at CPU `4000`; `MMU3` (`6000`) is usually `21`, and is switched
@@ -346,11 +350,83 @@ only adds idle loop passes; the timers fix the game's speed. A step takes
 12-15 vblanks, a shot 13, a pistol reload about 50, all on software timers.
 The only delay call seen is service `51` (`21:6224`, 6 units) for the
 hit flash, which is also timer-based. No cycle-counted loops were found, so
-overclocking is safe; 1.5x is enough to keep the native pace with DMA timing.
+overclocking is safe. At idle 1.5x is enough to keep the native pace with DMA
+timing; a fight needs 2x (next section).
 
 Movement is in whole steps and the view is a set of pre-drawn pictures, so a
 60 fps interpolation patch doesn't fit this game. Nothing here needs halving
 for a higher frame rate.
+
+### Fight pace and the two speed patches
+
+The gameplay pass runs one update per expiry of its 1-unit software timer.
+The timers count the cart's 200 Hz tick down at 20 Hz, so an update comes
+every 3 vblanks at best, and an update that is not finished when the next
+20 Hz step passes waits for the one after: late updates are lost, not caught
+up. `$DA` changes once per update, so a vblank RAM trace of it gives the
+interval between updates.
+
+Two things keep the game off that pace:
+
+- **The sample player.** While a sample plays, Timer 1 interrupts at 24 kHz
+  and the handler (`20:4811`) does work only on every third one (8 kHz
+  output). The timer has an 8-bit count and its prescaler steps from 1
+  straight to 1024, so it cannot be set to 8 kHz; the divide by three in
+  software is forced, and no ROM edit removes it. In a fight the interrupt
+  path took 41-51% of all cycles (`profile`, DMA timing, 1x).
+- **The hit flash.** When Duke is hit, `20:42AA` washes the screen out
+  (`467C`), plays the grunt (ID `06`) and calls `21:6224`, a blocking delay
+  of 6 units (service `51`): 18-24 vblanks in which nothing else runs.
+
+Measured at the `duke-level1` point (booted from power-on, as a patched image
+cannot load the state) with DMA timing (the desktop's default)
+and the no-damage cheat, walking forward and firing every 25 vblanks, over
+1,200 vblanks. "Late" counts intervals of 4-6 vblanks; a stock flash shows as one of 18-24:
+
+| Run | Updates | Late | Hit flashes | Vblanks in flashes |
+|---|---:|---:|---:|---:|
+| 1x | 231 | 146 (most at 5 vblanks) | 14 | 322 |
+| 2x | 321 | 3 | 15 | 285 |
+| 1x, short flash | 275 | 177 | 10 (11-12 vblanks each) | 113 |
+| 2x, short flash | 380 | 3 | 16 (7-8 vblanks each) | 116 |
+
+From the fixture state at 1.5x, 12 of 323 updates were still late; at 2x, 4
+of 324; at 3x none and at 4x one.
+
+These runs, and the 1x to 4x figures in [Pacing and overclock](#pacing-and-overclock),
+need the steady-speed patch off, as it replaces any `--overclock`: use the
+`duke-level1-stock` fixture (the same state, without the patch), or boot from
+power-on with `--no-patch duke-nukem-3d/steady-speed`.
+
+- **`duke-nukem-3d/steady-speed`** (on by default) carries no ROM edit, only
+  the patch's CPU speed of 200%. The game cannot run ahead of its timer, so
+  this restores the designed pace; in a fight that is quicker than the
+  console, which really does slow down there. Holding A for 600 vblanks
+  with DMA timing fires 30 pistol rounds with it and 22 without (scenario
+  `duke-nukem-3d-steady-speed`, fixture `duke-level1-dma`).
+- **`duke-nukem-3d/short-hit-flash`** (off by default, runs on real
+  hardware) gives the hit its own 2-unit delay. Enemies are stopped during
+  the flash as before, so only the pause is shorter. Scenario
+  `duke-nukem-3d-short-hit-flash` (fixture `duke-level1-short-flash`): the
+  flash shows at frame 46 and the game is running again by frame 56, where
+  the stock game holds it to frame 61.
+
+| Offset | Original | New |
+|---|---|---|
+| `0x402C7` (`20:42C7`) | `49 62 24` (call 6224) | `49 51 C0` (call 51C0) |
+| `0x411C0` (`20:51C0`) | 6 × `FF` | `78 00 02 98 46 3D` (movw rr0,#2; jmp 463D) |
+
+  `20:51C0` is free ROM past the voice-priority patch's stub and table
+  (`5153`-`519F`). The other callers of `21:6224` (the BIOS click pair at
+  `21:60ED`, the two-step redraw at `21:6246`-`626C` and five sites at
+  `21:6933`-`695C`) keep their 6 units; what they pace was not identified.
+
+Not done: the HUD text is printed again on every update (16 calls of
+service `2A` per draw, about 17% of the cycles in the walking profile).
+Skipping it when nothing changed would help at 1x and on real hardware, but
+the draw routine also redraws the bar under the text, so it needs more
+tracing. The 8.5-vblank stall in the ramped sample start
+([Other timing notes](#other-timing-notes)) did not occur in these runs.
 
 ## Enhancement candidates (ranked)
 
@@ -375,9 +451,11 @@ for a higher frame rate.
      that the map is worked out at the vblank, so a touch reaches the game
      one vblank later: an 18-vblank touch acts as a 19-vblank press (two
      shots, where the press gives one; auto-repeat starts at about 19).
+     Those lengths are at 1x; with the steady-speed patch the ahead shot
+     ends sooner and a press or touch of 16 vblanks already repeats.
    - Scenario `duke-nukem-3d-touch-aim`: a 2-frame tap on each third fires
      one shot each (`$C8` = `52`, `12`, `92`) and no second one, and so does
-     a 16-frame touch.
+     a 14-frame touch.
    - Not done: a status-bar tap for D (weapon switch). The touch grid's rows
      are 16 px, so the bar would be row 9 (y >= 144).
 2. **HUD automap: prototype** as `duke-nukem-3d/automap` (`gc-enhance/src/duke/automap/`,
@@ -424,9 +502,10 @@ for a higher frame rate.
      `10` vs `20` (which way a corridor bends); whether `$C0` can change at a
      level exit while the old record is still in RAM (it could leave one
      stray segment on the new level's map).
-3. **Overclock 1.5x**, low risk, already recommended: it brings the
-   `--dma-timing` pace back to the timer-limited 17.5 draws per second. More
-   gives nothing.
+3. **Steady speed and shorter hit flash: done** as
+   `duke-nukem-3d/steady-speed` (2x CPU, on by default) and
+   `duke-nukem-3d/short-hit-flash` (ROM edit, off by default); see
+   [Fight pace and the two speed patches](#fight-pace-and-the-two-speed-patches).
 
 ## Open questions
 
@@ -442,7 +521,7 @@ for a higher frame rate.
 From `emulator/`, with `T=tools/agent-cli.sh` and `R="../Roms/Duke Nukem 3D (1997) (71-712).tgc"`:
 
 ```text
-$T profile --fixture duke-level1 --frames 600 --top 30
+$T profile --fixture duke-level1-stock --frames 600 --top 30   # 1x: the steady-speed patch is off
 $T ram-trace --fixture duke-level1 --frames 520 --vblank --addresses BE-BF,CC-CE,DA \
    --press 20:a:20 --press 80:b:20 --press 140:c:20 --press 200:d:20 \
    --press 260:up:20 --press 320:down:20 --press 380:left:20 --press 440:right:20 -o inp.csv

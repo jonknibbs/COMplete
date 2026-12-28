@@ -13,17 +13,17 @@ hash = "FCCF1626"
 [[check]]
 frame = 640
 ram = ["00C2=01"]
-rgba_hash = "FF08BC83"
-hash = "40995C8F"
+rgba_hash = "49E85858"
+hash = "354045A3"
 
 [[check]]
 frame = 720
 ram = ["00BE=07"]
 rgba_hash = "13AD6EF4"
-hash = "7281F072"
+hash = "3C07F610"
 
 [[check]]
 frame = 736
 ram = ["00BE=07"]
 rgba_hash = "623B4494"
-hash = "7281F072"
+hash = "3C07F610"

@@ -7,4 +7,4 @@ press = ["0:up:1200"]
 frame = 1200
 ram = ["0208=00", "0209=00", "020A=01"]
 not_blank = true
-hash = "2767A4F7"
+hash = "99BE930B"

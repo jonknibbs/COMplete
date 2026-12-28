@@ -1,0 +1,14 @@
+description = "Duke Nukem 3D short-hit-flash patch: walking into the first enemies, the first hit inverts the screen at about frame 42. The flash still shows (frame 46) and is over, with the game running again, by frame 56 (the stock game holds it until frame 61)."
+fixture = "duke-level1-short-flash"
+cheats = ["duke-nukem-3d/no-damage"]
+press = ["10:up:590"]
+
+[[check]]
+frame = 46
+not_blank = true
+hash = "297F818D"
+
+[[check]]
+frame = 56
+not_blank = true
+hash = "A9F53F6B"
