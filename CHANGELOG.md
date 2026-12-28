@@ -11,6 +11,13 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+### Changed
+
+- Games take about a quarter less processor time to run, which helps most in
+  the high-refresh patches and when fast-forwarding.
+- Showing the game's picture and saving states (including the ones kept for
+  rewind) take much less processor time.
+
 ## 0.2.7 - 2026-12-28
 
 ### Added

@@ -1096,9 +1096,10 @@ turns that off from the next start.
 
 ### Packaging
 
-`tools/package.sh` builds the app with the `dist` profile (release without the
-debug info that windows-gnu builds embed in the exe) and packages it for the
-platform it runs on, in `target/package/`:
+`tools/package.sh` builds the app with the `dist` profile (release with
+link-time optimisation, and without the debug info that windows-gnu builds
+embed in the exe) and packages it for the platform it runs on, in
+`target/package/`:
 
 | Platform | File | Contents |
 |---|---|---|
