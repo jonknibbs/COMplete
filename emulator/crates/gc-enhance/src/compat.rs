@@ -140,8 +140,8 @@ pub static ENTRIES: &[Entry] = &[
         overclock: Some(200),
         notes: &[
             "Gameplay updates on a 20 Hz timer at 1x to 4x; draws in place without page flips.",
-            "With DMA timing at 1x its sample player takes about half the processor, so in a fight most updates come late (about 12 a second); 2x holds the timer's pace. The steady-speed patch (on by default) sets 2x.",
-            "Each hit stops the game for a third of a second; the optional short-hit-flash patch shortens that.",
+            "With DMA timing at 1x its sample player takes about half the processor, so in a fight most updates come late (about 12 a second); 2x holds the timer's pace.",
+            "The performance patch (on by default) sets 2x, shortens the pauses on a hit, a door and a weapon change, and keeps quick button presses the game would miss.",
             "The HUD text flashes as it is redrawn each update; the no-flicker patch (on by default) hides it.",
             "Sound effects cut voice lines short and pause the music; optional patches keep voices playing and (emulator only) the music running under them.",
         ],

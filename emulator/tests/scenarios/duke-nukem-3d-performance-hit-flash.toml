@@ -1,0 +1,14 @@
+description = "Duke Nukem 3D performance patch, hit pause: walking into the first enemies, the first hit washes the screen out. The flash still shows and is over, with the game running again, within about 8 frames (the unpatched game holds it for about 20)."
+fixture = "duke-level1"
+cheats = ["duke-nukem-3d/no-damage"]
+press = ["10:up:590"]
+
+[[check]]
+frame = 46
+not_blank = true
+hash = "297F818D"
+
+[[check]]
+frame = 56
+not_blank = true
+hash = "A9F53F6B"

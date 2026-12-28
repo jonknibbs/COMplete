@@ -1,0 +1,17 @@
+description = "Duke Nukem 3D performance patch, door pause: on the route to the first door (strafe right, walk up firing, D+Up at the door), the door starts to open at frame 319 ($BE = 84) and the game is back in play by frame 360 ($BE = 03). Each of the door's three steps waits 3 timer units instead of 6; the unpatched game at the same CPU speed is still opening it until frame 384. Duke then walks through into room 1 ($C2 = 01)."
+fixture = "duke-level1"
+cheats = ["duke-nukem-3d/no-damage"]
+press = ["5:right:72", "85:up:200", "85:a:6:14:14", "300:d:60", "305:up:50", "450:up:200"]
+
+[[check]]
+frame = 330
+ram = ["00BE=84", "00C2=00"]
+
+[[check]]
+frame = 360
+ram = ["00BE=03", "00C2=00"]
+
+[[check]]
+frame = 480
+ram = ["00BE=03", "00C2=01"]
+not_blank = true

@@ -6,7 +6,9 @@
 use gc_core::Cart;
 use gc_core::patches::{DisplayHold, Patch, PatchError, RomEdit};
 
+mod duke;
 mod sound;
+use duke::DUKE_PERFORMANCE;
 use sound::*;
 
 /// Every built-in patch, in the order they are applied.
@@ -116,60 +118,7 @@ pub static PATCHES: &[Patch] = &[
         runtime: false,
         overclock: None,
     },
-    Patch {
-        id: "duke-nukem-3d/steady-speed",
-        game: "Duke Nukem 3D",
-        name: "Steady speed",
-        description: "The game updates on a 20 Hz timer, but while a sound \
-            plays its sample player takes about half the processor, so in \
-            a fight most updates come late and the game drops to about 12 \
-            a second. This runs the processor at 2x, which keeps the \
-            game on its timer; it does not run faster than its own pace. \
-            In fights that is quicker than on the console. See \
-            docs/duke-nukem-3d-design.md.",
-        cart_crc: 0x8845_68D1,
-        cart_size: 0x20_0000,
-        default_enabled: true,
-        experimental: false,
-        rom_edits: &[],
-        display_holds: &[],
-        enhancement: None,
-        runtime: false,
-        overclock: Some(200),
-    },
-    Patch {
-        id: "duke-nukem-3d/short-hit-flash",
-        game: "Duke Nukem 3D",
-        name: "Shorter hit flash",
-        description: "Each hit Duke takes inverts the screen and stops the \
-            whole game for a third of a second. This shortens the stop to \
-            about a tenth of a second: the flash still shows, and enemies \
-            wait through it as before. Works on real hardware. See \
-            docs/duke-nukem-3d-design.md.",
-        cart_crc: 0x8845_68D1,
-        cart_size: 0x20_0000,
-        default_enabled: false,
-        experimental: false,
-        rom_edits: &[
-            RomEdit {
-                // 20:42C7 call $6224 (delay 6 units) -> call $51C0
-                offset: 0x04_02C7,
-                original: &[0x49, 0x62, 0x24],
-                patched: &[0x49, 0x51, 0xC0],
-            },
-            RomEdit {
-                // 20:51C0 (free space, clear of the voice-priority patch
-                // at 5153-519F): movw rr0,#2; jmp $463D (service 51, delay)
-                offset: 0x04_11C0,
-                original: &[0xFF; 6],
-                patched: &[0x78, 0x00, 0x02, 0x98, 0x46, 0x3D],
-            },
-        ],
-        display_holds: &[],
-        enhancement: None,
-        runtime: false,
-        overclock: None,
-    },
+    DUKE_PERFORMANCE,
     DUKE_VOICE_PRIORITY,
     DUKE_MUSIC_RESUME,
     DUKE_MUSIC_AND_SOUNDS,

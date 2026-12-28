@@ -1,0 +1,13 @@
+description = "Duke Nukem 3D performance patch, kept presses: six 2-frame taps of A, 37 frames apart, fire six pistol rounds (ammo $020B-$020C from 48 to 42 by frame 240), and six 2-frame taps of Right strafe six lanes ($C4 from 2 to 8). The unpatched game reads the buttons only a few times a second and takes one of the shots and none of the strafes (duke-level1-stock: ammo 47, lane 2)."
+fixture = "duke-level1"
+cheats = ["duke-nukem-3d/no-damage"]
+press = ["10:a:2:37:6", "250:right:2:37:6"]
+
+[[check]]
+frame = 240
+ram = ["020B=02", "020C=04", "00C4=02"]
+
+[[check]]
+frame = 480
+ram = ["020B=02", "020C=04", "00C4=08"]
+not_blank = true

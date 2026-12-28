@@ -27,7 +27,7 @@ pub struct StateArgs {
     pub cheats_file: Option<PathBuf>,
     /// Run the CPU faster than stock, keeping vblank, timers and sound at
     /// real time: a multiplier from 1 to 8, e.g. `2`, `1.5x` or `800%`.
-    /// Some patches (Sonic high refresh, Frogger vblank gate, Duke Nukem 3D steady speed) override this.
+    /// Some patches (Sonic high refresh, Frogger vblank gate, Duke Nukem 3D performance) override this.
     #[arg(long, value_name = "MULT", default_value = "1", value_parser = parse_overclock)]
     pub overclock: u32,
     /// Give DMA transfers an estimated hardware duration instead of

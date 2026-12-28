@@ -1,6 +1,6 @@
-description = "Duke Nukem 3D at the stock CPU speed (the steady-speed patch off): the duke-level1 route to the first gameplay frame (frame 4150 from power-on). For measuring the game at 1x or with --overclock, which the patch would replace."
+description = "Duke Nukem 3D at the stock CPU speed (the performance patch off, so the unpatched cartridge): the duke-level1 route to the first gameplay frame (frame 4150 from power-on). For measuring the game at 1x or with --overclock, which the patch would replace."
 cart = "884568D1"  # Duke Nukem 3D (1997) (71-712)
-no_patches = ["duke-nukem-3d/steady-speed"]
+no_patches = ["duke-nukem-3d/performance"]
 frames = 4150
 tap = ["1200:30:40:60"]
 press = ["1800:a:5", "2200:a:5", "2600:a:5", "3000:a:5", "3300:a:5", "3600:a:5", "3900:a:5"]

@@ -280,7 +280,7 @@ A `Patch` has these fields:
 |---|---|
 | `rom_edits` | Verified byte replacements; a wrong ROM is refused |
 | `display_holds` | Keep the last frame on screen while a routine runs |
-| `overclock: Option<u32>` | CPU speed while the cart is inserted (used by `frogger/vblank-gate` and `duke-nukem-3d/steady-speed`) |
+| `overclock: Option<u32>` | CPU speed while the cart is inserted (used by `frogger/vblank-gate` and `duke-nukem-3d/performance`) |
 | `enhancement: Option<&str>` | Id of an enhancement to build while the cart is inserted |
 | `runtime: bool` | The enhancement changes how the game runs (a label for the UI and CLI) |
 
@@ -295,7 +295,7 @@ A `Patch` has these fields:
 | `duke-nukem-3d/automap` | same as the patch id (overlay only, `duke/automap/`) |
 | `duke-nukem-3d/music-under-samples`, `fighters-megamix/music-under-samples` | `music-and-samples` (with ROM edits that keep the music running; Duke's also plays a sound the game would skip) |
 | `mortal-kombat-trilogy/overlapping-sounds` | `sample-overlap` (with a ROM edit that starts a line the game would hold back) |
-| `lights-out/no-flicker`, `lights-out/fast-title`, `duke-nukem-3d/no-flicker`, `duke-nukem-3d/voice-priority`, `duke-nukem-3d/music-resume`, `duke-nukem-3d/steady-speed`, `duke-nukem-3d/short-hit-flash`, `fighters-megamix/music-resume`, `frogger/vblank-gate`, `williams-arcade-classics/robotron-timed-walk`, `monopoly/compete-menu` | none (ROM edits, display holds or a CPU speed only) |
+| `lights-out/no-flicker`, `lights-out/fast-title`, `duke-nukem-3d/no-flicker`, `duke-nukem-3d/voice-priority`, `duke-nukem-3d/music-resume`, `duke-nukem-3d/performance`, `fighters-megamix/music-resume`, `frogger/vblank-gate`, `williams-arcade-classics/robotron-timed-walk`, `monopoly/compete-menu` | none (ROM edits, display holds or a CPU speed only) |
 
 Each `System` holds the `Registry` it was built with. Frontends build
 systems with `System::with_registry(bios, gc_enhance::REGISTRY)`;

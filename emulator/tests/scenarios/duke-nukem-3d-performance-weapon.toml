@@ -1,0 +1,13 @@
+description = "Duke Nukem 3D performance patch, D acts once per press: holding D for 25 frames changes weapon once, pistol to Mighty Foot ($C8 = 00 at frame 100; the game has no debounce, so with only its pause shortened the hold would change twice, back to the pistol). Then a 2-frame D tap followed by a 2-frame Up tap changes back to the pistol and takes one step ($C8 = 10, $C6 = 01), instead of being read as the D+Up door combination, which would drop both."
+fixture = "duke-level1"
+cheats = ["duke-nukem-3d/no-damage"]
+press = ["27:d:25", "113:d:2", "117:up:2"]
+
+[[check]]
+frame = 100
+ram = ["00C8=00", "00C6=00", "01AF=00"]
+
+[[check]]
+frame = 200
+ram = ["00C8=10", "00C6=01", "01AF=00"]
+not_blank = true

@@ -571,7 +571,7 @@ gc-cli profile --fixture F --frames 600 --dma-timing --overclock X
 | Scrabble | `scrabble-first-word` | 8.5 | 8.5 | 8.5 | stock |
 | Tiger Casino | `tiger-casino-slots`, `-poker` | 2.1, 10.3 | same | same | stock |
 
-Duke Nukem 3D's rows were measured before its steady-speed patch, which now
+Duke Nukem 3D's rows were measured before its performance patch, which now
 sets 2x whatever `--overclock` says; repeat them from the `duke-level1-stock`
 fixture, which leaves the patch off.
 Duke Nukem 3D draws in place, so its column counts calls of the per-update

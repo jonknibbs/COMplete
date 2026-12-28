@@ -1,4 +1,4 @@
-description = "Duke Nukem 3D with DMA timing (the desktop's default), the duke-level1 route to the first gameplay frame (frame 4150 from power-on). The steady-speed patch is on by default."
+description = "Duke Nukem 3D with DMA timing (the desktop's default), the duke-level1 route to the first gameplay frame (frame 4150 from power-on). The performance patch is on by default."
 cart = "884568D1"  # Duke Nukem 3D (1997) (71-712)
 dma_timing = true
 frames = 4150

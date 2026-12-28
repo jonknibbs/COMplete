@@ -13,10 +13,10 @@ starts (see "Packaging" in emulator/README.md).
 
 ### Added
 
-- Duke Nukem 3D: a "Steady speed" patch, on by default, runs the processor
-  at 2x so fights no longer slow down while sounds play.
-- Duke Nukem 3D: an optional "Shorter hit flash" patch cuts the pause each
-  time Duke is hit from a third of a second to about a tenth.
+- Duke Nukem 3D: a "Smoother play" patch, on by default. Fights no longer
+  slow down while sounds play, the pauses when Duke is hit, changes weapon
+  or opens a door are much shorter, and quick button taps are no longer
+  missed. Save states made before this need the patch switched off.
 
 ## 0.2.8 - 2026-12-28
 

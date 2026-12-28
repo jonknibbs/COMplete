@@ -1,8 +1,0 @@
-description = "Duke Nukem 3D steady-speed patch (2x CPU, on by default) with DMA timing: holding A for 600 frames fires 30 pistol rounds, the game's timer pace (ammo digits $020B-$020D go from 48 to 18). Without the patch the sample player makes updates late and only 22 are fired (26 left)."
-fixture = "duke-level1-dma"
-press = ["10:a:590"]
-
-[[check]]
-frame = 600
-ram = ["020B=08", "020C=01", "020D=00"]
-not_blank = true
