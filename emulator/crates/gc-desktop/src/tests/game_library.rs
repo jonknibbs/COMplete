@@ -164,6 +164,40 @@ fn grid_tiles_line_up_in_rows() {
     let _ = fs::remove_dir_all(directory);
 }
 
+/// Two files holding the same cartridge share a CRC; each still gets its own
+/// tile, without egui's widget ID clash warning, and is selected alone.
+#[test]
+fn copies_of_a_cartridge_are_separate_tiles() {
+    fn warns(shape: &egui::Shape) -> bool {
+        match shape {
+            egui::Shape::Text(text) => text.galley.text().contains("use of widget ID"),
+            egui::Shape::Vec(shapes) => shapes.iter().any(warns),
+            _ => false,
+        }
+    }
+    let (directory, roms) = library_session("library-copies");
+    fs::copy(roms.join("Alpha Quest.tgc"), roms.join("Another Alpha.tgc")).unwrap();
+    let mut app = player_launch(&directory);
+    let ctx = egui::Context::default();
+    // Off by default in release builds.
+    ctx.options_mut(|options| options.warn_on_id_clash = true);
+    for grid in [true, false] {
+        app.library.grid = grid;
+        ui_frame(&ctx, &mut app, vec![]);
+        let output = ui_frame(&ctx, &mut app, vec![]);
+        assert!(!output.shapes.iter().any(|shape| warns(&shape.shape)), "grid {grid}");
+        for name in ["Alpha Quest", "Another Alpha"] {
+            // Long enough apart not to be a double-click.
+            for _ in 0..30 {
+                ui_frame(&ctx, &mut app, vec![]);
+            }
+            click_text(&ctx, &mut app, &output, name);
+            assert_eq!(app.library.selected, Some(roms.join(format!("{name}.tgc"))));
+        }
+    }
+    let _ = fs::remove_dir_all(directory);
+}
+
 #[test]
 fn ctrl_l_pauses_for_the_library_and_resumes_on_return() {
     let (directory, roms) = library_session("library-toggle");

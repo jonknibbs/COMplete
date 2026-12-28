@@ -229,8 +229,8 @@ pub(crate) struct Library {
     pub(crate) sort: Sort,
     /// Grid of tiles, or a list.
     pub(crate) grid: bool,
-    /// CRC of the cartridge last clicked.
-    pub(crate) selected: Option<u32>,
+    /// File of the cartridge last clicked (copies share a CRC).
+    pub(crate) selected: Option<PathBuf>,
     pub(crate) log: crate::app_state::ConfigFile<PlayLog>,
     /// Frames played since the log was last saved.
     pub(crate) unsaved_frames: u64,

@@ -11,6 +11,11 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+### Fixed
+
+- Game library: two copies of the same cartridge no longer show red "use of
+  widget ID" warnings, and clicking one no longer selects both.
+
 ## 0.2.7 - 2026-12-28
 
 ### Added
