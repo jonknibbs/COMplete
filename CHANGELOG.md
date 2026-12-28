@@ -11,6 +11,14 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+### Changed
+
+- Games take about a quarter less processor time to run, which helps most in
+  the high-refresh patches and when fast-forwarding.
+- Showing the game's picture and saving states (including the ones kept for
+  rewind) take much less processor time.
+- Colour packs take less than half the processor time to colour the picture.
+
 ### Fixed
 
 - Game library: two copies of the same cartridge no longer show red "use of

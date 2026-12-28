@@ -893,7 +893,7 @@ impl System {
         let frame = crate::presentation::Frame {
             framebuffer: &self.machine.framebuffer,
             owner: self.machine.frame_owner,
-            bios: &self.machine.bus.bios,
+            bios: self.machine.bus.bios_info(),
             tags: self.screen_tags(),
             carts: &self.machine.bus.carts,
         };
@@ -902,7 +902,7 @@ impl System {
 
     /// Whether this system uses one of the BIOS pairs supported by BIOS colour.
     pub fn bios_colour_supported(&self) -> bool {
-        crate::presentation::bios_colour_supported(self.machine.bus.bios.info())
+        crate::presentation::bios_colour_supported(self.machine.bus.bios_info())
     }
 
     /// Which code drew the presented frame.

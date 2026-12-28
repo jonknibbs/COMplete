@@ -30,7 +30,9 @@ pub(crate) use timers::{
     timer_period,
 };
 
-use crate::bios::Bios;
+use std::cell::OnceCell;
+
+use crate::bios::{Bios, BiosInfo};
 use crate::cart::Cart;
 use crate::cpu::{Bus, Irq};
 use crate::regs;
@@ -62,6 +64,8 @@ pub struct GameComBus {
     /// 0xE000-0xFFFF: extended RAM.
     pub(crate) ext_ram: Box<[u8; EXT_RAM_SIZE]>,
     pub(crate) bios: Bios,
+    /// The BIOS's checksums, once asked for: see [`Self::bios_info`].
+    bios_info: OnceCell<BiosInfo>,
     pub(crate) carts: [Option<Cart>; 2],
     /// Slot selected by P3 bits 7-6 (MAME `m_cart_ptr`).
     pub(crate) selected_cart: Option<usize>,
@@ -127,6 +131,7 @@ impl GameComBus {
             vram: Box::new([0; VRAM_SIZE]),
             ext_ram: Box::new([0; EXT_RAM_SIZE]),
             bios,
+            bios_info: OnceCell::new(),
             carts: [None, None],
             selected_cart: None,
             banks: [Bank {
@@ -213,6 +218,12 @@ impl GameComBus {
         &self.bios
     }
 
+    /// The BIOS's identity. [`Bios::info`] checksums the whole ROM, too slow
+    /// for each presented frame, so the result is kept.
+    pub fn bios_info(&self) -> BiosInfo {
+        *self.bios_info.get_or_init(|| self.bios.info())
+    }
+
     /// The carts in slots 0 and 1.
     pub fn carts(&self) -> &[Option<Cart>; 2] {
         &self.carts
@@ -279,6 +290,7 @@ impl GameComBus {
     }
 
     pub fn bios_mut(&mut self) -> &mut Bios {
+        self.bios_info.take();
         &mut self.bios
     }
 
@@ -424,25 +436,44 @@ impl GameComBus {
 }
 
 impl Bus for GameComBus {
+    // Plain RAM below `P0` and from `SYS` to `PS1`; read probes watch only
+    // the bank windows.
+    #[inline(always)]
+    fn read_control(&mut self, addr: u16) -> u8 {
+        self.ram[usize::from(addr)]
+    }
+
+    #[inline(always)]
+    fn write_control(&mut self, addr: u16, val: u8) {
+        if self.probes.active() {
+            self.probe_write(addr, val);
+        }
+        self.ram[usize::from(addr)] = val;
+    }
+
+    #[inline]
     fn read(&mut self, addr: u16) -> u8 {
+        // Code and data, nearly every read: only registers have side effects.
+        if addr >= 0x0080 {
+            let value = self.peek(addr);
+            if self.probes.active() {
+                self.probe_read(addr);
+            }
+            return if addr == POWER_OFF { self.read_power_off(value) } else { value };
+        }
         // The key matrix is live: input that changes while the select lines
         // stay put (e.g. Power during the BIOS auto-off wait) must still show.
         if matches!(addr, regs::P0 | regs::P1) && self.game_input() != self.latched_input {
             self.handle_input_mux(self.input_mux);
         }
         let value = self.peek(addr);
-        if self.probes.active() {
-            self.probe_read(addr);
-        }
         if matches!(addr, regs::URTR | regs::URTS) {
             crate::uart::Uart::read(&mut self.ram, addr);
-        }
-        if addr == POWER_OFF {
-            return self.read_power_off(value);
         }
         value
     }
 
+    #[inline]
     fn peek(&self, addr: u16) -> u8 {
         match addr {
             regs::P3 => self.uart.read_p3(&self.ram),
@@ -479,6 +510,17 @@ mod tests {
     use super::timers::TIMER_UNITS_PER_CPU_CYCLE;
     use super::*;
     use crate::bios::{INTERNAL_SIZE, KERNEL_SIZE};
+
+    #[test]
+    fn the_kept_bios_identity_follows_a_changed_bios() {
+        let bios = Bios::from_bytes(&vec![0; INTERNAL_SIZE], &vec![0; KERNEL_SIZE]).unwrap();
+        let mut bus = GameComBus::new(bios);
+        let before = bus.bios_info();
+        assert_eq!(before, bus.bios().info());
+        bus.bios_mut().kernel[0] = 1;
+        assert_ne!(bus.bios_info(), before);
+        assert_eq!(bus.bios_info(), bus.bios().info());
+    }
 
     #[test]
     fn input_change_reaches_p0_without_a_new_mux_write() {

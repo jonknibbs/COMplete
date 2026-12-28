@@ -3,9 +3,10 @@
 #   Windows  target/package/COMplete-<version>-windows-x64.zip       (portable)
 #   Linux    target/package/COMplete-<version>-linux-<arch>.tar.gz   (portable; x64 or arm64)
 #   macOS    target/package/COMplete-<version>-macos-universal.zip   (COMplete.app)
-# It builds the app (the dist profile: release without debug info), stages it
-# with README.txt, CHANGELOG.txt and the licences (plus portable.txt on
-# Windows and Linux), then starts the staged app once with --exit-after-start:
+# It builds the app (the dist profile: release with link-time optimisation and
+# without debug info), stages it with README.txt, CHANGELOG.txt and the
+# licences (plus portable.txt on Windows and Linux), then starts the staged
+# app once with --exit-after-start:
 # that checks it runs and reports the cold-start time from its log (Windows)
 # or its stderr (Linux and macOS, where the app writes no log file). The
 # start check opens the window for a moment; on Linux without a display it

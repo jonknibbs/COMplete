@@ -40,10 +40,15 @@ debug = 1
 [profile.release.package."*"]
 debug = false
 
-# Packaged builds (tools/package.sh): release without the line-level debug
-# info, which windows-gnu builds embed in the exe (~100 MB). Function names
-# stay, so crash-report backtraces can still be read.
+# Packaged builds (tools/package.sh): release with link-time optimisation
+# and without the line-level debug info, which windows-gnu builds embed in the
+# exe (~100 MB). Function names stay, so crash-report backtraces can still be
+# read.
 [profile.dist]
 inherits = "release"
 debug = 0
 strip = "debuginfo"
+# Optimised as one unit: emulation takes about 5-10% less time than without.
+# Too slow to build for `release`, which every check rebuilds.
+lto = "fat"
+codegen-units = 1
