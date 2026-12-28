@@ -188,8 +188,8 @@ region cart 01C340 20 32 40
   frame by shade. Groups are editing data: what is drawn still comes from the
   regions, so a pack without groups looks the same. Example:
   `group sonic .17.` then `cel cart 0C3231.1 40 39`.
-- On load, regions are compiled into a sparse lookup from source pixel to ramp,
-  for example a sorted list of byte ranges with dense per-pixel arrays.
+- On load, regions fill a dense array of one ramp index per source pixel, which
+  `ColourPack::apply` reads a 4 KiB block of artwork at a time.
   Overlapping regions: later lines win, and the loader warns.
 - The pack stores only ramp indices and ROM addresses, never ROM pixels, so it
   can be shared without distributing copyrighted artwork.
