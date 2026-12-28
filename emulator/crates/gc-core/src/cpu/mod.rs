@@ -24,6 +24,18 @@ pub trait Bus {
     fn write(&mut self, addr: u16, val: u8);
     /// Side-effect-free read for debuggers/disassemblers.
     fn peek(&self, addr: u16) -> u8;
+    /// [`Self::read`] for one of the CPU's own control registers (`IE0`-`IR1`,
+    /// `SYS`, `SPH`-`PS1`), which every step reads several of. A bus on which
+    /// they are plain RAM can skip its address decoding.
+    #[inline(always)]
+    fn read_control(&mut self, addr: u16) -> u8 {
+        self.read(addr)
+    }
+    /// [`Self::write`] for one of the same registers.
+    #[inline(always)]
+    fn write_control(&mut self, addr: u16, val: u8) {
+        self.write(addr, val);
+    }
 }
 
 pub mod flags {
@@ -235,10 +247,11 @@ impl Cpu {
         }
     }
 
+    #[inline]
     fn load_sp<B: Bus>(&mut self, bus: &mut B) {
-        self.sp = bus.read(regs::SPL) as u16;
+        self.sp = bus.read_control(regs::SPL) as u16;
         if self.sys & 0x40 != 0 {
-            self.sp |= (bus.read(regs::SPH) as u16) << 8;
+            self.sp |= (bus.read_control(regs::SPH) as u16) << 8;
         }
     }
 
@@ -283,8 +296,8 @@ impl Cpu {
     /// Asserts or clears an interrupt input line (MAME `execute_set_input`).
     pub fn set_irq<B: Bus>(&mut self, bus: &mut B, line: Irq, assert: bool) {
         let bit = 1u16 << line as u8;
-        let mut ir0 = bus.read(regs::IR0);
-        let mut ir1 = bus.read(regs::IR1);
+        let mut ir0 = bus.read_control(regs::IR0);
+        let mut ir1 = bus.read_control(regs::IR1);
         let req = line.request_bit();
         if assert {
             self.iflags |= bit;
@@ -301,14 +314,14 @@ impl Cpu {
                 None => {}
             }
         }
-        bus.write(regs::IR0, ir0);
-        bus.write(regs::IR1, ir1);
+        bus.write_control(regs::IR0, ir0);
+        bus.write_control(regs::IR1, ir1);
     }
 
     fn take_interrupt<B: Bus>(&mut self, bus: &mut B, vector: u16) {
         self.load_sp(bus);
-        self.sys = bus.read(regs::SYS);
-        self.ps1 = bus.read(regs::PS1);
+        self.sys = bus.read_control(regs::SYS);
+        self.ps1 = bus.read_control(regs::PS1);
         let pc = self.pc;
         self.push(bus, pc as u8);
         self.push(bus, (pc >> 8) as u8);
@@ -316,10 +329,10 @@ impl Cpu {
         self.push(bus, ps1);
         self.ps1 &= !flags::I;
         self.irq_depth = self.irq_depth.saturating_add(1);
-        bus.write(regs::PS1, self.ps1);
-        bus.write(regs::SPL, self.sp as u8);
+        bus.write_control(regs::PS1, self.ps1);
+        bus.write_control(regs::SPL, self.sp as u8);
         if self.sp16() {
-            bus.write(regs::SPH, (self.sp >> 8) as u8);
+            bus.write_control(regs::SPH, (self.sp >> 8) as u8);
         }
         self.pc = self.read_word(bus, vector);
     }
@@ -339,12 +352,12 @@ impl Cpu {
                 continue;
             }
             self.halted = false;
-            let ie0 = bus.read(regs::IE0);
-            let ie1 = bus.read(regs::IE1);
-            let mut ir0 = bus.read(regs::IR0);
-            let mut ir1 = bus.read(regs::IR1);
-            self.ps0 = bus.read(regs::PS0);
-            self.ps1 = bus.read(regs::PS1);
+            let ie0 = bus.read_control(regs::IE0);
+            let ie1 = bus.read_control(regs::IE1);
+            let mut ir0 = bus.read_control(regs::IR0);
+            let mut ir1 = bus.read_control(regs::IR1);
+            self.ps0 = bus.read_control(regs::PS0);
+            self.ps1 = bus.read_control(regs::PS1);
             let ie = self.ps1 & flags::I != 0;
             let level = self.ps0 & 0x07;
             // (request register is IR0?, request mask, enable mask, max level, vector)
@@ -384,8 +397,8 @@ impl Cpu {
                 }
             }
             self.iflags &= !(1 << line);
-            bus.write(regs::IR0, ir0);
-            bus.write(regs::IR1, ir1);
+            bus.write_control(regs::IR0, ir0);
+            bus.write_control(regs::IR1, ir1);
         }
         taken
     }
@@ -409,16 +422,16 @@ impl Cpu {
             return Some(vector);
         }
         self.iflags = 0;
-        let ir0 = bus.read(regs::IR0);
-        let ir1 = bus.read(regs::IR1);
-        let ready0 = ir0 & bus.read(regs::IE0) & 0xD9;
-        let ready1 = ir1 & bus.read(regs::IE1) & 0x54;
+        let ir0 = bus.read_control(regs::IR0);
+        let ir1 = bus.read_control(regs::IR1);
+        let ready0 = ir0 & bus.read_control(regs::IE0) & 0xD9;
+        let ready1 = ir1 & bus.read_control(regs::IE1) & 0x54;
         if ready0 == 0 && ready1 == 0 {
             return None;
         }
         self.halted = false;
-        self.ps0 = bus.read(regs::PS0);
-        self.ps1 = bus.read(regs::PS1);
+        self.ps0 = bus.read_control(regs::PS0);
+        self.ps1 = bus.read_control(regs::PS1);
         if self.ps1 & flags::I == 0 {
             return None;
         }
@@ -440,14 +453,36 @@ impl Cpu {
                 continue;
             }
             if is_ir0 {
-                bus.write(regs::IR0, ir0 & !req);
+                bus.write_control(regs::IR0, ir0 & !req);
             } else {
-                bus.write(regs::IR1, ir1 & !req);
+                bus.write_control(regs::IR1, ir1 & !req);
             }
             self.take_interrupt(bus, vector);
             return Some(vector);
         }
         None
+    }
+
+    /// Takes in the control registers before an instruction executes.
+    #[inline(always)]
+    fn load_control<B: Bus>(&mut self, bus: &mut B) {
+        self.sys = bus.read_control(regs::SYS);
+        self.ps0 = bus.read_control(regs::PS0);
+        self.ps1 = bus.read_control(regs::PS1);
+        self.load_sp(bus);
+        self.unknown_opcode = None;
+    }
+
+    /// Puts the control registers back on the bus after an instruction.
+    #[inline(always)]
+    fn store_control<B: Bus>(&mut self, bus: &mut B) {
+        if self.sp16() {
+            bus.write_control(regs::SPH, (self.sp >> 8) as u8);
+        }
+        bus.write_control(regs::SPL, self.sp as u8);
+        bus.write_control(regs::PS0, self.ps0);
+        self.refresh_mirror(bus);
+        bus.write_control(regs::PS1, self.ps1);
     }
 
     /// Executes one instruction (or one 4-cycle halt slice).
@@ -463,19 +498,9 @@ impl Cpu {
         }
         self.last_pc = self.pc;
         let op = self.fetch(bus);
-        self.sys = bus.read(regs::SYS);
-        self.ps0 = bus.read(regs::PS0);
-        self.ps1 = bus.read(regs::PS1);
-        self.load_sp(bus);
-        self.unknown_opcode = None;
+        self.load_control(bus);
         let cycles = self.execute(bus, op);
-        if self.sp16() {
-            bus.write(regs::SPH, (self.sp >> 8) as u8);
-        }
-        bus.write(regs::SPL, self.sp as u8);
-        let ps0 = self.ps0;
-        self.write_byte(bus, regs::PS0, ps0);
-        bus.write(regs::PS1, self.ps1);
+        self.store_control(bus);
         StepInfo {
             cycles,
             halted: false,
@@ -505,11 +530,7 @@ impl Cpu {
         }
 
         self.last_pc = self.pc;
-        self.sys = bus.read(regs::SYS);
-        self.ps0 = bus.read(regs::PS0);
-        self.ps1 = bus.read(regs::PS1);
-        self.load_sp(bus);
-        self.unknown_opcode = None;
+        self.load_control(bus);
         let op = if took_interrupt.is_some() {
             self.fetch(bus)
         } else {
@@ -517,13 +538,7 @@ impl Cpu {
             opcode
         };
         let cycles = self.execute(bus, op);
-        if self.sp16() {
-            bus.write(regs::SPH, (self.sp >> 8) as u8);
-        }
-        bus.write(regs::SPL, self.sp as u8);
-        let ps0 = self.ps0;
-        self.write_byte(bus, regs::PS0, ps0);
-        bus.write(regs::PS1, self.ps1);
+        self.store_control(bus);
         StepInfo {
             cycles,
             halted: false,
@@ -546,19 +561,9 @@ impl Cpu {
 
         self.last_pc = self.pc;
         let op = self.fetch(bus);
-        self.sys = bus.read(regs::SYS);
-        self.ps0 = bus.read(regs::PS0);
-        self.ps1 = bus.read(regs::PS1);
-        self.load_sp(bus);
-        self.unknown_opcode = None;
+        self.load_control(bus);
         let cycles = self.execute(bus, op);
-        if self.sp16() {
-            bus.write(regs::SPH, (self.sp >> 8) as u8);
-        }
-        bus.write(regs::SPL, self.sp as u8);
-        let ps0 = self.ps0;
-        self.write_byte(bus, regs::PS0, ps0);
-        bus.write(regs::PS1, self.ps1);
+        self.store_control(bus);
         StepInfo {
             cycles,
             halted: false,

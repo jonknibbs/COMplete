@@ -424,25 +424,44 @@ impl GameComBus {
 }
 
 impl Bus for GameComBus {
+    // Plain RAM below `P0` and from `SYS` to `PS1`; read probes watch only
+    // the bank windows.
+    #[inline(always)]
+    fn read_control(&mut self, addr: u16) -> u8 {
+        self.ram[usize::from(addr)]
+    }
+
+    #[inline(always)]
+    fn write_control(&mut self, addr: u16, val: u8) {
+        if self.probes.active() {
+            self.probe_write(addr, val);
+        }
+        self.ram[usize::from(addr)] = val;
+    }
+
+    #[inline]
     fn read(&mut self, addr: u16) -> u8 {
+        // Code and data, nearly every read: only registers have side effects.
+        if addr >= 0x0080 {
+            let value = self.peek(addr);
+            if self.probes.active() {
+                self.probe_read(addr);
+            }
+            return if addr == POWER_OFF { self.read_power_off(value) } else { value };
+        }
         // The key matrix is live: input that changes while the select lines
         // stay put (e.g. Power during the BIOS auto-off wait) must still show.
         if matches!(addr, regs::P0 | regs::P1) && self.game_input() != self.latched_input {
             self.handle_input_mux(self.input_mux);
         }
         let value = self.peek(addr);
-        if self.probes.active() {
-            self.probe_read(addr);
-        }
         if matches!(addr, regs::URTR | regs::URTS) {
             crate::uart::Uart::read(&mut self.ram, addr);
-        }
-        if addr == POWER_OFF {
-            return self.read_power_off(value);
         }
         value
     }
 
+    #[inline]
     fn peek(&self, addr: u16) -> u8 {
         match addr {
             regs::P3 => self.uart.read_p3(&self.ram),

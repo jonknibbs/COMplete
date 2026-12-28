@@ -11,6 +11,11 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+### Changed
+
+- Games take about a quarter less processor time to run, which helps most in
+  the high-refresh patches and when fast-forwarding.
+
 ## 0.2.7 - 2026-12-28
 
 ### Added
