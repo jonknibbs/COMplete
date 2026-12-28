@@ -11,6 +11,8 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+## 0.2.7 - 2026-12-28
+
 ### Added
 
 - Fast-forward: hold the backtick key (above Tab) or a controller's right
@@ -24,9 +26,9 @@ starts (see "Packaging" in emulator/README.md).
 - The backtick key, F1 and F12 can no longer be bound to console buttons. If
   your keyboard controls used one of them, all the keys go back to their
   defaults; set them again in Input > Controls.
-- The console no longer switches itself off when left idle. To have it do so
-  as the real one does, untick Preferences > Enhancements > Disable BIOS auto
-  power-off.
+- With the original BIOS, the console no longer switches itself off when left
+  idle. To have it do so as the real one does, untick Preferences >
+  Enhancements > Disable BIOS auto power-off.
 
 ### Fixed
 
