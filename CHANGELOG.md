@@ -11,6 +11,8 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+## 0.2.8 - 2026-12-28
+
 ### Changed
 
 - Games take about a quarter less processor time to run, which helps most in
