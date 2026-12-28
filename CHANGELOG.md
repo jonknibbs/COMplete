@@ -17,6 +17,7 @@ starts (see "Packaging" in emulator/README.md).
   the high-refresh patches and when fast-forwarding.
 - Showing the game's picture and saving states (including the ones kept for
   rewind) take much less processor time.
+- Colour packs take less than half the processor time to colour the picture.
 
 ## 0.2.7 - 2026-12-28
 

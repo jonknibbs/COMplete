@@ -197,3 +197,58 @@ fn removing_a_ramp_erases_its_paint() {
     assert!(ColourPack::parse(&pack.to_text()).is_ok());
     assert_eq!(pack.free_ramp(), Some(2));
 }
+
+/// [`ColourPack::apply`] resolves artwork in blocks; it must colour every
+/// pixel as resolving its own tag does, across mirrors, unbacked space, other
+/// carts, block edges and the end of the painted artwork.
+#[test]
+fn applying_matches_resolving_each_tag() {
+    for size in [0x8000, 0x4_0000, 0x1C_0000] {
+        let cart = Cart::from_bytes(&vec![1; size]).unwrap();
+        let other = Cart::from_bytes(&vec![2; size]).unwrap();
+        let mut pack = ColourPack::for_cart(&cart);
+        for ramp in 1..=3 {
+            pack.set_ramp(ramp, Ramp::from_base("r", [ramp * 60, 90, 200 - ramp * 40])).unwrap();
+        }
+        // Ramp 4 is painted but not defined; the kernel's paint ends early.
+        let mut random = 1u32;
+        let mut next = |below: usize| {
+            random = hash(random.wrapping_add(0x9E37_79B9));
+            random as usize % below
+        };
+        for _ in 0..size {
+            let (offset, pixel, ramp) = (next(size), next(4) as u8, next(4) as u8 + 1);
+            pack.set_pixel(PackSource::Cart, offset, pixel, Some(ramp));
+            pack.set_pixel(PackSource::Kernel, next(0x1234), pixel, Some(ramp));
+            pack.set_writer(PackSource::Cart, next(size) & !0xFF, Some(ramp));
+        }
+        pack.set_writer(PackSource::Internal, 0x10, Some(2));
+
+        // Runs of tags from every kind (two unused), both slots and all of
+        // the payload range a cartridge can have, plus some beyond it.
+        let mut tags = Vec::new();
+        for _ in 0..20_000 {
+            let (kind, slot) = (next(8) as u32, next(2) as u32);
+            let range = [size * 4, 0x90_0000][next(2)];
+            let start = next(range) as u32 & if next(2) == 0 { !0xFF } else { !0 };
+            tags.extend((0..next(12) as u32).map(|i| kind << 29 | slot << 28 | (start + i)));
+        }
+        tags.extend((0x3FF0..0x4010).map(|payload| 1 << 29 | payload));
+        tags.push(5 << 29 | 0x10);
+        let pens: Vec<u8> = tags.iter().map(|_| next(6) as u8).collect();
+        let carts = [Some(cart), Some(other)];
+
+        let plain = vec![0xEE; tags.len() * 4];
+        let mut expected = plain.clone();
+        for ((&tag, &pen), out) in tags.iter().zip(&pens).zip(expected.as_chunks_mut::<4>().0) {
+            if let Some(ramp) = pack.tag_ramp(tag, &carts).and_then(|r| pack.ramp(r)) {
+                out[..3].copy_from_slice(&ramp.colours[usize::from(pen.min(4))]);
+            }
+        }
+        let coloured = expected.as_chunks::<4>().0.iter().filter(|p| p[0] != 0xEE).count();
+        assert!(coloured > 500, "{coloured} pixels coloured");
+        let mut rgba = plain;
+        pack.apply(&mut rgba, &pens, &tags, &carts);
+        assert!(rgba == expected, "cart size {size:X}");
+    }
+}

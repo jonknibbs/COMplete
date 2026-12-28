@@ -18,6 +18,11 @@ pub const MAX_RAMPS: u8 = 61;
 /// sprite sheets read as pictures in the file.
 const SAVE_STRIDE: usize = 64;
 
+/// Source pixels (4 KiB of artwork) resolved together by [`ColourPack::apply`]:
+/// a pixel tag's low bits.
+const BLOCK_BITS: u32 = 14;
+const BLOCK_PIXELS: usize = 1 << BLOCK_BITS;
+
 /// Environment variable naming the folder of shipped colour packs.
 pub const PACK_DIR_ENV: &str = "GC_COLOUR_PACKS";
 
@@ -665,22 +670,51 @@ impl ColourPack {
     /// Recolours `rgba` pixels whose tag has a ramp; others are untouched.
     pub fn apply(&self, rgba: &mut [u8], pens: &[u8], tags: &[u32], carts: &[Option<Cart>; 2]) {
         let colours = self.ramp_table();
-        let mut last_tag = u32::MAX;
-        let mut last_ramp: Option<&[Rgb; 5]> = None;
+        // Neighbouring pixels mostly come from the same block of artwork or
+        // the same routine, so each is resolved once per run of pixels.
+        let mut block = u32::MAX;
+        let mut block_ramps: Option<&[u8]> = None;
+        let mut last_tag = gc_core::provenance::TAG_UNKNOWN;
+        let mut last_ramp = 0;
         for ((&tag, &pen), out) in tags.iter().zip(pens).zip(rgba.as_chunks_mut::<4>().0) {
             if tag == gc_core::provenance::TAG_UNKNOWN {
                 continue;
             }
-            if tag != last_tag {
-                last_tag = tag;
-                last_ramp = self
-                    .tag_ramp(tag, carts)
-                    .and_then(|r| colours[usize::from(r)]);
+            if tag >> BLOCK_BITS != block {
+                block = tag >> BLOCK_BITS;
+                block_ramps = self.block_ramps(tag, carts);
             }
-            if let Some(ramp) = last_ramp {
+            let ramp = match block_ramps {
+                Some(ramps) => ramps.get(tag as usize & (BLOCK_PIXELS - 1)).copied().unwrap_or(0),
+                None => {
+                    if tag != last_tag {
+                        last_tag = tag;
+                        last_ramp = self.tag_ramp(tag, carts).unwrap_or(0);
+                    }
+                    last_ramp
+                }
+            };
+            if let Some(ramp) = colours[usize::from(ramp)] {
                 out[..3].copy_from_slice(&ramp[usize::from(pen.min(4))]);
             }
         }
+    }
+
+    /// Ramp indices (0 for none) of the artwork block `tag` is in, by the
+    /// tag's low [`BLOCK_BITS`] bits; it may end early where nothing is
+    /// painted. `None` if the tag is not a source pixel's.
+    fn block_ramps(&self, tag: u32, carts: &[Option<Cart>; 2]) -> Option<&[u8]> {
+        if !matches!(Tag::decode(tag), Tag::Pixel { .. }) {
+            return None;
+        }
+        // A block is contiguous in the file, as cartridge images and their
+        // mirrors are aligned to far more than its 4 KiB.
+        let first = tag & !(BLOCK_PIXELS as u32 - 1);
+        let Origin::Pixel { source, offset, .. } = self.origin(first, carts) else {
+            return Some(&[]);
+        };
+        let ramps = self.pixels.planes[Paint::plane(source)].get(offset * 4..).unwrap_or(&[]);
+        Some(&ramps[..ramps.len().min(BLOCK_PIXELS)])
     }
 
     /// Colours of each defined ramp, by index, for per-pixel lookups.
