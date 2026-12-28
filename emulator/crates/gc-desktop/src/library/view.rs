@@ -497,7 +497,7 @@ impl Library {
         let picture = self.entry_picture(ui.ctx(), crc, &path, bios);
         let entry = &self.entries[index];
         let stats = self.log.stats(entry.crc);
-        let selected = self.selected == Some(entry.crc);
+        let selected = self.selected.as_ref() == Some(&entry.path);
         let tokens = crate::theme::tokens(ui);
         let response = ui
             .allocate_ui(egui::vec2(TILE_WIDTH, 0.0), |ui| {
@@ -534,7 +534,8 @@ impl Library {
             .inner;
         let response = ui.interact(
             response.rect,
-            egui::Id::new(("library_tile", entry.crc)),
+            // By file, not CRC: the folder may hold copies of a cartridge.
+            egui::Id::new(("library_tile", &entry.path)),
             egui::Sense::click(),
         );
         let star = favourite_star(ui, response.rect, &stats);
@@ -543,7 +544,7 @@ impl Library {
         } else if response.double_clicked() {
             actions.push(LibraryAction::Launch(entry.path.clone()));
         } else if response.clicked() {
-            self.selected = Some(entry.crc);
+            self.selected = Some(entry.path.clone());
         }
         response
             .on_hover_text("Double-click to play; right-click for box art")
@@ -588,14 +589,14 @@ impl Library {
                         actions.push(LibraryAction::ToggleFavourite(entry.crc));
                     }
                     let title = ui
-                        .selectable_label(self.selected == Some(entry.crc), entry.title())
+                        .selectable_label(self.selected.as_ref() == Some(&entry.path), entry.title())
                         .on_hover_text(format!("{}\nDouble-click to play", entry.path.display()));
                     let crc = entry.crc;
                     title.context_menu(|ui| self.picture_menu(ui, crc, actions));
                     if title.double_clicked() {
                         actions.push(LibraryAction::Launch(entry.path.clone()));
                     } else if title.clicked() {
-                        self.selected = Some(entry.crc);
+                        self.selected = Some(entry.path.clone());
                     }
                     ui.horizontal(|ui| entry_icons(ui, entry));
                     ui.label(last_played_label(stats.last_played, now));
