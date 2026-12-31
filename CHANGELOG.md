@@ -39,6 +39,8 @@ starts (see "Packaging" in emulator/README.md).
   has this version too; 0.2.8 and earlier go quiet when paused.
 - Hosting link play: something else connecting to the port no longer takes the
   other player's place.
+- Opening a cartridge while the app is running no longer, very rarely, does
+  nothing.
 
 ## 0.2.8 - 2026-12-28
 

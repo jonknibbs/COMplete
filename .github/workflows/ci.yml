@@ -31,6 +31,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20   # usually under 5; a hung test otherwise runs for 6 hours
     steps:
       - uses: actions/checkout@v5
       - name: Linux packages (gamepad support)
@@ -55,6 +56,7 @@ jobs:
   msrv:
     name: Minimum Rust version (1.89)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - name: Linux packages
@@ -68,6 +70,7 @@ jobs:
   fuzz:
     name: Fuzz (30 s per parser)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
@@ -90,6 +93,7 @@ jobs:
   audit:
     name: Dependency advisories
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
