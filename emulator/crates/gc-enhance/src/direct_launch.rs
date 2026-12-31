@@ -19,6 +19,7 @@
 //! start with the cartridge in slot 1, and no intro. They are switched on
 //! for the boot, and [`DirectLaunch::finish`] puts the player's own back.
 
+use gc_core::bus::EXT_RAM_SIZE;
 use gc_core::System;
 use gc_core::bios::Bios;
 use gc_core::system::BootRedirect;
@@ -119,18 +120,27 @@ impl DirectLaunch {
     /// rewritten its settings since (the player changed one).
     pub fn finish(self, system: &mut System) {
         system.disarm_boot_shortcut();
+        let mut ram = *system.ext_ram();
+        if self.put_settings_back(&mut ram) {
+            system.load_ext_ram(&ram);
+        }
+    }
+
+    /// Makes `ram`, battery RAM taken during the launch, what the player has:
+    /// see [`Self::finish`]. Returns whether that changed it.
+    pub fn put_settings_back(&self, ram: &mut [u8; EXT_RAM_SIZE]) -> bool {
         let Some(settings) = self.settings else {
-            return;
+            return false;
         };
         let mut armed = settings;
         armed[START_WITH] = 1;
         armed[NO_INTRO] = 1;
-        let mut ram = *system.ext_ram();
         let block = &mut ram[SETTINGS..SETTINGS + SETTINGS_LEN];
-        if block == armed {
+        let launching = block == armed;
+        if launching {
             block.copy_from_slice(&settings);
-            system.load_ext_ram(&ram);
         }
+        launching
     }
 }
 
@@ -177,6 +187,9 @@ mod tests {
         let launch = arm(&mut system).unwrap();
         assert_eq!(settings(&system), [b'O', b'B', 1, 2, 1, 1, 1, 3]);
         assert!(!system.boot_shortcut_armed(), "no redirects in its code");
+        let mut copy = *system.ext_ram();
+        assert!(launch.put_settings_back(&mut copy));
+        assert_eq!(copy[SETTINGS..SETTINGS + SETTINGS_LEN], own);
         launch.finish(&mut system);
         assert_eq!(settings(&system), own);
 

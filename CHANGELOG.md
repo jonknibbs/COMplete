@@ -11,17 +11,28 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
-### Changed
-
-- Most games take about a fifth less processor time to run, and Batman and
-  Robin over a third less.
-
 ### Added
 
 - Duke Nukem 3D: a "Smoother play" patch, on by default. Fights no longer
   slow down while sounds play, the pauses when Duke is hit, changes weapon
   or opens a door are much shorter, and quick button taps are no longer
   missed. Save states made before this need the patch switched off.
+
+### Changed
+
+- Most games take about a fifth less processor time to run, and Batman and
+  Robin over a third less.
+- Loading a save state also puts back the high scores, phone book and calendar
+  of every game. The newer ones it replaces are now copied to the
+  `battery-ram-copies` folder first, which keeps up to 100 copies.
+
+### Fixed
+
+- The app now says so when it cannot save high scores and the phone book;
+  before, they could be lost without a word. A power cut while they are being
+  saved is also less likely to lose them.
+- Save states and rewind no longer fail with "Mixed with music" on when a state
+  is made during very loud sound.
 
 ## 0.2.8 - 2026-12-28
 

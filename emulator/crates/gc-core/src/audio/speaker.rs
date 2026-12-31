@@ -17,8 +17,7 @@ pub(super) const START_SPAN: u64 = 4 * SAMPLE_RATE as u64 / 1000 * MASTER_HZ;
 pub(super) const SPEAKER_OFFSET_DECAY: i64 = 4096;
 const SPEAKER_FRACTION_BITS: u32 = 16;
 /// Bound on the speaker offset, in mixer level units with fraction bits:
-/// several times the largest real step (three tones at full volume, about
-/// 744), so a cart writing the sound registers every instruction cannot
+/// several times the loudest level ([`super::MAX_LEVEL`]), so a cart writing the sound registers every instruction cannot
 /// overflow the per-sample integral.
 const SPEAKER_OFFSET_LIMIT: i64 = 4096 << SPEAKER_FRACTION_BITS;
 

@@ -33,23 +33,25 @@ stage() {
   fi
 }
 
-# The colour packs are another repository (tests/scenarios/README.md); without
-# it the *-colour scenarios and the shipped-pack test skip themselves.
-if [ -n "${GC_COLOUR_PACKS:-}" ]; then packs_dir="$GC_COLOUR_PACKS"
-elif [ -d ../../COMplete-colour-packs/packs ]; then packs_dir=../../COMplete-colour-packs/packs
-else packs_dir="../../Game.com colour packs/packs"; fi
-if [ ! -d "$packs_dir" ]; then
+# Exports GC_ROM_DIR and GC_COLOUR_PACKS; sets have_roms and have_packs.
+. tools/paths.sh
+if [ -n "$paths_error" ]; then
+  echo "FAIL  paths (nothing checked)"
+  echo "$paths_error"
+  exit 1
+fi
+# Without the colour packs repository (tests/scenarios/README.md) the
+# *-colour scenarios and the shipped-pack test skip themselves.
+if [ "$have_packs" = 0 ]; then
   echo "note  no colour packs folder: the *-colour scenarios and shipped-pack test are skipped"
 fi
 # With no ROM folder configured only the open-BIOS demo scenario runs, smoke
 # is skipped and the ROM tests skip themselves.
-if [ -z "${GC_ROM_DIR:-}" ] && [ ! -d ../Roms ]; then
+if [ "$have_roms" = 0 ]; then
   echo "note  no ROM folder (../Roms or GC_ROM_DIR): only the open-BIOS scenarios run; smoke and ROM tests skip"
-  have_roms=0
 else
   # A ROM test that skips now fails; GC_REQUIRE_ROMS=0 turns that off.
   export GC_REQUIRE_ROMS="${GC_REQUIRE_ROMS:-1}"
-  have_roms=1
 fi
 # CLAUDE.md keeps source files under ~1,000 lines. Lines from the first
 # `#[cfg(test)]` module on, and test files and folders, do not count (a

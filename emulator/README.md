@@ -637,7 +637,11 @@ settings file, saving it on power-cycles, every 10 seconds while it changes
 and at exit. When the BIOS finds its data at power-on it asks **DATA FOUND..
 PRESS A TO KEEP / PRESS B TO CLEAR**, as the real console does; auto-launch
 and Boot into game answer A. Loading a save state replaces the RAM with the
-state's. Delete the file for a cold start. The command-line tools always
+state's, for every game. A load that replaces newer data first
+copies it to a dated file in the `battery-ram-copies` folder, which keeps 100
+(the first of each day the longest); to go back, close the app and copy that file over `battery-ram.bin`.
+(Rewinding makes no copy.) A save that fails is shown on screen and
+tried again. Delete the file for a cold start. The command-line tools always
 cold-boot, so their runs are repeatable. If `battery-ram.bin` is the wrong size,
 it is renamed to `battery-ram.bin.bad` before the next save. If it cannot be
 read, or cannot be renamed, the desktop does not save battery RAM for that

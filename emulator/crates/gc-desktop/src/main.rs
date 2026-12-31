@@ -514,7 +514,11 @@ impl eframe::App for DesktopApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         if let Some(system) = &mut self.session.system {
             self.session.carts.end_auto_launch(system);
-            self.session.battery.save(system);
+            // No window is left to show it in; the log keeps it.
+            let _ = self.session.battery.save(system);
+            if let Some(error) = &self.session.battery.save_error {
+                eprintln!("{error}");
+            }
         }
         if self.library.unsaved_frames > 0 {
             self.library.save_log();
