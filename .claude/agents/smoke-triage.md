@@ -27,7 +27,8 @@ You are told which carts or scenarios changed and, ideally, what code change cau
    A cart marked `sound only` has an unchanged picture, so skip the sheet. Record it with
    `run --cart "../Roms/<cart>.tgc" --frames 4000 --audio after.wav` (with smoke's input,
    `emulator/README.md` "All carts at once") and compare it with the caller's "before" recording:
-   where they first differ and by how much. With no "before" recording, say so, and give the
+   where they first differ and by how much. For `enhanced sound only`, add the options in
+   `docs/testing.md` 2, Smoke, to both recordings. With no "before" recording, say so, and give the
    verdict as unclear unless the code change alone explains the difference.
 3. When the change touches CPU, timing, DMA, interrupts or overclock, compare profiles. Profile now
    with `profile --fixture F --frames 300 --top 10 -o after.txt` (or `--cart`). If the caller gave a

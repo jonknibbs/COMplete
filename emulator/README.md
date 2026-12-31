@@ -338,18 +338,18 @@ every rebuild regenerates them from the script. Details are in the
 [scenario README](tests/scenarios/README.md#fixtures).
 
 **All carts at once.** `smoke` boots every distinct cartridge in the ROM folder
-in parallel (about 15 s for the full set) with a default script: tap the
+in parallel (about 30 s for the full set) with a default script: tap the
 cartridge icon at frame 1200, then press A every 300 frames from 2100. Each cart
 gets a status: `OK`, `STATIC` (screen unchanged for the last 600 frames, often
 a menu waiting for the stylus), `BLANK`, `STOP` (CPU stopped early) or `ERR`.
 `--bless` records the rows in `tests/smoke-baseline.tsv`. After that, `smoke`
-prints only carts whose status, distinct-frame count, final picture hash or sound
-hash changed, plus one summary line, and exits with code 1 if any did. A baseline cart that gets no
+prints only carts whose status, distinct-frame count, final picture hash, sound
+hash or enhanced sound hash changed, plus one summary line, and exits with code 1 if any did. A baseline cart that gets no
 row in the run (its ROM is gone or it failed to load) is reported as `MISSING`
 and counts as a change:
 
 ```
-23 carts (19 OK, 4 STATIC), 0 changed vs baseline, in 14.3s
+23 carts (19 OK, 4 STATIC), 0 changed vs baseline, in 33.1s
 ```
 
 `--all` prints every row, and `--sheet FILE.png` tiles every cart's final frame

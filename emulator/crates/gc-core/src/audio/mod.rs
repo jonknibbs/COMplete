@@ -113,6 +113,12 @@ impl Audio {
         self.samples.drain(..).map(|(_, frame)| frame)
     }
 
+    /// Drain the raw mix together with the speaker signal's left and right
+    /// values, for a host that checks both in one run.
+    pub fn drain_mix_and_speaker(&mut self) -> impl Iterator<Item = (i16, [i32; 2])> + '_ {
+        self.samples.drain(..)
+    }
+
     /// Render the speaker signal with these host-only enhancements (all off
     /// by default). The raw mix, machine state and save states are
     /// unaffected. Changing the options restarts the renderer.
