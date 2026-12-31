@@ -72,6 +72,159 @@ fn battery_file_of_the_wrong_size_is_ignored_with_a_notice() {
     let _ = fs::remove_dir_all(directory);
 }
 
+/// A folder in the file's place makes every save fail.
+#[test]
+fn a_failed_save_is_shown_until_one_succeeds() {
+    let directory = test_directory("battery-blocked");
+    let file = directory.join(crate::battery::FILE_NAME);
+    let mut app = launch(&directory, None);
+    let _ = fs::remove_file(&file);
+    fs::create_dir_all(&file).unwrap();
+    sign_and_mark(&mut app, 0x5A);
+    app.toasts.clear();
+    while app.session.system.as_ref().unwrap().frame() < crate::battery::SAVE_EVERY_FRAMES {
+        app.run_one_frame();
+    }
+    let (kind, text) = app.toasts.latest().unwrap();
+    assert_eq!(kind, ToastKind::Error);
+    assert!(text.contains("Could not save high scores"), "{text}");
+    assert!(app.session.battery.save_error.is_some());
+
+    // The same failure again shows no second toast.
+    app.toasts.clear();
+    let system = app.session.system.as_ref().unwrap();
+    assert_eq!(app.session.battery.save(system), None);
+    assert!(app.session.battery.save_error.is_some());
+
+    fs::remove_dir(&file).unwrap();
+    assert_eq!(app.session.battery.save(system), None);
+    assert_eq!(app.session.battery.save_error, None);
+    assert_eq!(fs::read(&file).unwrap()[SCORE], 0x5A);
+    let _ = fs::remove_dir_all(directory);
+}
+
+/// The score in each copy of replaced RAM, oldest first.
+fn copied_scores(directory: &Path) -> Vec<u8> {
+    let Ok(entries) = fs::read_dir(directory.join(crate::battery::COPIES_DIR)) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+    paths.sort();
+    paths.iter().map(|path| fs::read(path).unwrap()[SCORE]).collect()
+}
+
+#[test]
+fn every_state_load_keeps_the_newer_ram_it_replaces() {
+    let directory = test_directory("battery-state");
+    let file = directory.join(crate::battery::FILE_NAME);
+    let mut app = launch(&directory, None);
+    sign_and_mark(&mut app, 1);
+    app.quick_save();
+    app.quick_load();
+    assert!(copied_scores(&directory).is_empty(), "the state changed nothing");
+
+    // The newer score was never saved to the file; the copy has it.
+    sign_and_mark(&mut app, 2);
+    app.quick_load();
+    assert_eq!(ext_ram(&app)[SCORE], 1);
+    assert_eq!(copied_scores(&directory), [2]);
+    assert!(toast(&app).contains(crate::battery::COPIES_DIR), "{}", toast(&app));
+
+    // Loading again at once loses nothing, so it copies nothing.
+    app.quick_load();
+    assert_eq!(copied_scores(&directory), [2]);
+
+    // A later load in the session copies again, without repeating the note.
+    sign_and_mark(&mut app, 3);
+    app.quick_load();
+    assert_eq!(copied_scores(&directory), [2, 3]);
+    assert!(!toast(&app).contains(crate::battery::COPIES_DIR), "{}", toast(&app));
+    app.boot();
+    assert_eq!(fs::read(&file).unwrap()[SCORE], 1);
+
+    // So does the next session, which keeps the earlier copies.
+    let mut app = launch(&directory, None);
+    app.quick_save();
+    sign_and_mark(&mut app, 4);
+    app.quick_load();
+    assert_eq!(copied_scores(&directory), [2, 3, 4]);
+    let _ = fs::remove_dir_all(directory);
+}
+
+/// An app whose slot 1 holds score 1, with a copy for each of `names`
+/// (scores 0, 1, 2...).
+fn app_with_copies(directory: &Path, names: impl Iterator<Item = String>) -> DesktopApp {
+    let copies = directory.join(crate::battery::COPIES_DIR);
+    let mut app = launch(directory, None);
+    sign_and_mark(&mut app, 1);
+    app.quick_save();
+    fs::create_dir_all(&copies).unwrap();
+    for (score, name) in names.enumerate() {
+        let ram = vec![score as u8; gc_core::bus::EXT_RAM_SIZE];
+        fs::write(copies.join(name), ram).unwrap();
+    }
+    app
+}
+
+/// A day of retrying from a save state must not push out an earlier day's
+/// copy, nor the first of its own day.
+#[test]
+fn the_first_copy_of_each_day_outlasts_the_others() {
+    let directory = test_directory("battery-copies");
+    let names = std::iter::once("2020-01-01 120000.000.bin".to_owned())
+        .chain((1..100).map(|n| format!("2020-01-02 120000.{n:03}.bin")));
+    let mut app = app_with_copies(&directory, names);
+    for score in [200, 201] {
+        sign_and_mark(&mut app, score);
+        app.quick_load();
+    }
+    let scores = copied_scores(&directory);
+    assert_eq!(scores.len(), 100);
+    // 2 and 3 went: the oldest that do not begin a day.
+    assert_eq!(scores[..3], [0, 1, 4]);
+    assert_eq!(scores[98..], [200, 201]);
+    let _ = fs::remove_dir_all(directory);
+}
+
+/// Copies dated later than now (the clock was wrong) sort after a new one,
+/// and with one copy a day there is only a day's first to remove.
+#[test]
+fn a_new_copy_is_never_the_one_removed() {
+    let directory = test_directory("battery-copies-future");
+    let names = (0..100).map(|n| format!("{}-01-01 120000.000.bin", 9000 + n));
+    let mut app = app_with_copies(&directory, names);
+    sign_and_mark(&mut app, 200);
+    app.quick_load();
+    let scores = copied_scores(&directory);
+    assert_eq!(scores.len(), 100);
+    assert_eq!(scores[..2], [200, 1]);
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn the_file_is_not_replaced_until_the_ram_before_a_state_is_kept() {
+    let directory = test_directory("battery-state-blocked");
+    let file = directory.join(crate::battery::FILE_NAME);
+    let copies = directory.join(crate::battery::COPIES_DIR);
+    let mut app = launch(&directory, None);
+    sign_and_mark(&mut app, 1);
+    app.quick_save();
+    sign_and_mark(&mut app, 2);
+    app.boot();
+    // A file in the folder's place.
+    fs::write(&copies, b"").unwrap();
+    app.quick_load();
+    assert_eq!(app.toasts.latest().unwrap().0, ToastKind::Error);
+    app.boot();
+    assert_eq!(fs::read(&file).unwrap()[SCORE], 2, "still the newer data");
+
+    fs::remove_file(&copies).unwrap();
+    app.boot();
+    assert_eq!(copied_scores(&directory), [2]);
+    assert_eq!(fs::read(&file).unwrap()[SCORE], 1);
+    let _ = fs::remove_dir_all(directory);
+}
+
 #[test]
 fn auto_launch_answers_the_keep_data_prompt_only_on_a_warm_boot() {
     let directory = test_directory("battery-keep");

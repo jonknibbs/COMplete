@@ -13,6 +13,11 @@ Detail behind the short workflow in the repo's `CLAUDE.md`. Commands run from `e
 - Skips scenarios marked `slow = true` (Batman, Sonic Jam and Williams high refresh: deep fixture
   chains or high CPU speed). `--force` and fullcheck run them.
 - A Stop hook runs it at the end of each Claude turn and reports failures back.
+- `tools/paths.sh` finds the folders for quickcheck, fullcheck and `agent-cli.sh`: it exports
+  `GC_ROM_DIR` and `GC_COLOUR_PACKS` from the checkout's own location when they are not set. If either
+  names a folder that does not exist, the scripts stop with one message. With a ROM folder present,
+  skipping the ROM scenarios or smoke is a failure. In a git worktree, which has no `Roms`, set
+  `GC_ROM_DIR` yourself.
 - Runs are serialized by a lock (`target/.quickcheck-lock`). If the lock is held or `gc-cli` is busy,
   the run skips (exit code 3) and the hook retries next turn instead of reporting a build failure.
 

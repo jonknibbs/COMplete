@@ -19,6 +19,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)" || exit 1
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; *) exe= ;; esac
 bin="$root/target/release/gc-cli$exe"
 snaps="$root/target/agent-bin"
+# Finds the ROM and colour pack folders; gc-cli reports a wrong GC_ROM_DIR.
+. "$root/tools/paths.sh"
 
 stale() {
   [ ! -f "$bin" ] ||

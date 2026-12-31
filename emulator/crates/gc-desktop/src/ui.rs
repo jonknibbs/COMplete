@@ -721,9 +721,13 @@ impl DesktopApp {
                 });
             });
         });
-        for error in [&self.input.controls.bindings.error, &self.settings.error]
-            .into_iter()
-            .flatten()
+        for error in [
+            &self.input.controls.bindings.error,
+            &self.settings.error,
+            &self.session.battery.save_error,
+        ]
+        .into_iter()
+        .flatten()
         {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }

@@ -22,6 +22,9 @@ const fn step_phase(n: u16) -> u64 {
     (units + crate::bus::PERIPHERAL_HZ / 2) / crate::bus::PERIPHERAL_HZ
 }
 pub(crate) const MAX_PHASE: u64 = step_phase(4095);
+/// The loudest mixer level: three tones at full volume (8 x 31 each), and the
+/// DAC (128 x 2), which the mix option adds to them.
+pub(crate) const MAX_LEVEL: u64 = 3 * 8 * 31 + 128 * 2;
 const QUEUE_LIMIT: usize = SAMPLE_RATE as usize / 10;
 
 pub(crate) mod deferred;
