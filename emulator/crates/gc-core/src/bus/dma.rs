@@ -82,6 +82,7 @@ impl Blit {
 
 impl GameComBus {
     /// MAME `gamecom_handle_dma`. Only called while the CPU is halted.
+    #[inline(never)]
     pub fn handle_dma(&mut self) {
         match (
             self.probes.graphics_trace.is_some(),

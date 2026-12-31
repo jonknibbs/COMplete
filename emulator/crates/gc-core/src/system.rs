@@ -548,6 +548,7 @@ impl System {
     }
 
     /// One step, whose sound and timer cycles may be left for later.
+    #[inline]
     fn step_unsettled(&mut self) -> StepInfo {
         if self.profiler.is_some() {
             return self.step_profiled();
@@ -556,6 +557,8 @@ impl System {
     }
 
     /// One step with its cycles charged to the profiler.
+    #[cold]
+    #[inline(never)]
     fn step_profiled(&mut self) -> StepInfo {
         use crate::profiler::{Loc, Step};
         let banks = self.machine.bus.banks;
@@ -610,6 +613,7 @@ impl System {
         info
     }
 
+    #[inline]
     fn step_plain(&mut self) -> StepInfo {
         if !self.freezes.is_empty() {
             self.apply_freezes();
@@ -617,6 +621,13 @@ impl System {
         if !self.machine.bus.probes.active() {
             return self.step_inner::<false>();
         }
+        self.step_probed()
+    }
+
+    /// One step with a probe on (watches, provenance, graphics trace).
+    #[cold]
+    #[inline(never)]
+    fn step_probed(&mut self) -> StepInfo {
         if self.machine.bus.provenance().is_some() {
             let writer = self.writer_tag_at(self.machine.cpu.pc);
             if let Some(prov) = self.machine.bus.probes.provenance_mut() {
@@ -712,6 +723,7 @@ impl System {
     /// The BIOS probes the cartridge entry with calls (the stack grows) and
     /// launches it with a jump: the first kernel-to-cartridge transfer that
     /// leaves the stack pointer unchanged.
+    #[inline(never)]
     fn track_cart_launch(&mut self, pc: u16, sp: u16, info: &StepInfo) {
         if !info.halted
             && self.machine.cpu.sp == sp
@@ -749,6 +761,7 @@ impl System {
             .frame_done(&self.machine.framebuffer, self.machine.frame_owner);
     }
 
+    #[inline(never)]
     fn track_display_hold(&mut self) {
         if let Some(hold) = self.display_hold
             && self.machine.cpu.sp > hold.sp
@@ -772,7 +785,17 @@ impl System {
         }
     }
 
+    #[inline(always)]
     fn flush_irqs(&mut self) {
+        if self.machine.bus.irq_requests == 0 {
+            return;
+        }
+        self.raise_irqs();
+    }
+
+    /// Passes the peripherals' interrupt requests to the CPU.
+    #[inline(never)]
+    fn raise_irqs(&mut self) {
         let mut pending = std::mem::take(&mut self.machine.bus.irq_requests);
         while pending != 0 {
             let line = pending.trailing_zeros() as u8;
@@ -790,6 +813,7 @@ impl System {
         }
     }
 
+    #[inline(never)]
     fn vblank(&mut self) {
         // At least once a frame, so a long run cannot overflow the count.
         self.machine.bus.audio.catch_up(&self.machine.bus.ram);

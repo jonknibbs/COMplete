@@ -40,6 +40,7 @@ const RESTART_BYTES: usize = 80;
 impl System {
     /// After a CPU step, with overlap on: a cut-off becomes a ghost, and an
     /// explicit stop or pause ends the ghosts.
+    #[inline(never)]
     pub(super) fn sample_overlap_hook(&mut self, info: &StepInfo) {
         if info.halted {
             return;

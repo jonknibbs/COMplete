@@ -381,6 +381,7 @@ impl GameComBus {
         // MAME-COMPAT: with no cart selected the bank is left unchanged.
     }
 
+    #[inline(never)]
     fn pio_write(&mut self, addr: u16, data: u8) {
         self.ram[addr as usize] = data;
         match addr {
@@ -401,6 +402,7 @@ impl GameComBus {
         }
     }
 
+    #[inline(never)]
     fn internal_write(&mut self, addr: u16, mut data: u8) {
         if timers::is_input(addr) {
             self.settle_timers();

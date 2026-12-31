@@ -56,6 +56,7 @@ impl System {
 
     /// Before a CPU step while the BIOS owns the machine: takes the armed
     /// redirect for the kernel instruction at PC, if there is one.
+    #[inline(never)]
     pub(super) fn take_boot_redirect(&mut self) {
         debug_assert!(self.machine.launch != LaunchState::Launched);
         let Some(armed) = &mut self.boot_shortcut else {
