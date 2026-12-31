@@ -70,12 +70,19 @@ pub(super) struct AdapterJoint {
 }
 
 impl AdapterJoint {
-    pub(super) fn new(stream: TcpStream, link: NetLink) -> io::Result<Self> {
-        stream.set_nonblocking(true)?;
-        stream.set_nodelay(true)?;
+    /// The adapter on `stream`, connected to B's host. Its hello goes first:
+    /// `accept` waits for that before it gives B's end.
+    pub(super) fn new(
+        mut stream: TcpStream,
+        accept: impl FnOnce() -> AnyResult<NetLink>,
+    ) -> AnyResult<Self> {
         let mut board = SimBoard::default();
         let mut adapter = Adapter::joining();
         adapter.connected(&mut board);
+        stream.write_all(&std::mem::take(&mut board.outbox))?;
+        stream.set_nonblocking(true)?;
+        stream.set_nodelay(true)?;
+        let link = accept()?;
         Ok(AdapterJoint {
             adapter,
             board,

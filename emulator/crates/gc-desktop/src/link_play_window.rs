@@ -47,6 +47,10 @@ const MAX_DELAY_MS: u32 = 500;
 /// short wait keeps both at full speed without stalling the window.
 const WAIT_BUDGET: Duration = Duration::from_millis(8);
 
+/// How long the other player's game may be silent before the window says so.
+/// It pings every second, even while paused.
+const QUIET_AFTER: Duration = Duration::from_secs(3);
+
 enum Connection {
     Idle,
     Hosting(NetHost),
@@ -306,9 +310,15 @@ impl LinkPlayWindow {
             self.start_local_link(system);
         }
         self.poll();
-        if matches!(self.connection, Connection::Hosting(_) | Connection::Joining(_)) {
+        match self.connection {
             // Keep polling while waiting for the other player.
-            ctx.request_repaint_after(Duration::from_millis(50));
+            Connection::Hosting(_) | Connection::Joining(_) => {
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            // A paused console draws nothing by itself, but the other
+            // player's pings still need answers.
+            Connection::Connected(_) => ctx.request_repaint_after(Duration::from_millis(100)),
+            Connection::Idle | Connection::Local(_) => {}
         }
         let mut open = self.open;
         self.rect = egui::Window::new("Link play")
@@ -344,6 +354,9 @@ impl LinkPlayWindow {
                          computer's address and that port."
                     ));
                 });
+                if let Some(why) = host.refused() {
+                    ui.weak(format!("Turned a connection away: {why}."));
+                }
                 if ui.button("Stop hosting").clicked() {
                     self.end("Stopped hosting");
                 }
@@ -381,6 +394,9 @@ impl LinkPlayWindow {
                 });
                 for line in &status[1..] {
                     ui.label(line);
+                }
+                if let Some(warning) = quiet_warning(link.silent_for()) {
+                    ui.colored_label(ui.visuals().warn_fg_color, warning);
                 }
                 if ui.button("Disconnect").clicked() {
                     self.end("Disconnected");
@@ -493,6 +509,17 @@ fn connect(target: &str) -> Result<TcpStream, String> {
         }
     }
     Err(last)
+}
+
+/// Says that the other player's game has gone quiet, once it has.
+fn quiet_warning(silent: Duration) -> Option<String> {
+    (silent >= QUIET_AFTER).then(|| {
+        format!(
+            "The other player's game has not responded for {} s. The link ends after a \
+             minute, or press Disconnect.",
+            silent.as_secs()
+        )
+    })
 }
 
 /// The peer and round trip first, then the mode and the byte counts.
@@ -709,6 +736,28 @@ mod tests {
                 .unwrap()
                 .starts_with("Link ended")
         );
+    }
+
+    #[test]
+    fn a_connected_window_keeps_polling_while_the_game_is_paused() {
+        let mut windows = linked(true, DEFAULT_DELAY_MS);
+        windows[0].open = true;
+        let ctx = egui::Context::default();
+        let mut repaint_delay = || {
+            let output = ctx.run(egui::RawInput::default(), |ctx| windows[0].show(ctx, None));
+            output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        };
+        // The first passes repaint at once while the window fades in.
+        let settled = (0..200).map(|_| repaint_delay()).find(|delay| !delay.is_zero());
+        let delay = settled.expect("the window settles");
+        assert!(delay <= Duration::from_millis(100), "{delay:?}");
+    }
+
+    #[test]
+    fn a_quiet_player_is_pointed_out_after_a_few_missed_pings() {
+        assert_eq!(quiet_warning(Duration::from_millis(1500)), None);
+        let warning = quiet_warning(Duration::from_secs(12)).unwrap();
+        assert!(warning.contains("12 s"), "{warning}");
     }
 
     #[test]

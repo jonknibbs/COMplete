@@ -312,17 +312,10 @@ impl Joint {
     /// Two link ends connected to each other over localhost, B hosting in
     /// `mode`, once A has heard the mode.
     fn tcp(mode: LinkMode) -> AnyResult<Self> {
-        let host = NetHost::listen("127.0.0.1:0", mode)?;
+        let mut host = NetHost::listen("127.0.0.1:0", mode)?;
         let a = NetLink::new(std::net::TcpStream::connect(host.local_addr()?)?)?;
+        let mut links = [a, accept(&mut host)?];
         let started = std::time::Instant::now();
-        let mut links = loop {
-            if let Some(b) = host.accept()? {
-                break [a, b];
-            }
-            if started.elapsed() > LOCALHOST_TIMEOUT {
-                return Err("the localhost link did not connect".into());
-            }
-        };
         while links[0].mode().is_none() {
             links[1].poll();
             links[0].poll();
@@ -400,16 +393,22 @@ impl Joint {
 
     /// A's adapter joined over localhost to B's end, hosting in real time.
     fn adapter() -> AnyResult<Self> {
-        let host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime)?;
+        let mut host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime)?;
         let stream = std::net::TcpStream::connect(host.local_addr()?)?;
-        let started = std::time::Instant::now();
-        loop {
-            if let Some(b) = host.accept()? {
-                return Ok(Joint::Adapter(Box::new(AdapterJoint::new(stream, b)?)));
-            }
-            if started.elapsed() > LOCALHOST_TIMEOUT {
-                return Err("the localhost link did not connect".into());
-            }
+        let joint = AdapterJoint::new(stream, || accept(&mut host))?;
+        Ok(Joint::Adapter(Box::new(joint)))
+    }
+}
+
+/// The host's end of the link, once the other end has said hello.
+fn accept(host: &mut NetHost) -> AnyResult<NetLink> {
+    let started = std::time::Instant::now();
+    loop {
+        if let Some(link) = host.accept()? {
+            return Ok(link);
+        }
+        if started.elapsed() > LOCALHOST_TIMEOUT {
+            return Err("the localhost link did not connect".into());
         }
     }
 }

@@ -18,6 +18,15 @@ starts (see "Packaging" in emulator/README.md).
   or opens a door are much shorter, and quick button taps are no longer
   missed. Save states made before this need the patch switched off.
 
+### Fixed
+
+- Link play over the network no longer waits for ever when the other player's
+  game stops answering: the window says so after a few seconds, and the link
+  ends after a minute. Pausing does not count as stopping, if the other player
+  has this version too; 0.2.8 and earlier go quiet when paused.
+- Hosting link play: something else connecting to the port no longer takes the
+  other player's place.
+
 ## 0.2.8 - 2026-12-28
 
 ### Changed

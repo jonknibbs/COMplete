@@ -22,7 +22,7 @@
 
 use std::collections::VecDeque;
 use std::io::{self, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpStream};
 use std::time::{Duration, Instant};
 
 use gc_core::system::CPU_HZ;
@@ -31,12 +31,26 @@ use gc_core::uart::{Handshake, Uart, WireEvent};
 use super::protocol::{Decoder, HELLO, LinkMode, Message, encode};
 use super::{Delivered, deliver, protocol_format, protocol_lines};
 
+mod host;
+pub use host::NetHost;
+
 /// CPU cycles between real-time exchanges: about 1 ms, so the link adds at
 /// most a millisecond to the network's latency.
 pub const REAL_TIME_SLICE: u64 = CPU_HZ / 1000;
 
 /// How often each end measures the round trip.
 const PING_EVERY: Duration = Duration::from_secs(1);
+
+/// How long a connection to a host has to greet it as a link-play peer. A
+/// joining end sends its hello as soon as it is connected. It gives the host
+/// [`SILENT_TIMEOUT`] instead: a host held up by a file dialog has not taken
+/// the connection yet, though the system has.
+const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a link lives without a word from the other end, which pings every
+/// [`PING_EVERY`] even while its console is paused. Long enough for a program
+/// held up for a while: by a file dialog, or a window the system has hidden.
+const SILENT_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Most received events waiting for the console. A peer that sends faster
 /// than any console could is cut off.
@@ -106,6 +120,11 @@ pub struct NetLink {
     /// The other console's lines as last replayed.
     far: Handshake,
     started: Instant,
+    /// When the other end last sent anything (at first, `started`).
+    last_heard: Instant,
+    /// [`HELLO_TIMEOUT`] and [`SILENT_TIMEOUT`], which the tests shorten.
+    hello_timeout: Duration,
+    silent_timeout: Duration,
     last_ping: Option<Instant>,
     rtt: Option<Duration>,
     /// The newest ping not yet answered: one pong per exchange at most.
@@ -116,11 +135,13 @@ pub struct NetLink {
 }
 
 impl NetLink {
-    /// The joining end of a connected socket: it takes the host's mode.
+    /// The joining end of a connected socket: it takes the host's mode. The
+    /// hello goes at once, since a host waits for it.
     pub fn new(stream: TcpStream) -> io::Result<Self> {
         stream.set_nonblocking(true)?;
         stream.set_nodelay(true)?;
-        Ok(NetLink {
+        let now = Instant::now();
+        let mut link = NetLink {
             peer: stream.peer_addr().ok(),
             stream,
             decoder: Decoder::default(),
@@ -133,13 +154,18 @@ impl NetLink {
             waiting: false,
             sent_lines: None,
             far: Handshake::default(),
-            started: Instant::now(),
+            started: now,
+            last_heard: now,
+            hello_timeout: SILENT_TIMEOUT,
+            silent_timeout: SILENT_TIMEOUT,
             last_ping: None,
             rtt: None,
             ping: None,
             stats: NetStats::default(),
             closed: None,
-        })
+        };
+        link.flush();
+        Ok(link)
     }
 
     /// The hosting end of a connected socket, which runs in `mode` and
@@ -148,6 +174,7 @@ impl NetLink {
         let mut link = Self::new(stream)?;
         link.mode = Some(mode);
         link.hosting = true;
+        link.hello_timeout = HELLO_TIMEOUT;
         link.put(Message::Mode(mode));
         Ok(link)
     }
@@ -312,6 +339,21 @@ impl NetLink {
         }
         self.flush();
         self.receive();
+        self.check_silence();
+    }
+
+    /// Closes a link whose other end has said nothing for too long. Called
+    /// after reading: if this program was held up itself, what the other end
+    /// sent meanwhile is waiting in the socket.
+    fn check_silence(&mut self) {
+        let silent = self.silent_for();
+        if !self.decoder.greeted() {
+            if silent >= self.hello_timeout {
+                self.close("the other end did not answer as a link-play game");
+            }
+        } else if silent >= self.silent_timeout {
+            self.close(format!("the other end stopped responding for {} s", silent.as_secs()));
+        }
     }
 
     fn send(&mut self, event: WireEvent) {
@@ -369,6 +411,9 @@ impl NetLink {
                 Ok(0) => return self.close("the other end disconnected"),
                 Ok(n) => {
                     read += n;
+                    if self.decoder.greeted() {
+                        self.last_heard = Instant::now();
+                    }
                     for &byte in &buf[..n] {
                         match self.decoder.push(byte) {
                             Ok(Some(message)) => self.handle(message),
@@ -457,6 +502,12 @@ impl NetLink {
         self.waiting
     }
 
+    /// How long ago the other end last sent anything. It pings every second,
+    /// so more than a few seconds means it is held up or gone.
+    pub fn silent_for(&self) -> Duration {
+        self.last_heard.elapsed()
+    }
+
     /// The other end's address.
     pub fn peer(&self) -> Option<SocketAddr> {
         self.peer
@@ -472,42 +523,10 @@ impl NetLink {
     }
 }
 
-/// Waits for the other end to connect.
-#[derive(Debug)]
-pub struct NetHost {
-    listener: TcpListener,
-    mode: LinkMode,
-}
-
-impl NetHost {
-    /// Listens on `addr`, for example `0.0.0.0:7457`, to host a link in
-    /// `mode`.
-    pub fn listen(addr: &str, mode: LinkMode) -> io::Result<Self> {
-        let listener = TcpListener::bind(addr)?;
-        listener.set_nonblocking(true)?;
-        Ok(NetHost { listener, mode })
-    }
-
-    /// The address actually bound (port 0 picks a free port).
-    pub fn local_addr(&self) -> io::Result<SocketAddr> {
-        self.listener.local_addr()
-    }
-
-    /// The link, once the other end has connected.
-    pub fn accept(&self) -> io::Result<Option<NetLink>> {
-        match self.listener.accept() {
-            // The listener's non-blocking flag may carry over; NetLink sets
-            // it again either way.
-            Ok((stream, _)) => NetLink::host(stream, self.mode).map(Some),
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Ok(None),
-            Err(e) => Err(e),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
     use crate::link::cable::Cable;
     use gc_core::regs;
 
@@ -544,15 +563,29 @@ mod tests {
 
     /// Two link ends connected over localhost.
     fn pair() -> [NetLink; 2] {
-        let host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime).unwrap();
+        let mut host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime).unwrap();
         let client = NetLink::new(TcpStream::connect(host.local_addr().unwrap()).unwrap()).unwrap();
+        let server = accept(&mut host);
+        [client, server]
+    }
+
+    /// The link to the peer that has connected to `host` and said hello.
+    pub(super) fn accept(host: &mut NetHost) -> NetLink {
         let start = Instant::now();
         loop {
-            if let Some(server) = host.accept().unwrap() {
-                return [client, server];
+            if let Some(link) = host.accept().unwrap() {
+                return link;
             }
             assert!(start.elapsed() < Duration::from_secs(2), "no connection");
+            std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// A peer that says hello and then nothing.
+    pub(super) fn quiet_joiner(host: &NetHost) -> TcpStream {
+        let mut stream = TcpStream::connect(host.local_addr().unwrap()).unwrap();
+        stream.write_all(&HELLO).unwrap();
+        stream
     }
 
     /// RAM in which P3/P3C drive DTR low and RTS high.
@@ -666,7 +699,7 @@ mod tests {
             let mut cable = Cable::new(slice * u64::from(delay));
             let expected = scripted(300, slice, |now, [a, b]| cable.exchange(now, &mut [a, b]));
 
-            let host = NetHost::listen(
+            let mut host = NetHost::listen(
                 "127.0.0.1:0",
                 LinkMode::Lockstep {
                     slice: slice as u32,
@@ -677,12 +710,7 @@ mod tests {
             let client =
                 NetLink::new(TcpStream::connect(host.local_addr().unwrap()).unwrap()).unwrap();
             let start = Instant::now();
-            let server = loop {
-                if let Some(link) = host.accept().unwrap() {
-                    break link;
-                }
-                assert!(start.elapsed() < Duration::from_secs(2));
-            };
+            let server = accept(&mut host);
             let mut links = [client, server];
             while links[0].mode().is_none() {
                 assert!(start.elapsed() < Duration::from_secs(2), "no mode");
@@ -707,7 +735,7 @@ mod tests {
 
     #[test]
     fn a_jump_in_cycles_is_not_link_time() {
-        let host = NetHost::listen(
+        let mut host = NetHost::listen(
             "127.0.0.1:0",
             LinkMode::Lockstep {
                 slice: 100,
@@ -715,14 +743,8 @@ mod tests {
             },
         )
         .unwrap();
-        let _joiner = TcpStream::connect(host.local_addr().unwrap()).unwrap();
-        let start = Instant::now();
-        let mut link = loop {
-            if let Some(link) = host.accept().unwrap() {
-                break link;
-            }
-            assert!(start.elapsed() < Duration::from_secs(2));
-        };
+        let _joiner = quiet_joiner(&host);
+        let mut link = accept(&mut host);
         let mut uart = console();
         assert_eq!(link.step(&mut uart, 0), Some(100));
         // A state from ten seconds on is loaded: the next exchange is still
@@ -737,7 +759,7 @@ mod tests {
 
     #[test]
     fn a_lockstep_end_waits_for_the_other_and_never_runs_ahead() {
-        let host = NetHost::listen(
+        let mut host = NetHost::listen(
             "127.0.0.1:0",
             LinkMode::Lockstep {
                 slice: 100,
@@ -745,14 +767,8 @@ mod tests {
             },
         )
         .unwrap();
-        let _joiner = TcpStream::connect(host.local_addr().unwrap()).unwrap();
-        let start = Instant::now();
-        let mut link = loop {
-            if let Some(link) = host.accept().unwrap() {
-                break link;
-            }
-            assert!(start.elapsed() < Duration::from_secs(2));
-        };
+        let _joiner = quiet_joiner(&host);
+        let mut link = accept(&mut host);
         let mut uart = console();
         // The other end never runs: two exchanges of slack, then a wait.
         assert_eq!(link.step(&mut uart, 0), Some(100));
@@ -769,15 +785,9 @@ mod tests {
 
     #[test]
     fn waiting_for_data_wakes_when_it_arrives_and_leaves_the_socket_non_blocking() {
-        let host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime).unwrap();
-        let mut joiner = TcpStream::connect(host.local_addr().unwrap()).unwrap();
-        let start = Instant::now();
-        let mut link = loop {
-            if let Some(link) = host.accept().unwrap() {
-                break link;
-            }
-            assert!(start.elapsed() < Duration::from_secs(2));
-        };
+        let mut host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime).unwrap();
+        let mut joiner = quiet_joiner(&host);
+        let mut link = accept(&mut host);
         // Nothing sent: the wait lasts its timeout, and reading after it
         // does not block.
         let start = Instant::now();
@@ -793,7 +803,7 @@ mod tests {
         // Bytes sent a little later end a long wait.
         let sender = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(20));
-            joiner.write_all(&HELLO).unwrap();
+            joiner.write_all(encode(Message::Ping(1)).as_bytes()).unwrap();
             joiner
         });
         let start = Instant::now();
@@ -858,16 +868,9 @@ mod tests {
         ram[regs::URTC as usize] = uart.write(&mut ram, 0x0F, regs::URTC, 0x1C);
         first[1].disconnect();
         drop(first);
-        let host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime).unwrap();
-        let mut peer = TcpStream::connect(host.local_addr().unwrap()).unwrap();
-        peer.write_all(&HELLO).unwrap();
-        let start = Instant::now();
-        let mut link = loop {
-            if let Some(link) = host.accept().unwrap() {
-                break link;
-            }
-            assert!(start.elapsed() < Duration::from_secs(2));
-        };
+        let mut host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime).unwrap();
+        let mut peer = quiet_joiner(&host);
+        let mut link = accept(&mut host);
         link.step(&mut uart, 0);
         uart.test_send(0x5A);
         link.step(&mut uart, 0);
@@ -889,16 +892,10 @@ mod tests {
 
     #[test]
     fn a_flooding_peer_is_answered_once_per_exchange_and_cut_off_if_it_never_reads() {
-        let host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime).unwrap();
-        let mut flood = TcpStream::connect(host.local_addr().unwrap()).unwrap();
-        let start = Instant::now();
-        let mut link = loop {
-            if let Some(link) = host.accept().unwrap() {
-                break link;
-            }
-            assert!(start.elapsed() < Duration::from_secs(2));
-        };
-        let mut pings = HELLO.to_vec();
+        let mut host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime).unwrap();
+        let mut flood = quiet_joiner(&host);
+        let mut link = accept(&mut host);
+        let mut pings = Vec::new();
         for t in 0..20_000u32 {
             pings.extend_from_slice(encode(Message::Ping(t)).as_bytes());
         }
@@ -918,24 +915,47 @@ mod tests {
     }
 
     #[test]
-    fn a_peer_that_is_not_link_play_is_cut_off() {
-        let host = NetHost::listen("127.0.0.1:0", LinkMode::RealTime).unwrap();
-        let mut stranger = TcpStream::connect(host.local_addr().unwrap()).unwrap();
-        stranger.write_all(b"GET / HTTP/1.1\r\n\r\n").unwrap();
-        let start = Instant::now();
-        let mut link = loop {
-            if let Some(link) = host.accept().unwrap() {
-                break link;
-            }
-            assert!(start.elapsed() < Duration::from_secs(2));
-        };
+    fn a_joining_end_gives_up_on_a_host_that_never_says_hello() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let mut link = NetLink::new(stream).unwrap();
+        link.poll();
+        assert_eq!(link.closed(), None);
+        assert_eq!(link.hello_timeout, SILENT_TIMEOUT, "the host may be busy");
+        link.hello_timeout = Duration::ZERO;
+        link.poll();
+        assert!(link.closed().unwrap().contains("did not answer"));
+    }
+
+    #[test]
+    fn a_link_ends_when_the_other_end_stops_responding() {
+        let mut host = NetHost::listen(
+            "127.0.0.1:0",
+            LinkMode::Lockstep {
+                slice: 100,
+                delay: 0,
+            },
+        )
+        .unwrap();
+        let mut joiner = quiet_joiner(&host);
+        let mut link = accept(&mut host);
         let mut uart = console();
-        while link.closed().is_none() && start.elapsed() < Duration::from_secs(2) {
-            link.step(&mut uart, 0);
-        }
-        assert_eq!(
-            link.closed(),
-            Some("the other end is not a Game.com link-play peer")
-        );
+        assert_eq!(link.step(&mut uart, 0), None, "waits for the other end");
+        assert_eq!(link.closed(), None);
+
+        // What arrived while this end was held up counts before the limit.
+        link.silent_timeout = Duration::from_millis(200);
+        std::thread::sleep(Duration::from_millis(250));
+        joiner.write_all(encode(Message::Ping(1)).as_bytes()).unwrap();
+        link.wait_for_data(Duration::from_secs(2));
+        link.poll();
+        assert_eq!(link.closed(), None);
+        assert!(link.silent_for() < Duration::from_millis(200));
+
+        // Then nothing: the waiting console is let go.
+        std::thread::sleep(Duration::from_millis(250));
+        assert_eq!(link.step(&mut uart, 0), None);
+        assert!(link.closed().unwrap().contains("stopped responding"));
+        assert!(link.step(&mut uart, 0).is_some(), "an unplugged cable");
     }
 }

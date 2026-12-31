@@ -415,6 +415,12 @@ baud sync: the network's latency is the cable's, and both ends run at their own 
 real consoles do. A hardware adapter needs only the real-time messages (`01`-`05`, `07`).
 
 The desktop's Tools > Link play window hosts on a port (7457 by default) or joins an address.
+The host takes a connection as the other player only once its hello has arrived, and turns away
+one that sends anything else, or nothing for 10 seconds. Each emulator pings every second,
+paused or not; an adapter only answers. After 3 seconds without a word from the other end the
+window says so; after 60 the link ends. Two cases can end a link that is only idle: up to
+version 0.2.8 a paused emulator stops pinging, and so may one whose window the system does not
+draw (hidden, on Linux with Wayland).
 `gc-cli link --tcp` runs the two-console test through a localhost socket: Joust links and plays
 the same as over the in-process cable.
 
