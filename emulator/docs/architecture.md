@@ -676,8 +676,8 @@ theme.rs           Handheld LCD theme: dark/light Tokens, egui styles, fonts (th
 about.rs           Help > About: version, build commit, licences
 whats_new.rs       Help > What's new: the embedded CHANGELOG.md; opens once after an update
 version.rs         major.minor.patch release versions and their order
-update_check.rs    the daily and Help > Check for updates checks (ureq + rustls with ring, on
-                   a thread), the question whether to check, the offer of a newer version
+net.rs             HTTPS requests to GitHub (ureq + rustls with ring)
+update_check.rs    the daily and Help > Check for updates checks (on a thread), the question whether to check, the offer of a newer version
 input_indicator.rs Status bar indicator of held buttons and the stylus cell
 typing.rs          PC keyboard typed through the cart's on-screen keyboard
 cpu_window.rs      Tools > Developer mode > CPU Profiler (live gc_core::profiler view)
@@ -695,6 +695,8 @@ library/view.rs    File > Game library home screen (Ctrl+L): grid and list, box 
                    launching (DesktopApp, as they need the session too)
 library/thumbs.rs  thumbnail worker (boots carts without a picture on a background
                    thread), box art PNGs in library/covers and library/thumbnails
+library/homebrew.rs Get homebrew games: the games in emulator/homebrew.txt (read from the
+                   main branch, else the built-in copy), from their latest GitHub releases
 tests/             egui harness (mod.rs) + one file per feature
 ```
 

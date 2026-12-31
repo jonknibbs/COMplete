@@ -1,0 +1,12 @@
+# The homebrew games the game library's "Get homebrew games" button downloads.
+# The app reads this file from the main branch, so a game added here reaches
+# everyone without a new release of COMplete; the copy built into the app is
+# used when it cannot be read. Each game comes from its latest release.
+#
+# title | repository (of the same GitHub owner) | cartridge file | colour pack file (optional)
+#
+# The title is also the name of the file saved: letters, digits, spaces and -'!&
+Ants vs Marbles | ants-vs-marbles-gamecom | Ants.vs.Marbles.2026.Homebrew.tgc | Ants.vs.Marbles.2026.Homebrew.gcpack
+COMdemned | comdemned-gamecom | COMdemned.2026.Homebrew.tgc
+COMplete FPS | COMplete-fps | COMplete.FPS.2026.Homebrew.tgc
+Lowtide | lowtide-gamecom | Lowtide.2026.Homebrew.tgc | Lowtide.2026.Homebrew.gcpack

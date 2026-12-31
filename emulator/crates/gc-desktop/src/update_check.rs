@@ -7,18 +7,17 @@
 //! The question whether to check is asked once: on the welcome guide's last
 //! step for a new player, or in a small window for anyone else.
 
-use std::sync::{Arc, mpsc};
+use std::sync::mpsc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
 
 use crate::about::{APP_NAME, VERSION};
+use crate::net::{self, REPOSITORY};
 use crate::theme::{self, space};
 use crate::toast::{ToastKind, Toasts};
 use crate::version::Version;
 
-/// The GitHub repository releases are published in.
-const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 /// Seconds between automatic checks.
 const DAY: u64 = 24 * 60 * 60;
 /// How long a check may take, all told.
@@ -359,29 +358,10 @@ fn release_page(version: Version) -> String {
 /// newest published release (not a draft or pre-release); the redirect is
 /// not followed, and its body not read.
 fn fetch_latest() -> Result<Version, CheckError> {
-    use ureq::tls::{TlsConfig, TlsProvider};
-    #[expect(
-        deprecated,
-        reason = "ring lacks post-quantum key exchange, which reading a public version \
-                  number does not need; aws-lc-rs would need CMake and NASM on Windows"
-    )]
-    let crypto = Arc::new(rustls::crypto::ring::default_provider());
-    let agent = ureq::Agent::config_builder()
-        .tls_config(
-            TlsConfig::builder()
-                .provider(TlsProvider::Rustls)
-                .unversioned_rustls_crypto_provider(crypto)
-                .build(),
-        )
-        .timeout_global(Some(TIMEOUT))
-        // With no redirects allowed, ureq 3 returns the redirect itself
-        // rather than an error (`max_redirects_do_error`). The ignored test
-        // `asks_github_for_the_latest_release` checks this against GitHub.
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .user_agent(format!("{APP_NAME}/{VERSION}"))
-        .build()
-        .new_agent();
+    // With no redirects allowed, ureq 3 returns the redirect itself rather
+    // than an error (`max_redirects_do_error`). The ignored test
+    // `asks_github_for_the_latest_release` checks this against GitHub.
+    let agent = net::agent(TIMEOUT, 0);
     let response = agent
         .get(format!("{REPOSITORY}/releases/latest"))
         .call()

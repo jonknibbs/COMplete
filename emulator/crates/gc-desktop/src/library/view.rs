@@ -7,12 +7,13 @@ use std::time::Instant;
 use eframe::egui;
 use egui_phosphor::regular as icon;
 
-use super::thumbs;
 use super::{
     Library, LibraryEntry, PlayStats, Sort, arrange, last_played_label, play_time_label, scan,
     unix_now,
 };
+use super::{homebrew, thumbs};
 use crate::DesktopApp;
+use crate::toast::ToastKind;
 use gc_core::Bios;
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 
@@ -28,6 +29,8 @@ pub(crate) enum LibraryAction {
     ToggleFavourite(u32),
     ChooseFolder,
     Rescan,
+    /// Download the homebrew games into the folder.
+    GetHomebrew,
     Close,
     /// Pick a PNG as the cartridge's box art.
     ChooseCover(u32),
@@ -128,6 +131,7 @@ impl DesktopApp {
                 }
             }
             LibraryAction::Rescan => self.rescan_library(),
+            LibraryAction::GetHomebrew => self.get_homebrew(),
             LibraryAction::Close => self.close_library(),
             LibraryAction::ChooseCover(crc) => {
                 if let Some(path) = rfd::FileDialog::new()
@@ -164,6 +168,49 @@ impl DesktopApp {
                     .map(|system| system.bus().bios());
                 self.library.retake_thumbnail(crc, bios);
             }
+        }
+    }
+
+    /// Starts downloading the homebrew games into the library folder, asking
+    /// for one first when none is set.
+    fn get_homebrew(&mut self) {
+        if self.settings.games_folder().is_none() {
+            self.apply_library_action(LibraryAction::ChooseFolder);
+        }
+        let Some(folder) = self.settings.games_folder() else {
+            return;
+        };
+        // Files may have been added or deleted since the last scan.
+        self.rescan_library();
+        let target = homebrew::Target {
+            folder,
+            settings_path: self.settings.path.as_ref().ok().cloned(),
+            have: self.library.entries.iter().map(|entry| entry.crc).collect(),
+        };
+        self.library.homebrew.start(target);
+    }
+
+    /// Takes in a finished homebrew download: shows the new games, and says
+    /// what was added and what failed.
+    pub(crate) fn finish_homebrew(&mut self) {
+        let Some(report) = self.library.homebrew.poll() else {
+            return;
+        };
+        for update in &report.updated {
+            self.settings
+                .cart_replaced(&update.path, update.old_crc, update.new_crc);
+            self.library.carry_over(update.old_crc, update.new_crc);
+        }
+        if !report.updated.is_empty() {
+            self.save_settings();
+            self.library.save_log();
+        }
+        self.rescan_library();
+        if let Some(summary) = report.summary() {
+            self.notify(ToastKind::Ok, summary);
+        }
+        if !report.failed.is_empty() {
+            self.library.message = Some(report.failed.join("\n"));
         }
     }
 
@@ -461,11 +508,18 @@ impl Library {
                 || "No folder chosen".to_owned(),
                 |folder| folder.display().to_string(),
             );
-            if ui.small_button("Change folder…").clicked() {
+            let change = egui::Button::new("Change folder…").small();
+            if ui
+                .add_enabled(!library.homebrew.is_running(), change)
+                .clicked()
+            {
                 actions.push(LibraryAction::ChooseFolder);
             }
             if ui.small_button("Rescan").clicked() {
                 actions.push(LibraryAction::Rescan);
+            }
+            if library.homebrew.button(ui) {
+                actions.push(LibraryAction::GetHomebrew);
             }
             // Truncated, last: a long path would otherwise widen the panel
             // past a narrow window, and the grid would not wrap.

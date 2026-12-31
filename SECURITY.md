@@ -29,6 +29,11 @@ could have crafted:
 - **The update check:** the app reads only a version number from GitHub's reply
   (`emulator/crates/gc-desktop/src/update_check.rs`), over HTTPS with the built-in Mozilla root
   certificates. A reply that does more than offer a wrong version is a vulnerability.
+- **The homebrew download:** the library's "Get homebrew games" button reads a list from this
+  repository and downloads cartridges and colour packs from its owner's GitHub releases
+  (`emulator/crates/gc-desktop/src/library/homebrew.rs`), over HTTPS. A list or download that writes
+  anywhere but the games and colour pack folders, or replaces a file other than a cartridge with
+  the same header title (which it first copies), is a vulnerability.
 - **Release packages:** a download that differs from what the release workflow built.
 
 Out of scope: what an emulated game does inside the emulated console, and problems that need an
