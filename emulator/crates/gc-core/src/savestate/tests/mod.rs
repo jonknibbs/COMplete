@@ -173,6 +173,67 @@ fn invalid_audio_state_is_rejected_without_mutation() {
     assert_eq!(sys.save_state(), before);
 }
 
+#[test]
+fn a_state_mixing_a_sample_over_three_loud_tones_loads() {
+    use crate::cpu::Bus;
+    use crate::regs;
+    let mut a = fixture();
+    a.machine.bus.audio.set_mix_dac_with_tones(true);
+    let ram = &mut a.machine.bus.ram;
+    // The lowest level of every channel, for the whole of each waveform.
+    ram[regs::SG0W0 as usize..][..16].fill(0x88);
+    ram[regs::SG1W0 as usize..][..16].fill(0x88);
+    for (addr, value) in [
+        (regs::SG0L, 31),
+        (regs::SG1L, 31),
+        (regs::SG2L, 31),
+        (regs::SG0TL, 100),
+        (regs::SG1TL, 100),
+        (regs::SG2TL, 100),
+        (regs::SGDA, 0),
+        (regs::SGC, 0x8F),
+    ] {
+        a.machine.bus.write(addr, value);
+    }
+    // Noise is at its lowest for part of the time; find such a sample.
+    let mut b = fixture();
+    let mut loudest = 0;
+    for _ in 0..5_000 {
+        a.machine.bus.audio.tick(7, &a.machine.bus.ram);
+        let state = &a.machine.bus.audio.state;
+        if let Some(level) = state.integral.unsigned_abs().checked_div(state.sample_phase) {
+            loudest = loudest.max(level);
+        }
+        b.load_state(&a.save_state()).unwrap();
+    }
+    assert!(loudest > 744, "louder than the tones alone reach: {loudest}");
+}
+
+#[test]
+fn a_frame_number_near_the_end_of_the_cycle_range_is_rejected() {
+    use crate::system::vblank_cycle;
+    let mut sys = fixture();
+    let before = sys.save_state();
+    let at_frame = |frame: u64| {
+        let mut state = before.clone();
+        let start = state.len() - TRAILER_LEN - FRAME_TAIL_LEN - FRAMEBUFFER_LEN - 16;
+        state[start..start + 8].copy_from_slice(&vblank_cycle(frame).to_le_bytes());
+        state[start + 8..start + 16].copy_from_slice(&frame.to_le_bytes());
+        reseal(state)
+    };
+    // The last frame whose end fits in 64 bits, and the first past the limit.
+    for frame in [199_266_452_592_618, parse::MAX_FRAME + 1] {
+        assert!(matches!(
+            sys.load_state(&at_frame(frame)),
+            Err(StateError::Invalid(_))
+        ));
+    }
+    assert_eq!(sys.save_state(), before);
+    sys.load_state(&at_frame(parse::MAX_FRAME)).unwrap();
+    sys.run_frame();
+    assert_eq!(sys.frame(), parse::MAX_FRAME + 1);
+}
+
 /// Steps both machines in lockstep and requires identical behaviour.
 fn assert_lockstep(a: &mut System, b: &mut System, steps: usize) {
     for n in 0..steps {

@@ -10,10 +10,20 @@ use gc_core::{Bios, Cart, System, savestate};
 use crate::args::{AnyResult, Press, StateArgs, Tap};
 use crate::fixture;
 
+/// The ROM folder, which must exist: a stale `GC_ROM_DIR` is named once here
+/// rather than failing each file looked for in it.
 pub fn rom_dir(cli_dir: &Option<PathBuf>) -> AnyResult<&Path> {
-    cli_dir
+    let dir = cli_dir
         .as_deref()
-        .ok_or_else(|| "no ROM directory: pass --roms <dir> or set GC_ROM_DIR".into())
+        .ok_or("no ROM directory: pass --roms <dir> or set GC_ROM_DIR")?;
+    if !dir.is_dir() {
+        return Err(format!(
+            "the ROM folder {} does not exist; correct --roms or GC_ROM_DIR",
+            dir.display()
+        )
+        .into());
+    }
+    Ok(dir)
 }
 
 pub fn load_bios(dir: &Option<PathBuf>) -> AnyResult<Bios> {

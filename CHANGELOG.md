@@ -18,8 +18,19 @@ starts (see "Packaging" in emulator/README.md).
   or opens a door are much shorter, and quick button taps are no longer
   missed. Save states made before this need the patch switched off.
 
+### Changed
+
+- Loading a save state also puts back the high scores, phone book and calendar
+  of every game. The newer ones it replaces are now copied to the
+  `battery-ram-copies` folder first, which keeps up to 100 copies.
+
 ### Fixed
 
+- The app now says so when it cannot save high scores and the phone book;
+  before, they could be lost without a word. A power cut while they are being
+  saved is also less likely to lose them.
+- Save states and rewind no longer fail with "Mixed with music" on when a state
+  is made during very loud sound.
 - Link play over the network no longer waits for ever when the other player's
   game stops answering: the window says so after a few seconds, and the link
   ends after a minute. Pausing does not count as stopping, if the other player
