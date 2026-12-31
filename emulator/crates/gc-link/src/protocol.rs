@@ -226,6 +226,12 @@ pub struct Decoder {
 }
 
 impl Decoder {
+    /// Whether the other end's whole [`HELLO`] has arrived: it is a
+    /// link-play peer of this version.
+    pub fn greeted(&self) -> bool {
+        self.hello == HELLO.len()
+    }
+
     /// Takes the next received byte; returns the message it completes. After
     /// an error the link should be closed: the rest of the stream is not read.
     pub fn push(&mut self, byte: u8) -> Result<Option<Message>, ProtocolError> {

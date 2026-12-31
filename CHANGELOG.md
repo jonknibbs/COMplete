@@ -31,6 +31,12 @@ starts (see "Packaging" in emulator/README.md).
   saved is also less likely to lose them.
 - Save states and rewind no longer fail with "Mixed with music" on when a state
   is made during very loud sound.
+- Link play over the network no longer waits for ever when the other player's
+  game stops answering: the window says so after a few seconds, and the link
+  ends after a minute. Pausing does not count as stopping, if the other player
+  has this version too; 0.2.8 and earlier go quiet when paused.
+- Hosting link play: something else connecting to the port no longer takes the
+  other player's place.
 
 ## 0.2.8 - 2026-12-28
 
