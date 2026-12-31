@@ -95,7 +95,7 @@ Board and Calculator.
 
 A fixture is a named boot script in `tests/fixtures/<name>.toml`. It takes
 these keys only: `description`, `fixture` (another fixture to build on),
-`cart`, `cart2`, `load_state`, `frames` (required), `press`, `tap`, `type`,
+`cart`, `cart2`, `frames` (required), `press`, `tap`, `type`,
 `patches`, `no_patches`, `cheats`, `overclock`, `dma_timing`, `mame_irq`,
 `blit_irq_loss`, `poke` and `[end]` (below); and no `[[check]]` tables. `poke =
 ["3500:00C8=0A"]` (`FRAME:ADDR=VALUE`, hex address and value) writes a byte
@@ -130,8 +130,12 @@ Ordinary scenario runs do not check `[end]`.
 
 The state is built on first use and cached in `target/fixtures/`. It is never
 committed (it is a dump of copyrighted game memory). The cache key covers the
-fixture chain's text and the gc-cli binary, so any rebuild regenerates it and a
-stale state cannot hide a boot regression. `gc-cli run --fixture <name>` (and
+fixture chain's text and the source it runs on: all of `gc-core`, `gc-enhance`
+and `gc-host` except their tests, and the gc-cli files and
+manifests listed in `crates/gc-cli/src/source_hash.rs`. A change to any of them regenerates it, so a stale
+state cannot hide a boot regression; a change to anything else keeps it. The
+last four states of each fixture are kept, so going back to another branch
+rebuilds nothing. `gc-cli run --fixture <name>` (and
 every other command taking `--load-state`) starts from the same state.
 
 Hashes pin exact pixels, so blessing is the step that says "this output is

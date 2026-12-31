@@ -333,8 +333,8 @@ scenarios and runs can start at, say, Sonic Jam level 1 instead of power-on:
 on `run`, `trace`, `dump` and the other commands that take `--load-state`.
 The timing flags `--overclock`, `--dma-timing`, `--mame-irq` and `--blit-irq-loss` apply on top of
 a fixture's state.
-States are never committed, and the cache key includes the gc-cli binary, so
-every rebuild regenerates them from the script. Details are in the
+States are never committed, and the cache key includes the source of the
+emulation, so changing it regenerates them from the script. Details are in the
 [scenario README](tests/scenarios/README.md#fixtures).
 
 **All carts at once.** `smoke` boots every distinct cartridge in the ROM folder

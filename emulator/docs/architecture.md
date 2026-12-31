@@ -527,7 +527,8 @@ main.rs          Cli/Cmd (clap) and dispatch; installs gc_enhance
 args.rs          StateArgs, PatchArgs, Press/Tap, value parsers, AnyResult
 harness.rs       start_system* (fixtures, patches, cheats, options, --load-state),
                  apply_input, finish_state, rom_dir
-fixture.rs       cached boot fixtures (tests/fixtures/*.toml → target/fixtures/)
+fixture.rs       cached boot fixtures (tests/fixtures/*.toml → target/fixtures/);
+                 build.rs hashes the source they depend on into the cache key
 roms.rs          the carts in a ROM folder with their CRC32 (read once per run);
                  resolve() finds a scenario's or fixture's cart by CRC32
 cmd/info.rs      bios, info, scan, patches, cheats, state
@@ -544,7 +545,7 @@ cmd/profile.rs   profile: routines by cycles, syscalls, interrupts, hot instruct
 cmd/question_pack.rs  question-pack: new questions for a quiz cart, built into a patch
 cmd/bench.rs     bench: host time per frame with the Original and Enhanced sound
 cmd/check/       check: scenario runner (mod.rs), fixture and scenario
-                 selection (select.rs), tests.rs
+                 selection (select.rs), how one starts (setup.rs), tests.rs
 cmd/smoke.rs     smoke: every cart against tests/smoke-baseline.tsv
 ```
 
@@ -736,7 +737,7 @@ How to run these checks, when, and how to investigate a failure is in [testing.m
 | Check | Command | Covers |
 |---|---|---|
 | Scenarios | `gc-cli check` (76 scenario files, 112 fixtures) | Among them: BIOS boot and colour (intro, menu, Solitaire, launch carry-over), the Batman, Lights Out and MKT colour packs (skipped when the pack repository is absent; `rectangles.gcpack` covers the path; the per-game colour scenarios are in the pack repository), Sonic Jam and Batman high refresh, on-screen typing, the modem and Web Link, patch definition files |
-| Fixtures | `gc-cli check --fixtures` | Builds and restores every fixture, including ones no scenario uses, and checks each end state against the fixture's `[end]` table (about 7 min cold) |
+| Fixtures | `gc-cli check --fixtures` | Builds and restores every fixture, including ones no scenario uses, and checks each end state against the fixture's `[end]` table (about 3 min cold) |
 | Smoke | `gc-cli smoke` | All 23 carts against `tests/smoke-baseline.tsv` |
 | Unit and integration tests | `cargo nextest run --workspace --release` (or `cargo test`) | `#[test]` functions: core 144, enhance 101, CLI 29, desktop 252, host 81, link 7. A test running past 60 s is killed (`.config/nextest.toml`) |
 | Quick check | `tools/quickcheck.sh` (Stop hook) | Build, `cargo check --workspace --all-targets`, check (without `slow = true` scenarios) and smoke after source changes |

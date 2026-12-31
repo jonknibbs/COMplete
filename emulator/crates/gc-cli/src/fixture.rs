@@ -2,12 +2,14 @@
 //! end state is generated on first use and cached in `target/fixtures/`.
 //!
 //! States are never committed (they are RAM/VRAM dumps of copyrighted games).
-//! The cache key covers the fixture chain's text and the running gc-cli binary,
-//! so any rebuild regenerates them and a stale state cannot hide a regression.
+//! The cache key covers the fixture chain's text and the source of everything
+//! that runs it (`build.rs`), so a change to the emulation regenerates them and
+//! a stale state cannot hide a regression.
 
-use std::fs;
-use std::path::PathBuf;
 use std::collections::HashMap;
+use std::fs::{self, File};
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use gc_core::StopReason;
@@ -18,13 +20,13 @@ use toml_edit::DocumentMut;
 use crate::args::AnyResult;
 use crate::cmd::check::{Setup, parse_setup, reject_unknown, strings, uint, workspace_root};
 use crate::harness::{ScriptedTyping, apply_input, start_system_with_carts};
+use crate::source_hash::source_hash;
 
 const KEYS: &[&str] = &[
     "description",
     "fixture",
     "cart",
     "cart2",
-    "load_state",
     "frames",
     "press",
     "tap",
@@ -41,6 +43,9 @@ const KEYS: &[&str] = &[
     "end",
 ];
 const MAX_CHAIN: usize = 8;
+/// States kept per fixture, so going back to another branch or undoing a
+/// change finds its states still there. Each is about 60 KB.
+const KEPT_STATES: usize = 4;
 
 /// `FRAME:ADDR=VALUE` (address and value in hex): write a byte as the CPU
 /// would, once, before that frame runs. For starting deep in a game (such as
@@ -77,12 +82,21 @@ pub(crate) fn file(name: &str) -> PathBuf {
     workspace_root().join(format!("tests/fixtures/{name}.toml"))
 }
 
-fn exe_crc() -> u32 {
-    static CRC: OnceLock<u32> = OnceLock::new();
-    *CRC.get_or_init(|| {
-        std::env::current_exe()
-            .and_then(fs::read)
-            .map_or(0, |b| crc32(&b))
+/// The code part of the cache key: the hash of the source this gc-cli was built
+/// from (`build.rs`). When the source is different now, the hash may not be
+/// that of the code in this program (a file edited while it was being built,
+/// say), so the program's own CRC is added and its states are its alone.
+fn code_key() -> &'static str {
+    static KEY: OnceLock<String> = OnceLock::new();
+    KEY.get_or_init(|| {
+        let built_from = env!("GC_FIXTURE_SOURCES");
+        match source_hash(Path::new(env!("CARGO_MANIFEST_DIR"))) {
+            Ok(now) if now == built_from => now,
+            _ => {
+                let exe = std::env::current_exe().and_then(fs::read).map_or(0, |b| crc32(&b));
+                format!("{built_from}{exe:08X}")
+            }
+        }
     })
 }
 
@@ -99,7 +113,7 @@ fn read(name: &str) -> AnyResult<(String, DocumentMut)> {
 /// table is left out: it describes the end state rather than producing it, so
 /// blessing it does not throw away cached states.
 fn chain_key(name: &str) -> AnyResult<u32> {
-    let mut all = format!("{:08X}", exe_crc());
+    let mut all = code_key().to_owned();
     let mut seen: Vec<String> = Vec::new();
     let mut next = Some(name.to_owned());
     while let Some(n) = next {
@@ -119,6 +133,78 @@ fn chain_key(name: &str) -> AnyResult<u32> {
         seen.push(n);
     }
     Ok(crc32(all.as_bytes()))
+}
+
+/// Holds the fixture's lock file until dropped, so that two gc-cli processes
+/// (fullcheck runs two) do not both build it. It is taken in the same child
+/// before parent order as [`build_lock`]. Without file locks the work is only
+/// done twice, so a failure is ignored.
+fn lock_out_other_processes(dir: &Path, name: &str) -> Option<File> {
+    let file = File::create(dir.join(format!("{name}.lock"))).ok()?;
+    file.lock().ok()?;
+    Some(file)
+}
+
+/// Whether `path` is a cached state of fixture `name`: `NAME-KEY.gcs`.
+fn is_state_of(path: &Path, name: &str) -> bool {
+    path.extension().is_some_and(|e| e == "gcs")
+        && path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.rsplit_once('-'))
+            .is_some_and(|(n, _)| n == name)
+}
+
+/// Deletes all but the newest [`KEPT_STATES`] states of fixture `name`.
+fn drop_old_states(dir: &Path, name: &str) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    let mut states: Vec<(SystemTime, PathBuf)> = entries
+        .filter_map(|e| {
+            let e = e.ok()?;
+            let written = e.metadata().and_then(|m| m.modified()).ok()?;
+            is_state_of(&e.path(), name).then(|| (written, e.path()))
+        })
+        .collect();
+    states.sort();
+    states.reverse();
+    for (_, old) in states.iter().skip(KEPT_STATES) {
+        let _ = fs::remove_file(old);
+    }
+}
+
+/// Runs the fixture's script and returns its end state.
+fn build(
+    roms: &Option<PathBuf>,
+    name: &str,
+    setup: &mut Setup,
+    pokes: &[Poke],
+    frames: u64,
+) -> AnyResult<Vec<u8>> {
+    let (mut sys, start) =
+        start_system_with_carts(roms, [setup.cart.clone(), setup.cart2.clone()], &setup.state)?;
+    let mut typing = ScriptedTyping::new(&sys, std::mem::take(&mut setup.typing))?;
+    while sys.frame() - start < frames {
+        let frame = sys.frame() - start;
+        for poke in pokes.iter().filter(|p| p.frame == frame) {
+            sys.poke(poke.addr, poke.value);
+        }
+        apply_input(&mut sys, start, &setup.press, &setup.tap);
+        typing.apply(&mut sys, start);
+        let reason = sys.run_frame();
+        if reason != StopReason::Done {
+            return Err(format!(
+                "fixture `{name}` stopped at frame {}: {reason:?}",
+                sys.frame() - start
+            )
+            .into());
+        }
+    }
+    // Text the typist could not enter leaves the cart on the wrong
+    // screen: refuse to cache that state, as a scenario would fail.
+    if !typing.notices.is_empty() {
+        return Err(format!("fixture `{name}`: typing {}", typing.notices.join("; ")).into());
+    }
+    Ok(sys.save_state())
 }
 
 /// Resolves fixture `name` to the cart and start options that restore its
@@ -149,42 +235,15 @@ pub fn prepare(roms: &Option<PathBuf>, name: &str) -> AnyResult<Setup> {
     let lock = build_lock(name);
     let _building = lock.lock().unwrap_or_else(|e| e.into_inner());
     if !cache.exists() {
-        let (mut sys, start) = start_system_with_carts(roms, [setup.cart.clone(), setup.cart2.clone()], &setup.state)?;
-        let mut typing = ScriptedTyping::new(&sys, std::mem::take(&mut setup.typing))?;
-        while sys.frame() - start < frames {
-            let frame = sys.frame() - start;
-            for poke in pokes.iter().filter(|p| p.frame == frame) {
-                sys.poke(poke.addr, poke.value);
-            }
-            apply_input(&mut sys, start, &setup.press, &setup.tap);
-            typing.apply(&mut sys, start);
-            let reason = sys.run_frame();
-            if reason != StopReason::Done {
-                return Err(format!(
-                    "fixture `{name}` stopped at frame {}: {reason:?}",
-                    sys.frame() - start
-                )
-                .into());
-            }
-        }
-        // Text the typist could not enter leaves the cart on the wrong
-        // screen: refuse to cache that state, as a scenario would fail.
-        if !typing.notices.is_empty() {
-            return Err(format!("fixture `{name}`: typing {}", typing.notices.join("; ")).into());
-        }
         fs::create_dir_all(&dir)?;
-        // Drop states cached for older builds or edits of this fixture. The
-        // current key's file is kept: another process (a background agent's
-        // copy of gc-cli, say) may have just written it and be reading it.
-        for old in fs::read_dir(&dir)?.filter_map(|e| e.ok().map(|e| e.path())) {
-            let stem = old.file_stem().unwrap_or_default().to_string_lossy();
-            if old != cache && stem.rsplit_once('-').is_some_and(|(n, _)| n == name) {
-                let _ = fs::remove_file(&old);
-            }
+        let _process = lock_out_other_processes(&dir, name);
+        // Another process may have built it while this one waited.
+        if !cache.exists() {
+            let state = build(roms, name, &mut setup, &pokes, frames)?;
+            savestate::write_file(&cache, &state).map_err(|e| format!("{}: {e}", cache.display()))?;
+            drop_old_states(&dir, name);
+            note!("built fixture {name} ({frames} frames)");
         }
-        savestate::write_file(&cache, &sys.save_state())
-            .map_err(|e| format!("{}: {e}", cache.display()))?;
-        note!("built fixture {name} ({frames} frames)");
     }
 
     // Restoring needs the machine configuration (cart, patches, cheats...) of
@@ -218,5 +277,42 @@ mod tests {
         for bad in ["", "3200", "3200:00C8", ":00C8=0A", "x:00C8=0A", "1:10000=0", "1:C8=100", "1:C8=", "-1:C8=1"] {
             assert!(parse_poke(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn only_the_oldest_states_of_the_same_fixture_are_dropped() {
+        let dir = std::env::temp_dir().join(format!("gc-cli-fixtures-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, age: u64| {
+            let file = File::create(dir.join(name)).unwrap();
+            file.set_modified(SystemTime::now() - std::time::Duration::from_secs(age)).unwrap();
+        };
+        for age in 0..KEPT_STATES as u64 + 2 {
+            write(&format!("mkt-{age:08X}.gcs"), age * 60);
+        }
+        // Another fixture whose name starts the same, and a lock file.
+        write("mkt-pit-00000001.gcs", 9999);
+        write("mkt-pit.lock", 9999);
+        drop_old_states(&dir, "mkt");
+        for age in 0..KEPT_STATES as u64 + 2 {
+            let kept = dir.join(format!("mkt-{age:08X}.gcs")).exists();
+            assert_eq!(kept, age < KEPT_STATES as u64, "{age}");
+        }
+        assert!(dir.join("mkt-pit-00000001.gcs").exists());
+        assert!(dir.join("mkt-pit.lock").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_second_holder_of_a_fixture_lock_waits() {
+        let dir = std::env::temp_dir().join(format!("gc-cli-lock-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let held = lock_out_other_processes(&dir, "mkt").expect("file locks work here");
+        let other = File::create(dir.join("mkt.lock")).unwrap();
+        assert!(other.try_lock().is_err());
+        drop(held);
+        assert!(other.try_lock().is_ok());
+        drop(other);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

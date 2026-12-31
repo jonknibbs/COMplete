@@ -7,8 +7,7 @@
 # Windows will not let cargo replace target/release/gc-cli(.exe) while it runs, so
 # a `run` or `smoke` started straight from that path makes concurrent builds
 # (quickcheck, the main session) fail or skip. Running a copy keeps the release
-# binary free. The copy has the same bytes, so fixture caches (keyed on the
-# exe's CRC) are shared.
+# binary free. Fixture caches are shared: their key is built into gc-cli.
 #
 # Builds first if sources are newer than the binary. If that build fails because
 # another gc-cli holds the exe, the existing binary is used with a warning.
