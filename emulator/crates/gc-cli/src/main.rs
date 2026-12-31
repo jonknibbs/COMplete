@@ -25,6 +25,7 @@ mod cmd;
 mod fixture;
 mod harness;
 mod roms;
+mod source_hash;
 
 use args::{AnyResult, Press, Tap, parse_press, parse_tap};
 

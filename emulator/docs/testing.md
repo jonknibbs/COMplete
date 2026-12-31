@@ -33,6 +33,11 @@ Run before each commit. One line per stage:
 4. `check --fixtures`, only when a crate it builds on (all but `gc-desktop`) or `tests/fixtures`
    changed since its last pass (stamp `target/.fixtures-stamp`).
 
+Stages 3 and 4 run beside the others, and their results print at the end. The fixtures start first,
+from a private copy of gc-cli: rebuilding them takes as long as the longest chain, which uses one
+thread. gc-cli locks each fixture while it builds it (`target/fixtures/<name>.lock`), so quickcheck's
+scenarios wait for a fixture this stage has started, and the other way round.
+
 With a ROM folder present it sets `GC_REQUIRE_ROMS=1`, so a ROM test that would skip (missing or
 renamed dump) fails instead. ROM tests report skips through `skip()` in `gc-core/tests/common/roms.rs`.
 
@@ -52,8 +57,9 @@ replace fullcheck.
 - **Fixtures** (`tests/fixtures/<cart>-<state>.toml`) are boot scripts whose end state is cached. Use
   `fixture = "<name>"` in a scenario or `gc-cli run --fixture <name> ...`.
   - `check --fixtures` builds and restores every fixture, including ones no scenario uses, and checks
-    each end state against the fixture's `[end]` table. Run it after core changes: about 7 min cold,
-    mostly the `batman-hr-*` fixtures (high refresh at 6x CPU), instant once cached.
+    each end state against the fixture's `[end]` table. Run it after core changes: about 3 min cold,
+    mostly the `batman-hr-*` chain (high refresh at 6x CPU), instant once cached. The cache key covers
+    the source they depend on (`crates/gc-cli/src/source_hash.rs`), so other gc-cli changes keep them.
   - It writes the end frames to `target/check/fixtures.png`. View that before
     `check --fixtures --bless`. Blessing records only the hash; the `[end]` table's `ram` and
     `not_blank` checks must pass first.

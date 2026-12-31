@@ -2,8 +2,10 @@
 # Pre-commit check: everything quickcheck does, plus the unit and ROM tests and
 # clippy with warnings as errors. Prints one line per stage and the failures;
 # exits non-zero if anything failed. It also fails a source file over 1,000
-# lines (not counting its tests). About 1-2 minutes; most of it is smoke,
-# the ROM tests and clippy. Tests run under cargo-nextest when installed.
+# lines (not counting its tests). About 1-2 minutes, or 3 after a change to the
+# emulation, which rebuilds the fixtures. Those take that long because the
+# longest is one chain on one thread, so they run beside the other stages.
+# Tests run under cargo-nextest when installed.
 #   tools/fullcheck.sh
 # ROM tests skip themselves when ../Roms is absent; when it is present a
 # skipped ROM test fails (GC_REQUIRE_ROMS), so a missing dump is noticed.
@@ -12,12 +14,15 @@
 set -u
 cd "$(dirname "$0")/.." || exit 1
 mkdir -p target
-out=target/.fullcheck-out
 failed=0
+child=""   # the program the current stage runs, so an interrupted run can stop it
 
 stage() {
   local name=$1; shift
-  if "$@" > "$out" 2>&1; then
+  local out=target/.fullcheck-out-$name
+  "$@" > "$out" 2>&1 &
+  child=$!
+  if wait "$child"; then
     echo "ok    $name"
   else
     echo "FAIL  $name"
@@ -68,8 +73,91 @@ oversized_files() {
   return 0
 }
 stage sizes oversized_files
-quickcheck_ok=0
-stage quickcheck bash tools/quickcheck.sh --force && quickcheck_ok=1
+
+# --- stages that run beside the others ---------------------------------------
+# A `beside` stage prints to a file, which `finish` shows, so lines from two
+# stages never mix. Whatever is still running stops with this script.
+beside_pids=""
+gc_cli_copy=""
+interrupted=0
+cleanup() {
+  [ $interrupted = 1 ] && [ -n "$child" ] && kill "$child" 2>/dev/null
+  [ -n "$beside_pids" ] && kill $beside_pids 2>/dev/null
+  if [ -n "$gc_cli_copy" ]; then
+    # Windows keeps a program's file locked for a moment after it stops.
+    rm -f "$gc_cli_copy" 2>/dev/null || { sleep 1; rm -f "$gc_cli_copy" 2>/dev/null; }
+  fi
+}
+trap cleanup EXIT
+trap 'interrupted=1; exit 130' INT TERM HUP
+beside() { # NAME FUNCTION
+  (
+    trap - EXIT
+    trap 'kill "$child" 2>/dev/null; exit 130' TERM
+    "$2"
+  ) > "target/.fullcheck-beside-$1" 2>&1 &
+  beside_pid=$!
+  beside_pids="$beside_pids $beside_pid "
+}
+finish() { # NAME PID
+  wait "$2"; local status=$?
+  beside_pids=${beside_pids/ $2 /}
+  cat "target/.fullcheck-beside-$1"
+  [ $status = 0 ] || failed=1
+  return $status
+}
+
+# Every fixture, including those no scenario uses, when something they depend
+# on changed since they last passed. quickcheck's scenarios use many of them
+# too: gc-cli locks each fixture while it builds, so neither run repeats the
+# other's work. A private copy of gc-cli leaves the real one free to be rebuilt.
+# Half the threads: the longest chain needs only one.
+fixtures_stamp=target/.fixtures-stamp
+fixtures_pid=""
+run_fixtures() {
+  stage fixtures "$gc_cli_copy" check --fixtures --jobs "$fixture_jobs"
+}
+# Fails, starting nothing, when gc-cli cannot be built.
+start_fixtures() {
+  touch target/.fixtures-start
+  cargo build --release -q -p gc-cli > /dev/null 2>&1 || return 1
+  local exe=
+  case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; esac
+  # Copies a killed run left behind (one still running cannot be deleted).
+  find target -maxdepth 1 -name '.fullcheck-gc-cli-*' -mmin +60 -delete 2>/dev/null
+  gc_cli_copy=target/.fullcheck-gc-cli-$$$exe
+  cp "target/release/gc-cli$exe" "$gc_cli_copy" || return 1
+  fixture_jobs=$(( ($(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4) + 1) / 2 ))
+  beside fixtures run_fixtures
+  fixtures_pid=$beside_pid
+}
+fixtures_due=0
+if [ "$have_roms" = 1 ] && { [ ! -f "$fixtures_stamp" ] ||
+  [ -n "$(find crates tests/fixtures Cargo.toml Cargo.lock -newer "$fixtures_stamp" \( -name '*.rs' -o -name '*.toml' -o -name Cargo.lock \) -not -path 'crates/gc-desktop/*' -print -quit)" ]; }; then
+  fixtures_due=1
+  start_fixtures
+fi
+
+stage quickcheck bash tools/quickcheck.sh --force
+# The build can fail for a moment, as when another run is using gc-cli. Try once
+# more now that quickcheck has built it; a due stage never goes missing quietly.
+if [ "$fixtures_due" = 1 ] && [ -z "$fixtures_pid" ] && ! start_fixtures; then
+  echo "FAIL  fixtures (not run: gc-cli could not be built)"
+  failed=1
+fi
+
+# clippy builds in target/debug and the fuzz crate in its own folder, so they
+# do not wait for the tests' build in target/release.
+run_lints() {
+  local ok=0
+  stage clippy cargo clippy --workspace --all-targets -q -- -D warnings || ok=1
+  # The fuzz crate is its own workspace; lint it so it keeps compiling.
+  stage fuzz cargo clippy --manifest-path fuzz/Cargo.toml -q -- -D warnings || ok=1
+  return $ok
+}
+beside lints run_lints
+lints_pid=$beside_pid
+
 # nextest runs every test from every binary in one shared pool, so the stage
 # takes about as long as the slowest test instead of the sum of all binaries.
 # The workspace has no doctests (nextest does not run them); add a
@@ -81,20 +169,9 @@ else
   echo "note  cargo-nextest not installed; using cargo test (slower: cargo install --locked cargo-nextest)"
   stage tests cargo test --workspace --release -q
 fi
-# Fixtures no scenario uses are checked only here. The fixture cache is keyed
-# on the gc-cli build, so this rebuilds every fixture: skip it when nothing it
-# depends on changed since it last passed.
-fixtures_stamp=target/.fixtures-stamp
-# It needs the gc-cli that quickcheck just built, so it runs only after that passed.
-if [ "$have_roms" = 1 ] && [ "$quickcheck_ok" = 1 ] && { [ ! -f "$fixtures_stamp" ] ||
-  [ -n "$(find crates tests/fixtures -newer "$fixtures_stamp" \( -name '*.rs' -o -name '*.toml' \) -not -path 'crates/gc-desktop/*' -print -quit)" ]; }; then
-  touch target/.fixtures-start
-  if stage fixtures ./target/release/gc-cli check --fixtures; then
-    mv -f target/.fixtures-start "$fixtures_stamp"
-  fi
+finish lints "$lints_pid"
+if [ -n "$fixtures_pid" ] && finish fixtures "$fixtures_pid"; then
+  mv -f target/.fixtures-start "$fixtures_stamp"
 fi
-stage clippy cargo clippy --workspace --all-targets -q -- -D warnings
-# The fuzz crate is its own workspace; lint it so it keeps compiling.
-stage fuzz cargo clippy --manifest-path fuzz/Cargo.toml -q -- -D warnings
 
 exit $failed
