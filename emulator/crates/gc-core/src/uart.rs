@@ -215,6 +215,12 @@ impl Uart {
         std::mem::take(&mut self.outgoing)
     }
 
+    /// Whether nothing is being sent or waiting to arrive, so that
+    /// [`Self::tick`] does nothing.
+    pub(crate) fn idle(&self) -> bool {
+        self.tx.is_none() && self.incoming.is_empty()
+    }
+
     /// Bytes the console has transmitted and the host has not yet taken.
     pub fn sent(&self) -> &[u8] {
         &self.outgoing

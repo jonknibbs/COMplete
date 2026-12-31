@@ -192,9 +192,11 @@ step_inner
  ├─ track cartridge launch; graphics trace bookkeeping
  ├─ if halted:
  │    ├─ if cpu_hooks and DMC bit 7 (DMA pending): before_dma(ctx)
- │    └─ bus.handle_dma()
+ │    └─ bus.handle_dma()   (copies by byte; by pixel within VRAM or while tracing or tagging)
  ├─ convert CPU cycles to machine cycles (overclock), DMA contention
  ├─ timers, audio, cycle counter, interrupts, display holds
+ │    (timer and audio cycles add up until something can happen: `bus/timers.rs`,
+ │    `audio/deferred.rs`; the end of the run passes the rest)
  └─ vblank when the frame boundary is crossed
       (render, then at_vblank for every enhancement: the bus reads the
       key matrix as the player's input with their combined InputMap)

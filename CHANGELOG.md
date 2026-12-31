@@ -20,6 +20,8 @@ starts (see "Packaging" in emulator/README.md).
 
 ### Changed
 
+- Most games take about a fifth less processor time to run, and Batman and
+  Robin over a third less.
 - Loading a save state also puts back the high scores, phone book and calendar
   of every game. The newer ones it replaces are now copied to the
   `battery-ram-copies` folder first, which keeps up to 100 copies.
