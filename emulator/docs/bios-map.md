@@ -133,7 +133,8 @@ Which id is which in banks 1/3/4 still needs one breakpoint per app.
 (`017C-017E`), selects the slot (P3 bits 6-7) and banks, then **calls the
 cartridge like a built-in app**, through the vector at `@$017A` (cart
 `4020`), with the same r2 message protocol. When the cart returns, control
-comes back to the shell (`25F7`/`2601`). Service `6E` is "exit to BIOS".
+comes back to the shell (`25F7`/`2601`). Service `6E` does not do that: it
+powers the console off.
 
 **Direct launch** (emulator only, `gc_enhance::direct_launch`): entering the
 main loop at `2416` instead of `2413` leaves out the intro, and continuing at
@@ -148,7 +149,7 @@ still zero before the menu has been set up, and the next tick jumps to `0000`.
 **Power**: auto-power-off uses the countdown at `0165-0167` (default `0A00`,
 set by services `5D`/`5E`, reset by `52`) and a counter at `$012F` (`5A` or
 `96`, service `7F`). Expiry reaches the power-off routine (`26C5`, which loops
-on `stop`). The Power button wakes it. Homebrew with its own idle timer jumps to
+on `stop`), as does service `6E`. The Power button wakes it. Homebrew with its own idle timer jumps to
 `26C5` after checking its first bytes (`00 00 39 80`); the emulator's
 auto-power-off option makes that check fail (`system/auto_power_off.rs`).
 
@@ -302,7 +303,7 @@ number.
 | 48, 4A, 4B | - | ✓ Query system/slot flags (`$0169`) |
 | 4C | 20 | ✓ **High score**: find or create this game's record (id rr0) in battery RAM `FC60-FEDF` (10 × 64 bytes) |
 | 4D | - | ✓ High score: find a free record |
-| 6E | - | ✓ **Exit to BIOS**: silence sound, notify the active app, return to the menu |
+| 6E | - | ✓ **Power off** (`26B7`): send the active app message 2 (exit), clear `$0169`, silence sound, then the power-off routine: LCD off and `stop` until Power is pressed. It does not return to the menu |
 | 6F | - | ✓ Install an interrupt handler: slot r0 (< 6), address rr2 → `0100+2*r0` |
 | 76, 77 | - | ~ Battery RAM block at `FC00` (settings / save data) |
 | 79, 81 | 1 | ~ System dialogs (exit confirmation and the like). Full-screen, with their own event loop |
