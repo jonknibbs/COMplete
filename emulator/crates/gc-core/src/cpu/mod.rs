@@ -237,13 +237,21 @@ impl Cpu {
     /// MAME copies the active register bank to bus 0x00-0x0F on every PS0 write.
     /// We only do it when the bank changes, which is observably identical
     /// because every CPU write to 0x00-0x0F already updates both copies.
+    #[inline(always)]
     fn refresh_mirror<B: Bus>(&mut self, bus: &mut B) {
         let base = self.ps0 & 0xF8;
         if self.mirror_base != Some(base) {
-            self.mirror_base = Some(base);
-            for i in 0..16u16 {
-                bus.write(i, self.reg_ram[base as usize + i as usize]);
-            }
+            self.copy_mirror(bus, base);
+        }
+    }
+
+    /// Copies register bank `base` to bus 0x00-0x0F.
+    #[cold]
+    #[inline(never)]
+    fn copy_mirror<B: Bus>(&mut self, bus: &mut B, base: u8) {
+        self.mirror_base = Some(base);
+        for i in 0..16u16 {
+            bus.write(i, self.reg_ram[base as usize + i as usize]);
         }
     }
 
@@ -337,12 +345,28 @@ impl Cpu {
         self.pc = self.read_word(bus, vector);
     }
 
-    /// MAME `process_interrupts`: edge-style, a masked request is dropped from
-    /// IFLAGS (its IR bit stays set). Returns the last vector taken, if any.
+    /// Takes a pending interrupt. Returns the last vector taken, if any.
+    #[inline(always)]
     fn process_interrupts<B: Bus>(&mut self, bus: &mut B) -> Option<u16> {
         if self.irq_latch {
+            // Nearly every step: nothing requested and enabled.
+            if self.iflags == 0
+                && bus.read_control(regs::IR0) & bus.read_control(regs::IE0) & 0xD9 == 0
+                && bus.read_control(regs::IR1) & bus.read_control(regs::IE1) & 0x54 == 0
+            {
+                return None;
+            }
             return self.process_latched_interrupts(bus);
         }
+        self.process_edge_interrupts(bus)
+    }
+
+    /// MAME `process_interrupts`: edge-style, a masked request is dropped from
+    /// IFLAGS (its IR bit stays set). Out of line, like the other slow paths
+    /// of a step: inlined, they make every instruction save the registers
+    /// they use.
+    #[inline(never)]
+    fn process_edge_interrupts<B: Bus>(&mut self, bus: &mut B) -> Option<u16> {
         if self.iflags == 0 {
             return None;
         }
@@ -406,6 +430,7 @@ impl Cpu {
     /// Hardware model: IR0/IR1 are the pending requests. A request enabled in
     /// IE0/IE1 wakes HALT; it is accepted (clearing its IR bit) once the I flag
     /// and the PS0 level allow it. At most one vector is taken per step.
+    #[inline(never)]
     fn process_latched_interrupts<B: Bus>(&mut self, bus: &mut B) -> Option<u16> {
         // Non-maskable lines (0, 9, 10) still come from IFLAGS.
         const NMI_MASK: u16 = 0x0601;

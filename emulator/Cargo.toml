@@ -52,3 +52,8 @@ strip = "debuginfo"
 # Too slow to build for `release`, which every check rebuilds.
 lto = "fat"
 codegen-units = 1
+
+# The core as one unit: its step functions inline across modules, a few
+# percent faster emulation for a slower rebuild of this one crate.
+[profile.release.package.gc-core]
+codegen-units = 1
