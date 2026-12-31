@@ -86,6 +86,10 @@ pub struct GameComBus {
     /// Clock timer (CLKT) period in CPU cycles, when running.
     pub(crate) clock_timer_period: Option<u64>,
     pub(crate) clock_timer_count: u64,
+    /// Cycles not yet passed to the timers, and how many can wait before one
+    /// has something to do (see [`timers`]).
+    timer_pending: u32,
+    timer_slack: u32,
     /// Host-only debug state: watches, logs, traces, provenance, undo.
     pub(crate) probes: Probes,
     /// Machine cycles of estimated DMA transfer time that the CPU has not yet
@@ -147,6 +151,8 @@ impl GameComBus {
             irq_requests: 0,
             clock_timer_period: None,
             clock_timer_count: 0,
+            timer_pending: 0,
+            timer_slack: 0,
             probes: Probes::default(),
             dma_busy: 0,
             dma_cycles_per_kilopixel: 0,
@@ -170,6 +176,8 @@ impl GameComBus {
         self.irq_requests = 0;
         self.clock_timer_period = None;
         self.clock_timer_count = 0;
+        self.timer_pending = 0;
+        self.timer_slack = 0;
         self.dma_busy = 0;
         self.blit_mask.clear();
         self.probes.clear_hits();
@@ -394,6 +402,9 @@ impl GameComBus {
     }
 
     fn internal_write(&mut self, addr: u16, mut data: u8) {
+        if timers::is_input(addr) {
+            self.settle_timers();
+        }
         match addr {
             regs::MMU1..=regs::MMU4 => self.set_mmu((addr - regs::MMU1) as usize, data),
             regs::DMBR => data &= 0x7F,

@@ -166,6 +166,9 @@ enum FreezeAt {
 /// and enhancements. None of these is part of a save state.
 pub struct System {
     pub(crate) machine: Machine,
+    /// A frame number and its [`vblank_cycle`], kept because every step
+    /// compares with it and the division is slow.
+    next_vblank: (u64, u64),
     pub(crate) breakpoints: Vec<u16>,
     /// Stop on opcodes whose semantics are unknown.
     pub(crate) break_on_unknown: bool,
@@ -227,6 +230,7 @@ impl System {
                 launch: LaunchState::Bios,
                 frame_owner: FrameOwner::Bios,
             },
+            next_vblank: (0, 0),
             breakpoints: Vec::new(),
             break_on_unknown: false,
             cheats: Vec::new(),
@@ -532,16 +536,18 @@ impl System {
     /// Executes one CPU step, servicing DMA, timers and peripheral IRQs.
     pub fn step(&mut self) -> StepInfo {
         let info = self.step_unsettled();
-        self.settle_audio();
+        self.settle();
         info
     }
 
-    /// Mixes the sound of every step so far (see [`crate::audio::deferred`]).
-    fn settle_audio(&mut self) {
+    /// Mixes the sound of every step so far (see [`crate::audio::deferred`])
+    /// and passes their cycles to the timers (see [`crate::bus`]'s `timers`).
+    fn settle(&mut self) {
         self.machine.bus.audio.settle(&self.machine.bus.ram);
+        self.machine.bus.settle_timers();
     }
 
-    /// One step, whose sound may be left to mix later.
+    /// One step, whose sound and timer cycles may be left for later.
     fn step_unsettled(&mut self) -> StepInfo {
         if self.profiler.is_some() {
             return self.step_profiled();
@@ -686,14 +692,18 @@ impl System {
         if info.halted || self.machine.cpu.irq_depth == 0 {
             cycles += self.machine.bus.dma_contention(cycles, info.halted);
         }
-        self.machine.bus.tick_timers(cycles);
+        self.machine.bus.run_timers(cycles);
         self.machine.bus.audio.run(cycles, &self.machine.bus.ram);
         self.machine.cycles += cycles as u64;
         self.flush_irqs();
         if !self.display_holds.is_empty() {
             self.track_display_hold();
         }
-        if self.machine.cycles >= vblank_cycle(self.machine.frame + 1) {
+        let next = self.machine.frame + 1;
+        if self.next_vblank.0 != next {
+            self.next_vblank = (next, vblank_cycle(next));
+        }
+        if self.machine.cycles >= self.next_vblank.1 {
             self.vblank();
         }
         info
@@ -806,7 +816,7 @@ impl System {
     /// Runs until `target` cycles have elapsed or a debug stop condition occurs.
     pub fn run_until(&mut self, target: u64) -> StopReason {
         let reason = self.run_steps(target);
-        self.settle_audio();
+        self.settle();
         reason
     }
 

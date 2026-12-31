@@ -284,7 +284,7 @@ impl Renderer {
     /// Ends an output sample: returns the left and right speaker values.
     pub(super) fn finish_sample(&mut self) -> [i32; 2] {
         let value = match &self.decimator {
-            Some(decimator) => decimator.output(),
+            Some(decimator) => decimator.output(!self.options.stereo()),
             None => self.plain,
         };
         for offset in &mut self.offsets {
@@ -421,13 +421,31 @@ impl Decimator {
         self.pos = (self.pos + 1) % TAPS;
     }
 
-    fn output(&self) -> [f64; 2] {
-        self.history.map(|history| {
+    /// The left and right output samples; `mono` when both sides were pushed
+    /// the same values, so one sum serves both.
+    fn output(&self, mono: bool) -> [f64; 2] {
+        let side = |history: &[f64; TAPS]| {
             // The kernel is symmetric, so its order against time is free.
             let (older, newer) = history.split_at(self.pos);
-            newer.iter().chain(older).zip(&self.taps).map(|(h, t)| h * t).sum()
-        })
+            let (first, second) = self.taps.split_at(newer.len());
+            dot(newer, first) + dot(older, second)
+        };
+        let left = side(&self.history[0]);
+        [left, if mono { left } else { side(&self.history[1]) }]
     }
+}
+
+/// Sums products in four lanes, which the compiler can vectorise.
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    let (a4, a_rest) = a.as_chunks::<4>();
+    let (b4, b_rest) = b.as_chunks::<4>();
+    let mut lanes = [0.0; 4];
+    for (x, y) in a4.iter().zip(b4) {
+        for (lane, (x, y)) in lanes.iter_mut().zip(x.iter().zip(y)) {
+            *lane += x * y;
+        }
+    }
+    lanes.iter().sum::<f64>() + a_rest.iter().zip(b_rest).map(|(x, y)| x * y).sum::<f64>()
 }
 
 #[cfg(test)]

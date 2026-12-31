@@ -11,6 +11,11 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+### Changed
+
+- Most games take about a fifth less processor time to run, and Batman and
+  Robin over a third less.
+
 ### Added
 
 - Duke Nukem 3D: a "Smoother play" patch, on by default. Fights no longer

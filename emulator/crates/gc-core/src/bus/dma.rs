@@ -72,6 +72,14 @@ struct Blit {
     dest_mask: i32,
 }
 
+impl Blit {
+    /// Source and destination are both video RAM, so the transfer can read
+    /// pixels it has already written.
+    fn within_vram(&self) -> bool {
+        matches!((self.src, self.dst), (Mem::Vram(_), Mem::Vram(_)))
+    }
+}
+
 impl GameComBus {
     /// MAME `gamecom_handle_dma`. Only called while the CPU is halted.
     pub fn handle_dma(&mut self) {
@@ -103,8 +111,12 @@ impl GameComBus {
         } else {
             None
         };
-        if !skip {
+        if skip {
+            // Nothing left to draw.
+        } else if TRACE || TAGS || blit.within_vram() {
             self.copy_dma::<TRACE, TAGS>(&blit, source_start, dest_start, &mut captured);
+        } else {
+            self.copy_dma_bytes(&blit, source_start, dest_start);
         }
         if TRACE {
             let trace = self
@@ -342,6 +354,84 @@ impl GameComBus {
         }
     }
 
+    /// [`Self::copy_dma`] a destination byte (four pixels) at a time, which is
+    /// several times faster. Only for transfers between different memories
+    /// (not [`Blit::within_vram`]) with nothing tracing or tagging pixels.
+    fn copy_dma_bytes(&mut self, blit: &Blit, source_start: i32, dest_start: i32) {
+        let rom: &[u8] = match blit.src {
+            Mem::Kernel(base) => self.bios.kernel.get(base..).unwrap_or(&[]),
+            Mem::Cart(slot, base) => self.carts[slot]
+                .as_ref()
+                .and_then(|c| c.rom.get(base..))
+                .unwrap_or(&[]),
+            _ => &[],
+        };
+        let (src, dst): (&[u8], &mut [u8]) = match (blit.src, blit.dst) {
+            (Mem::Ext, Mem::Vram(to)) => (&self.ext_ram[..], &mut self.vram[to..]),
+            (Mem::Vram(from), Mem::Ext) => (&self.vram[from..], &mut self.ext_ram[..]),
+            (_, Mem::Vram(to)) => (rom, &mut self.vram[to..]),
+            (_, Mem::Ext) => (rom, &mut self.ext_ram[..]),
+            _ => return,
+        };
+        let reverse = blit.adjust_x < 0;
+        let read = |at: i32| -> u32 {
+            let at = (at as u16 as i32 & blit.source_mask) as usize;
+            u32::from(src.get(at).copied().unwrap_or(0))
+        };
+        // The four pixels from `x` pixels into the source row at `line`.
+        let four_pixels = |line: i32, x: i32| -> u8 {
+            let (at, shift) = (line + (x >> 2), (x & 3) * 2);
+            if shift == 0 {
+                read(at) as u8
+            } else {
+                ((read(at) << 8 | read(at + 1)) >> (8 - shift)) as u8
+            }
+        };
+        // Each pen's palette colour in all four pixels of a byte.
+        let colours: [u8; 4] = std::array::from_fn(|pen| ((blit.palette >> (pen * 2)) & 3) * 0x55);
+        let width = i32::from(blit.block_width) + 1;
+        let lead = i32::from(blit.dest_x & 3);
+        let bytes = (lead + width + 3) >> 2;
+        let last_pixels = (lead + width - 1) & 3;
+        let step = if blit.decrement_y { -blit.source_width } else { blit.source_width };
+        let phase = i32::from(blit.source_x & 3);
+        for row in 0..i32::from(blit.block_height) + 1 {
+            let source_line = source_start + row * step;
+            let dest_line = dest_start + row * blit.dest_width;
+            for byte in 0..bytes {
+                let before = byte * 4 - lead;
+                // Four source pixels in destination order.
+                let pixels = if reverse {
+                    let swapped = four_pixels(source_line, phase - before - 3).rotate_left(4);
+                    (swapped & 0x33) << 2 | (swapped >> 2) & 0x33
+                } else {
+                    four_pixels(source_line, phase + before)
+                };
+                // The high and low bit of each pixel, in its low bit.
+                let (hi, lo) = ((pixels >> 1) & 0x55, pixels & 0x55);
+                let mut mask = if blit.overwrite { 0xFF } else { (hi | lo) * 3 };
+                if byte == 0 {
+                    mask &= 0xFF >> (lead * 2);
+                }
+                if byte == bytes - 1 {
+                    mask &= 0xFFu8 << (6 - last_pixels * 2);
+                }
+                if mask == 0 {
+                    continue;
+                }
+                let (h, l) = (hi * 3, lo * 3);
+                let colour = (!h & !l & colours[0])
+                    | (!h & l & colours[1])
+                    | (h & !l & colours[2])
+                    | (h & l & colours[3]);
+                let at = ((dest_line + byte) as u16 as i32 & blit.dest_mask) as usize;
+                if let Some(b) = dst.get_mut(at) {
+                    *b = (*b & !mask) | (colour & mask);
+                }
+            }
+        }
+    }
+
     /// A byte of a transfer's source; 00 past the end of the memory.
     #[inline(always)]
     fn dma_read(&self, m: Mem, a: usize) -> u8 {
@@ -440,6 +530,7 @@ impl GameComBus {
     /// Opens the interrupt-loss window for a blit of `pixels` with the
     /// current interrupt masks (see [`super::blit_mask`]).
     pub(crate) fn open_blit_mask(&mut self, pixels: u32) {
+        self.settle_timers();
         let (ie0, ie1, ps1) = (self.reg(regs::IE0), self.reg(regs::IE1), self.reg(regs::PS1));
         self.blit_mask.open(pixels, ie0, ie1, ps1);
     }
@@ -459,5 +550,72 @@ impl GameComBus {
     /// the page. Presentation only; `None` cancels a pending shift.
     pub fn shift_next_blit(&mut self, shift: Option<(i32, i32)>) {
         self.dma_shift = shift;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bios::{Bios, INTERNAL_SIZE, KERNEL_SIZE};
+    use crate::cart::Cart;
+
+    /// Random transfers between every pair of different memories leave the
+    /// same bytes whether copied by pixel or by byte.
+    #[test]
+    fn copying_by_byte_matches_copying_by_pixel() {
+        let mut seed = 0x2545_F491_u32;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed >> 8) as u8
+        };
+        let kernel: Vec<u8> = (0..KERNEL_SIZE).map(|_| random()).collect();
+        let bios = Bios::from_bytes(&vec![0; INTERNAL_SIZE], &kernel).unwrap();
+        let mut cart = Cart::from_bytes(&[0; 0x8000]).unwrap();
+        cart.rom.fill_with(&mut random);
+        let (mut by_pixel, mut by_byte) = (GameComBus::new(bios.clone()), GameComBus::new(bios));
+        for bus in [&mut by_pixel, &mut by_byte] {
+            bus.carts[0] = Some(cart.clone());
+            bus.selected_cart = Some(0);
+        }
+        let mut pairs = std::collections::HashSet::new();
+        for transfer in 0..20_000 {
+            if transfer % 500 == 0 {
+                by_pixel.vram.fill_with(&mut random);
+                by_pixel.ext_ram.fill_with(&mut random);
+                by_byte.vram.copy_from_slice(&by_pixel.vram[..]);
+                by_byte.ext_ram.copy_from_slice(&by_pixel.ext_ram[..]);
+            }
+            for addr in regs::DMX1..=regs::DMPL {
+                by_pixel.ram[usize::from(addr)] = random();
+            }
+            // Half from the kernel's 16 banks; the highest are past the cart's end.
+            let bank = random();
+            by_pixel.ram[usize::from(regs::DMBR)] = if transfer % 2 == 0 { bank % 16 } else { bank };
+            by_pixel.ram[usize::from(regs::DMVP)] = random();
+            by_pixel.ram[usize::from(regs::LCH)] = random();
+            // Mostly small, as games draw; sometimes any size.
+            if random() % 8 != 0 {
+                by_pixel.ram[usize::from(regs::DMDX)] %= 20;
+                by_pixel.ram[usize::from(regs::DMDY)] %= 20;
+            }
+            let blit = by_pixel.decode_dma(random());
+            if blit.within_vram() {
+                continue;
+            }
+            let source_start = blit.source_width * blit.source_y + i32::from(blit.source_x >> 2);
+            let dest_start = blit.dest_width * blit.dest_y + i32::from(blit.dest_x >> 2);
+            by_pixel.copy_dma::<false, false>(&blit, source_start, dest_start, &mut None);
+            by_byte.copy_dma_bytes(&blit, source_start, dest_start);
+            assert!(
+                by_pixel.vram == by_byte.vram && by_pixel.ext_ram == by_byte.ext_ram,
+                "transfer {transfer}: {}x{} from ({}, {}) to ({}, {}), reverse {}, up {}",
+                blit.block_width + 1, blit.block_height + 1, blit.source_x, blit.source_y,
+                blit.dest_x, blit.dest_y, blit.adjust_x < 0, blit.decrement_y,
+            );
+            pairs.insert((std::mem::discriminant(&blit.src), std::mem::discriminant(&blit.dst)));
+        }
+        assert_eq!(pairs.len(), 4, "kernel, cart and extended RAM to VRAM, VRAM to extended RAM");
     }
 }
