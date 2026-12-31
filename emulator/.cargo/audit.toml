@@ -14,4 +14,12 @@ ignore = [
     # rfd 0.15 -> ashpd (zbus 5); on 2026-12-27 the newest accesskit_unix
     # still needs zbus 5. Drop this once both can use zbus 6.9 or later.
     "RUSTSEC-2026-0724",
+    # zbus and zvariant 4 (a hostile D-Bus message can use up memory, panic or
+    # cut the app off from D-Bus). Linux only, from another program on the bus.
+    # The version 5 copies (rfd 0.15 -> ashpd) are at the patched releases;
+    # version 4 has none, and comes in through eframe 0.31 -> accesskit_unix.
+    # An entry covers every version, so keep the version 5 copies at zbus
+    # 5.19.2 and zvariant 5.15.2 or later. Drop both when eframe is upgraded.
+    "RUSTSEC-2026-0740",
+    "RUSTSEC-2026-0741",
 ]
