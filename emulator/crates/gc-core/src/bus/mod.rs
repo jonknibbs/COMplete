@@ -342,13 +342,14 @@ impl GameComBus {
 
     fn bank_byte(&self, bank: Bank, offset: u32) -> u8 {
         let off = (bank.offset + offset) as usize;
-        match bank.source {
-            BankSource::Kernel => self.bios.kernel.get(off).copied().unwrap_or(0),
-            BankSource::Cart(slot) => self
-                .cart_rom(slot)
-                .and_then(|r| r.get(off).copied())
-                .unwrap_or(0),
-        }
+        let rom: &[u8] = match bank.source {
+            BankSource::Kernel => &self.bios.kernel[..],
+            BankSource::Cart(slot) => match self.carts.get(slot) {
+                Some(Some(cart)) => &cart.rom,
+                _ => &[],
+            },
+        };
+        rom.get(off).copied().unwrap_or(0)
     }
 
     /// `len` bytes of ROM `offset` bytes into the bank an MMU value `bank`
@@ -489,14 +490,15 @@ impl Bus for GameComBus {
     #[inline]
     fn peek(&self, addr: u16) -> u8 {
         match addr {
-            regs::P3 => self.uart.read_p3(&self.ram),
-            0x0000..=0x03FF => self.ram[addr as usize],
-            0x0400..=0x0FFF => 0,
-            0x1000..=0x1FFF => self.bios.internal[(addr - 0x1000) as usize],
+            // The bank windows first: code, so most reads.
             0x2000..=0x9FFF => {
                 let i = ((addr - 0x2000) >> 13) as usize;
                 self.bank_byte(self.banks[i], (addr & 0x1FFF) as u32)
             }
+            regs::P3 => self.uart.read_p3(&self.ram),
+            0x0000..=0x03FF => self.ram[addr as usize],
+            0x0400..=0x0FFF => 0,
+            0x1000..=0x1FFF => self.bios.internal[(addr - 0x1000) as usize],
             // Write-only; reads return 0 (MAME notes Lost World relies on this).
             0xA000..=0xDFFF => 0,
             0xE000..=0xFFFF => self.ext_ram[(addr - 0xE000) as usize],
