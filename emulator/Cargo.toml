@@ -48,8 +48,9 @@ debug = false
 inherits = "release"
 debug = 0
 strip = "debuginfo"
-# Optimised as one unit: emulation takes about 5-10% less time than without.
-# Too slow to build for `release`, which every check rebuilds.
+# Optimised as one unit: emulation takes up to about 4% less time than without
+# (nothing in some games). Too slow to build for `release`, which every check
+# rebuilds: a rebuild after a core change takes about three times as long.
 lto = "fat"
 codegen-units = 1
 
