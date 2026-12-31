@@ -188,12 +188,39 @@ impl Speaker {
     }
 
     pub(super) fn finish_sample(&mut self, integral: i64) -> i32 {
-        let scaled = (i128::from(integral) << SPEAKER_FRACTION_BITS) + i128::from(self.bias);
-        let sample = scaled * 32767 / ((256 * MASTER_HZ as i128) << SPEAKER_FRACTION_BITS);
+        let sample = scale_sample(integral, self.bias);
         self.bias = 0;
         self.offset -= self.offset / SPEAKER_OFFSET_DECAY;
-        sample as i32
+        sample
     }
+}
+
+/// One output sample's integral, with fraction bits, as a full-scale sample.
+const SAMPLE_UNITS: i64 = (256 * MASTER_HZ as i64) << SPEAKER_FRACTION_BITS;
+// `scale_sample` multiplies a remainder below this by 32767 in an `i64`.
+const _: () = assert!(SAMPLE_UNITS < i64::MAX / 32767);
+
+/// `((integral << fraction bits) + bias) * 32767 / SAMPLE_UNITS`, rounded
+/// towards zero. The product needs more than 64 bits, and a 128-bit division
+/// for every sample is slow, so the whole and the remainder are scaled apart,
+/// which gives the same sample.
+fn scale_sample(integral: i64, bias: i64) -> i32 {
+    let scaled =
+        integral.checked_mul(1 << SPEAKER_FRACTION_BITS).and_then(|scaled| scaled.checked_add(bias));
+    match scaled {
+        Some(scaled) => {
+            let (whole, rest) = (scaled / SAMPLE_UNITS, scaled % SAMPLE_UNITS);
+            (whole * 32767 + rest * 32767 / SAMPLE_UNITS) as i32
+        }
+        // Out of any real mix's range.
+        None => scale_sample_wide(integral, bias),
+    }
+}
+
+/// [`scale_sample`] in 128 bits, for any input.
+fn scale_sample_wide(integral: i64, bias: i64) -> i32 {
+    let scaled = (i128::from(integral) << SPEAKER_FRACTION_BITS) + i128::from(bias);
+    (scaled * 32767 / i128::from(SAMPLE_UNITS)) as i32
 }
 
 /// The absorbed share of a DAC change with `left` phase units of a sample
@@ -220,5 +247,43 @@ impl SpeakerFilter {
         self.previous_input = input;
         self.previous_output = output;
         output
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Scaling in 64 bits gives the 128-bit sample, for real mixes, for both
+    /// signs, around whole samples, and for values past 64 bits.
+    #[test]
+    fn scaling_in_64_bits_matches_128_bits() {
+        let mut seed = 0x2545_F491_9E37_79B9_u64;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as i64
+        };
+        let unit = SAMPLE_UNITS >> SPEAKER_FRACTION_BITS;
+        let mut cases = vec![(0, 0), (i64::MAX, i64::MAX), (i64::MIN, i64::MIN), (i64::MIN, 0)];
+        for whole in -3..=3 {
+            for near in -2..=2 {
+                cases.push((whole * unit + near, near));
+                cases.push((whole * unit, whole * SAMPLE_UNITS + near));
+            }
+        }
+        for _ in 0..200_000 {
+            // Every size, from a silent mix to one that overflows 64 bits.
+            let (a, b) = (random(), random());
+            cases.push((a >> (random() & 63), b >> (random() & 63)));
+        }
+        for (integral, bias) in cases {
+            assert_eq!(
+                scale_sample(integral, bias),
+                scale_sample_wide(integral, bias),
+                "integral {integral}, bias {bias}"
+            );
+        }
     }
 }
