@@ -1,0 +1,13 @@
+description = "Duke Nukem 3D performance patch, kept presses are dropped on leaving play: a 2-frame A tap just before Pause is still waiting when the game pauses ($BE = 07 at frame 100, no shot, ammo 48). After the unpause it must not fire: frame 260 is back in play with the pistol idle, ammo still 48 and nothing kept ($01AF = 00)."
+fixture = "duke-level1"
+cheats = ["duke-nukem-3d/no-damage"]
+press = ["22:a:2", "24:pause:6", "200:pause:6"]
+
+[[check]]
+frame = 100
+ram = ["00BE=07", "020B=08", "020C=04"]
+
+[[check]]
+frame = 260
+ram = ["00BE=03", "00C8=10", "020B=08", "020C=04", "01AF=00"]
+not_blank = true

@@ -11,6 +11,13 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+### Added
+
+- Duke Nukem 3D: a "Smoother play" patch, on by default. Fights no longer
+  slow down while sounds play, the pauses when Duke is hit, changes weapon
+  or opens a door are much shorter, and quick button taps are no longer
+  missed. Save states made before this need the patch switched off.
+
 ## 0.2.8 - 2026-12-28
 
 ### Changed

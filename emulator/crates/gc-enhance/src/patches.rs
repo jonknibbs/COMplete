@@ -6,7 +6,9 @@
 use gc_core::Cart;
 use gc_core::patches::{DisplayHold, Patch, PatchError, RomEdit};
 
+mod duke;
 mod sound;
+use duke::DUKE_PERFORMANCE;
 use sound::*;
 
 /// Every built-in patch, in the order they are applied.
@@ -116,6 +118,7 @@ pub static PATCHES: &[Patch] = &[
         runtime: false,
         overclock: None,
     },
+    DUKE_PERFORMANCE,
     DUKE_VOICE_PRIORITY,
     DUKE_MUSIC_RESUME,
     DUKE_MUSIC_AND_SOUNDS,

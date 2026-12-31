@@ -563,7 +563,7 @@ gc-cli profile --fixture F --frames 600 --dma-timing --overclock X
 |---|---|---:|---:|---:|---|
 | CastleVania | `castlevania-level1` | 13.1 flips/s | 16.6 | 16.9-17.0 | 1.5x |
 | CastleVania | `castlevania-corridor` | 16.9 | 16.9 | 16.9-17.0 | |
-| Duke Nukem 3D | `duke-level1` | 156 updates | 174 | 175-177 | 1.5x |
+| Duke Nukem 3D | `duke-level1` | 156 updates | 174 | 175-177 | 2x (1.5x holds this idle scene; a fight needs 2x, see [duke-nukem-3d-design.md](duke-nukem-3d-design.md)) |
 | Duke Nukem 3D | `duke-shrapnel-city` | 204 updates | 204 | 204 | |
 | Batman and Robin | `batman-level1` | 21.3 flips/s | 21.3 | 21.3-21.4 | stock |
 | Indy 500 | `indy-500-race` | 10.0 | 10.1 | 10.1-10.2 | stock |
@@ -571,9 +571,12 @@ gc-cli profile --fixture F --frames 600 --dma-timing --overclock X
 | Scrabble | `scrabble-first-word` | 8.5 | 8.5 | 8.5 | stock |
 | Tiger Casino | `tiger-casino-slots`, `-poker` | 2.1, 10.3 | same | same | stock |
 
+Duke Nukem 3D's rows were measured before its performance patch, which now
+sets 2x whatever `--overclock` says; repeat them from the `duke-level1-stock`
+fixture, which leaves the patch off.
 Duke Nukem 3D draws in place, so its column counts calls of the per-update
 routine `cart1:040389` in the 600 frames instead of flips. Both recommended
-games are paced by a timer, so 1.5x restores their pace without making them
+games are paced by a timer, so the extra speed restores their pace without making them
 faster than intended. Mortal Kombat Trilogy and Fighters MegaMix are paced by
 their fight clocks (above); their flip counts are too noisy to show whether
 an overclock helps, so they keep stock speed.
