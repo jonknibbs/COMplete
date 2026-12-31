@@ -29,6 +29,7 @@ mod menus;
 mod link_play_window;
 mod local_link;
 mod modem_window;
+mod net;
 mod options;
 mod pacing;
 mod palettes;

@@ -295,6 +295,7 @@ impl DesktopApp {
         }
         // The space the panels leave, before the screen takes it.
         let free = ctx.available_rect();
+        self.finish_homebrew();
         self.show_screen(ctx);
         let can_ask = !self.welcome.open;
         if self.update_check.show(

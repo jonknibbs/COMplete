@@ -3,6 +3,7 @@
 //! favourite, last played, play time), searched, filtered and sorted for the
 //! home screen in `view`.
 
+pub(crate) mod homebrew;
 pub(crate) mod thumbs;
 mod view;
 
@@ -245,6 +246,8 @@ pub(crate) struct Library {
     /// Take thumbnails of cartridges that have none (off in unit tests,
     /// which would otherwise boot every test cartridge in the background).
     pub(crate) auto_thumbnails: bool,
+    /// The "Get homebrew games" download.
+    pub(crate) homebrew: homebrew::HomebrewDownload,
 }
 
 impl Library {
@@ -272,6 +275,7 @@ impl Library {
             pictures: thumbs::Pictures::default(),
             picture_dir,
             auto_thumbnails: !cfg!(test),
+            homebrew: homebrew::HomebrewDownload::default(),
         }
     }
 
@@ -290,6 +294,15 @@ impl Library {
         self.unsaved_frames = self.unsaved_frames.saturating_add(frames);
         if self.unsaved_frames >= SAVE_EVERY_FRAMES {
             self.save_log();
+        }
+    }
+
+    /// Gives a new version of a cartridge the old one's favourite and play
+    /// time, unless it has its own.
+    fn carry_over(&mut self, old_crc: u32, new_crc: u32) {
+        if self.log.stats(new_crc) == PlayStats::default() {
+            let stats = self.log.stats(old_crc);
+            *self.log.stats_mut(new_crc) = stats;
         }
     }
 

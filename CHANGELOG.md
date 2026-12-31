@@ -13,6 +13,9 @@ starts (see "Packaging" in emulator/README.md).
 
 ### Added
 
+- Game library: "Get homebrew games" downloads COMdemned, Lowtide, Ants vs
+  Marbles and COMplete FPS, with their colour packs, into your games folder.
+  Press it again later for new games and new versions.
 - Duke Nukem 3D: a "Smoother play" patch, on by default. Fights no longer
   slow down while sounds play, the pauses when Duke is hit, changes weapon
   or opens a door are much shorter, and quick button taps are no longer

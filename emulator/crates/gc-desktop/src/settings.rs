@@ -323,6 +323,18 @@ impl DesktopSettings {
         self.cart = Some(cart);
     }
 
+    /// The app replaced the cartridge file at `path` with a new version: it
+    /// is still the one remembered.
+    pub(crate) fn cart_replaced(&mut self, path: &Path, old_crc: u32, new_crc: u32) {
+        let replaced = RememberedCart::new(path, old_crc);
+        self.cart
+            .iter_mut()
+            .chain(&mut self.cart2)
+            .chain(&mut self.recent)
+            .filter(|cart| **cart == replaced)
+            .for_each(|cart| cart.crc = new_crc);
+    }
+
     pub(crate) fn add_recent(&mut self, cart: RememberedCart) {
         self.recent.retain(|entry| entry.path != cart.path);
         self.recent.insert(0, cart);

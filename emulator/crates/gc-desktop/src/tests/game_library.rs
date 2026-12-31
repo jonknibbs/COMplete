@@ -486,3 +486,48 @@ fn rescanning_reads_only_changed_files() {
     assert_ne!(header(&app), "GAMMAGLF", "read again");
     let _ = fs::remove_dir_all(directory);
 }
+
+/// The download itself is tested in `library::homebrew`; tests never use the
+/// network.
+#[test]
+fn a_finished_homebrew_download_shows_its_games_and_failures() {
+    let (directory, roms) = library_session("library-homebrew");
+    let mut app = player_launch(&directory);
+    let ctx = egui::Context::default();
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert!(visible_text_position(&output, "Get homebrew games").is_some());
+
+    write_cart(&roms, "Tide Pool.tgc", b"TIDE POOL", 4);
+    app.library
+        .homebrew
+        .finish_with(&["Tide Pool"], &["Could not get Other: offline"]);
+    let output = ui_frame(&ctx, &mut app, vec![]);
+    assert_eq!(app.library.entries.len(), 4);
+    assert_eq!(toast(&app), "Added Tide Pool.");
+    assert!(visible_text_position(&output, "Could not get Other: offline").is_some());
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn an_updated_homebrew_game_still_starts_and_keeps_its_play_time() {
+    let (directory, roms) = library_session("library-homebrew-update");
+    let mut app = player_launch(&directory);
+    let path = roms.join("Beta Racer.tgc");
+    app.launch_from_library(&path);
+    let old = app.settings.cart.clone().unwrap();
+    app.library.log.stats_mut(old.crc).favourite = true;
+
+    let (_, new_crc) = write_cart(&roms, "Beta Racer.tgc", b"BETARACE ", 9);
+    app.library
+        .homebrew
+        .finish_with_update(path, old.crc, new_crc);
+    // The library is closed: the game is on screen.
+    ui_frame(&egui::Context::default(), &mut app, vec![]);
+    let saved = DesktopSettings::load(&directory.join(settings::FILE_NAME)).unwrap();
+    let remembered = saved.cart.unwrap();
+    assert_eq!(remembered.crc, new_crc);
+    assert!(remembered.load_verified().is_ok());
+    assert_eq!(saved.recent[0].crc, new_crc);
+    assert!(app.library.log.stats(new_crc).favourite);
+    let _ = fs::remove_dir_all(directory);
+}
