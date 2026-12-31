@@ -11,23 +11,27 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+## 0.2.9 - 2026-12-31
+
 ### Added
 
-- Game library: "Get homebrew games" downloads COMdemned, Lowtide, Ants vs
-  Marbles and COMplete FPS, with their colour packs, into your games folder.
-  Press it again later for new games and new versions.
+- Game library: "Get homebrew games" downloads Ants vs Marbles, COMdemned,
+  COMplete FPS and Lowtide into your games folder, with the colour packs for
+  Ants vs Marbles and Lowtide. Press it again later for new games and new
+  versions.
 - Duke Nukem 3D: a "Smoother play" patch, on by default. Fights no longer
   slow down while sounds play, the pauses when Duke is hit, changes weapon
-  or opens a door are much shorter, and quick button taps are no longer
+  or opens a door are much shorter, and far fewer quick button taps are
   missed. Save states made before this need the patch switched off.
 
 ### Changed
 
-- Most games take about a fifth less processor time to run, and Batman and
+- Most games take at least a fifth less processor time to run, and Batman and
   Robin over a third less.
-- Loading a save state also puts back the high scores, phone book and calendar
-  of every game. The newer ones it replaces are now copied to the
-  `battery-ram-copies` folder first, which keeps up to 100 copies.
+- Loading a save state still puts back the high scores, phone book and
+  calendar of every game. If that would replace newer ones, they are now
+  copied to the `battery-ram-copies` folder first, which keeps up to 100
+  copies.
 
 ### Fixed
 
@@ -38,12 +42,12 @@ starts (see "Packaging" in emulator/README.md).
   is made during very loud sound.
 - Link play over the network no longer waits for ever when the other player's
   game stops answering: the window says so after a few seconds, and the link
-  ends after a minute. Pausing does not count as stopping, if the other player
-  has this version too; 0.2.8 and earlier go quiet when paused.
+  ends after a minute. Pausing does not end the link, unless the other player
+  has 0.2.8 or earlier and stays paused for a minute.
 - Hosting link play: something else connecting to the port no longer takes the
   other player's place.
-- Opening a cartridge while the app is running no longer, very rarely, does
-  nothing.
+- A cartridge opened while the app is already running is no longer, very
+  rarely, ignored.
 
 ## 0.2.8 - 2026-12-28
 
