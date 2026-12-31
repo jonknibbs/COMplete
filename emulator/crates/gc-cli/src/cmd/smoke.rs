@@ -14,6 +14,7 @@ use gc_core::crc32::{Crc32, crc32};
 use gc_core::system::{SCREEN_HEIGHT, SCREEN_WIDTH};
 use gc_core::StopReason;
 use gc_host::png;
+use gc_host::sound_choice::SoundChoice;
 
 use crate::QUIET;
 use crate::args::{AnyResult, Press, StateArgs, Tap, button_from_name};
@@ -21,6 +22,12 @@ use crate::harness::{apply_input, rom_dir, start_system};
 
 /// A cart whose screen has not changed for this many frames is STATIC.
 const STATIC_FRAMES: u64 = 600;
+
+/// The desktop's Enhanced style, but without mixing samples with music: that
+/// option changes the raw mix too, which the `sound` column records as the
+/// console plays it.
+const ENHANCED: SoundChoice =
+    SoundChoice { mix_samples_with_music: false, ..SoundChoice::ENHANCED };
 
 pub struct Options {
     pub frames: u64,
@@ -42,13 +49,20 @@ struct Row {
     /// CRC-32 of the raw mix of every frame run. It is all integers, so it
     /// is the same on every host.
     sound: u32,
+    /// CRC-32 of the same frames' [`ENHANCED`] speaker signal, left and
+    /// right. It is computed in floating point and rounded to integers, so
+    /// a different order of the same sums does not normally show.
+    enhanced: u32,
     rgba: Vec<u8>,
 }
 
 impl Row {
     /// The fields compared against the baseline.
     fn key(&self) -> String {
-        format!("{}\t{}\t{:08X}\t{:08X}", self.status, self.distinct, self.hash, self.sound)
+        format!(
+            "{}\t{}\t{:08X}\t{:08X}\t{:08X}",
+            self.status, self.distinct, self.hash, self.sound, self.enhanced
+        )
     }
 }
 
@@ -114,6 +128,7 @@ fn run_cart(roms: &Option<PathBuf>, name: &str, path: &Path, o: &Options) -> Row
         last_change: 0,
         hash: 0,
         sound: 0,
+        enhanced: 0,
         rgba: vec![0; SCREEN_WIDTH * SCREEN_HEIGHT * 4],
     };
     let state = StateArgs::plain();
@@ -121,8 +136,10 @@ fn run_cart(roms: &Option<PathBuf>, name: &str, path: &Path, o: &Options) -> Row
         Ok(s) => s,
         Err(e) => return fail(format!("ERR {e}")),
     };
+    ENHANCED.apply(sys.audio_mut());
     sys.audio_mut().set_capture(true);
     let mut sound = Crc32::default();
+    let mut enhanced = Crc32::default();
     let mut seen = HashSet::new();
     let mut last = crc32(&sys.framebuffer()[..]);
     let mut last_change = 0;
@@ -130,8 +147,10 @@ fn run_cart(roms: &Option<PathBuf>, name: &str, path: &Path, o: &Options) -> Row
     while sys.frame() - start < o.frames {
         apply_input(&mut sys, start, &o.press, &o.tap);
         let reason = sys.run_frame();
-        for sample in sys.audio_mut().drain_samples() {
-            sound.update(&sample.to_le_bytes());
+        for (mix, [left, right]) in sys.audio_mut().drain_mix_and_speaker() {
+            sound.update(&mix.to_le_bytes());
+            enhanced.update(&left.to_le_bytes());
+            enhanced.update(&right.to_le_bytes());
         }
         let f = sys.frame() - start;
         let c = crc32(&sys.framebuffer()[..]);
@@ -163,6 +182,7 @@ fn run_cart(roms: &Option<PathBuf>, name: &str, path: &Path, o: &Options) -> Row
         last_change,
         hash: last,
         sound: sound.finish(),
+        enhanced: enhanced.finish(),
         rgba: sys.framebuffer_rgba(),
     }
 }
@@ -193,10 +213,14 @@ fn run_all(roms: &Option<PathBuf>, list: &[(String, PathBuf)], o: &Options) -> A
 }
 
 /// A note for a changed row whose picture is the same as before: a contact
-/// sheet shows nothing for it.
+/// sheet shows nothing for it. It also says when the emulated sound is the
+/// same too, so only the enhanced rendering changed.
 fn sound_only(was: &str, now: &str) -> &'static str {
-    match (was.rsplit_once('\t'), now.rsplit_once('\t')) {
-        (Some((was, _)), Some((now, _))) if was == now => "sound only, ",
+    let was: Vec<&str> = was.split('\t').collect();
+    let now: Vec<&str> = now.split('\t').collect();
+    match (&was[..], &now[..]) {
+        ([was @ .., _], [now @ .., _]) if was.len() == 4 && was == now => "enhanced sound only, ",
+        ([was @ .., _, _], [now @ .., _, _]) if was.len() == 3 && was == now => "sound only, ",
         _ => "",
     }
 }
@@ -213,8 +237,8 @@ fn print_rows(rows: &[Row], baseline: &BTreeMap<String, String>, compare: bool, 
         if all || !compare || differs {
             if !printed_header {
                 println!(
-                    "{:<14} {:>8} {:>6} {:>8} {:>8}  cart",
-                    "status", "distinct", "last", "hash", "sound"
+                    "{:<14} {:>8} {:>6} {:>8} {:>8} {:>8}  cart",
+                    "status", "distinct", "last", "hash", "sound", "enhanced"
                 );
                 printed_header = true;
             }
@@ -224,8 +248,8 @@ fn print_rows(rows: &[Row], baseline: &BTreeMap<String, String>, compare: bool, 
                 _ => String::new(),
             };
             println!(
-                "{:<14} {:>8} {:>6} {:08X} {:08X}  {}{note}",
-                r.status, r.distinct, r.last_change, r.hash, r.sound, r.name
+                "{:<14} {:>8} {:>6} {:08X} {:08X} {:08X}  {}{note}",
+                r.status, r.distinct, r.last_change, r.hash, r.sound, r.enhanced, r.name
             );
         }
     }
@@ -272,7 +296,7 @@ pub fn run(roms: &Option<PathBuf>, o: Options) -> AnyResult<()> {
     if compare {
         for name in baseline.keys().filter(|n| !rows.iter().any(|r| &r.name == *n)) {
             changed += 1;
-            println!("{:<14} {:>8} {:>6} {:>8} {:>8}  {name}  (missing)", "MISSING", "", "", "", "");
+            println!("{:<14} {:>44}  {name}  (missing)", "MISSING", "");
         }
     }
 
@@ -339,9 +363,12 @@ mod tests {
 
     #[test]
     fn a_change_of_sound_alone_is_named() {
-        assert_eq!(sound_only("OK\t9\tAA\t11", "OK\t9\tAA\t22"), "sound only, ");
-        assert_eq!(sound_only("OK\t9\tAA\t11", "OK\t9\tBB\t22"), "");
-        // A baseline row from before the sound column.
-        assert_eq!(sound_only("OK\t9\tAA", "OK\t9\tAA\t22"), "");
+        let was = "OK\t9\tAA\t11\t55";
+        assert_eq!(sound_only(was, "OK\t9\tAA\t22\t66"), "sound only, ");
+        assert_eq!(sound_only(was, "OK\t9\tAA\t22\t55"), "sound only, ");
+        assert_eq!(sound_only(was, "OK\t9\tAA\t11\t66"), "enhanced sound only, ");
+        assert_eq!(sound_only(was, "OK\t9\tBB\t11\t66"), "");
+        // A baseline row from before the enhanced column.
+        assert_eq!(sound_only("OK\t9\tAA\t11", was), "");
     }
 }

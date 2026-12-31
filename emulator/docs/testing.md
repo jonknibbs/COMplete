@@ -63,14 +63,20 @@ replace fullcheck.
   packs from `../COMplete-colour-packs/packs/` (or `$GC_COLOUR_PACKS`) and skip when it is missing.
   Per-game colour scenarios live in that repo's `tests/scenarios/`; its `tools/check.py` runs them
   through `gc-cli check --dir`.
-- **Smoke** (`gc-cli smoke`, all carts, ~15 s) prints only carts whose picture or sound changed
+- **Smoke** (`gc-cli smoke`, all carts, ~30 s) prints only carts whose picture or sound changed
   against `tests/smoke-baseline.tsv`. Investigate with `smoke --sheet x.png`; `smoke --bless` only
   once the change is confirmed intended.
-  - The `sound` column is a CRC-32 of the raw mix of every frame run. It covers the emulated sound,
-    not the speaker model or the enhanced rendering, which have unit tests.
+  - The `sound` column is a CRC-32 of the raw mix of every frame run: the emulated sound.
+  - The `enhanced` column is a CRC-32 of the speaker signal with the desktop's Enhanced style, from the
+    same run. Mixing samples with music is left off, because it would change the raw mix too. The
+    output stage, that option and the other sound options have unit tests only.
   - `sound only` marks a cart whose picture is unchanged, so a sheet shows nothing. Record it with
     `run --cart X.tgc --frames 4000 --audio x.wav` from both builds (with smoke's input, README
     "All carts at once") and compare the two.
+  - `enhanced sound only` means the emulated sound is unchanged as well. Record it the same way, adding
+    `--audio-speaker --band-limited --interpolate-samples --smooth-note-edges --stereo-width 50`. Leave
+    `--audio-output` at its default: `clean`, which the Enhanced style plays through, filters the sound
+    and can hide a tiny difference.
 
 ## 3. Looking at a run cheaply
 
