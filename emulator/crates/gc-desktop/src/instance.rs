@@ -2,7 +2,9 @@
 //! beside the settings; a later one (a double-clicked `.tgc`, say) appends
 //! what it was asked to open to `open-requests.txt` and exits, and the first
 //! instance opens it and comes to the front. Two windows would otherwise
-//! write the same settings, battery RAM and library files.
+//! write the same settings, battery RAM and library files. Every step that
+//! touches the requests holds a lock on `open-requests.lock`, so none is read
+//! half written or deleted unread.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -51,8 +53,11 @@ pub(crate) fn claim(dir: &Path, cart: Option<&Path>) -> Claim {
             .write(true)
             .open(dir.join(LOCK_NAME))
     });
-    let lock = match lock {
-        Ok(lock) => lock,
+    // Held until the request is sent or the stale ones are gone, so a first
+    // instance cannot delete the request of one that starts just after it.
+    let locks = lock.and_then(|lock| Ok((lock, lock_requests(&requests)?)));
+    let (lock, requests_lock) = match locks {
+        Ok(locks) => locks,
         Err(error) => return Claim::Unavailable(format!("instance lock: {error}")),
     };
     match lock.try_lock() {
@@ -72,6 +77,7 @@ pub(crate) fn claim(dir: &Path, cart: Option<&Path>) -> Claim {
             if let Err(error) = send(&requests, &request) {
                 return Claim::Unavailable(format!("handing over to the running window: {error}"));
             }
+            drop(requests_lock);
             // The running window takes requests within a frame or so. One
             // that is closing never will: once its lock is free, start as
             // the window ourselves (the cartridge is on our command line).
@@ -81,6 +87,7 @@ pub(crate) fn claim(dir: &Path, cart: Option<&Path>) -> Claim {
                     return Claim::Handed;
                 }
                 std::thread::sleep(POLL / 5);
+                let _requests_lock = lock_requests(&requests);
                 if lock.try_lock().is_ok() {
                     let _ = fs::remove_file(&requests);
                     return Claim::First(Instance {
@@ -96,7 +103,20 @@ pub(crate) fn claim(dir: &Path, cart: Option<&Path>) -> Claim {
     }
 }
 
-/// Appends one request line.
+/// The file whose lock guards `requests`.
+fn requests_lock_file(requests: &Path) -> std::io::Result<File> {
+    File::create(requests.with_extension("lock"))
+}
+
+/// Waits for the lock on `requests`, which nothing holds for longer than a few
+/// file operations.
+fn lock_requests(requests: &Path) -> std::io::Result<File> {
+    let lock = requests_lock_file(requests)?;
+    lock.lock()?;
+    Ok(lock)
+}
+
+/// Appends one request line. The caller holds the [`lock_requests`] lock.
 fn send(requests: &Path, request: &Request) -> std::io::Result<()> {
     let line = match request {
         Request::Focus => "focus\n".to_owned(),
@@ -132,19 +152,21 @@ impl Instance {
     }
 }
 
-/// Reads and removes the requests file. It is renamed first, so a request
-/// appended meanwhile starts a new file instead of being lost.
+/// Reads and removes the requests file. While another instance is writing it,
+/// this returns nothing rather than hold up the window; the next call reads it.
 fn take(requests: &Path) -> Vec<Request> {
     // Checked every frame, so the usual case is one cheap lookup.
     if !requests.exists() {
         return Vec::new();
     }
-    let reading = requests.with_extension("reading");
-    if fs::rename(requests, &reading).is_err() {
+    let Ok(lock) = requests_lock_file(requests) else {
+        return Vec::new();
+    };
+    if lock.try_lock().is_err() {
         return Vec::new();
     }
-    let text = crate::app_state::read_config_text(&reading).unwrap_or_default();
-    let _ = fs::remove_file(&reading);
+    let text = crate::app_state::read_config_text(requests).unwrap_or_default();
+    let _ = fs::remove_file(requests);
     text.lines()
         .filter_map(|line| match line.split_once(' ') {
             Some(("open", path)) if !path.is_empty() => Some(Request::Open(PathBuf::from(path))),
@@ -186,8 +208,10 @@ mod tests {
         let cart = dir.join("Some Game.tgc");
         assert!(matches!(claim(&dir, Some(&cart)), Claim::Handed));
         assert!(matches!(claim(&dir, None), Claim::Handed));
-        assert_eq!(received.recv().unwrap(), Request::Open(cart));
-        assert_eq!(received.recv().unwrap(), Request::Focus);
+        // With a limit: a lost request must fail the test, not hang it.
+        let next = || received.recv_timeout(Duration::from_secs(10));
+        assert_eq!(next(), Ok(Request::Open(cart)));
+        assert_eq!(next(), Ok(Request::Focus));
         stop.store(true, Ordering::Relaxed);
         let first = running.join().unwrap();
 
@@ -201,5 +225,52 @@ mod tests {
         closing.join().unwrap();
         assert!(!dir.join(REQUESTS_NAME).exists(), "its own request is not left behind");
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn requests_in(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("gamecom-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir.join(REQUESTS_NAME)
+    }
+
+    #[test]
+    fn a_request_still_being_written_is_left_for_the_next_look() {
+        let requests = requests_in("half-written");
+        // `send`, stopped between creating the file and writing to it.
+        let lock = lock_requests(&requests).unwrap();
+        let mut file = File::create(&requests).unwrap();
+        assert!(take(&requests).is_empty());
+        file.write_all(b"open game.tgc\n").unwrap();
+        drop((file, lock));
+        assert_eq!(take(&requests), [Request::Open("game.tgc".into())]);
+        assert!(!requests.exists());
+        fs::remove_dir_all(requests.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn many_instances_at_once_lose_no_request() {
+        const SENDERS: usize = 8;
+        const EACH: usize = 25;
+        let requests = requests_in("many-requests");
+        let mut taken = 0;
+        std::thread::scope(|s| {
+            let senders: Vec<_> = (0..SENDERS)
+                .map(|_| {
+                    s.spawn(|| {
+                        for _ in 0..EACH {
+                            let _lock = lock_requests(&requests).unwrap();
+                            send(&requests, &Request::Focus).unwrap();
+                        }
+                    })
+                })
+                .collect();
+            while !senders.iter().all(|sender| sender.is_finished()) {
+                taken += take(&requests).len();
+            }
+        });
+        taken += take(&requests).len();
+        assert_eq!(taken, SENDERS * EACH);
+        fs::remove_dir_all(requests.parent().unwrap()).unwrap();
     }
 }
