@@ -369,7 +369,7 @@ fn audio(r: &mut Reader<'_>) -> Result<crate::audio::AudioState, StateError> {
         || audio.noise == 0
         || audio.noise > 0x7fff
         || audio.sample_phase >= crate::audio::MASTER_HZ
-        || audio.integral.unsigned_abs() > 744 * audio.sample_phase
+        || audio.integral.unsigned_abs() > crate::audio::MAX_LEVEL * audio.sample_phase
     {
         return Err(invalid(
             "audio phase, noise sequence or sample accumulator is invalid",
@@ -377,6 +377,10 @@ fn audio(r: &mut Reader<'_>) -> Result<crate::audio::AudioState, StateError> {
     }
     Ok(audio)
 }
+
+/// The highest frame number a state may hold: about 580 years of play. Near
+/// the end of the 64-bit cycle range the machine could not run on.
+pub(super) const MAX_FRAME: u64 = 1 << 40;
 
 /// The cycle and frame counters and the last framebuffer.
 fn frame(r: &mut Reader<'_>) -> Result<(u64, u64, Box<[u8; FRAMEBUFFER_LEN]>), StateError> {
@@ -388,6 +392,9 @@ fn frame(r: &mut Reader<'_>) -> Result<(u64, u64, Box<[u8; FRAMEBUFFER_LEN]>), S
         }
         _ => false,
     };
+    if frame > MAX_FRAME {
+        return Err(invalid(format!("frame number {frame} is too large")));
+    }
     if !frame_ok {
         return Err(invalid(format!(
             "cycle count {cycles} does not belong to frame {frame}"

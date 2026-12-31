@@ -136,6 +136,9 @@ pub fn run(roms: &Option<PathBuf>, args: CheckArgs) -> AnyResult<()> {
         dir,
     } = args;
     QUIET.store(true, Ordering::Relaxed);
+    if roms.is_some() {
+        crate::harness::rom_dir(roms)?;
+    }
     let out = out.unwrap_or_else(|| workspace_root().join("target/check"));
     if fixtures {
         return run_fixtures(roms, &names, bless, &out, jobs);

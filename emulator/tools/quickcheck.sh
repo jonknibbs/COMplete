@@ -31,18 +31,34 @@ lock=target/.quickcheck-lock
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) exe=.exe ;; *) exe= ;; esac
 gc_cli=./target/release/gc-cli$exe
 
-# The colour packs live in their own repository (see tests/scenarios/README.md).
-# Looked up the way fullcheck.sh and the scenarios do: $GC_COLOUR_PACKS, then
-# the published name, then the older local name.
-if [ -n "${GC_COLOUR_PACKS:-}" ]; then packs="$GC_COLOUR_PACKS"
-elif [ -d ../../COMplete-colour-packs/packs ]; then packs=../../COMplete-colour-packs/packs
-else packs="../../Game.com colour packs/packs"; fi
+# Exports GC_ROM_DIR and GC_COLOUR_PACKS; sets have_roms and paths_error.
+. tools/paths.sh
+
+# Prints or, for the hook, returns a failure report. Does not return.
+fail() {
+  if [ "$mode" = hook ]; then
+    printf 'quickcheck: %s\n' "$1" >&2
+    exit 2
+  fi
+  printf '%s\n' "$1"
+  exit 1
+}
 
 changed() {
   [ "$force" = 1 ] || [ ! -f "$stamp" ] ||
-    [ -n "$(find crates tests demo "$packs" Cargo.toml -newer "$stamp" \( -name '*.rs' -o -name '*.toml' -o -name '*.tsv' -o -name '*.gcpack' -o -name '*.tgc' -o -name '*.bin' \) -print -quit 2>/dev/null)" ]
+    [ -n "$(find crates tests demo tools/paths.sh ${GC_COLOUR_PACKS:+"$GC_COLOUR_PACKS"} Cargo.toml -newer "$stamp" \( -name '*.rs' -o -name '*.toml' -o -name '*.tsv' -o -name '*.gcpack' -o -name '*.tgc' -o -name '*.bin' -o -name paths.sh \) -print -quit 2>/dev/null)" ]
 }
 changed || exit 0
+# Nothing was checked, so the stamp stays as it is. The hook says so once a
+# turn: when this is the retry after its own report (stop_hook_active), it lets
+# the turn end, as only the user can correct the environment.
+if [ -n "$paths_error" ]; then
+  if [ "$mode" = hook ] && [ ! -t 0 ]; then
+    IFS= read -r -t 2 hook_input
+    printf '%s' "$hook_input" | grep -Eq '"stop_hook_active": *true' && exit 0
+  fi
+  fail "NOTHING CHECKED: $paths_error"
+fi
 
 # --- one run at a time -------------------------------------------------------
 child=""
@@ -103,12 +119,24 @@ $(printf '%s\n' "$build" | grep -E '^(error|  -->)' | head -20)"
 else
   # Scenarios marked `slow = true` run only in forced runs (fullcheck).
   slow=--skip-slow; [ "$force" = 1 ] && slow=
-  run "$gc_cli" check $slow; check=$(cat "$out")
+  run "$gc_cli" check $slow; status=$?; check=$(cat "$out")
   fails=$(printf '%s\n' "$check" | grep -E '^(FAIL|ERR )')
   [ -n "$fails" ] && report="CHECK FAILURES (PNGs in target/check/):
 $fails"
+  # It stopped without naming a scenario: an error of its own, or a panic.
+  if [ $status -ne 0 ] && [ -z "$fails" ]; then
+    report="CHECK DID NOT FINISH (exit code $status):
+$(printf '%s\n' "$check" | tail -5)"
+  fi
+  # With a ROM folder here, skipping what needs it is a failure, not a pass.
+  if [ "$have_roms" = 1 ] && printf '%s\n' "$check" | grep -q 'no ROM folder'; then
+    report="${report:+$report
+}CHECK SKIPPED THE ROM SCENARIOS, though GC_ROM_DIR is $GC_ROM_DIR"
+  fi
   run "$gc_cli" smoke; smoke=$(cat "$out")
-  if ! printf '%s\n' "$smoke" | grep -qE ', 0 changed vs baseline|^smoke skipped'; then
+  smoke_ok=', 0 changed vs baseline'
+  [ "$have_roms" = 0 ] && smoke_ok="$smoke_ok|^smoke skipped"
+  if ! printf '%s\n' "$smoke" | grep -qE "$smoke_ok"; then
     report="${report:+$report
 }SMOKE CHANGES (inspect with: gc-cli smoke --sheet x.png):
 $(printf '%s\n' "$smoke" | head -25)"
@@ -125,9 +153,4 @@ fi
 mv -f "$start" "$stamp"       # keeps the start time
 
 [ -z "$report" ] && exit 0
-if [ "$mode" = hook ]; then
-  printf 'quickcheck: %s\n' "$report" >&2
-  exit 2
-fi
-printf '%s\n' "$report"
-exit 1
+fail "$report"

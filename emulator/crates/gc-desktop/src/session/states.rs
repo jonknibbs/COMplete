@@ -96,16 +96,32 @@ impl DesktopApp {
             .ok()
             .and_then(|data| savestate::inspect(data).ok())
             .and_then(|info| slot_layout_warning(&info.machine.carts, &system.machine_id().carts));
+        let mut ram_before = Box::new(*system.bus().ext_ram());
+        if let Some(auto) = &self.session.carts.auto_launch {
+            auto.put_settings_back(&mut ram_before);
+        }
         let result = data.and_then(|data| system.load_state(&data));
         let loaded = result.is_ok();
+        let (tell_of_copy, ram_error) = match loaded {
+            true => self.session.battery.state_loaded(ram_before, system),
+            false => (false, None),
+        };
         let (kind, message) = match result {
             Ok(()) => {
                 self.session.states.rewind.clear();
                 self.state_restored();
+                let note = if tell_of_copy {
+                    format!(
+                        ". High scores and phone book went back too; the ones from before are kept in the {} folder",
+                        crate::battery::COPIES_DIR
+                    )
+                } else {
+                    String::new()
+                };
                 (
                     ToastKind::Ok,
                     format!(
-                        "Loaded {label} at frame {}",
+                        "Loaded {label} at frame {}{note}",
                         self.session.system.as_ref().unwrap().frame()
                     ),
                 )
@@ -119,6 +135,9 @@ impl DesktopApp {
             }
         };
         self.notify(kind, message);
+        if let Some(error) = ram_error {
+            self.notify(ToastKind::Error, error);
+        }
         loaded
     }
 

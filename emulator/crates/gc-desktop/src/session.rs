@@ -137,6 +137,13 @@ impl AutoLaunch {
         }
     }
 
+    /// Makes `ram`, battery RAM taken during the launch, what the player has.
+    pub(crate) fn put_settings_back(&self, ram: &mut battery::ExtRam) {
+        if let Some(direct) = &self.direct {
+            direct.put_settings_back(ram);
+        }
+    }
+
     /// Holds A through [`KEEP_DATA_FRAMES`] on a warm boot, then lets go.
     pub(crate) fn apply(&mut self, frame: u64, input: &mut InputState) {
         let hold = self.keep_data && KEEP_DATA_FRAMES.contains(&frame);
@@ -446,7 +453,7 @@ impl DesktopApp {
             self.boot();
             self.session.running = true;
         }
-        if let Some(error) = &self.session.battery.error {
+        if let Some(error) = &self.session.battery.load_error {
             self.session.status = format!("{}; {error}", self.session.status);
         }
     }
@@ -462,7 +469,9 @@ impl DesktopApp {
         // Switching off: what the batteries keep is saved first, without
         // what an unfinished direct launch changed.
         self.session.carts.end_auto_launch(system);
-        self.session.battery.save(system);
+        if let Some(error) = self.session.battery.save(system) {
+            self.toasts.push(ToastKind::Error, error);
+        }
         system.power_on();
         self.web_link.unplug();
         self.modem.unplug();
@@ -612,8 +621,10 @@ impl DesktopApp {
                 .as_ref()
                 .map(|(_, path)| path.as_path());
             self.debugger.cpu.frame_completed(system, cart);
-            if system.frame() % battery::SAVE_EVERY_FRAMES == 0 {
-                self.session.battery.save(system);
+            if system.frame() % battery::SAVE_EVERY_FRAMES == 0
+                && let Some(error) = self.session.battery.save(system)
+            {
+                self.toasts.push(ToastKind::Error, error);
             }
             self.session.capture_rewind();
         }
