@@ -743,8 +743,9 @@ in games that use the BIOS inactivity timer (including Lights Out), and in
 homebrew that counts idle time itself and then calls the BIOS power-off
 routine, if it checks for that routine first. It does not
 disable normal CPU halts or Windows sleep. It
-works with the open BIOS and the known internal and external BIOS ROMs; other
-BIOS versions are left unchanged. The **Power** key (P) still switches the
+holds the countdown with the open BIOS and the known internal and external BIOS ROMs, and
+hides the power-off routine from homebrew only with the known ROMs; other BIOS versions are
+left unchanged. The **Power** key (P) still switches the
 console off, and wakes it again at the BIOS start-up. While it is off, the
 screen says which key switches it on.
 This setting is saved in `desktop.txt`, not in save states.
@@ -1125,7 +1126,8 @@ embed in the exe) and packages it for the platform it runs on, in
 
 Each also holds `README.txt`, `CHANGELOG.txt` (the repository's `CHANGELOG.md`),
 `licences/COMplete-MIT.txt` and the third-party licences
-(fonts, icons and the MAME-derived code in `THIRD-PARTY-NOTICES.md`); the Windows and Linux
+(fonts, icons and the MAME-derived code in `THIRD-PARTY-NOTICES.md`), and the open BIOS's notices
+(`licences/COMplete-open-BIOS-notices.txt`); the Windows and Linux
 packages hold `portable.txt`, so settings stay beside the app. The macOS app keeps them in
 `~/Library/Application Support/COMplete`; it is not notarized, so on first launch players
 allow it under System Settings > Privacy & Security > Open Anyway (before macOS 15,
