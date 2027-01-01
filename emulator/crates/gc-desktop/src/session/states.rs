@@ -16,7 +16,24 @@ impl DesktopApp {
                     );
                     return;
                 }
-                self.save_state_to(&path, &label);
+                match self.session.keep_other_bios_state(&path) {
+                    Ok(None) => self.save_state_to(&path, &label),
+                    Ok(Some(kept)) => {
+                        self.save_state_to(&path, &label);
+                        self.notify(
+                            ToastKind::Warn,
+                            format!(
+                                "The state in {label} was made with another BIOS. It is kept as \
+                                 {}; Load state… opens it once that BIOS is loaded.",
+                                kept.display()
+                            ),
+                        );
+                    }
+                    Err(error) => self.notify(
+                        ToastKind::Error,
+                        format!("Could not save {label}: its state from another BIOS could not be moved: {error}"),
+                    ),
+                }
             }
             Err(error) => self.notify(ToastKind::Error, error),
         }
@@ -256,6 +273,41 @@ impl crate::app_state::Session {
         Ok(dir
             .join(game_state_key(system))
             .join(format!("slot{slot}.{}", savestate::EXTENSION)))
+    }
+
+    /// Moves the state at `path` aside if it was made with another BIOS: it
+    /// loads only with that one, so a save must not replace it. Returns where
+    /// it went.
+    fn keep_other_bios_state(&self, path: &Path) -> std::io::Result<Option<PathBuf>> {
+        let Some(system) = &self.system else {
+            return Ok(None);
+        };
+        // A missing or damaged state is no one's to keep.
+        let Some(state) = savestate::read_file(path)
+            .ok()
+            .and_then(|data| savestate::inspect(&data).ok())
+        else {
+            return Ok(None);
+        };
+        let current = system.machine_id();
+        let made_with = |id: &savestate::MachineId| (id.internal_crc, id.kernel_crc);
+        if made_with(&state.machine) == made_with(&current) {
+            return Ok(None);
+        }
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        // Switching back and forth keeps each state, not only the last.
+        let kept = crate::battery::unused_path(
+            path.parent().unwrap_or(Path::new("")),
+            &format!("{name}-bios-{:08X}", state.machine.kernel_crc),
+            savestate::EXTENSION,
+        );
+        std::fs::rename(path, &kept)?;
+        // Only a picture: a state without one still loads.
+        let _ = std::fs::rename(
+            path.with_extension("gcs.png"),
+            kept.with_extension("gcs.png"),
+        );
+        Ok(Some(kept))
     }
 
     pub(crate) fn show_state_preview(&mut self, ui: &mut egui::Ui) {

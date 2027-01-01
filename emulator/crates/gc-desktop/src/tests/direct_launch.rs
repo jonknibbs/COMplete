@@ -132,11 +132,7 @@ fn an_unknown_bios_is_left_to_the_menu_tap() {
 
 /// The open BIOS in `demo/`, with the studio's demo cart in slot 1.
 fn open_bios_app(name: &str) -> DesktopApp {
-    let bios = Bios::from_bytes(
-        include_bytes!("../../../../demo/open-internal.bin"),
-        include_bytes!("../../../../demo/open-kernel.bin"),
-    )
-    .unwrap();
+    let bios = crate::bios_source::open_bios();
     let mut app = DesktopApp::with_settings(
         Some(System::with_registry(bios, gc_enhance::REGISTRY)),
         "Test machine".to_owned(),

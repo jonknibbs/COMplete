@@ -84,6 +84,8 @@ pub(crate) const DEFAULT_VOLUME: u8 = 50;
 pub(crate) struct DesktopSettings {
     /// Internal and external BIOS files last loaded.
     pub bios: Option<(PathBuf, PathBuf)>,
+    /// The player chose the open BIOS over those files.
+    pub open_bios: bool,
     /// Cartridge inserted into slot 1 at startup.
     pub cart: Option<RememberedCart>,
     /// Cartridge inserted into slot 2 at startup.
@@ -185,6 +187,7 @@ impl Default for DesktopSettings {
     fn default() -> Self {
         Self {
             bios: None,
+            open_bios: false,
             cart: None,
             cart2: None,
             recent: Vec::new(),
@@ -248,6 +251,12 @@ impl DesktopSettings {
                 .chain(&self.recent)
                 .find_map(|cart| cart.path.parent().map(Path::to_path_buf))
         })
+    }
+
+    /// Whether the built-in open BIOS is the one in use: chosen, or no other
+    /// has been.
+    pub(crate) fn uses_open_bios(&self) -> bool {
+        self.open_bios || self.bios.is_none()
     }
 
     /// The colours of the chosen palette.
@@ -506,6 +515,9 @@ impl DesktopSettings {
         }
         for (id, on) in &self.patches {
             out.push_str(&format!("patch={id} {on}\n"));
+        }
+        if self.open_bios {
+            out.push_str("open_bios=true\n");
         }
         if let Some((internal, external)) = &self.bios
             && let (Some(internal), Some(external)) = (storable(internal), storable(external))

@@ -110,7 +110,8 @@ System (pub)                                  host-side, never saved
 The split is internal: frontends see only `System`, so the layout can change
 without touching them. In the source, `system.rs` holds stepping and timing,
 `system/access.rs` the accessors and debugging hooks,
-`system/auto_power_off.rs` the option that keeps an idle console on, and
+`system/auto_power_off.rs` the option that keeps an idle console on and whether
+it is switched off, and
 `system/diagnostics.rs` the host-only tracing and profiler hooks.
 
 The far end of the link cable is a host-side peer in `gc_host::link` that
@@ -618,7 +619,8 @@ fullscreen.rs      borderless fullscreen (F11, Alt+Enter, Esc), bar overlay and
                    windowed geometry is what is saved
 player_status.rs   status bar cart name and state icons, paused overlay,
                    pause in background
-session.rs         BIOS install and startup lookup, cart slots and prompt,
+bios_source.rs     the built-in open BIOS, startup lookup and the BIOS file dialogs
+session.rs         BIOS install, cart slots and prompt,
                    auto-launch; session/states.rs: save-state slots, quick
                    save/load, previews, rewind
 cart_panel.rs      cartridge slot panel (Developer mode), patches, cheats
@@ -730,7 +732,10 @@ tests/             egui harness (mod.rs) + one file per feature
   run controls and the inspection windows; turning it off closes them and
   clears breakpoints, write watches and profiling.
 - **BIOS at startup.** The desktop tries `default_rom_dir()` (`$GC_ROM_DIR`,
-  else the repository's `Roms` folder), then the BIOS files last loaded.
+  else the repository's `Roms` folder), then the BIOS files last loaded, then
+  the open BIOS built in from `demo/`; `open_bios=true` (File > BIOS > Use the
+  open BIOS) puts that one first. Files last loaded that no longer load are
+  reported, not replaced, since save states need the BIOS they were made with.
 
 ## 7. Verification
 

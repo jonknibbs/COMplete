@@ -18,6 +18,7 @@ pub(crate) enum ToolbarRequest {
     SaveSettings,
     LoadBiosDialog,
     LoadBiosFromEnv,
+    UseOpenBios,
     ToggleControls,
     SetAutoPowerOffDisabled(bool),
     SetSound(crate::sound::SoundSettings),
@@ -940,6 +941,15 @@ fn bios_menu(ui: &mut egui::Ui, requests: &mut Requests) {
         {
             ui.close_menu();
             requests.push(ToolbarRequest::LoadBiosDialog);
+        }
+        if ui
+            .button("Use the open BIOS")
+            .on_hover_text("The BIOS that comes with the emulator, in place of your console's. Save \
+                 states load only with the BIOS they were made with")
+            .clicked()
+        {
+            ui.close_menu();
+            requests.push(ToolbarRequest::UseOpenBios);
         }
         // A developer's shortcut: packaged builds have no repository folder.
         if !cfg!(gc_dist)

@@ -623,6 +623,7 @@ impl DesktopApp {
         let max_frames = pacing::max_frames_per_update(rate);
         let mut frames_run = 0;
         while self.session.running
+            && !self.guide_holds_game()
             && self.session.carts.sibling.question().is_none()
             && self.session.states.rewind_hold.is_none()
             && !self.session.fast_launching()
@@ -644,6 +645,7 @@ impl DesktopApp {
     /// Passes the samples made since the last call to the audio device.
     fn submit_audio(&mut self) {
         let fast_launching = self.session.fast_launching();
+        let held = self.guide_holds_game();
         if let Some(system) = &mut self.session.system {
             let dropped = system.audio_mut().take_dropped_samples();
             if dropped != 0 {
@@ -655,6 +657,7 @@ impl DesktopApp {
                 if let Err(error) = audio.submit(
                     system.audio_mut().drain_speaker_frames(),
                     self.session.running
+                        && !held
                         && !self.session.audio.muted
                         && self.session.carts.prompt.is_none()
                         && !fast_launching
@@ -854,9 +857,10 @@ impl DesktopApp {
         hasher.finish()
     }
 
-    /// The touch grid, when shown, and the rewind overlay while rewinding.
+    /// The paused, switched-off and rewind overlays, and the touch grid when shown.
     fn paint_screen_overlays(&self, ui: &egui::Ui, rect: egui::Rect) {
         self.paint_paused_overlay(ui, rect);
+        self.paint_off_overlay(ui, rect);
         self.input.paint_pad_cursor(ui, rect);
         if self.settings.show_touch_grid {
             let touched = self.session.system.as_ref().and_then(|system| system.bus().input().stylus);

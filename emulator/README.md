@@ -2,8 +2,9 @@
 
 A Rust emulator for the Tiger Game.com and its Sharp SM8521 CPU. The current
 goal is instruction-level compatibility with MAME so CPU traces can be compared.
-The repository does not include BIOS dumps or cartridge ROMs; provide your own
-(or try the open BIOS and demo cart in [demo/](demo/README.md)).
+The repository does not include BIOS dumps or cartridge ROMs. The desktop app
+has the open BIOS built in; for the command line, provide your own dumps or use
+the open BIOS and demo cart in [demo/](demo/README.md).
 
 COMplete is not affiliated with or endorsed by Tiger Electronics or Hasbro;
 "Game.com" is their trademark, used only to name the hardware emulated.
@@ -11,7 +12,8 @@ COMplete is not affiliated with or endorsed by Tiger Electronics or Hasbro;
 ## Requirements
 
 - Rust 1.89 or later and Cargo (edition 2024; CI checks 1.89).
-- A Game.com internal BIOS image (4 KiB) and external BIOS image (256 KiB).
+- For the command line and the ROM tests, a Game.com internal BIOS image (4 KiB) and
+  external BIOS image (256 KiB). The desktop app has the open BIOS built in.
 - Optional `.tgc` cartridge images in `Roms/` or another directory.
 - On Linux, building the desktop app needs `libudev-dev`, `libasound2-dev` and
   `pkg-config` (for example `sudo apt install libudev-dev libasound2-dev pkg-config`),
@@ -378,10 +380,11 @@ cargo run -p gc-desktop
 cargo run -p gc-desktop -- --cart "../Roms/Lights Out (1997) (71-735).tgc"
 ```
 
-The app loads BIOS images from `GC_ROM_DIR` on startup, falls back to the
-BIOS files used last time, or lets you choose the internal and external BIOS
-files through **File → BIOS**. When no BIOS is found, a BIOS panel says what is
-missing and why, with buttons to choose the files or a folder that holds both. It displays the 200×160 screen and provides
+The app starts with the open BIOS if you chose it, else BIOS images from `GC_ROM_DIR`, else the BIOS files used
+last time, else the COMplete open BIOS built into it. **File → BIOS** chooses the
+internal and external BIOS files, or goes back to the open BIOS. When the files used
+last time no longer load, a BIOS panel says why, with buttons to choose files, a
+folder that holds both, or the open BIOS. It displays the 200×160 screen and provides
 keyboard, mouse and gamepad controller input. The left mouse button held over
 the screen drives the stylus, and a gamepad's right stick can move a stylus
 cursor instead.
@@ -736,9 +739,10 @@ in games that use the BIOS inactivity timer (including Lights Out), and in
 homebrew that counts idle time itself and then calls the BIOS power-off
 routine, if it checks for that routine first. It does not
 disable normal CPU halts or Windows sleep. It
-requires the known internal and external BIOS ROMs; other BIOS versions are
-left unchanged. The **Power** key (P) still switches the console off, and
-wakes it again at the BIOS start-up.
+works with the open BIOS and the known internal and external BIOS ROMs; other
+BIOS versions are left unchanged. The **Power** key (P) still switches the
+console off, and wakes it again at the BIOS start-up. While it is off, the
+screen says which key switches it on.
 This setting is saved in `desktop.txt`, not in save states.
 
 ### Audio
@@ -1059,7 +1063,10 @@ display colours, without debugger overlays. Keep the sidecar with its state when
 moving files; older or CLI-created states still load normally and show the file
 date with no screenshot. Screenshot write failures are reported separately from
 successful machine-state saves. States require the same
-BIOS images and cartridge layout when loaded. Loading restores the emulated
+BIOS images and cartridge layout when loaded. Saving to a slot whose state was made
+with another BIOS first moves that state to `slot1-bios-XXXXXXXX.gcs` (the external
+BIOS's CRC-32, and `_1`, `_2` and so on for more) in the same folder; load it with
+**Load state…** once that BIOS is in use. Loading restores the emulated
 framebuffer and machine state while keeping the current pause/run and debugger
 settings.
 

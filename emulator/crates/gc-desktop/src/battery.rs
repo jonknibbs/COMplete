@@ -155,7 +155,9 @@ impl BatteryRam {
         };
         let dir = path.with_file_name(COPIES_DIR);
         while let Some(ram) = self.replaced.first() {
-            let copy = unused_copy_path(&dir);
+            // Names sort by age.
+            let stamp = chrono::Local::now().format("%Y-%m-%d %H%M%S%.3f");
+            let copy = unused_path(&dir, &stamp.to_string(), "bin");
             write_file(&copy, ram)?;
             self.replaced.remove(0);
             remove_old_copies(&dir, &copy);
@@ -164,13 +166,12 @@ impl BatteryRam {
     }
 }
 
-/// A path in `dir` for a copy made now. Names sort by age.
-fn unused_copy_path(dir: &Path) -> PathBuf {
-    let stamp = chrono::Local::now().format("%Y-%m-%d %H%M%S%.3f");
-    let mut path = dir.join(format!("{stamp}.bin"));
+/// The path `name.extension` in `dir`, numbered if there is a file there.
+pub(crate) fn unused_path(dir: &Path, name: &str, extension: &str) -> PathBuf {
+    let mut path = dir.join(format!("{name}.{extension}"));
     let mut n = 1;
     while path.exists() {
-        path = dir.join(format!("{stamp}_{n}.bin"));
+        path = dir.join(format!("{name}_{n}.{extension}"));
         n += 1;
     }
     path

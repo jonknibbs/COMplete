@@ -49,8 +49,8 @@ publishing is disabled.
 | Work RAM | 1 KiB on-chip RAM plus 8 KiB extended RAM |
 | Video RAM | 16 KiB, organized as two 8 KiB pages |
 
-Power-on starts the CPU at `0x1020`. The emulator does not bundle BIOS or
-cartridge ROM images; provide legally obtained images separately.
+Power-on starts the CPU at `0x1020`. The desktop app has the COMplete
+open BIOS built in; the console's own BIOS and cartridge ROM images are not included.
 
 ## 3. Architecture and execution flow
 
@@ -641,8 +641,10 @@ are available via `gc-cli --help` and `gc-cli <command> --help`.
 
 ### 8.2 Desktop application
 
-The desktop application loads BIOS images from `GC_ROM_DIR` at launch or lets
-the user select internal and external BIOS files. It can load/eject a
+The desktop application starts with the open BIOS if the user chose it, else
+the images in `GC_ROM_DIR` (or the repository's `Roms` folder), else the files
+last used, else the open BIOS, which is built in. Chosen files that no longer
+load are reported, not replaced. It can load/eject a
 cartridge, display a scaled 200 × 160 framebuffer, accept keyboard, stylus and
 gamepad input (through `gilrs`), and expose CPU registers,
 disassembly, step/run/pause/reset controls, and breakpoints. By default the window shows only the menu bar, the screen and
@@ -861,7 +863,8 @@ crates/
       presentation.rs Output stage: filters, picture, LCD grid and ghosting, fades
       screen_frame.rs Device frame around the screen, eased screen moves
       player_status.rs Status bar cart name and state icons, paused overlay, pause in background
-      session.rs      BIOS, cartridge slots, auto-launch; session/states.rs: state slots
+      bios_source.rs  The built-in open BIOS, startup lookup, BIOS file dialogs
+      session.rs      BIOS install, cartridge slots, auto-launch; session/states.rs: state slots
       toast.rs        Toast notifications (bottom-right, click-through, fading by kind)
       explain.rs      Plain-language BIOS, cartridge and save-state errors with a next step
       welcome.rs      First-run welcome guide (BIOS, games folder, controls)

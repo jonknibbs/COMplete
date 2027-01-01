@@ -43,10 +43,15 @@ The ring demo on four consoles: A on every menu at once, then each joins on its 
 cargo run -p gc-cli -- --roms demo link --cart demo/carts/ring.tgc --consoles 4 --frames 1300 --press 300:a:8 --press-a 700:a:4 --press-b 707:a:4 --press-c 714:a:4 --press-d 721:a:4 --press-a 900:right:60 --sheet ring.png --every 100
 ```
 
-In the desktop app, choose **File → BIOS → Load BIOS…** and pick
-`open-internal.bin`, then `open-kernel.bin`. Then open `carts/demo.tgc`.
+The desktop app has these BIOS images built in and starts with them until another BIOS is
+chosen (**File → BIOS → Use the open BIOS** goes back). Open `carts/demo.tgc` in it.
 
 ## Updating
+
+**Save states load only with the exact BIOS they were made with**, and the desktop app starts
+with these images, so replacing them makes its players' states from the open BIOS stop loading.
+Decide how to handle that before a release with new images (keep the old ones built in for
+those states, or say so in the changelog).
 
 The BIOS images come only from the BIOS's GitHub releases, never from a local build:
 

@@ -208,6 +208,7 @@ impl DesktopSettings {
                     .ok_or_else(|| format!("line {line_no} must be '<patch id> true|false'"))?;
                 settings.patches.insert(id.to_owned(), flag(on)?);
             }
+            "open_bios" => settings.open_bios = flag(value)?,
             "bios_internal" => *internal = Some(path(value)?),
             "bios_external" => *external = Some(path(value)?),
             "cart" => settings.cart = Some(parse_cart(value, line_no)?),

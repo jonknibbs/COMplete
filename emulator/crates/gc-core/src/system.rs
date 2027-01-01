@@ -219,7 +219,7 @@ impl System {
     /// A powered-on console whose carts' patches can request the
     /// enhancements `registry` builds (frontends pass `gc_enhance::REGISTRY`).
     pub fn with_registry(bios: Bios, registry: crate::enhance::Registry) -> Self {
-        let known_bios = crate::presentation::bios_colour_supported(bios.info());
+        let idle_bios = auto_power_off::IdleBios::of(&bios);
         let mut s = System {
             machine: Machine {
                 cpu: Cpu::new(),
@@ -241,7 +241,7 @@ impl System {
             overclock_setting: OVERCLOCK_STOCK,
             overclock_remainder: 0,
             dma_timing: false,
-            auto_power_off: auto_power_off::AutoPowerOff::new(known_bios),
+            auto_power_off: auto_power_off::AutoPowerOff::new(idle_bios),
             presenter: crate::presentation::Presenter::new(),
             enhancements: crate::enhance::set::Enhancements::new(registry),
             profiler: None,
@@ -499,6 +499,7 @@ impl System {
         self.machine.launch = LaunchState::Bios;
         self.machine.frame_owner = FrameOwner::Bios;
         self.disarm_boot_shortcut();
+        self.forget_switched_off();
         self.clear_graphics_trace(false);
         self.clear_provenance();
         self.profiler_lost_stack();
@@ -516,6 +517,7 @@ impl System {
         // The presented frame keeps its owner until the BIOS draws.
         self.machine.launch = LaunchState::Bios;
         self.disarm_boot_shortcut();
+        self.forget_switched_off();
         self.clear_graphics_trace(true);
         self.profiler_lost_stack();
     }
@@ -828,7 +830,7 @@ impl System {
         if let Some(trace) = self.machine.bus.probes.graphics_trace_mut() {
             trace.finish_frame(self.machine.frame);
         }
-        self.track_power_key();
+        self.track_power();
         self.enhancements.at_vblank(&mut self.machine.bus);
         // An enhancement may ask for a different speed in another scene.
         self.update_overclock();

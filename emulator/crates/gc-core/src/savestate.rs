@@ -432,6 +432,7 @@ impl System {
                 .check_state(&sections, snap.frame, snap.cycles)
                 .map_err(invalid)?;
         }
+        self.forget_switched_off();
         self.machine.cpu = snap.cpu;
         self.machine.cpu.irq_latch = self.machine.bus.irq_latch;
         self.profiler_lost_stack();

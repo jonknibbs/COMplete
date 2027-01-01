@@ -196,6 +196,7 @@ cp ../CHANGELOG.md "$stage/CHANGELOG.txt"
 cp crates/gc-desktop/assets/licences/* "$stage/licences/"
 cp ../LICENSE "$stage/licences/COMplete-MIT.txt"
 cp ../THIRD-PARTY-NOTICES.md "$stage/licences/THIRD-PARTY-NOTICES.md"
+cp demo/THIRD-PARTY-NOTICES "$stage/licences/COMplete-open-BIOS-notices.txt"
 
 # Portable: settings stay in a folder beside the app. A macOS app bundle
 # keeps them in Application Support instead.

@@ -282,7 +282,7 @@ fn auto_power_off_option_is_on_the_enhancements_page() {
     assert!(
         visible_text_position(
             &output,
-            "This setting requires the known internal and external BIOS ROMs."
+            "This setting requires the open BIOS or the known internal and external BIOS ROMs."
         )
         .is_some()
     );

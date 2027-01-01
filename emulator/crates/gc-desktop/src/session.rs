@@ -204,36 +204,6 @@ pub(crate) enum PromptChoice {
     Cancel,
 }
 
-/// Loads the BIOS from `$GC_ROM_DIR`, or else the repository's `Roms` folder
-/// (see [`gc_core::bios::default_rom_dir`]).
-pub(crate) fn load_bios_from_env() -> Result<(Bios, (PathBuf, PathBuf)), String> {
-    // Startup only comes here with a folder; File > BIOS > Load from GC_ROM_DIR may not.
-    let Some(path) = gc_core::bios::default_rom_dir() else {
-        return Err(format!(
-            "{} is not set. Choose the BIOS files, or a folder that holds both.",
-            gc_core::bios::ROM_DIR_ENV
-        ));
-    };
-    Bios::find_paths_in_dir(&path)
-        .and_then(|(internal, external)| {
-            Bios::load(&internal, &external).map(|bios| (bios, (internal, external)))
-        })
-        .map_err(|error| format!("Could not load the BIOS: {}", explain::bios(&error, None)))
-}
-
-/// Why no BIOS was loaded at startup: the default folder's error and the
-/// remembered files' error, each a whole sentence or more.
-pub(crate) fn startup_bios_message(env: Option<String>, remembered: Option<String>) -> String {
-    match (env, remembered) {
-        (Some(env), Some(remembered)) => format!("{env} {remembered}"),
-        (Some(error), None) | (None, Some(error)) => error,
-        (None, None) => NO_BIOS.to_owned(),
-    }
-}
-
-/// The status and BIOS panel message when no BIOS has been chosen yet.
-pub(crate) const NO_BIOS: &str = "Choose the BIOS files to start";
-
 pub(crate) fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
 }
@@ -348,45 +318,6 @@ impl crate::app_state::Session {
 }
 
 impl DesktopApp {
-    /// Loads the BIOS from `GC_ROM_DIR` (or the repository's `Roms` folder),
-    /// falling back to the remembered paths.
-    pub(crate) fn load_startup_bios(&mut self) {
-        let env_error = match gc_core::bios::default_rom_dir() {
-            Some(dir) => match load_bios_from_env() {
-                Ok((bios, paths)) => {
-                    let from = if std::env::var_os(gc_core::bios::ROM_DIR_ENV).is_some() {
-                        "GC_ROM_DIR".to_owned()
-                    } else {
-                        dir.display().to_string()
-                    };
-                    self.install_bios(bios, Some(paths), &format!("BIOS loaded from {from}"));
-                    return;
-                }
-                Err(error) => Some(error),
-            },
-            None => None,
-        };
-        let remembered_error = match self.settings.bios.clone() {
-            Some((internal, external)) => match Bios::load(&internal, &external) {
-                Ok(bios) => {
-                    self.install_bios(
-                        bios,
-                        Some((internal, external)),
-                        "BIOS loaded from the last used files",
-                    );
-                    return;
-                }
-                Err(error) => Some(format!(
-                    "Could not load the last used BIOS: {}",
-                    explain::bios(&error, Some((&internal, &external)))
-                )),
-            },
-            None => None,
-        };
-        self.session.status = startup_bios_message(env_error, remembered_error);
-        self.session.bios_problem = Some(self.session.status.clone());
-    }
-
     /// Replaces the BIOS, keeping any inserted cartridges, and power-cycles.
     /// The first BIOS of a session also chooses the startup cartridge.
     pub(crate) fn install_bios(
@@ -441,8 +372,9 @@ impl DesktopApp {
         self.session.cartridge_tap = CartridgeTap::default();
         if let Some((internal, external)) = paths {
             let paths = Some((absolute(&internal), absolute(&external)));
-            if self.settings.bios != paths {
+            if self.settings.bios != paths || self.settings.open_bios {
                 self.settings.bios = paths;
+                self.settings.open_bios = false;
                 self.save_settings();
             }
         }
@@ -860,121 +792,6 @@ impl DesktopApp {
                     "Cartridge prompt cancelled; started without a cartridge".to_owned()
                 };
             }
-        }
-    }
-
-    pub(crate) fn load_bios_dialog(&mut self) {
-        let Some(internal) = rfd::FileDialog::new()
-            .set_title("Select the 4 KiB internal BIOS")
-            .add_filter("BIOS ROM", &["bin", "rom"])
-            .pick_file()
-        else {
-            return;
-        };
-        let Some(kernel) = rfd::FileDialog::new()
-            .set_title("Select the 256 KiB external BIOS")
-            .add_filter("BIOS ROM", &["bin", "rom"])
-            .pick_file()
-        else {
-            return;
-        };
-        match Bios::load(&internal, &kernel) {
-            Ok(bios) => {
-                self.install_bios(bios, Some((internal, kernel)), "BIOS loaded; machine reset")
-            }
-            Err(error) => self.bios_failed(format!(
-                "Could not load the BIOS: {}",
-                explain::bios(&error, Some((&internal, &kernel)))
-            )),
-        }
-    }
-
-    pub(crate) fn load_bios_from_env(&mut self) {
-        match load_bios_from_env() {
-            Ok((bios, paths)) => self.install_bios(bios, Some(paths), "BIOS loaded; machine reset"),
-            Err(error) => self.bios_failed(error),
-        }
-    }
-
-    /// Asks for a folder and loads the two BIOS files found in it by size.
-    pub(crate) fn load_bios_folder_dialog(&mut self) {
-        if let Some(dir) = rfd::FileDialog::new()
-            .set_title("Choose the folder with the BIOS files")
-            .pick_folder()
-        {
-            self.load_bios_folder(&dir);
-        }
-    }
-
-    pub(crate) fn load_bios_folder(&mut self, dir: &Path) {
-        let found = Bios::find_paths_in_dir(dir).and_then(|(internal, external)| {
-            Bios::load(&internal, &external).map(|bios| (bios, (internal, external)))
-        });
-        match found {
-            Ok((bios, paths)) => self.install_bios(
-                bios,
-                Some(paths),
-                &format!("BIOS loaded from {}", dir.display()),
-            ),
-            Err(error) => {
-                let reason = explain::bios(&error, None);
-                self.bios_failed(format!("Could not load the BIOS: {reason}"))
-            }
-        }
-    }
-
-    /// Reports a BIOS that could not be loaded; without a BIOS yet, the BIOS
-    /// panel shows why too.
-    fn bios_failed(&mut self, message: String) {
-        if self.session.system.is_none() {
-            self.session.bios_problem = Some(message.clone());
-        }
-        self.notify(ToastKind::Error, message);
-    }
-
-    /// The main window without a BIOS: what is missing, why, and the two
-    /// ways to add it.
-    pub(crate) fn show_bios_needed(&mut self, ui: &mut egui::Ui) {
-        use crate::theme::space;
-        let tokens = crate::theme::tokens(ui);
-        let mut choose_files = false;
-        let mut choose_folder = false;
-        ui.vertical_centered(|ui| {
-            ui.add_space((ui.available_height() * 0.25).max(space::XL));
-            ui.set_max_width(440.0);
-            ui.heading("BIOS needed");
-            ui.add_space(space::M);
-            ui.label(
-                "The Game.com's built-in software, its BIOS, does not come with the \
-                 emulator. Choose the two BIOS files from your console (the 4 KiB internal \
-                 ROM and the 256 KiB external ROM), or a folder that holds both.",
-            );
-            if let Some(problem) = &self.session.bios_problem
-                && problem != NO_BIOS
-            {
-                ui.add_space(space::S);
-                ui.label(egui::RichText::new(problem).color(tokens.text_weak));
-            }
-            ui.add_space(space::L);
-            let primary = egui::Button::new(
-                egui::RichText::new("Choose BIOS files…").color(tokens.on_accent),
-            )
-            .fill(tokens.accent);
-            choose_files = ui
-                .add(primary)
-                .on_hover_text("Pick the internal BIOS, then the external one (two dialogs)")
-                .clicked();
-            ui.add_space(space::S);
-            choose_folder = ui
-                .button("Choose a folder…")
-                .on_hover_text("A folder that holds both BIOS images")
-                .clicked();
-        });
-        if choose_files {
-            self.load_bios_dialog();
-        }
-        if choose_folder {
-            self.load_bios_folder_dialog();
         }
     }
 }

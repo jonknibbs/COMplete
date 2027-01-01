@@ -27,7 +27,7 @@ fn cheat_test_system() -> (System, Cheat) {
 #[test]
 fn cheats_and_the_auto_power_off_override_share_the_freeze_list() {
     let (mut system, cheat) = cheat_test_system();
-    system.auto_power_off.supported = true;
+    system.auto_power_off.bios = Some(auto_power_off::IdleBios::ORIGINAL);
     system.set_auto_power_off_disabled(true);
     system.set_cheats(vec![cheat]).unwrap();
     assert_eq!(system.freezes.len(), 2);

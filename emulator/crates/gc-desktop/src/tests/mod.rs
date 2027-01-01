@@ -1,6 +1,7 @@
 //! Desktop app tests: shared harness helpers here, tests per feature.
 
 mod battery;
+mod bios_source;
 mod cart_panel;
 mod cpu;
 mod direct_launch;

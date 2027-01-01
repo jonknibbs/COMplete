@@ -21,7 +21,7 @@ pub(crate) struct Notice {
     pub text: &'static str,
 }
 
-pub(crate) const NOTICES: [Notice; 3] = [
+pub(crate) const NOTICES: [Notice; 4] = [
     Notice {
         name: "Inter (interface font)",
         licence: "SIL Open Font License 1.1",
@@ -36,6 +36,11 @@ pub(crate) const NOTICES: [Notice; 3] = [
         name: "Phosphor Icons",
         licence: "MIT",
         text: include_str!("../assets/licences/Phosphor-MIT.txt"),
+    },
+    Notice {
+        name: "Open BIOS start-up voice (Flite, CMU ARCTIC)",
+        licence: "MIT-style",
+        text: include_str!("../../../demo/THIRD-PARTY-NOTICES"),
     },
 ];
 
@@ -121,7 +126,8 @@ impl AboutWindow {
                 ui.label("An emulator and enhancement workbench for a 1997 handheld console.");
                 ui.weak(
                     "An independent project, not affiliated with or endorsed by the console's \
-                     maker. No BIOS or cartridge images are included.",
+                     maker. The BIOS included is COMplete's own; the console's BIOS and cartridge \
+                     images are not.",
                 );
                 ui.add_space(space::M);
                 ui.separator();

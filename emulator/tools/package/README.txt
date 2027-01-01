@@ -7,10 +7,12 @@ Getting started
 ---------------
 1. Start COMplete (see "Your system" below). A welcome guide walks you
    through setting up.
-2. Choose the two BIOS files from your own console (internal and external).
-   They are not included.
-3. Choose the folder your cartridge images (.tgc) are in. The game library
+2. Choose the folder your cartridge images (.tgc) are in. The game library
    then shows them; double-click one to play.
+
+COMplete comes with its own open BIOS (the console's built-in software), so
+no BIOS files are needed. To use the two BIOS files from your own console
+instead, choose File > BIOS > Load BIOS.
 
 Every setting is under File > Preferences. Help > Keyboard shortcuts lists
 the keys; game controllers work too. What changed in each version is in
@@ -55,7 +57,7 @@ runs. Please include them when you report a problem.
 Licences
 --------
 COMplete is MIT-licensed (licences/COMplete-MIT.txt). The bundled fonts and
-icons, and the MAME-derived code noted in THIRD-PARTY-NOTICES.md, are under the
+icons, the open BIOS's start-up voice, and the MAME-derived code noted in THIRD-PARTY-NOTICES.md, are under the
 licences in the "licences" folder.
 
 COMplete is not affiliated with or endorsed by Tiger Electronics or Hasbro.
