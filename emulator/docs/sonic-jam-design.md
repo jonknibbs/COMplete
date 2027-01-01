@@ -33,8 +33,10 @@ display-only colours, see the pack repository's `docs/sonic-jam-colour-plan.md`.
   background redrawn from 16×16 tiles every loop. These numbers use instant
   DMA, so real hardware is likely to be slower. With `--dma-timing` (2 cycles
   per pixel at the time, fitted to Batman and Robin; now 1.5) each loop would
-  take roughly 200–245 thousand cycles longer, about 7–8 loops per second;
-  this has not been checked against hardware.
+  take roughly 200–245 thousand cycles longer, about 7–8 loops per second.
+  Hardware recordings show about 7. At the current 1.0 cycle per pixel the
+  emulator ran 9.9; see
+  [hardware-reference-videos.md](hardware-reference-videos.md#follow-up-dma-cost-by-transfer-mode-2026-12-17-not-adopted).
 - The Timer 1 interrupt, a PCM sample streamer, consumes about 12% of all
   cycles (~440 interrupts per loop). Suppressing it raised the flip rate by
   about 18%, far short of 60 Hz.

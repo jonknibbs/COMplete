@@ -808,6 +808,42 @@ The boot was timed from `run --frames 700 --dump-frames` (first non-blank
 frame to the frame after the last white one); the RE2 steps from frame
 changes after `--tap 1200:30:40:60`.
 
+### Follow-up: DMA cost by transfer mode (2026-12-17, not adopted)
+
+Two games that CPU and DMA time alone hold back run fast at the flat cost of
+1.0 cycle per pixel. Their hardware rates come from recordings:
+
+- **Centipede:** about 19.9 loops per second, from the frame-to-frame update
+  spectrum and the centipede's speed. Almost all its blits are overwrite mode
+  (about 36,600 pixels per loop, 0.6% transparent).
+- **Sonic Jam:** about 7 loops per second, from the update spectrum. Its TIME
+  counter takes 0.843 s per game second in two recordings. It draws about
+  110,000 pixels per loop, 71% of them in transparent sprite blits.
+
+A transparent pixel has to be merged into its packed destination byte, as the
+MiSTer core models, so a separate cost for each mode was tried:
+
+| Overwrite / transparent (cycles per pixel) | Sonic loops/s | Sonic TIME tick | Centipede loops/s | Batman updates/s |
+|---|---:|---:|---:|---:|
+| Hardware | about 7 | 0.843 s | 19.9 | about 20 |
+| 1.0 / 1.0 (current) | 9.9 | 0.804 s | 21.8 | 21.3 |
+| 1.0 / 3.0 | 7.7 | 0.856 s | 21.8 | 20.7 |
+| 1.5 / 2.5 | 7.9 | 0.838 s | 20.6 | 20.7 |
+| 2.0 / 3.0 | 7.3 | 0.817 s | 19.1 | 20.7 |
+
+1.5 / 2.5 fits these three best, but it breaks Lost World, which matches
+hardware at the flat cost. Level 1 (with the no-damage cheat) runs about 12
+loops per second on hardware, 12.8 at the flat cost and 10.1 at 1.5 / 2.5. Lost
+World draws about half Sonic's transparent pixels per loop, but tolerates only
+about a seventh of the extra DMA time Sonic needs. No cost per mode fits all of
+them, so transparent blits are not why Sonic is slower on hardware, and the
+flat 1.0 stays.
+
+Two other explanations were ruled out for Sonic and Centipede. Their code runs
+from the same regions (about 65% cartridge, 26-31% kernel). Sonic touches only
+about 10 external data bytes per 1,000 cycles, so a wait state on each access
+would need about 36 cycles to matter.
+
 ## Suggested follow-up
 
 1. Done in part: interrupt requests now latch, the timers and sound run from
