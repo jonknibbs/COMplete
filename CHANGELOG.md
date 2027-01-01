@@ -11,6 +11,11 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+### Added
+
+- Game library: "Get homebrew games" also downloads COMpete Against Everyone!,
+  a quiz game for one player or two over a link cable.
+
 ### Changed
 
 - Linux: sound goes to PipeWire when its ALSA plugin is installed, even if
