@@ -16,6 +16,11 @@ starts (see "Packaging" in emulator/README.md).
 - Game library: "Get homebrew games" also downloads COMpete Against Everyone!,
   a quiz game for one player or two over a link cable.
 
+### Fixed
+
+- Linux: sound plays in stereo. It played in mono on devices that offer both,
+  so Stereo width did nothing.
+
 ## 0.2.10 - 2027-01-01
 
 ### Added

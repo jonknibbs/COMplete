@@ -96,29 +96,39 @@ pub struct AudioOutput {
     errors: mpsc::Receiver<String>,
 }
 
+fn usable(format: cpal::SampleFormat) -> bool {
+    matches!(
+        format,
+        cpal::SampleFormat::F32 | cpal::SampleFormat::I16 | cpal::SampleFormat::U16
+    )
+}
+
+/// The format to play at [`SAMPLE_RATE`]: stereo if offered, else the
+/// nearest to it. ALSA lists mono first.
+fn config_at_48k(
+    configs: impl Iterator<Item = cpal::SupportedStreamConfigRange>,
+) -> Option<cpal::SupportedStreamConfig> {
+    configs
+        .filter(|c| {
+            c.min_sample_rate().0 <= SAMPLE_RATE
+                && c.max_sample_rate().0 >= SAMPLE_RATE
+                && usable(c.sample_format())
+        })
+        .min_by_key(|c| c.channels().abs_diff(2))
+        .map(|c| c.with_sample_rate(cpal::SampleRate(SAMPLE_RATE)))
+}
+
 impl AudioOutput {
     pub fn new() -> Result<Self, String> {
         let device = cpal::default_host()
             .default_output_device()
             .ok_or("No default audio output device")?;
-        let usable = |format: cpal::SampleFormat| {
-            matches!(
-                format,
-                cpal::SampleFormat::F32 | cpal::SampleFormat::I16 | cpal::SampleFormat::U16
-            )
-        };
-        let at_48k = device
+        let configs = device
             .supported_output_configs()
-            .map_err(|e| format!("Could not query audio formats: {e}"))?
-            .find(|c| {
-                c.min_sample_rate().0 <= SAMPLE_RATE
-                    && c.max_sample_rate().0 >= SAMPLE_RATE
-                    && usable(c.sample_format())
-            })
-            .map(|c| c.with_sample_rate(cpal::SampleRate(SAMPLE_RATE)));
+            .map_err(|e| format!("Could not query audio formats: {e}"))?;
         // A shared-mode device may offer only its mix rate (44.1 kHz, say):
         // play at that rate and resample.
-        let config = match at_48k {
+        let config = match config_at_48k(configs) {
             Some(config) => config,
             None => device
                 .default_output_config()
@@ -262,6 +272,27 @@ mod tests {
         }
         assert!(output.abs() < 0.01, "{output}");
         assert!(filter.process(32_767) < -30_000.0);
+    }
+
+    #[test]
+    fn stereo_is_chosen_over_what_the_device_lists_first() {
+        use cpal::{SampleFormat, SampleRate, SupportedBufferSize, SupportedStreamConfigRange};
+        let chosen = |offers: &[(u16, u32, SampleFormat)]| {
+            let configs = offers.iter().map(|&(channels, max, format)| {
+                let size = SupportedBufferSize::Unknown;
+                SupportedStreamConfigRange::new(channels, SampleRate(8_000), SampleRate(max), size, format)
+            });
+            config_at_48k(configs).map(|c| (c.channels(), c.sample_rate().0, c.sample_format()))
+        };
+        let (i16, f32) = (SampleFormat::I16, SampleFormat::F32);
+        // As ALSA lists them: every channel count of one format, then the next.
+        let alsa = [(1, 192_000, i16), (2, 192_000, i16), (6, 192_000, i16), (2, 192_000, f32)];
+        assert_eq!(chosen(&alsa), Some((2, 48_000, i16)));
+        // Stereo in a format or at a rate that cannot be used.
+        let odd = [(2, 192_000, SampleFormat::U8), (2, 44_100, i16), (6, 48_000, f32)];
+        assert_eq!(chosen(&odd), Some((6, 48_000, f32)));
+        assert_eq!(chosen(&[(1, 48_000, i16)]), Some((1, 48_000, i16)));
+        assert_eq!(chosen(&[(2, 44_100, i16)]), None);
     }
 
     #[test]
