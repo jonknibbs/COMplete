@@ -20,6 +20,9 @@ starts (see "Packaging" in emulator/README.md).
   made with another BIOS now keeps the old one too.
 - Preferences > Enhancements > Disable BIOS auto power-off, on by default, now
   works with the open BIOS too.
+- The BIOS no longer asks "DATA FOUND.. PRESS A TO KEEP" at every start: your
+  high scores and phone book are kept without asking. To be asked again, or to
+  clear them, tick Preferences > General > Ask to keep saved data at power-on.
 - When the console is switched off, the black screen now says which key
   switches it on.
 

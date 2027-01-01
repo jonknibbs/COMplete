@@ -4,7 +4,7 @@ use super::*;
 use gc_core::system::BATTERY_SIGNATURE_ADDR;
 
 const SIGNATURE: usize = (BATTERY_SIGNATURE_ADDR - 0xE000) as usize;
-/// A byte in the BIOS high-score table.
+/// A byte in the BIOS high-score table, which both BIOSes zero on "clear".
 const SCORE: usize = 0xFC60 - 0xE000;
 
 fn sign_and_mark(app: &mut DesktopApp, mark: u8) {
@@ -242,5 +242,122 @@ fn auto_launch_answers_the_keep_data_prompt_only_on_a_warm_boot() {
     assert_eq!(input.buttons, button::A);
     auto.apply(KEEP_DATA_FRAMES.end, &mut input);
     assert_eq!(input.buttons, 0, "A is released after the prompt");
+    let _ = fs::remove_dir_all(directory);
+}
+
+/// The battery RAM `bios` sets up, marked so that clearing it shows.
+fn saved_data(bios: &Bios) -> crate::battery::ExtRam {
+    let mut system = System::new(bios.clone());
+    for _ in 0..300 {
+        system.run_frame();
+    }
+    assert!(system.battery_ram_signed(), "the BIOS set its store up");
+    let mut ram = Box::new(*system.ext_ram());
+    ram[SCORE] = 0x5A;
+    ram
+}
+
+fn keeps_data_without_asking(app: &mut DesktopApp) {
+    use crate::cart_start::CartStart;
+    let data = saved_data(app.session.system.as_ref().unwrap().bus().bios());
+    let boot = |app: &mut DesktopApp, start| {
+        app.session.system.as_mut().unwrap().load_ext_ram(&data);
+        app.settings.cart_start = start;
+        app.boot();
+    };
+    for start in CartStart::ALL {
+        app.settings.ask_keep_data = false;
+        boot(app, start);
+        let system = app.session.system.as_ref().unwrap();
+        assert!((1..60).contains(&system.frame()), "{start:?}: {}", system.frame());
+        assert_eq!(system.ext_ram()[SCORE], 0x5A);
+        assert_eq!(system.bus().input().buttons, 0);
+        if let Some(auto) = &app.session.carts.auto_launch {
+            assert!(!auto.keep_data, "{start:?}: already answered at {}", system.frame());
+        }
+        // The BIOS carries on to the cartridge, if it was asked to.
+        for _ in 0..3000 {
+            app.run_one_frame();
+        }
+        let system = app.session.system.as_ref().unwrap();
+        let launched = system.frame_owner() == gc_core::presentation::FrameOwner::Cartridge;
+        assert_eq!(launched, start != CartStart::Menu, "{start:?}");
+        if start == CartStart::Menu {
+            assert_eq!(system.ext_ram()[SCORE], 0x5A, "kept to the menu");
+        }
+    }
+    app.settings.ask_keep_data = true;
+    boot(app, CartStart::Menu);
+    assert_eq!(app.session.system.as_ref().unwrap().frame(), 0, "left to the player");
+
+    // Hidden frames would run past a breakpoint.
+    app.settings.ask_keep_data = false;
+    app.session.system.as_mut().unwrap().set_breakpoints(vec![0x1000]);
+    boot(app, CartStart::Menu);
+    let system = app.session.system.as_mut().unwrap();
+    assert_eq!(system.frame(), 0, "left to the player");
+    system.set_breakpoints(Vec::new());
+
+    // Signed, but the BIOS sets a damaged store up again without asking.
+    let mut damaged = data.clone();
+    damaged[0] = 0;
+    system.power_on();
+    system.load_ext_ram(&damaged);
+    assert!(!crate::keep_data::answer(system), "there was no question");
+
+    reset_keeps_data_without_asking(app, &data);
+}
+
+/// B clears the data if the question is there to see it.
+fn reset_keeps_data_without_asking(app: &mut DesktopApp, data: &crate::battery::ExtRam) {
+    let ctx = egui::Context::default();
+    for ask in [false, true] {
+        app.settings.ask_keep_data = ask;
+        app.settings.cart_start = crate::cart_start::CartStart::Menu;
+        app.boot();
+        for _ in 0..600 {
+            app.run_one_frame();
+        }
+        app.session.system.as_mut().unwrap().load_ext_ram(data);
+        let reset = crate::ui::RunRequests { reset: true, ..Default::default() };
+        app.apply_run_requests(&ctx, &reset);
+        let system = app.session.system.as_mut().unwrap();
+        for frame in 0..600 {
+            system.input_mut().buttons = if frame < 20 { 0 } else { button::B };
+            system.run_frame();
+        }
+        system.input_mut().buttons = 0;
+        assert_eq!(system.ext_ram()[SCORE] == 0x5A, !ask, "asked: {ask}");
+    }
+}
+
+fn demo_cart() -> Cart {
+    Cart::from_bytes(include_bytes!("../../../../demo/carts/demo.tgc")).unwrap()
+}
+
+#[test]
+fn the_open_bios_keeps_saved_data_without_asking() {
+    let directory = test_directory("keep-open");
+    let mut app = test_app(directory.join("controls.txt"));
+    app.choose_open_bios();
+    let system = app.session.system.as_mut().unwrap();
+    system.set_battery_ram(true);
+    system.insert_cart(0, demo_cart());
+    keeps_data_without_asking(&mut app);
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn the_original_bios_keeps_saved_data_without_asking() {
+    let Ok((bios, _)) = crate::bios_source::load_bios_from_env() else {
+        return;
+    };
+    let directory = test_directory("keep-original");
+    let mut app = test_app(directory.join("controls.txt"));
+    app.install_bios(bios, None, "Original BIOS");
+    let system = app.session.system.as_mut().unwrap();
+    system.set_battery_ram(true);
+    system.insert_cart(0, demo_cart());
+    keeps_data_without_asking(&mut app);
     let _ = fs::remove_dir_all(directory);
 }

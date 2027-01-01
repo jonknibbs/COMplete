@@ -217,3 +217,48 @@ fn allowing_a_patch_keeps_the_launch_and_the_remembered_cartridge() {
     assert_ne!(slot_crc(&app, 0), Some(crc));
     let _ = fs::remove_dir_all(directory);
 }
+
+#[test]
+fn an_allowed_patch_still_boots_straight_into_the_game() {
+    let Ok((bios, _)) = crate::bios_source::load_bios_from_env() else {
+        return;
+    };
+    let directory = test_directory("sibling-direct");
+    let (cart, _) = cart_with_patch(&directory);
+    let mut app = test_app(directory.join("controls.txt"));
+    app.install_bios(bios, None, "Original BIOS");
+    app.settings.sibling_patches = SiblingPatchMode::Ask;
+    app.settings.cart_start = CartStart::Direct;
+    app.insert_cart_file(0, &cart).unwrap();
+    let armed = |app: &DesktopApp| app.session.system.as_ref().unwrap().boot_shortcut_armed();
+    assert!(armed(&app));
+    app.answer_sibling_patch(true);
+    assert!(armed(&app), "the power-on for the patch drops it");
+    assert!(app.session.carts.fast_launch);
+    let _ = fs::remove_dir_all(directory);
+}
+
+/// Answering the BIOS's question about saved data runs frames: not before the
+/// patch question is answered, either way.
+#[test]
+fn saved_data_waits_for_the_patch_question() {
+    for allow in [false, true] {
+        let directory = test_directory("sibling-keep");
+        let (cart, _) = cart_with_patch(&directory);
+        let mut app = test_app(directory.join("controls.txt"));
+        app.choose_open_bios();
+        app.settings.sibling_patches = SiblingPatchMode::Ask;
+        let system = app.session.system.as_mut().unwrap();
+        system.set_battery_ram(true);
+        for _ in 0..300 {
+            system.run_frame();
+        }
+        assert!(system.battery_ram_signed());
+        app.insert_cart_file(0, &cart).unwrap();
+        let frame = |app: &DesktopApp| app.session.system.as_ref().unwrap().frame();
+        assert_eq!(frame(&app), 0);
+        app.answer_sibling_patch(allow);
+        assert!((1..60).contains(&frame(&app)), "{allow}: {}", frame(&app));
+        let _ = fs::remove_dir_all(directory);
+    }
+}

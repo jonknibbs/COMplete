@@ -121,6 +121,15 @@ pub(crate) const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::General,
+        "Startup",
+        "ask to keep saved data at power-on data found prompt question bios high scores phone book \
+         clear erase battery",
+        |app, ui, r| {
+            app.ask_keep_data_setting(ui, r);
+        },
+    ),
+    entry(
+        Page::General,
         "Patch files",
         "sibling patch files bps ips beside next to cartridge same name apply ask first ignore hack translation",
         |app, ui, r| {
@@ -551,6 +560,7 @@ impl DesktopApp {
                 s.theme == d.theme
                     && s.auto_load == d.auto_load
                     && s.cart_start == d.cart_start
+                    && s.ask_keep_data == d.ask_keep_data
                     && s.pause_in_background == d.pause_in_background
                     && s.game_speed == d.game_speed
                     && s.single_window == d.single_window
@@ -599,6 +609,7 @@ impl DesktopApp {
                 let s = &mut *self.settings;
                 s.auto_load = d.auto_load;
                 s.cart_start = d.cart_start;
+                s.ask_keep_data = d.ask_keep_data;
                 s.pause_in_background = d.pause_in_background;
                 s.game_speed = d.game_speed;
                 s.single_window = d.single_window;

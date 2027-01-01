@@ -22,6 +22,7 @@ mod graphics_viewer;
 mod hotkeys;
 mod input;
 mod input_indicator;
+mod keep_data;
 mod input_profile;
 mod instance;
 mod library;
@@ -360,11 +361,16 @@ impl DesktopApp {
 
     /// Power-cycles the machine and starts afresh.
     pub(crate) fn boot(&mut self) {
+        self.boot_to(self.settings.cart_start);
+    }
+
+    /// [`Self::boot`], with a slot 1 cartridge started as `start` says.
+    pub(crate) fn boot_to(&mut self, start: CartStart) {
         if self.session.system.is_some() {
             // A new picture appears at once, not out of the last game's.
             self.display.presenter.restart();
         }
-        self.power_cycle();
+        self.power_cycle(start);
     }
 
     /// Whether fast-forward, slow motion and frame advance can be used: with

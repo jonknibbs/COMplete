@@ -390,8 +390,8 @@ impl DesktopApp {
         }
     }
 
-    /// Power-cycles the machine and arms auto-launch for a slot 1 cartridge.
-    pub(crate) fn power_cycle(&mut self) {
+    /// Power-cycles the machine and starts a slot 1 cartridge as `start` says.
+    pub(crate) fn power_cycle(&mut self, start: CartStart) {
         if let Some(audio) = &self.session.audio.output {
             self.session.audio.error = audio.clear().err();
         }
@@ -410,8 +410,22 @@ impl DesktopApp {
         self.session.states.rewind.clear();
         self.debugger.memory.heatmap.reset();
         self.session.cartridge_tap.cancel(system.input_mut());
+        self.begin_launch(start);
+        self.session.pacing.restart(Instant::now());
+        // A new start belongs on the game screen, not behind the home screen.
+        self.library.open = false;
+        self.library.startup = false;
+        self.library.resume_on_close = false;
+    }
+
+    /// On a machine that was just powered on: arms the launch of a slot 1
+    /// cartridge, and answers the BIOS's question about saved data.
+    pub(crate) fn begin_launch(&mut self, start: CartStart) {
+        let Some(system) = &mut self.session.system else {
+            return;
+        };
         let start = match system.bus().carts()[0] {
-            Some(_) => self.settings.cart_start,
+            Some(_) => start,
             None => CartStart::Menu,
         };
         self.session.carts.auto_launch = match start {
@@ -420,11 +434,31 @@ impl DesktopApp {
             CartStart::Direct => Some(AutoLaunch::direct(system)),
         };
         self.session.carts.fast_launch = start == CartStart::Direct;
-        self.session.pacing.restart(Instant::now());
-        // A new start belongs on the game screen, not behind the home screen.
-        self.library.open = false;
-        self.library.startup = false;
-        self.library.resume_on_close = false;
+        // After arming: a direct launch must be in place when the BIOS goes on.
+        self.keep_saved_data();
+    }
+
+    /// On a machine that was just powered on or reset: answers the BIOS's
+    /// question about saved data, unless the player wants to. Linked consoles
+    /// must stay in step, so with a link the question is left to auto-launch
+    /// or the player. While a patch question is open nothing may run: its
+    /// answer calls this again.
+    pub(crate) fn keep_saved_data(&mut self) {
+        let Some(system) = &mut self.session.system else {
+            return;
+        };
+        // Other consoles on this PC are unplugged once the machine differs.
+        let local = self.link_play.local_mut();
+        let linked = local.is_some_and(|local| local.same_machine(system));
+        if !self.settings.ask_keep_data
+            && !linked
+            && !self.link_play.remote()
+            && self.session.carts.sibling.question().is_none()
+            && crate::keep_data::answer(system)
+            && let Some(auto) = &mut self.session.carts.auto_launch
+        {
+            auto.keep_data = false;
+        }
     }
 
     /// Power-cycles and has the BIOS launch the slot 1 cartridge without its
@@ -441,15 +475,7 @@ impl DesktopApp {
             self.session.status = "Insert a cartridge into slot 1 to boot into it".to_owned();
             return;
         }
-        self.boot();
-        // With the startup setting, the power-on has done this already.
-        if !self.session.carts.fast_launch
-            && let Some(system) = &mut self.session.system
-        {
-            self.session.carts.end_auto_launch(system);
-            self.session.carts.auto_launch = Some(AutoLaunch::direct(system));
-            self.session.carts.fast_launch = true;
-        }
+        self.boot_to(CartStart::Direct);
         self.session.running = true;
         self.session.status = "Booting into the cartridge…".to_owned();
     }

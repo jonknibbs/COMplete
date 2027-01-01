@@ -690,6 +690,7 @@ rewind.rs          rewind: in-memory save states every couple of seconds,
                    the last half minute kept; hold Backspace to step back
 web_link_window.rs Tools > Web Link PC (drives gc_host::link::web_link over the UART)
 battery.rs         battery-backed extended RAM file (System::set_battery_ram)
+keep_data.rs       answers the BIOS question about saved data at power-on, out of sight
 library/mod.rs     game library: cart list from the ROM folder, play
                    log (library.txt), search, filters and sorting
 library/view.rs    File > Game library home screen (Ctrl+L): grid and list, box art

@@ -537,7 +537,7 @@ impl DesktopApp {
     }
 
     /// Run/pause, step and reset.
-    fn apply_run_requests(&mut self, ctx: &egui::Context, run: &RunRequests) {
+    pub(crate) fn apply_run_requests(&mut self, ctx: &egui::Context, run: &RunRequests) {
         if run.toggle {
             if let Some(audio) = &self.session.audio.output {
                 self.session.audio.error = audio.clear().err();
@@ -566,6 +566,7 @@ impl DesktopApp {
             }
             self.session.cartridge_tap.cancel(system.input_mut());
             self.session.carts.cancel_launch(Some(system));
+            self.keep_saved_data();
             self.session.status = "Machine reset".to_owned();
         }
     }

@@ -637,9 +637,13 @@ The console's 8 KiB of extended RAM is battery-backed: the BIOS keeps the
 high-score table, phone book and calendar there. The desktop app keeps it
 across power-cycles and between sessions in `battery-ram.bin` beside the
 settings file, saving it on power-cycles, every 10 seconds while it changes
-and at exit. When the BIOS finds its data at power-on it asks **DATA FOUND..
-PRESS A TO KEEP / PRESS B TO CLEAR**, as the real console does; auto-launch
-and Boot into game answer A. Loading a save state replaces the RAM with the
+and at exit. When a BIOS finds its data at power-on it asks whether to keep
+it (**DATA FOUND.. PRESS A TO KEEP / PRESS B TO CLEAR** in the original). Every
+start of the app is a power-on, so the app answers A in frames it never shows.
+To be asked instead, such as to clear the data, tick **Preferences → General →
+Ask to keep saved data at power-on**; auto-launch and Boot into game still
+answer A, after about a second. The question also shows while consoles are
+linked, or with breakpoints or write watches set. Loading a save state replaces the RAM with the
 state's, for every game. A load that replaces newer data first
 copies it to a dated file in the `battery-ram-copies` folder, which keeps 100
 (the first of each day the longest); to go back, close the app and copy that file over `battery-ram.bin`.

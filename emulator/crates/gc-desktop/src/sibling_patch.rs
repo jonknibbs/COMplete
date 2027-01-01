@@ -11,6 +11,8 @@ use eframe::egui;
 use gc_core::Cart;
 use gc_core::crc32::crc32;
 
+use crate::cart_start::CartStart;
+
 /// What to do with a patch file found beside a cartridge.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum SiblingPatchMode {
@@ -263,6 +265,10 @@ impl crate::DesktopApp {
     /// and powers on again, keeping the launch already under way.
     pub(crate) fn answer_sibling_patch(&mut self, allow: bool) {
         let Some((slot, cart, note)) = self.session.carts.sibling.answer(allow) else {
+            // A power-on waited for the answer; a running game did not start over.
+            if self.session.system.as_ref().is_some_and(|s| s.frame() == 0) {
+                self.keep_saved_data();
+            }
             return;
         };
         let (cart, patch_note) = self.with_enabled_patches(cart);
@@ -270,8 +276,18 @@ impl crate::DesktopApp {
             if let Some((crc, _)) = &mut self.session.carts.files[slot] {
                 *crc = cart.file_crc;
             }
+            let start = if self.session.carts.fast_launch {
+                CartStart::Direct
+            } else if self.session.carts.auto_launch.is_some() {
+                CartStart::Select
+            } else {
+                CartStart::Menu
+            };
+            // Before the power-on: an armed direct launch does not survive it.
+            self.session.carts.end_auto_launch(system);
             system.insert_cart(slot, cart);
             system.power_on();
+            self.begin_launch(start);
         }
         for note in note.into_iter().chain(patch_note) {
             self.session.status = format!("{}; {note}", self.session.status);

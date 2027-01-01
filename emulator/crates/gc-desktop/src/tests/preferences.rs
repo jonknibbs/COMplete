@@ -244,6 +244,7 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         keyboard_typing: true,
         bios_colour: true,
         disable_auto_power_off: false,
+        ask_keep_data: true,
         patches: std::collections::BTreeMap::from([("a/b".to_owned(), true)]),
         overclock: 300,
         dma_timing: false,

@@ -163,6 +163,21 @@ impl SettingsContext<'_> {
         )
     }
 
+    pub(crate) fn ask_keep_data_setting(
+        &mut self,
+        ui: &mut egui::Ui,
+        requests: &mut Requests,
+    ) -> bool {
+        flag(
+            ui,
+            &mut self.settings.ask_keep_data,
+            "Ask to keep saved data at power-on",
+            "Shows the BIOS question about high scores and the phone book: A keeps them, B clears \
+             them. When off, they are always kept",
+            requests,
+        )
+    }
+
     /// What a power-on with slot 1 filled leads to. Takes effect at the
     /// next power-on; choosing the BIOS menu also stops a launch in progress.
     pub(crate) fn cart_start_setting(
