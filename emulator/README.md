@@ -1177,6 +1177,9 @@ it or press Escape to return to the game.
 - The Sonic Jam performance analysis is in
   [docs/sonic-jam-design.md](docs/sonic-jam-design.md); the isolated-renderer
   experiment is in [docs/sonic-jam-performance-plan.md](docs/sonic-jam-performance-plan.md).
+- The CastleVania prototype's frame pacing, and what a 60 fps patch needs, are in
+  [docs/castlevania-design.md](docs/castlevania-design.md); the Indy 500 pacing analysis is in
+  [docs/indy-500-design.md](docs/indy-500-design.md).
 - The Williams Arcade Classics analysis, per-game notes and the 60 fps patches are in
   [docs/williams-arcade-classics-design.md](docs/williams-arcade-classics-design.md).
 - The cartridge survey with fingerprints and repeatable boot-probe observations
