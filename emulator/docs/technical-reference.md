@@ -478,6 +478,7 @@ and [compatibility limitations](mame-compat.md).
 disabled. Consumers opt into `set_capture(true)` and drain mono PCM samples
 with `drain_samples()`. The bounded 100 ms queue counts discarded samples via
 `take_dropped_samples()`; frontends report overruns. Desktop playback uses CPAL
+(on Linux through ALSA: its `pipewire` device if there is one, else the default)
 and CLI `run --audio FILE` streams a WAV without storing the whole recording.
 The raw capture retains the centered DAC mapping. For desktop playback,
 `drain_speaker_frames()` (or `drain_speaker_samples()`, mono) returns the raw
