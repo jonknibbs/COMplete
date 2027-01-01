@@ -19,7 +19,12 @@ ignore = [
     # The version 5 copies (rfd 0.15 -> ashpd) are at the patched releases;
     # version 4 has none, and comes in through eframe 0.31 -> accesskit_unix.
     # An entry covers every version, so keep the version 5 copies at zbus
-    # 5.19.2 and zvariant 5.15.2 or later. Drop both when eframe is upgraded.
+    # 5.19.3 and zvariant 5.15.2 or later. Drop both when eframe is upgraded.
     "RUSTSEC-2026-0740",
     "RUSTSEC-2026-0741",
+    # zbus 4 (a D-Bus service can deadlock and answer no more calls). Linux
+    # only: at worst screen-reader support stops until a restart. The version
+    # 5 copy is at the patched 5.19.3; version 4 has no fix, and comes in
+    # through eframe 0.31 -> accesskit_unix. Drop this when eframe is upgraded.
+    "RUSTSEC-2026-0752",
 ]
