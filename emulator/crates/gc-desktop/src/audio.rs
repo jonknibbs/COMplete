@@ -96,6 +96,26 @@ pub struct AudioOutput {
     errors: mpsc::Receiver<String>,
 }
 
+/// The devices to try, best first: on Linux PipeWire, if ALSA has its bridge,
+/// since ALSA's default need not lead there. Then the system's default.
+fn output_devices() -> Vec<cpal::Device> {
+    let host = cpal::default_host();
+    let pipewire = if cfg!(target_os = "linux") {
+        // Listing a device opens it. ALSA lists the sound cards
+        // ("hw:CARD=...") last: stop there, as they may be in use.
+        host.devices().ok().and_then(|devices| {
+            devices
+                .map(|device| (device.name().unwrap_or_default(), device))
+                .take_while(|(name, _)| !name.contains(':'))
+                .find(|(name, _)| name == "pipewire")
+                .map(|(_, device)| device)
+        })
+    } else {
+        None
+    };
+    pipewire.into_iter().chain(host.default_output_device()).collect()
+}
+
 fn usable(format: cpal::SampleFormat) -> bool {
     matches!(
         format,
@@ -120,9 +140,17 @@ fn config_at_48k(
 
 impl AudioOutput {
     pub fn new() -> Result<Self, String> {
-        let device = cpal::default_host()
-            .default_output_device()
-            .ok_or("No default audio output device")?;
+        let mut result = Err("No default audio output device".to_owned());
+        for device in output_devices() {
+            result = Self::open(&device);
+            if result.is_ok() {
+                break;
+            }
+        }
+        result
+    }
+
+    fn open(device: &cpal::Device) -> Result<Self, String> {
         let configs = device
             .supported_output_configs()
             .map_err(|e| format!("Could not query audio formats: {e}"))?;
@@ -136,21 +164,26 @@ impl AudioOutput {
                 .filter(|c| usable(c.sample_format()))
                 .ok_or("Audio device offers no f32/i16/u16 playback format")?,
         };
-        let rate = config.sample_rate().0;
+        let (rate, channels) = (config.sample_rate().0, config.channels());
         let queue = Arc::new(Mutex::new(Queue {
             step: (rate != SAMPLE_RATE).then(|| f64::from(SAMPLE_RATE) / f64::from(rate)),
             ..Queue::default()
         }));
         let (sender, errors) = mpsc::channel();
         let stream = match config.sample_format() {
-            cpal::SampleFormat::F32 => build::<f32>(&device, &config.into(), &queue, sender),
-            cpal::SampleFormat::I16 => build::<i16>(&device, &config.into(), &queue, sender),
-            cpal::SampleFormat::U16 => build::<u16>(&device, &config.into(), &queue, sender),
+            cpal::SampleFormat::F32 => build::<f32>(device, &config.into(), &queue, sender),
+            cpal::SampleFormat::I16 => build::<i16>(device, &config.into(), &queue, sender),
+            cpal::SampleFormat::U16 => build::<u16>(device, &config.into(), &queue, sender),
             _ => unreachable!("formats filtered above"),
         }?;
         stream
             .play()
             .map_err(|e| format!("Could not start audio: {e}"))?;
+        if cfg!(target_os = "linux") {
+            // "pipewire" or "default": which way the sound goes, for reports.
+            let name = device.name().unwrap_or_default();
+            eprintln!("Sound: ALSA device {name}, {rate} Hz, {channels} channels");
+        }
         Ok(Self {
             _stream: stream,
             queue,

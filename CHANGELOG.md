@@ -16,6 +16,11 @@ starts (see "Packaging" in emulator/README.md).
 - Game library: "Get homebrew games" also downloads COMpete Against Everyone!,
   a quiz game for one player or two over a link cable.
 
+### Changed
+
+- Linux: sound goes to PipeWire when its ALSA plugin is installed, even if
+  ALSA's default device is set to something else.
+
 ### Fixed
 
 - Linux: sound plays in stereo. It played in mono on devices that offer both,

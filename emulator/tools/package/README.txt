@@ -35,6 +35,8 @@ macOS    Move COMplete.app to Applications. The app is not notarized by
 Linux    Run ./COMplete. It needs ALSA (libasound2) and udev (libudev1),
          which most distributions include, and an OpenGL driver. On an X11
          desktop it also needs libxkbcommon-x11 (libxkbcommon-x11-0).
+         Sound goes to PipeWire when its ALSA plugin is installed
+         (pipewire-alsa), and otherwise to ALSA's default device.
 Raspberry Pi
          Use the linux-arm64 download, on a Raspberry Pi 4 or 5 with the
          desktop version of 64-bit Raspberry Pi OS 12 (Bookworm) or later.
