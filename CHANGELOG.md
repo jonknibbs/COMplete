@@ -11,6 +11,11 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+### Added
+
+- Game library: "Get homebrew games" also downloads COMpete Against Everyone!,
+  a quiz game for one player or two over a link cable.
+
 ## 0.2.10 - 2027-01-01
 
 ### Added

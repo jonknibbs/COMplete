@@ -122,11 +122,11 @@ downloaded or installed. Help > What's new lists the changes in each version
 ([CHANGELOG.md](CHANGELOG.md)).
 
 **Homebrew games.** File > Game library > Get homebrew games downloads the author's free games
-(COMdemned, Lowtide, Ants vs Marbles and COMplete FPS) from their GitHub releases into your games
-folder, with their colour packs. Pressing it again fetches new games and new versions. A new version
-replaces the older file, which is kept beside it as a `.tgc.bak` copy (save states need the version
-they were made with). The app contacts GitHub for this
-only when you press the button. The list is [`emulator/homebrew.txt`](emulator/homebrew.txt).
+(COMdemned, Lowtide, Ants vs Marbles, COMplete FPS and COMpete Against Everyone!) from their GitHub
+releases into your games folder, with their colour packs. Pressing it again fetches new games and
+new versions. A new version replaces the older file, which is kept beside it as a `.tgc.bak` copy
+(save states need the version they were made with). The app contacts GitHub for this only when you
+press the button. The list is [`emulator/homebrew.txt`](emulator/homebrew.txt).
 
 ```sh
 cd emulator
