@@ -11,20 +11,34 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+## 0.2.10 - 2027-01-01
+
 ### Added
 
 - No BIOS files are needed any more: COMplete comes with its own open BIOS and
   uses it until you choose your console's. If you already chose BIOS files,
-  nothing changes. File > BIOS > Use the open BIOS switches to it. Save states
-  load only with the BIOS they were made with; saving to a slot that holds one
-  made with another BIOS now keeps the old one too.
+  nothing changes. File > BIOS > Use the open BIOS switches to it.
+
+### Changed
+
+- The BIOS no longer asks "DATA FOUND.. PRESS A TO KEEP" when the app starts
+  or on Reset: your high scores and phone book are kept without asking (it
+  still asks while consoles are linked). To be asked again, tick Preferences >
+  General > Ask to keep saved data at power-on; to clear them, then choose
+  Emulation > Reset and press B.
 - Preferences > Enhancements > Disable BIOS auto power-off, on by default, now
   works with the open BIOS too.
-- The BIOS no longer asks "DATA FOUND.. PRESS A TO KEEP" at every start: your
-  high scores and phone book are kept without asking. To be asked again, or to
-  clear them, tick Preferences > General > Ask to keep saved data at power-on.
+- Save states load only with the BIOS they were made with. Saving to a slot
+  that holds one made with another BIOS now keeps the old one too.
 - When the console is switched off, the black screen now says which key
   switches it on.
+- The game now waits while the welcome guide is open, except in network link
+  play.
+
+### Fixed
+
+- With Patch files set to Ask first, allowing a patch no longer loses "Boot
+  straight into the game" or Emulation > Boot into game.
 
 ## 0.2.9 - 2026-12-31
 
