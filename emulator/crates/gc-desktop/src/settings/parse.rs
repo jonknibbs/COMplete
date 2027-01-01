@@ -147,6 +147,7 @@ impl DesktopSettings {
             }
         };
         match name {
+            "ask_keep_data" => settings.ask_keep_data = flag(value)?,
             "auto_load" => settings.auto_load = flag(value)?,
             "auto_launch" => {
                 settings.cart_start = CartStart::from_id(value.trim()).ok_or_else(|| {
@@ -213,14 +214,7 @@ impl DesktopSettings {
             "bios_external" => *external = Some(path(value)?),
             "cart" => settings.cart = Some(parse_cart(value, line_no)?),
             "cart2" => settings.cart2 = Some(parse_cart(value, line_no)?),
-            "recent" => {
-                let cart = parse_cart(value, line_no)?;
-                if settings.recent.len() < MAX_RECENT
-                    && !settings.recent.iter().any(|entry| entry.path == cart.path)
-                {
-                    settings.recent.push(cart);
-                }
-            }
+            "recent" => settings.append_recent(parse_cart(value, line_no)?),
             _ => {
                 if !settings.read_choice(name, value, line_no)? {
                     settings.unknown_lines.push(line.to_owned());
@@ -228,6 +222,15 @@ impl DesktopSettings {
             }
         }
         Ok(())
+    }
+
+    /// Adds a cart to the end of the recent list, unless it is full or has the cart already.
+    fn append_recent(&mut self, cart: RememberedCart) {
+        if self.recent.len() < MAX_RECENT
+            && !self.recent.iter().any(|entry| entry.path == cart.path)
+        {
+            self.recent.push(cart);
+        }
     }
 
     /// Adds the custom palette on settings line `line_no`.

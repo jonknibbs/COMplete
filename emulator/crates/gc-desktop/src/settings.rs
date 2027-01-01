@@ -95,6 +95,9 @@ pub(crate) struct DesktopSettings {
     pub auto_load: bool,
     /// What a power-on with slot 1 filled leads to (`auto_launch` in the file).
     pub cart_start: CartStart,
+    /// Leave the BIOS's question about saved data at power-on to the player
+    /// (see [`crate::keep_data`]).
+    pub ask_keep_data: bool,
     pub show_touch_grid: bool,
     /// Type on the cart's on-screen keyboard with the PC keyboard (F8).
     pub keyboard_typing: bool,
@@ -193,6 +196,7 @@ impl Default for DesktopSettings {
             recent: Vec::new(),
             auto_load: true,
             cart_start: CartStart::Menu,
+            ask_keep_data: false,
             show_touch_grid: false,
             keyboard_typing: false,
             bios_colour: false,
@@ -397,6 +401,9 @@ impl DesktopSettings {
     fn serialize_options(&self, out: &mut String) {
         out.push_str(&format!("auto_load={}\n", self.auto_load));
         out.push_str(&format!("auto_launch={}\n", self.cart_start.id()));
+        if self.ask_keep_data {
+            out.push_str("ask_keep_data=true\n");
+        }
         out.push_str(&format!("show_touch_grid={}\n", self.show_touch_grid));
         if self.keyboard_typing {
             out.push_str("keyboard_typing=true\n");
@@ -601,6 +608,7 @@ mod tests {
             )),
             auto_load: false,
             cart_start: CartStart::Direct,
+            ask_keep_data: true,
             show_touch_grid: true,
             keyboard_typing: true,
             bios_colour: true,
