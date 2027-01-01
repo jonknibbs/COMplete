@@ -218,7 +218,8 @@ pub(crate) struct Session {
     pub(crate) patch_set: gc_enhance::patches::PatchSet,
     /// Why the patch definition files were not loaded.
     pub(crate) patch_files_error: Option<String>,
-    /// Why there is no BIOS yet, for the BIOS panel.
+    /// Why the BIOS files last chosen did not load, for the BIOS panel and
+    /// the welcome guide.
     pub(crate) bios_problem: Option<String>,
     /// Emulation was paused because the window lost focus.
     pub(crate) auto_paused: bool,

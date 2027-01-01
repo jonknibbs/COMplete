@@ -309,7 +309,7 @@ pub(crate) const ENTRIES: &[Entry] = &[
     entry(
         Page::Paths,
         "BIOS",
-        "bios files folder internal external kernel choose",
+        "bios files folder internal external kernel choose complete open built in",
         |c, ui, r| c.bios_paths(ui, r),
     ),
     entry(
@@ -656,20 +656,15 @@ impl DesktopApp {
 impl SettingsContext<'_> {
     /// Where the BIOS files are, and a way to choose others.
     fn bios_paths(&mut self, ui: &mut egui::Ui, requests: &mut Requests) {
-        let weak = theme::tokens(ui).text_weak;
         match &self.settings.bios {
+            _ if self.settings.uses_open_bios() => {
+                ui.label("The COMplete open BIOS, built in");
+            }
             Some((internal, external)) => {
                 ui.label(format!("Internal: {}", internal.display()));
                 ui.label(format!("External: {}", external.display()));
             }
-            None => {
-                let text = if self.session.system.is_some() {
-                    "Loaded"
-                } else {
-                    "Not loaded yet"
-                };
-                ui.label(egui::RichText::new(text).color(weak));
-            }
+            None => {}
         }
         if ui
             .button("Choose BIOS files…")
@@ -677,6 +672,9 @@ impl SettingsContext<'_> {
             .clicked()
         {
             requests.push(ToolbarRequest::LoadBiosDialog);
+        }
+        if !self.settings.uses_open_bios() && ui.button("Use the open BIOS").clicked() {
+            requests.push(ToolbarRequest::UseOpenBios);
         }
     }
 

@@ -623,6 +623,7 @@ impl DesktopApp {
         let max_frames = pacing::max_frames_per_update(rate);
         let mut frames_run = 0;
         while self.session.running
+            && !self.guide_holds_game()
             && self.session.carts.sibling.question().is_none()
             && self.session.states.rewind_hold.is_none()
             && !self.session.fast_launching()
@@ -644,6 +645,7 @@ impl DesktopApp {
     /// Passes the samples made since the last call to the audio device.
     fn submit_audio(&mut self) {
         let fast_launching = self.session.fast_launching();
+        let held = self.guide_holds_game();
         if let Some(system) = &mut self.session.system {
             let dropped = system.audio_mut().take_dropped_samples();
             if dropped != 0 {
@@ -655,6 +657,7 @@ impl DesktopApp {
                 if let Err(error) = audio.submit(
                     system.audio_mut().drain_speaker_frames(),
                     self.session.running
+                        && !held
                         && !self.session.audio.muted
                         && self.session.carts.prompt.is_none()
                         && !fast_launching

@@ -133,14 +133,18 @@ cd emulator
 cargo run --release -p gc-desktop
 ```
 
-**BIOS and games are not included.** The console's two BIOS images (internal,
-4 KiB; external, 256 KiB) and cartridge images (`.tgc`) must come from your own
-hardware. Put them in a `Roms/` folder beside `emulator/`, set `GC_ROM_DIR`, or
-choose them in the app.
+**The BIOS.** The app starts with the [COMplete open BIOS](https://github.com/jonknibbs/COMplete-open-bios)
+built in, a full replacement written without any Tiger code, so it needs no dumps.
+To use the console's own BIOS (internal, 4 KiB; external, 256 KiB), dumped from your
+hardware, choose the two files under File > BIOS; the app then keeps to them, and
+File > BIOS > Use the open BIOS goes back. A build from source also uses the
+images in a `Roms/` folder beside `emulator/`, or in `GC_ROM_DIR`.
 
-**No dumps?** [`emulator/demo/`](emulator/demo/README.md) has the COMplete open
-BIOS, a full replacement written without any Tiger code, and a demo cart from the
-COMplete homebrew studio. A press of A on the BIOS's menu starts the cart:
+**Commercial games and the console's BIOS are not included.** Cartridge images
+(`.tgc`) must come from your own cartridges.
+
+The command line takes the open BIOS from [`emulator/demo/`](emulator/demo/README.md),
+which also has a demo cart from the COMplete homebrew studio. A press of A on the BIOS's menu starts the cart:
 
 ```sh
 cd emulator

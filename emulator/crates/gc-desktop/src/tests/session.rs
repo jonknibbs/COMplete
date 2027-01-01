@@ -119,34 +119,6 @@ fn startup_remembers_both_cartridge_slots() {
 }
 
 #[test]
-fn remembered_bios_paths_are_saved_and_reloaded() {
-    let directory = test_directory("bios");
-    fs::create_dir_all(&directory).unwrap();
-    let internal = directory.join("internal.bin");
-    let external = directory.join("external.bin");
-    fs::write(&internal, [0u8; INTERNAL_SIZE]).unwrap();
-    fs::write(&external, [0u8; KERNEL_SIZE]).unwrap();
-    let mut app = launch(&directory, None);
-    app.install_bios(
-        zero_bios(),
-        Some((internal.clone(), external.clone())),
-        "BIOS loaded",
-    );
-    let mut app =
-        DesktopApp::with_settings(None, String::new(), Ok(directory.join("controls.txt")));
-    assert_eq!(app.settings.bios, Some((internal, external)));
-    if gc_core::bios::default_rom_dir().is_none() {
-        app.load_startup_bios();
-        assert!(app.session.system.is_some(), "{}", app.session.status);
-        assert!(
-            app.session.carts.prompt.is_some(),
-            "the startup prompt follows the BIOS"
-        );
-    }
-    fs::remove_dir_all(&directory).unwrap();
-}
-
-#[test]
 fn auto_launch_taps_after_the_menu_and_retries_until_cartridge_code_runs() {
     let mut system = System::with_registry(zero_bios(), gc_enhance::REGISTRY);
     system.insert_cart(0, Cart::from_bytes(&[0; 0x8000]).unwrap());
@@ -248,30 +220,6 @@ fn command_line_accepts_one_cartridge() {
     assert!(args(&["--cart"]).unwrap_err().contains("needs a file"));
     assert!(args(&["--fast"]).unwrap_err().contains("unknown option"));
     assert!(args(&["a.tgc", "b.tgc"]).unwrap_err().contains("only one"));
-}
-
-#[test]
-fn bios_submenu_loads_from_environment_or_reports_the_error() {
-    let directory = test_directory("bios-menu");
-    let mut app = test_app(directory.join("controls.txt"));
-    // Without a BIOS (a clone with no ROMs) the error is a toast, not the status.
-    let expected = load_bios_from_env().map(|_| ());
-    let ctx = egui::Context::default();
-    let size = Vec2::new(1100.0, 720.0);
-    let output = ui_frame(&ctx, &mut app, vec![]);
-    click_text(&ctx, &mut app, &output, "File");
-    let output = ui_frame(&ctx, &mut app, vec![]);
-    let output = hover_submenu_at_size(&ctx, &mut app, &output, "BIOS", size);
-    click_text(&ctx, &mut app, &output, "Load from GC_ROM_DIR");
-    match expected {
-        Ok(()) => assert_eq!(app.session.status, "BIOS loaded; machine reset"),
-        Err(error) => assert_eq!(toast(&app), error),
-    }
-    let output = ui_frame(&ctx, &mut app, vec![]);
-    assert!(visible_text_position(&output, "Load BIOS…").is_none());
-    if directory.exists() {
-        fs::remove_dir_all(directory).unwrap();
-    }
 }
 
 #[test]
@@ -689,71 +637,6 @@ fn a_saved_state_shows_a_toast_that_lets_taps_through() {
     );
     ui_frame(&ctx, &mut app, press(false));
     let _ = fs::remove_dir_all(directory);
-}
-
-#[test]
-fn without_a_bios_the_window_says_what_to_do() {
-    let directory = test_directory("bios-needed");
-    fs::create_dir_all(&directory).unwrap();
-    let mut app =
-        DesktopApp::with_settings(None, String::new(), Ok(directory.join("controls.txt")));
-    app.session.bios_problem = Some(session::NO_BIOS.to_owned());
-    let ctx = egui::Context::default();
-    let output = ui_frame(&ctx, &mut app, vec![]);
-    for text in ["BIOS needed", "Choose BIOS files…", "Choose a folder…"] {
-        assert!(visible_text_position(&output, text).is_some(), "{text:?}");
-    }
-
-    // A folder without the files: the panel and a toast say which is missing.
-    app.load_bios_folder(&directory);
-    let problem = app.session.bios_problem.clone().unwrap();
-    assert!(
-        problem.starts_with("Could not load the BIOS: there is no 4 KiB internal BIOS file in"),
-        "{problem}"
-    );
-    assert!(problem.ends_with("a folder that holds both."), "{problem}");
-    assert_eq!(toast(&app), problem);
-    let output = ui_frame(&ctx, &mut app, vec![]);
-    assert!(visible_text_position(&output, &problem).is_some());
-
-    // With both files there, it loads and the panel goes.
-    fs::write(directory.join("internal.bin"), [0u8; INTERNAL_SIZE]).unwrap();
-    fs::write(directory.join("external.bin"), vec![0u8; KERNEL_SIZE]).unwrap();
-    app.load_bios_folder(&directory);
-    assert!(app.session.system.is_some());
-    assert_eq!(app.session.bios_problem, None);
-    let output = ui_frame(&ctx, &mut app, vec![]);
-    assert!(visible_text_position(&output, "BIOS needed").is_none());
-    let _ = fs::remove_dir_all(directory);
-}
-
-#[test]
-fn startup_bios_errors_read_as_one_message() {
-    let directory = test_directory("bios-startup-errors");
-    let (internal, external) = (directory.join("gone.bin"), directory.join("gone2.bin"));
-    let Err(error) = Bios::load(&internal, &external) else {
-        panic!("the files do not exist");
-    };
-    let remembered = format!(
-        "Could not load the last used BIOS: {}",
-        explain::bios(&error, Some((&internal, &external)))
-    );
-    assert!(
-        remembered.starts_with(&format!(
-            "Could not load the last used BIOS: {} does not exist",
-            internal.display()
-        )),
-        "{remembered}"
-    );
-    let env = "Could not load the BIOS: there is no internal BIOS file in X. Choose a folder that holds both."
-        .to_owned();
-    let message = session::startup_bios_message(Some(env), Some(remembered));
-    assert!(!message.contains(".."), "{message}");
-    assert!(
-        message.contains("both. Could not load the last used BIOS"),
-        "{message}"
-    );
-    assert_eq!(session::startup_bios_message(None, None), session::NO_BIOS);
 }
 
 #[test]

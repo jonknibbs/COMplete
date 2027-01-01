@@ -7,6 +7,7 @@ mod app_log;
 mod app_state;
 mod audio;
 mod battery;
+mod bios_source;
 mod cart_panel;
 mod cart_start;
 mod colourizer;
@@ -310,6 +311,7 @@ impl DesktopApp {
             ToolbarRequest::SaveSettings => self.save_settings(),
             ToolbarRequest::LoadBiosDialog => self.load_bios_dialog(),
             ToolbarRequest::LoadBiosFromEnv => self.load_bios_from_env(),
+            ToolbarRequest::UseOpenBios => self.choose_open_bios(),
             ToolbarRequest::ToggleControls => self.set_controls_open(!self.input.controls.open, ctx),
             ToolbarRequest::SetAutoPowerOffDisabled(disabled) => {
                 self.settings_ctx().set_auto_power_off_disabled(disabled)

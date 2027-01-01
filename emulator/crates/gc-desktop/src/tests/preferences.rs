@@ -233,6 +233,7 @@ fn restoring_every_page_resets_every_setting_it_owns() {
         pens: [[1, 2, 3]; 5],
     };
     let changed = DesktopSettings {
+        open_bios: true,
         bios: Some((directory.join("i.bin"), directory.join("e.bin"))),
         cart: None,
         cart2: None,
@@ -302,6 +303,7 @@ fn restoring_every_page_resets_every_setting_it_owns() {
     }
     let expected = DesktopSettings {
         bios: changed.bios,
+        open_bios: changed.open_bios,
         cart: changed.cart,
         cart2: changed.cart2,
         recent: changed.recent,

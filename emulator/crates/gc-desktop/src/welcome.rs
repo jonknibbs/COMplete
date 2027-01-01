@@ -52,6 +52,7 @@ enum Request {
     Finish,
     ChooseBiosFiles,
     ChooseBiosFolder,
+    UseOpenBios,
     ChooseGamesFolder,
     OpenControls,
     OpenShortcuts,
@@ -102,7 +103,17 @@ impl DesktopApp {
     pub(crate) fn open_welcome(&mut self) {
         self.welcome.open = true;
         self.welcome.step = Step::Bios;
+        if self.session.system.is_some() {
+            // From an earlier try: the BIOS in use is fine.
+            self.session.bios_problem = None;
+        }
         self.welcome.check_for_updates = self.settings.updates.check.unwrap_or(true);
+    }
+
+    /// The guide takes the game's input, so the game waits until it closes;
+    /// but not in network link play, where the other player would wait too.
+    pub(crate) fn guide_holds_game(&self) -> bool {
+        self.welcome.open && !self.link_play.remote()
     }
 
     /// Closes the welcome for good: it does not open by itself again.
@@ -211,6 +222,7 @@ impl DesktopApp {
             Some(Request::Finish) => self.finish_welcome(step == Step::Controls),
             Some(Request::ChooseBiosFiles) => self.load_bios_dialog(),
             Some(Request::ChooseBiosFolder) => self.load_bios_folder_dialog(),
+            Some(Request::UseOpenBios) => self.choose_open_bios(),
             Some(Request::ChooseGamesFolder) => {
                 self.apply_library_action(LibraryAction::ChooseFolder);
             }
@@ -235,7 +247,12 @@ impl DesktopApp {
         tokens: &theme::Tokens,
         request: &mut Option<Request>,
     ) {
-        if self.session.system.is_some() {
+        if self.session.system.is_none() {
+            ui.label(
+                "The BIOS files you chose could not be loaded. Choose them again, or use the \
+                 open BIOS that comes with COMplete.",
+            );
+        } else {
             ui.label(
                 egui::RichText::new(format!(
                     "{}  The BIOS is loaded and ready.",
@@ -243,31 +260,36 @@ impl DesktopApp {
                 ))
                 .color(tokens.ok),
             );
-            if let Some((internal, _)) = &self.settings.bios
-                && let Some(folder) = internal.parent()
-            {
-                ui.label(
-                    egui::RichText::new(format!("From {}", folder.display()))
-                        .color(tokens.text_weak),
-                );
-            }
             ui.add_space(space::S);
-            ui.label("To use other BIOS files later, choose File > BIOS.");
-            return;
+            if self.settings.uses_open_bios() {
+                ui.label(
+                    "COMplete comes with its own open BIOS, the console's built-in software, \
+                     so there is nothing to set up. If you have the two BIOS files from your \
+                     own Game.com, you can use them instead, now or later under File > BIOS. \
+                     Save states load only with the BIOS they were made with.",
+                );
+            } else {
+                if let Some((internal, _)) = &self.settings.bios
+                    && let Some(folder) = internal.parent()
+                {
+                    ui.label(
+                        egui::RichText::new(format!("From {}", folder.display()))
+                            .color(tokens.text_weak),
+                    );
+                }
+                ui.label("To use another BIOS later, choose File > BIOS.");
+                return;
+            }
         }
-        ui.label(
-            "The Game.com's built-in software, its BIOS, does not come with the emulator. \
-             Choose the two BIOS files from your console (the 4 KiB internal ROM and the \
-             256 KiB external ROM), or a folder that holds both.",
-        );
-        if let Some(problem) = &self.session.bios_problem
-            && problem != crate::session::NO_BIOS
-        {
+        if let Some(problem) = &self.session.bios_problem {
             ui.add_space(space::S);
             ui.label(egui::RichText::new(problem).color(tokens.text_weak));
         }
         ui.add_space(space::M);
         ui.horizontal(|ui| {
+            if self.session.system.is_none() && ui.button("Use the open BIOS").clicked() {
+                *request = Some(Request::UseOpenBios);
+            }
             if ui
                 .button("Choose BIOS files…")
                 .on_hover_text("Pick the internal BIOS, then the external one (two dialogs)")

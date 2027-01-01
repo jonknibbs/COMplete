@@ -11,6 +11,14 @@ starts (see "Packaging" in emulator/README.md).
 
 ## Unreleased
 
+### Added
+
+- No BIOS files are needed any more: COMplete comes with its own open BIOS and
+  uses it until you choose your console's. If you already chose BIOS files,
+  nothing changes. File > BIOS > Use the open BIOS switches to it. Save states
+  load only with the BIOS they were made with; saving to a slot that holds one
+  made with another BIOS now keeps the old one too.
+
 ## 0.2.9 - 2026-12-31
 
 ### Added
