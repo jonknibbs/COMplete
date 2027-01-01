@@ -739,9 +739,10 @@ in games that use the BIOS inactivity timer (including Lights Out), and in
 homebrew that counts idle time itself and then calls the BIOS power-off
 routine, if it checks for that routine first. It does not
 disable normal CPU halts or Windows sleep. It
-requires the known internal and external BIOS ROMs; other BIOS versions are
-left unchanged. The **Power** key (P) still switches the console off, and
-wakes it again at the BIOS start-up.
+works with the open BIOS and the known internal and external BIOS ROMs; other
+BIOS versions are left unchanged. The **Power** key (P) still switches the
+console off, and wakes it again at the BIOS start-up. While it is off, the
+screen says which key switches it on.
 This setting is saved in `desktop.txt`, not in save states.
 
 ### Audio

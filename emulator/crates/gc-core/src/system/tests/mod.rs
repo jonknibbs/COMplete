@@ -199,7 +199,7 @@ fn auto_power_off_override_only_targets_the_verified_kernel_counter_read() {
     let bios = Bios::from_bytes(&[0; INTERNAL_SIZE], &[0; KERNEL_SIZE]).unwrap();
     let mut system = System::with_registry(bios, STUB_REGISTRY);
     // Exercise address scoping without requiring local BIOS ROM files.
-    system.auto_power_off.supported = true;
+    system.auto_power_off.bios = Some(auto_power_off::IdleBios::ORIGINAL);
     system.set_auto_power_off_disabled(true);
 
     for launch in [
@@ -236,7 +236,7 @@ fn auto_power_off_override_only_targets_the_verified_kernel_counter_read() {
         system.machine.cpu.pc = pc;
         system.machine.bus.banks[0] = Bank { source, offset };
         system.set_auto_power_off_disabled(enabled);
-        system.auto_power_off.supported = supported;
+        system.auto_power_off.bios = supported.then_some(auto_power_off::IdleBios::ORIGINAL);
         system.refresh_freezes();
         system.machine.bus.ram[usize::from(auto_power_off::COUNTER)] = 1;
         system.apply_freezes();

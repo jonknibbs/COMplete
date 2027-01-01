@@ -18,6 +18,10 @@ starts (see "Packaging" in emulator/README.md).
   nothing changes. File > BIOS > Use the open BIOS switches to it. Save states
   load only with the BIOS they were made with; saving to a slot that holds one
   made with another BIOS now keeps the old one too.
+- Preferences > Enhancements > Disable BIOS auto power-off, on by default, now
+  works with the open BIOS too.
+- When the console is switched off, the black screen now says which key
+  switches it on.
 
 ## 0.2.9 - 2026-12-31
 

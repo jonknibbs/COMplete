@@ -857,9 +857,10 @@ impl DesktopApp {
         hasher.finish()
     }
 
-    /// The touch grid, when shown, and the rewind overlay while rewinding.
+    /// The paused, switched-off and rewind overlays, and the touch grid when shown.
     fn paint_screen_overlays(&self, ui: &egui::Ui, rect: egui::Rect) {
         self.paint_paused_overlay(ui, rect);
+        self.paint_off_overlay(ui, rect);
         self.input.paint_pad_cursor(ui, rect);
         if self.settings.show_touch_grid {
             let touched = self.session.system.as_ref().and_then(|system| system.bus().input().stylus);

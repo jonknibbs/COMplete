@@ -69,6 +69,28 @@ fn games_find_the_bios_power_off_only_around_a_power_press_when_it_is_disabled()
 }
 
 #[test]
+fn the_known_bios_is_switched_off_by_power_and_on_again() {
+    let Some(bios) = known_bios() else {
+        return;
+    };
+    let mut system = System::new(bios);
+    let mut run = |frames, buttons| {
+        system.input_mut().buttons = buttons;
+        for _ in 0..frames {
+            system.run_frame();
+            assert!(buttons != 0 || system.frame() > 1400 || !system.switched_off());
+        }
+        system.switched_off()
+    };
+    let power = gc_core::bus::button::POWER;
+    assert!(!run(1400, 0), "nor at any time during the start-up");
+    run(6, power);
+    assert!(run(120, 0));
+    run(6, power);
+    assert!(!run(120, 0));
+}
+
+#[test]
 fn graphics_tracing_preserves_known_bios_instruction_trace() {
     let Some(bios) = known_bios() else {
         return;

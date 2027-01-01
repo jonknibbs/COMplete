@@ -45,6 +45,11 @@ pub const INTERNAL_CRC: u32 = 0xA0CE_C361;
 /// CRC-32 of the known-good external ROM dump (matches MAME's `external.bin`).
 pub const KERNEL_CRC: u32 = 0xE235_A589;
 
+/// Every release of the COMplete open BIOS starts kernel bank 2 with its
+/// name, where the original has Tiger's copyright line.
+pub const OPEN_BIOS_NAME: &[u8] = b"COMplete\0";
+pub const OPEN_BIOS_NAME_AT: usize = 0x4000;
+
 #[derive(Debug)]
 pub enum BiosError {
     Io(PathBuf, std::io::Error),
@@ -185,6 +190,11 @@ impl Bios {
             what: "256 KiB external",
         })?;
         Ok((internal.1, kernel.1))
+    }
+
+    /// Whether this is the COMplete open BIOS, in any release.
+    pub fn is_open(&self) -> bool {
+        self.kernel[OPEN_BIOS_NAME_AT..].starts_with(OPEN_BIOS_NAME)
     }
 
     pub fn info(&self) -> BiosInfo {

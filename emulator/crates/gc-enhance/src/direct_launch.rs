@@ -21,7 +21,6 @@
 
 use gc_core::bus::EXT_RAM_SIZE;
 use gc_core::System;
-use gc_core::bios::Bios;
 use gc_core::system::BootRedirect;
 
 /// Kernel RAM byte holding the application the menu is starting.
@@ -56,11 +55,6 @@ const ORIGINAL_BIOS: &[BootRedirect] = &[
     },
 ];
 
-/// Every release of the open BIOS starts kernel bank 2 with its name, where
-/// the original has Tiger's copyright line.
-const OPEN_BIOS_NAME: &[u8] = b"COMplete\0";
-const OPEN_BIOS_NAME_AT: usize = 0x4000;
-
 /// The open BIOS's settings: 8 bytes of battery RAM at `FFF0`.
 const SETTINGS: usize = 0xFFF0 - 0xE000;
 const SETTINGS_LEN: usize = 8;
@@ -71,10 +65,6 @@ const SETTINGS_MARK: [u8; 2] = *b"OB";
 const START_WITH: usize = 2;
 /// Offset of the intro switch: 1 is no intro.
 const NO_INTRO: usize = 6;
-
-fn is_open_bios(bios: &Bios) -> bool {
-    bios.kernel[OPEN_BIOS_NAME_AT..].starts_with(OPEN_BIOS_NAME)
-}
 
 /// A direct launch in progress. Call [`Self::finish`] when the BIOS has
 /// handed over to the cartridge, or when the launch is abandoned.
@@ -90,7 +80,7 @@ pub struct DirectLaunch {
 /// menu).
 pub fn arm(system: &mut System) -> Option<DirectLaunch> {
     let bios = system.bus().bios();
-    if is_open_bios(bios) {
+    if bios.is_open() {
         let mut ram = *system.ext_ram();
         let block = &mut ram[SETTINGS..SETTINGS + SETTINGS_LEN];
         if block[..2] != SETTINGS_MARK {
@@ -147,7 +137,7 @@ impl DirectLaunch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gc_core::bios::{INTERNAL_SIZE, KERNEL_SIZE};
+    use gc_core::bios::{Bios, INTERNAL_SIZE, KERNEL_SIZE, OPEN_BIOS_NAME, OPEN_BIOS_NAME_AT};
 
     fn open_bios_system() -> System {
         let mut kernel = vec![0xFF; KERNEL_SIZE];

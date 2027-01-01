@@ -110,7 +110,8 @@ System (pub)                                  host-side, never saved
 The split is internal: frontends see only `System`, so the layout can change
 without touching them. In the source, `system.rs` holds stepping and timing,
 `system/access.rs` the accessors and debugging hooks,
-`system/auto_power_off.rs` the option that keeps an idle console on, and
+`system/auto_power_off.rs` the option that keeps an idle console on and whether
+it is switched off, and
 `system/diagnostics.rs` the host-only tracing and profiler hooks.
 
 The far end of the link cable is a host-side peer in `gc_host::link` that

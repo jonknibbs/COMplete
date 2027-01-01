@@ -1,6 +1,6 @@
 //! What a player sees of the emulator's state: the cartridge title and the
 //! short-lived icons in the status bar (paused, fast, slow, rewinding,
-//! overclocked), the paused overlay on the screen, and pausing while the
+//! overclocked), the paused and switched-off overlays on the screen, and pausing while the
 //! window is in the background (Emulation > Pause in background).
 
 use super::*;
@@ -172,17 +172,42 @@ impl DesktopApp {
         let Some(reason) = self.session.pause_reason() else {
             return;
         };
-        let painter = ui.painter_at(rect);
         if !self.settings.developer_mode {
-            painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(110));
+            ui.painter_at(rect)
+                .rect_filled(rect, 0.0, egui::Color32::from_black_alpha(110));
         }
-        let (title, hint) = match reason {
-            PauseReason::Player => ("Paused", format!("{} to resume", Hotkey::RunPause.keys())),
-            PauseReason::Background => ("Paused", "Resumes when the window is active".to_owned()),
+        let hint = match reason {
+            PauseReason::Player => format!("{} to resume", Hotkey::RunPause.keys()),
+            PauseReason::Background => "Resumes when the window is active".to_owned(),
         };
+        self.paint_screen_card(ui, rect, format!("{}  Paused", icon::PAUSE), hint);
+    }
+
+    /// Over the black screen of a console that is switched off: the key that
+    /// switches it on, which is the only thing that does.
+    pub(crate) fn paint_off_overlay(&self, ui: &egui::Ui, rect: egui::Rect) {
+        let off = self.session.running
+            && self.session.carts.prompt.is_none()
+            && self.session.states.rewind_hold.is_none()
+            && self.session.system.as_ref().is_some_and(System::switched_off);
+        if off {
+            let key = self.input.controls.bindings.key(Control::Power).name();
+            self.paint_screen_card(
+                ui,
+                rect,
+                format!("{}  The console is off", icon::POWER),
+                format!("Press {key} to switch it on"),
+            );
+        }
+    }
+
+    /// A card with `title` and `hint` in the middle of the screen, or out of
+    /// the way in Developer mode.
+    fn paint_screen_card(&self, ui: &egui::Ui, rect: egui::Rect, title: String, hint: String) {
+        let painter = ui.painter_at(rect);
         let tokens = crate::theme::tokens(ui);
         let title = painter.layout_no_wrap(
-            format!("{}  {title}", icon::PAUSE),
+            title,
             egui::FontId {
                 size: 22.0,
                 ..egui::TextStyle::Heading.resolve(ui.style())

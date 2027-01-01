@@ -368,3 +368,36 @@ fn pause_in_background_pauses_and_resumes_only_its_own_pause() {
     );
     let _ = fs::remove_dir_all(directory);
 }
+
+#[test]
+fn a_switched_off_console_says_which_key_switches_it_on() {
+    let directory = test_directory("console-off");
+    let mut app = test_app(directory.join("controls.txt"));
+    app.choose_open_bios();
+    app.session.running = false;
+    let run = |app: &mut DesktopApp, frames: u32, buttons: u16| {
+        let system = app.session.system.as_mut().unwrap();
+        system.input_mut().buttons = buttons;
+        for _ in 0..frames {
+            system.run_frame();
+        }
+        system.input_mut().buttons = 0;
+    };
+    let shown = |app: &mut DesktopApp| {
+        let ctx = egui::Context::default();
+        app.session.running = true;
+        ui_frame(&ctx, app, vec![]);
+        let output = ui_frame(&ctx, app, vec![]);
+        app.session.running = false;
+        visible_text_position(&output, "Press P to switch it on").is_some()
+    };
+    run(&mut app, 1500, 0);
+    assert!(!shown(&mut app));
+    run(&mut app, 6, button::POWER);
+    run(&mut app, 120, 0);
+    assert!(shown(&mut app));
+    run(&mut app, 6, button::POWER);
+    run(&mut app, 120, 0);
+    assert!(!shown(&mut app));
+    let _ = fs::remove_dir_all(directory);
+}

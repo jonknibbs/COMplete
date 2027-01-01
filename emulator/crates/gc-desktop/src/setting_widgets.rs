@@ -599,7 +599,7 @@ impl SettingsContext<'_> {
                 .is_some_and(|system| !system.auto_power_off_disable_supported())
         {
             // On by default, so a plain note rather than a warning.
-            ui.weak("This setting requires the known internal and external BIOS ROMs.");
+            ui.weak("This setting requires the open BIOS or the known internal and external BIOS ROMs.");
         }
         changed
     }
